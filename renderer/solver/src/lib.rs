@@ -1,0 +1,12 @@
+//! The solver drives a page's worlds. A path goes the way its examples answer. For the other answer of a question a text is
+//! sought that has it, together with every answer the path took before, and the page runs again from where it read the source,
+//! with that text in it: its own operations then decide, and nothing on the path was computed from another text.
+#![forbid(unsafe_code)]
+
+mod explorer;
+mod fact;
+mod plan;
+mod trail;
+mod way;
+
+pub use explorer::{Counts, End, Explorer, Waits};

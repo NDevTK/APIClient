@@ -5,31 +5,20 @@
 //! that finds the program is charged the same.
 #![forbid(unsafe_code)]
 
+mod class;
+mod compiler;
+mod emit;
 mod error;
 mod flags;
+mod matcher;
+mod program;
+mod set;
 mod syntax;
-#[expect(
-    dead_code,
-    reason = "the program's instructions are made from the tree, which is the next diff"
-)]
 mod tree;
 
+pub use compiler::{Compiler, Step};
 pub use error::{Reason, SyntaxError};
 pub use flags::Flags;
-pub use syntax::{Compiler, Step};
-
-use renderer_base::Text;
-
-/// What a pattern and its flags compile to.
-///
-/// Named residual. Not covered: the pattern's instructions, so nothing can be matched yet. Next diff builds: the compiler from
-/// the tree and the matcher. Absence shows as: a program that has no way to run.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Program {
-    pub flags: Flags,
-    /// The capturing groups, the whole match not among them.
-    pub groups: u32,
-    /// The named groups in the pattern's order, each with its number from 1 on. Groups of one name stand in different
-    /// alternatives.
-    pub names: Box<[(Text, u32)]>,
-}
+pub use matcher::{Match, Matcher, Outcome, PARTS, Space};
+pub use program::{Instruction, Program};
+pub use set::Set;

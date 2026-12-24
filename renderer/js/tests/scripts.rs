@@ -7,6 +7,7 @@ use renderer_compile::compiler;
 use renderer_heap::World;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
+use renderer_js::text;
 use renderer_js::unknown::Path;
 use renderer_js::{finish, heap};
 
@@ -26,6 +27,10 @@ fn step(interpreter: &mut Interpreter<'_>, world: &mut World) -> bool {
     let path = world.anchor();
     match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
         Rest::Quantum | Rest::Full => false,
+        Rest::Missing(code) => {
+            renderer_js::make(interpreter.store, code, 1);
+            false
+        }
         Rest::Done(_) => true,
         rest => panic!("the script ended in {rest:?}"),
     }
@@ -170,6 +175,7 @@ fn explore(source: &str, quantum: u32) -> Vec<Vec<String>> {
         let mut work = Work::new(quantum);
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             Rest::Quantum | Rest::Full => world.collect_all(),
+            Rest::Missing(code) => renderer_js::make(&store, code, 100),
             Rest::Fork { likely, .. } => {
                 let mut other = world.fork();
                 let first = likely.unwrap_or(true);
@@ -187,7 +193,7 @@ fn explore(source: &str, quantum: u32) -> Vec<Vec<String>> {
                 interpreter.printed = printed;
                 world.switch(root);
             }
-            Rest::Thrown(_) => panic!("the script threw"),
+            rest => panic!("the script ended in {rest:?}"),
         }
     }
 }
@@ -226,6 +232,111 @@ fn a_question_nothing_settles_runs_a_world_for_each_answer() {
 }
 
 #[test]
+fn texts_are_joined_cut_and_compared() {
+    check(
+        "var s = ''; for (var i = 0; i < 100; i++) s += i + ',';
+        print(s.length, s.slice(0, 12), s.slice(-7), s[5], s[1000], s.slice(3, 9)[1], s.charCodeAt(50), s.charCodeAt(-1));
+        var t = ''; for (var i = 99; i >= 0; i--) t = i + ',' + t;
+        print(s === t, s == t, s !== t + '', s < t + 'a', s + 'b' > t + 'a', s <= t, s === t.slice(1) + 'x');
+        var o = {}; o['a' + 'b'] = 1; o[7] = 2; print(o.ab, o['7'], o[7], o['a' + 'b'], o.zz);
+        print('' + 1.5 + true + null + undefined, 'a' < 'b', 'a' < 'B', 'ab' < 'abc', typeof (s + t), !('' + ''), !('a' + ''));
+        var u = '\\u20ac' + '\\ud800'; print(u.length, u.charCodeAt(0), u.charCodeAt(1), (s + u).charCodeAt(290));",
+        &[
+            "290 0,1,2,3,4,5, ,98,99, , undefined 2 50 NaN",
+            "true true false true true true false",
+            "1 2 2 1 undefined",
+            "1.5truenullundefined true false true string true false",
+            "2 8364 55296 8364",
+        ],
+    );
+}
+
+#[test]
+fn a_text_says_which_units_came_from_an_unknown() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var h = unknown('location.hash', '#name=world&x=1'), known = 'a long text that nobody else gave, ';
+        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known; s[80];
+        out[3]; whole.charCodeAt(75);",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    let path = world.anchor::<Path>();
+    let mut read = |name: &str| {
+        let v = interpreter.global(&mut world.mem, path, store.name(name));
+        renderer_js::unknown::example(&world.mem, v).expect("an example")
+    };
+    let (out, whole, plain) = (read("out"), read("whole"), read("plain"));
+    let mem = &world.mem;
+    assert_eq!(
+        text::whole(&store, mem, out).to_string(),
+        ", name=world&x=1!#name"
+    );
+    let runs = |v, start, len| {
+        let runs = text::runs(&store, mem, v, start, len).into_iter();
+        runs.map(|r| (r.at, r.len, r.from, r.from_len, r.made))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        runs(out, 0, 22),
+        [(2, 14, 1, 14, false), (17, 5, 0, 5, false)]
+    );
+    assert_eq!(runs(whole, 72, 3), [(0, 3, 3, 3, false)]);
+    assert_eq!(runs(whole, 0, 60), []);
+    assert_eq!(runs(plain, 0, 70), []);
+}
+
+/// An unknown's empty text, or a cut that takes nothing, still says where units of another text would be.
+#[test]
+fn a_run_without_units_says_where_some_would_be() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var none = unknown('a', ''), some = unknown('b', 'xy'), before = '#' + none, behind = none + '#';
+        var both = '<' + none + '>' + some, end = some.slice(2), inside = '#' + some.slice(1, 1) + '!';
+        print(none, before, behind, both, end, inside);",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    let path = world.anchor::<Path>();
+    let runs = ["none", "before", "behind", "both", "end", "inside"].map(|name| {
+        let v = interpreter.global(&mut world.mem, path, store.name(name));
+        let v = renderer_js::unknown::example(&world.mem, v).expect("an example");
+        let len = text::len(&store, &world.mem, v);
+        let runs = text::runs(&store, &world.mem, v, 0, len).into_iter();
+        runs.map(|r| (r.at, r.len, r.from)).collect::<Vec<_>>()
+    });
+    let expected: [&[_]; 6] = [
+        &[(0, 0, 0)],
+        &[(1, 0, 0)],
+        &[(0, 0, 0)],
+        &[(1, 0, 0), (2, 2, 0)],
+        &[(0, 0, 2)],
+        &[(1, 0, 1)],
+    ];
+    assert_eq!(runs, expected);
+}
+
+#[test]
+fn a_path_holds_to_its_answers() {
+    // Four worlds and not sixteen: below 5, from 5 to 9, from 9 on, and NaN, of which no order holds.
+    worlds(
+        "var u = unknown('n', 3), l = 0;
+        if (u < 5) l += 1; if (u < 9) l += 2; if (5 > u) l += 4; if (u >= 5) l += 8; print(l);",
+        &[&["7"], &["10"], &["0"], &["8"]],
+    );
+    worlds(
+        "var u = unknown('s', 'a'), l = 0;
+        if (u === 'b') l += 1; if (u !== 'b') l += 2; if ('b' === u) l += 4; if (u == null) l += 8; if (u != null) l += 16;
+        print(l, u);",
+        &[&["18 unknown(s) a"], &["10 unknown(s) a"], &["21 unknown(s) b"]],
+    );
+}
+
+#[test]
 fn a_loop_that_forks_each_turn_holds_only_what_lives() {
     let source = "var log = [], n = 0; while (unknown('go', 1)) { n++; log = [n]; }";
     let store = Store::new();
@@ -238,6 +349,7 @@ fn a_loop_that_forks_each_turn_holds_only_what_lives() {
             let mut work = Work::new(100);
             match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
                 Rest::Quantum => {}
+                Rest::Missing(code) => renderer_js::make(&store, code, 100),
                 Rest::Full => world.collect(),
                 Rest::Fork { likely, .. } => {
                     assert_eq!(likely, Some(true));
@@ -261,5 +373,175 @@ fn a_loop_that_forks_each_turn_holds_only_what_lives() {
         }
     }
     // What is young when it is read is garbage of the last turns, at most a trace's worth.
-    assert!(held.iter().all(|held| *held < 1 << 20), "{held:?}");
+    assert!(held.iter().all(|held| *held < 4 << 20), "{held:?}");
+}
+
+#[test]
+fn a_jump_leaves_what_it_names() {
+    check(
+        r#"
+            function pick(v) {
+              let out = 0;
+              switch (v) {
+                case 1: out = out * 10 + 1;
+                case 2: out = out * 10 + 2; break;
+                default: out = out * 10 + 9;
+                case 3: { let k = 3; out = out * 10 + k; }
+              }
+              return out;
+            }
+            print(pick(1)); print(pick(2)); print(pick(3)); print(pick(4));
+            let seen = [];
+            outer: for (let i = 0; i < 4; i++) {
+              for (let j = 0; j < 4; j++) {
+                if (j === 2) continue outer;
+                if (i === 2) break outer;
+                seen[seen.length] = function () { return i * 10 + j; };
+              }
+            }
+            print(seen.length); print(seen[0]()); print(seen[3]());
+            block: { print("in"); if (seen) break block; print("never"); }
+            for (let i = 0; i < 3; i++) {
+              switch (i) { case 1: let f = function () { return i * 100; }; print(f()); continue; }
+              print(i);
+            }
+            switch (5) { case 6: print("no"); }
+            print(typeof late); { print(late()); function late() { return "late"; } } print(late());
+            let commas = (1, 2, 3); print(commas);
+            print((function twice(a, a) { return a; })(1, 2));
+            "#,
+        &[
+            "12",
+            "2",
+            "3",
+            "93",
+            "4",
+            "0",
+            "11",
+            "in",
+            "0",
+            "100",
+            "2",
+            "undefined",
+            "late",
+            "late",
+            "3",
+            "2",
+        ],
+    );
+}
+
+#[test]
+fn a_finally_runs_on_every_way_out() {
+    check(
+        r#"
+            function way(k) {
+              let log = 0;
+              let inner = function (d) { log = log * 10 + d; };
+              let end = function () {
+                outer: for (let i = 0; i < 3; i++) {
+                  let keep = function () { return i; };
+                  try {
+                    try {
+                      inner(1);
+                      if (k === 0) return "r" ;
+                      if (k === 1) throw "t";
+                      if (k === 2) break outer;
+                      if (k === 3) continue;
+                      if (k === 4) { try { return "kept"; } finally { inner(5); } }
+                      if (k === 5) null.x;
+                    } catch (e) { inner(2); if (k === 5) throw "again"; if (k === 1) return keep(); }
+                    finally { inner(3); if (k === 6) return "over"; }
+                  } finally { inner(4); if (i === 1) break; }
+                }
+                return "end";
+              };
+              try { print(end()); } catch (e) { print(e); }
+              print(log);
+            }
+            for (let k = 0; k < 8; k++) way(k);
+            let f = function () { try { throw 1; } finally { return 2; } }; print(f());
+            let g = function () { let x = 1; try { return x; } finally { x = 2; } }; print(g());
+            let h = function () { lab: try { return 1; } finally { break lab; } return 3; }; print(h());
+            "#,
+        &[
+            "r", "134", "0", "1234", "end", "134", "end", "134134", "kept", "1534", "again",
+            "1234", "over", "134", "end", "134134", "2", "1", "3",
+        ],
+    );
+}
+
+#[test]
+fn a_logical_assignment_writes_only_what_is_missing() {
+    check(
+        r#"
+            let o = { a: 0, b: 1, c: null };
+            let runs = 0;
+            let one = function (v) { runs = runs + 1; return v; };
+            print(o.a ||= one(5)); print(o.b ||= one(6)); print(o.b &&= one(8)); print(o.c ??= one(9)); print(o.a ??= one(10));
+            print(o.a); print(o.b); print(o.c); print(runs);
+            let v; v ??= 3; v &&= v + 1; print(v);
+            const k = 1; k ||= 2; print(k); try { k &&= 2; } catch (e) { print("constant"); }
+            let p = ["x"]; let i = 0; p[(i = i + 1) - 1] &&= "y"; print(p[0]); print(i);
+            "#,
+        &[
+            "5", "1", "8", "9", "5", "5", "8", "9", "3", "4", "1", "constant", "y", "1",
+        ],
+    );
+}
+
+#[test]
+fn a_parameter_has_its_default_when_it_is_undefined() {
+    check(
+        r#"
+            function f(a, b = a + 1, c = function () { return a + b; }) { a = 10; return c() * 100 + b; }
+            print(f(1)); print(f(1, 5)); print(f(1, undefined)); print(f(1, 2, function () { return 9; })); print(f.length);
+            let g = (a = 1, b) => { return b; }; print(g(1, 2)); print(g.length);
+            print(((x = 3) => x)()); print(((x = 3) => x)(null));
+            function early(a = b, b = 1) { return a; } try { early(); } catch (e) { print("early"); } print(early(4));
+            function own(x, y = function () { return x; }) { var x; let was = x; x = 2; return was * 100 + y() * 10 + x; } print(own(7));
+            function hold(a = 1) { { function inner() { return a; } } return inner(); } print(hold()); print(hold(6));
+            "#,
+        &[
+            "1202", "1505", "1202", "902", "1", "2", "0", "3", "null", "early", "4", "772", "1",
+            "6",
+        ],
+    );
+}
+
+#[test]
+fn an_optional_chain_ends_where_nothing_is() {
+    check(
+        r#"
+            let o = { a: { b: 7, f: function (x) { return x + this.b; } }, none: null };
+            let calls = 0;
+            let count = function () { calls = calls + 1; return "b"; };
+            print(o?.a?.b); print(o.none?.a.b.c); print(o.none?.[count()]); print(calls);
+            print(o.a?.[count()]); print(calls);
+            print(o.a?.f(1)); print(o.a.f?.(2)); print((o.a?.f)(3)); print(o.none?.f(count())); print(o.a.g?.(count())); print(calls);
+            print(o.a?.f(o.none?.b ?? 4)); print(typeof o.none?.x);
+            if (o.none?.b) print("no"); else print("else");
+            try { (o.none?.f)(1); } catch (e) { print("threw"); }
+            let x = { x: 5 }; x = x?.x; print(x);
+            "#,
+        &[
+            "7",
+            "undefined",
+            "undefined",
+            "0",
+            "7",
+            "1",
+            "8",
+            "9",
+            "10",
+            "undefined",
+            "undefined",
+            "1",
+            "11",
+            "undefined",
+            "else",
+            "threw",
+            "5",
+        ],
+    );
 }

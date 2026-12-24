@@ -2493,6 +2493,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framepatch.h"
 #include "fixture/planepatch.h"
 #include "fixture/paintdecode.h"
+#include "fixture/imgmove.h"
+#include "fixture/pngdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
 #include "fixture/sbxnavigate.h"
@@ -3506,6 +3508,8 @@ TF_DOCS[] = {
     { "keptbox", HTML_KEPTBOX },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
+    { "imgmove", HTML_IMGMOVE },
+    { "pngdecode", HTML_PNGDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
     { "sbxnavigate", HTML_SBXNAVIGATE },

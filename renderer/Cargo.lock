@@ -23,11 +23,32 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-heap",
+ "renderer-regexp",
+]
+
+[[package]]
+name = "renderer-dom"
+version = "0.0.0"
+dependencies = [
+ "renderer-content",
+ "renderer-heap",
+ "renderer-js",
 ]
 
 [[package]]
 name = "renderer-heap"
 version = "0.0.0"
+
+[[package]]
+name = "renderer-html"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-js",
+]
 
 [[package]]
 name = "renderer-js"
@@ -37,6 +58,7 @@ dependencies = [
  "renderer-compile",
  "renderer-content",
  "renderer-heap",
+ "renderer-regexp",
 ]
 
 [[package]]
@@ -45,6 +67,26 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-unicode",
+]
+
+[[package]]
+name = "renderer-solver"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-js",
+ "renderer-string-domain",
+]
+
+[[package]]
+name = "renderer-string-domain"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-regexp",
 ]
 
 [[package]]

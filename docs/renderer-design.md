@@ -18,8 +18,9 @@ same way would keep all of that. What changes is the memory.
 - A record is named by a typed handle, `Ref<T>`: a place of eight bytes, never an address. Places lie in blocks of 256 bytes, and
   a world is the root of a persistent table of blocks. A handle has 48 bits: none is used twice, and a loop that only makes
   garbage uses up 32 bits of places in under a minute.
-- A block and a table node are both a unit of 256 bytes named by a 32-bit number, so a node holds 64 entries. For the many small
-  worlds of react.dev that is about 19 nodes a world where 32 pointers a node are 25.
+- A block and a table node are units named by a 32-bit number, so a node of 16 entries takes 64 bytes. Every fork copies the
+  nodes above what it writes: nodes of 64 entries were 30% of what react.dev's and helix's many small worlds held, of 16 they are
+  12%. A read that finds no remembered address walks one or two levels more.
 - A thread remembers the addresses of the blocks it used last, with the number of the run that found them. A switch and a fork
   only raise that number. A write that copies a block replaces its address.
 - **Fork** copies the root. **Switch** is using another root. **Write** copies the block if another world shares it, and the
@@ -49,6 +50,18 @@ Four things are not records of a world, and each has its one place:
 - **The solver's own work on a path**, such as probing an example or printing a value. It runs in a fork that is thrown away,
   so it takes no handle and leaves no trace.
 
+A node of the DOM is one record: its type and its name in one number, its parent, its neighbours and its document, then what its
+type has. It is the object script holds, and its handle is its identity. What follows from its type is not stored, its prototype
+among it; what few nodes have lies in a second record, one word for each feature, and only the DOM's crate declares a word. A node
+that moves into a document of another realm keeps its prototype (measured in Chrome 159), so that move writes it there. Attributes
+are one record of names and values. A long text of a node or an attribute is a cut of the page's decoded text. From a text of script
+it is one only if it is at least a quarter of it, so a node keeps no more than four times its own length alive. An element, a text
+or a value made of an unknown says which of its units made it.
+
+Each document remembers which nodes changed last, about thirty, and the number of the last change, in one block. What is derived
+from the tree remembers the number it was derived at, and one that fell behind the row takes the whole document as changed. So the
+first change behind a fork costs a world one block more, however deep the node lies.
+
 A handle means nothing outside its world and its build. The panel, the ABI and any memo key on the world and the handle; a
 journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
 
@@ -58,8 +71,13 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
   numbers, handles, immutable text and other records. A `Box`, `Vec`, `Rc`, `Cell`, reference or raw pointer does not compile.
 - The only way to a record is through the world: `world.get(r)` reads and `world.edit(r)` writes. Writing without capture,
   forgetting to trace a field, or keeping a pointer into a world past its next write are compile errors.
-- `unsafe` is allowed in the heap crate and nowhere else in `renderer/`.
-- A handle of the wrong kind or to a freed record is a check, fatal in every build, never a read of other memory.
+- `unsafe` is allowed in the heap crate and nowhere else in `renderer/`. There it stands in two places: the arena, which takes and
+  gives back memory, and `mem.rs`, where bytes become records. Everything else, the table, packing, the trace and the stack, reads and
+  writes rows of atomic words, which no mistake turns into undefined behaviour. Any bytes are a record once their kind and size were
+  seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/renderer.yml`).
+- A handle of the wrong kind or to a freed record is a check, fatal in every build, never a read of other memory. One of a sister
+  world may name a record of its kind here. In a dev build the sides of a fork hand out places far apart, so it names nothing; which
+  of the two its build does stands in every park, and a build reads only parks of its own way.
 - Growing lists, maps and text buffers are heap types of the heap crate, so they are shared and copied by block too. A list is a
   run of places, element i at the run's place + i, and takes memory only for the blocks written. A full list moves to a run twice as
   long, which is charged by its length, whoever shares the old run. An index far past the end is no run: the object holds it apart.
@@ -91,9 +109,21 @@ traces what it alone holds and takes what it shares as alive.
 
 - New records lie in young blocks of their own, which are swept before a fork freezes them: in recordings of helix, linear and
   react.dev most records that die do so before the next fork, and most of those within a few KiB of making.
-- No handle comes back, so blocks thin out. One less than half full is stored packed, a bitmap of its live places and those
-  records in a row, which moves no handle.
+- No handle comes back, so blocks thin out. One that is not full is stored packed, a bitmap of its live places and those
+  records in a row, which moves no handle. A world packs what it wrote when it forks, or before it stands aside for long. A packed
+  block is read where it is, one read much gets a whole copy that lasts until the next switch, and a write makes it whole again.
+- Freed memory stays with the instance for what it makes next. After many worlds went at once, by a park or an end, the scheduler
+  asks for a trim, which gives back every piece of 512 KiB that holds nothing. Units do not move, so a piece with one unit in use stays.
 - Blocks are small, 256 bytes: most worlds write few records, and what a world copies grows with the block.
+
+- A world that builds something large, such as a document, says how much of what it made is alive for certain, and is not traced for
+  it. Without this a trace that finds nothing dead took a quarter of the time of a large page's parse.
+- The store is reclaimed too, or a day of browsing in one process would keep every document's text, every script and every name.
+  When what it holds has doubled since the last time, and while no step runs, every block of the arena is read once, whatever
+  number of worlds share it, and the contents that a record names are marked, then those that marked contents name. What no record,
+  no derived answer and no answer of the solver names goes, and its number is given out again, since a number decides nothing. A
+  field that names a content has a type of its own, so no declaration can forget it. *Not built yet:* the names stand under a tag
+  already, the shapes and the code numbers are plain numbers still.
 
 *Open:* how much two long-lived worlds keep alive between them on a real site.
 
@@ -125,17 +155,49 @@ Both are measured against the C engine on the same machine in the same session, 
 | Property reads, calls and closures in loops | no more than 1.3 times the C interpreter's processor time, unknowns off |
 | The writes of real worlds, recorded from the C engine on helix, react.dev and linear, replayed on the heap | less memory a live world than the C engine's on each, and a switch whose cost does not grow with what a world wrote |
 | A loop that forks once a turn, one arm ending, 100,000 turns | flat memory |
-| The same recordings at their end | at most 1.3 bytes held for each byte alive |
+| The same recordings at their end | at most 1.3 bytes held for each byte alive; up to 1.4 where thousands of worlds hold almost nothing of their own, since what is over is then their nodes and roots, 0.6 KB a world |
 | Parked at every step of a small page and resumed | the same bytes |
+| A thousand different documents loaded one after the other in one world | no more held at the end than after the tenth |
 | Two and four threads on independent worlds | the same results as one thread, and at least 1.6 and 2.8 times the work a second |
 | Code | no capture written by hand; `unsafe` only in the heap; lines beside the C they replace |
 
 If the interpreter mark fails, the table is changed (a flat table of the running world's blocks, brought up to date at a
 switch) before the plan is. First reading, 2026-12-24: 0.10 to 0.45 times the C interpreter's processor time over twelve loops
 (`renderer/js/bench`), without accessors, texts made at run time and unknowns. It is read again as each of those is built.
-Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. The table read without the remembered addresses
-took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 120 to 330 ns, refilling them
-included, and in turns of 1,024 instructions the loops ran 2 to 14% longer than in one world.
+Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. Texts made at run time and the driver of machines
+changed them by 2 to 10%; the loops over texts read 0.79 (appending), 0.44 (a unit at an index) and 0.44 (cuts compared), and
+exceptions thrown and caught 0.44. The table read without the remembered addresses
+took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 0.5 to 1 µs, refilling them
+included. Half of the recorded turns do more than 500 (helix), 1,100 (react.dev) and 6,300 (linear) reads. At 15 ns a read with
+what stands around it, all switches together are 0.1% (linear), 0.6% (helix) and 1.4% (react.dev) of the turns. The shortest tenth
+pays most: about a third of the turn on linear and helix, and on react.dev that tenth reads nothing at all.
+
+The recordings, replayed on the heap (`renderer/heap/examples/replay.rs`, 2026-12-24; the C engine's bytes are reckoned from the
+same events and the sizes of its structures):
+
+| | worlds | a world, KB | C, a world, KB | held for each live byte |
+|---|---|---|---|---|
+| helix | 4,494 to 6,412 | 7.6 to 3.6 | 19.8 to 9.4 | 1.28 to 1.37 |
+| linear | 296 to 1,194 | 88 to 33 | 222 to 82 | 1.19 to 1.23 |
+| react.dev | 4,490 to 26,990 | 11.4 to 4.3 | 24.5 to 10.1 | 1.18 to 1.31 |
+
+The parser (`renderer/html`, 2026-12-24). Of the 3,549 runs of html5lib's cases 18 give another tree than the files say, each named
+with its reason in `html/tests/parser/trees.rs`: ten where Chrome 159 differs from the files as well, and eight where the select
+element fills a selectedcontent element, which is no parser's work. Of the newer files in WPT's parsing folder that need no script
+ten runs differ, for two of the same reasons. Each case of html5lib is also parsed with a rest after every state, a unit at a time,
+out of a text of script, and through forks in the middle of tokens whose other side reads something else. Of 60,000 random documents
+and fragments Chrome 159 builds the same trees. Where Chrome and the standard differ, the parser follows Chrome, and each place says
+so. Against Lexbor, processor time with the decoding of the bytes in it, the ratio of the least of three runs, load 7 to 10:
+
+| page | Lexbor, ms | here, ms | | Lexbor holds, KB | here, KB |
+|---|---|---|---|---|---|
+| 377 KB, 17,287 nodes | 4.43 | 3.54 | 0.81 | 6,321 | 1,820 |
+| 295 KB, 6,451 nodes | 1.53 | 1.92 | 1.20 | 3,469 | 827 |
+| 128 KB, 2,590 nodes | 0.84 | 0.72 | 0.87 | 1,682 | 316 |
+| 139 KB, 2,738 nodes | 1.03 | 0.85 | 0.92 | 1,794 | 341 |
+| 129 KB, 3,177 nodes | 0.97 | 0.88 | 0.86 | 1,778 | 401 |
+
+The second page, one of MDN's with a link or a code element in most of its nodes, misses the mark.
 
 ## 7. Order after the slice
 

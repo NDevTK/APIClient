@@ -1,42 +1,65 @@
-//! Units of 256 bytes, the storage of blocks and of table nodes, shared by every world and thread of an instance. A unit
-//! is named by a 32-bit number. What is counted or marked about a unit lies beside the units, so that counting a shared
-//! block or marking a record in it writes no page of blocks.
+//! The storage of blocks and of table nodes, shared by every world and thread of an instance. A unit is a piece of 16 to
+//! 256 bytes named by a 32-bit number. How many hold it lies beside the units, so that counting a shared block writes no
+//! page of blocks.
+//!
+//! Everything but `Mem` reads and writes units as rows of atomic words, which no misuse turns into undefined behaviour;
+//! relaxed loads and stores of them are the machine's plain ones.
 
 use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
-use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// Bytes of a unit.
-pub const UNIT: usize = 256;
-/// Units of a chunk, the piece the arena takes from the system.
-const CHUNK: usize = 4096;
+/// Bytes and words of a block, the largest unit.
+pub const BLOCK: usize = 256;
+pub const WORDS: usize = BLOCK / size_of::<u64>();
+/// Sizes of units are multiples of this; a size's class is how many.
+pub const GRAIN: usize = 16;
+const GRAIN_WORDS: usize = GRAIN / size_of::<u64>();
+/// The class of a whole block.
+pub const WHOLE: usize = BLOCK / GRAIN;
+
+/// Units of a chunk, the piece the arena takes from the system for units of one class: a unit's number is its chunk's
+/// above these bits and its place in the chunk below them. Miri runs every path over smaller sizes.
+const PLACE_BITS: u32 = if cfg!(miri) { 8 } else { 15 };
+const CHUNK: usize = 1 << PLACE_BITS;
 /// Chunks an arena can hold: 64 GiB of units, a floor of the machine and not of a page.
-const CHUNKS: usize = 1 << 16;
+const CHUNKS: usize = if cfg!(miri) {
+    1 << 10
+} else {
+    1 << (32 - PLACE_BITS)
+};
 /// Units a thread takes from the arena or gives back at once.
-const BATCH: usize = 256;
+const BATCH: usize = if cfg!(miri) { 8 } else { 256 };
 
 /// The unit that is always zero: what an absent block reads as.
 pub const ZERO: u32 = 0;
 
-/// What a block holds: records, each with its head; or a part of a run of values or of bytes, which has none.
-pub const RECORDS: u8 = 0;
-pub const VALUES: u8 = 1;
-pub const BYTES: u8 = 2;
+/// What a block holds: records, each with its head; or a part of a run of values or of plain
+/// numbers, which has none. It stands
+/// above the count of holders.
+pub const RECORDS: u32 = 0;
+pub const VALUES: u32 = 1 << 28;
+pub const PLAIN: u32 = 2 << 28;
+pub const CONTENT: u32 = 3 << 28;
 /// The block is on its world's list of old blocks written since the last trace.
-pub const WRITTEN: u8 = 0x80;
+pub const WRITTEN: u32 = 1 << 30;
+const HOLDERS: u32 = (1 << 28) - 1;
 
 #[repr(C, align(4096))]
 struct Chunk {
-    units: [[u8; UNIT]; CHUNK],
+    words: [AtomicU64; CHUNK * GRAIN_WORDS],
     counts: [AtomicU32; CHUNK],
-    marks: [AtomicU32; CHUNK],
-    states: [AtomicU8; CHUNK],
+    class: usize,
 }
 
+#[derive(Default)]
 struct Pool {
-    free: Vec<u32>,
-    chunks: usize,
+    free: [Vec<u32>; WHOLE + 1],
+    /// Chunks of each class, the numbers of chunks given back to the system, and the first number never used.
+    chunks: [usize; WHOLE + 1],
+    vacant: Vec<usize>,
+    next: usize,
 }
 
 pub struct Arena {
@@ -46,133 +69,198 @@ pub struct Arena {
 
 impl Arena {
     pub fn new() -> Arena {
-        let chunks = (0..CHUNKS).map(|_| AtomicPtr::new(null_mut())).collect();
+        // SAFETY: an `AtomicPtr` of zeros is a null pointer.
+        let chunks = unsafe { Box::new_zeroed_slice(CHUNKS).assume_init() };
         let arena = Arena {
             chunks,
-            pool: Mutex::new(Pool {
-                free: Vec::new(),
-                chunks: 0,
-            }),
+            pool: Mutex::default(),
         };
         let mut first = Vec::new();
-        arena.take(&mut first);
-        let zero = first.pop();
+        arena.take(WHOLE, &mut first);
         assert_eq!(
-            zero,
+            first.pop(),
             Some(ZERO),
             "the first unit of an arena is the zero unit"
         );
-        arena.count(ZERO).store(1, Ordering::Relaxed);
-        arena.give(&mut first, 0);
+        arena.count(ZERO).store(1, Relaxed);
+        arena.pool().free[WHOLE].append(&mut first);
         arena
     }
 
-    fn chunk(&self, unit: u32) -> *mut Chunk {
+    fn pool(&self) -> MutexGuard<'_, Pool> {
+        self.pool.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[inline(always)]
+    fn chunk(&self, unit: u32) -> &Chunk {
         // Relaxed suffices: a thread learns of a unit through the pool's lock or through a root handed to it, and both
         // order the store of its chunk before.
-        let chunk = self.chunks[unit as usize / CHUNK].load(Ordering::Relaxed);
-        debug_assert!(
-            !chunk.is_null(),
-            "a unit is named before its chunk was taken"
+        let chunk = self.chunks[(unit >> PLACE_BITS) as usize].load(Relaxed);
+        // SAFETY: a stored chunk is whole and stays until `trim` finds all its units free or the arena goes; the caller
+        // names a unit that is held.
+        unsafe { chunk.as_ref() }.expect("a unit is named whose chunk is not there")
+    }
+
+    /// The size class of `unit`.
+    #[inline]
+    pub fn class(&self, unit: u32) -> usize {
+        self.chunk(unit).class
+    }
+
+    /// The words of `unit`.
+    #[inline(always)]
+    pub fn words(&self, unit: u32) -> &[AtomicU64] {
+        let chunk = self.chunk(unit);
+        let each = chunk.class * GRAIN_WORDS;
+        let first = (unit as usize % CHUNK) * each;
+        &chunk.words[first..first + each]
+    }
+
+    #[inline(always)]
+    fn count(&self, unit: u32) -> &AtomicU32 {
+        &self.chunk(unit).counts[unit as usize % CHUNK]
+    }
+
+    /// Writes zeros over `unit`, which the caller holds alone.
+    #[inline]
+    pub fn clear(&self, unit: u32) {
+        assert!(self.alone(unit) && unit != ZERO, "a shared unit is cleared");
+        let words = self.words(unit);
+        // SAFETY: nobody else holds the unit, so nobody reads or writes it; atomic words may be written through `&`.
+        unsafe { ptr::write_bytes(words.as_ptr().cast_mut(), 0, words.len()) };
+    }
+
+    /// Writes the bytes of `from`, which the caller holds, over `to`, of the same class, which it holds alone.
+    #[inline]
+    pub fn copy(&self, from: u32, to: u32) {
+        assert!(self.alone(to) && to != ZERO, "a shared unit is copied over");
+        let (from, to) = (self.words(from), self.words(to));
+        assert_eq!(
+            from.len(),
+            to.len(),
+            "a unit is copied over one of another size"
         );
-        chunk
-    }
-
-    /// The bytes of `unit`. Who holds the only count of a unit may write it; anyone who holds one may read it.
-    #[inline]
-    pub fn unit(&self, unit: u32) -> *mut u8 {
-        // SAFETY: a unit's number is handed out only by `take`, after its chunk was stored.
-        unsafe { (&raw mut (*self.chunk(unit)).units[unit as usize % CHUNK]).cast() }
-    }
-
-    #[inline]
-    pub fn count(&self, unit: u32) -> &AtomicU32 {
-        // SAFETY: as in `unit`; a chunk lives as long as the arena, and its counts are only ever read as atomics.
-        unsafe { &(*self.chunk(unit)).counts[unit as usize % CHUNK] }
-    }
-
-    /// The live places of a block while a trace runs, zero at any other time.
-    #[inline]
-    pub fn marks(&self, unit: u32) -> &AtomicU32 {
-        // SAFETY: as in `count`.
-        unsafe { &(*self.chunk(unit)).marks[unit as usize % CHUNK] }
-    }
-
-    #[inline]
-    pub fn state(&self, unit: u32) -> &AtomicU8 {
-        // SAFETY: as in `count`.
-        unsafe { &(*self.chunk(unit)).states[unit as usize % CHUNK] }
+        // SAFETY: as in `clear`; `from` is written by nobody, since the caller holds it and does not write now.
+        unsafe { ptr::copy_nonoverlapping(from.as_ptr(), to.as_ptr().cast_mut(), from.len()) };
     }
 
     /// Whether the caller, who holds one count of `unit`, holds the only one.
-    #[inline]
+    #[inline(always)]
     pub fn alone(&self, unit: u32) -> bool {
         // Acquire pairs with the release of the holder that let go last, so its reads end before our writes begin.
-        self.count(unit).load(Ordering::Acquire) == 1
+        self.count(unit).load(Acquire) & HOLDERS == 1
     }
 
+    /// What `unit` holds, and whether it is `WRITTEN`.
+    #[inline]
+    pub fn state(&self, unit: u32) -> u32 {
+        self.count(unit).load(Relaxed) & !HOLDERS
+    }
+
+    /// Says what `unit`, which the caller holds alone, holds.
+    #[inline]
+    pub fn set_state(&self, unit: u32, state: u32) {
+        debug_assert!(self.alone(unit), "a shared unit's state is written");
+        self.count(unit).store(state | 1, Relaxed);
+    }
+
+    #[inline]
     pub fn hold(&self, unit: u32) {
-        let before = self.count(unit).fetch_add(1, Ordering::Relaxed);
+        let before = self.count(unit).fetch_add(1, Relaxed) & HOLDERS;
         assert!(
-            before != 0 && before < u32::MAX,
+            before != 0 && before < HOLDERS,
             "a unit is held that nobody holds"
         );
     }
 
     /// Lets go of one count; whether it was the last, after which the unit is the caller's to give back.
+    #[inline]
     pub fn release(&self, unit: u32) -> bool {
         debug_assert_ne!(unit, ZERO, "the zero unit is nobody's to release");
-        if self.alone(unit) {
-            self.count(unit).store(0, Ordering::Relaxed);
-            return true;
-        }
-        self.count(unit).fetch_sub(1, Ordering::AcqRel) == 1
+        self.alone(unit) || self.count(unit).fetch_sub(1, AcqRel) & HOLDERS == 1
     }
 
-    /// Puts free units into `into`, which is empty.
+    /// Puts free units of `class` into `into`, which is empty.
     #[cold]
-    pub fn take(&self, into: &mut Vec<u32>) {
-        let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
-        if pool.free.is_empty() {
+    fn take(&self, class: usize, into: &mut Vec<u32>) {
+        let mut pool = self.pool();
+        if pool.free[class].is_empty() {
             let layout = Layout::new::<Chunk>();
-            // SAFETY: the layout is not empty.
-            let chunk = unsafe { alloc_zeroed(layout) }.cast::<Chunk>();
-            if chunk.is_null() {
-                handle_alloc_error(layout);
-            }
-            let at = pool.chunks;
+            // SAFETY: the layout is not empty, and zeros are a chunk of class 0, which is written before others see it.
+            let chunk = unsafe {
+                let chunk = alloc_zeroed(layout).cast::<Chunk>();
+                if chunk.is_null() {
+                    handle_alloc_error(layout);
+                }
+                (*chunk).class = class;
+                chunk
+            };
+            let at = pool.vacant.pop().unwrap_or(pool.next);
+            pool.next = pool.next.max(at + 1);
             assert!(at < CHUNKS, "the arena's 64 GiB of units are used up");
-            self.chunks[at].store(chunk, Ordering::Release);
-            pool.chunks += 1;
-            pool.free
-                .extend((0..CHUNK).rev().map(|i| (at * CHUNK + i) as u32));
+            self.chunks[at].store(chunk, Release);
+            pool.chunks[class] += 1;
+            let first = (at << PLACE_BITS) as u32;
+            pool.free[class].extend((first..first + units(class) as u32).rev());
         }
-        let from = pool.free.len().saturating_sub(BATCH);
-        into.extend(pool.free.drain(from..));
+        let from = pool.free[class].len().saturating_sub(BATCH);
+        into.extend(pool.free[class].drain(from..));
     }
 
-    /// Gives back every unit of `from` past the first `keep`.
-    pub fn give(&self, from: &mut Vec<u32>, keep: usize) {
-        let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
-        pool.free.extend(from.drain(keep..));
+    /// Gives back to the system every chunk none of whose units is held or in a thread's hands: for after many worlds
+    /// went at once. A chunk with one unit in use stays.
+    pub fn trim(&self) {
+        let mut pool = self.pool();
+        for class in 1..=WHOLE {
+            let mut free = vec![0; pool.next];
+            for unit in &pool.free[class] {
+                free[(unit >> PLACE_BITS) as usize] += 1;
+            }
+            pool.free[class].retain(|unit| free[(unit >> PLACE_BITS) as usize] < units(class));
+            for at in (0..free.len()).filter(|at| free[*at] == units(class)) {
+                let chunk = self.chunks[at].swap(ptr::null_mut(), Relaxed);
+                // SAFETY: allocated in `take` with this layout. All its units were in the pool, which is locked, so nobody
+                // holds one, and their numbers are gone from it.
+                unsafe { dealloc(chunk.cast(), Layout::new::<Chunk>()) };
+                pool.vacant.push(at);
+                pool.chunks[class] -= 1;
+            }
+        }
     }
 
-    /// Units taken and not given back, those in the threads' own hands included.
+    /// Bytes of units taken and not given back, those in the threads' own hands and their counts included.
     pub fn used(&self) -> usize {
-        let pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
-        pool.chunks * CHUNK - pool.free.len()
+        let pool = self.pool();
+        let used =
+            |class| (pool.chunks[class] * units(class) - pool.free[class].len()) * cost(class);
+        (1..=WHOLE).map(used).sum()
     }
+
+    /// Bytes taken from the system for units.
+    #[cfg(test)]
+    fn taken(&self) -> usize {
+        self.pool().chunks.iter().sum::<usize>() * size_of::<Chunk>()
+    }
+}
+
+/// Units of `class` in a chunk.
+fn units(class: usize) -> usize {
+    CHUNK / class
+}
+
+/// Bytes a unit of `class` takes with its count.
+pub fn cost(class: usize) -> usize {
+    class * GRAIN + size_of::<AtomicU32>()
 }
 
 impl Drop for Arena {
     fn drop(&mut self) {
         for chunk in &mut self.chunks {
             let chunk = *chunk.get_mut();
-            if chunk.is_null() {
-                break;
+            if !chunk.is_null() {
+                // SAFETY: allocated in `take` with this layout, and no root outlives the arena it holds.
+                unsafe { dealloc(chunk.cast(), Layout::new::<Chunk>()) };
             }
-            // SAFETY: every chunk was allocated in `take` with this layout, and no root outlives the arena it holds.
-            unsafe { dealloc(chunk.cast(), Layout::new::<Chunk>()) };
         }
     }
 }
@@ -180,44 +268,74 @@ impl Drop for Arena {
 /// A thread's own free units, so that taking one needs no lock.
 #[derive(Default)]
 pub struct Units {
-    free: Vec<u32>,
+    free: [Vec<u32>; WHOLE + 1],
 }
 
 impl Units {
-    /// A unit with one count, whose bytes are whatever its last holder left.
+    /// A unit of `class` with one holder, whose bytes are whatever its last one left.
     #[inline]
-    pub fn take(&mut self, arena: &Arena) -> u32 {
-        if self.free.is_empty() {
-            arena.take(&mut self.free);
+    pub fn take(&mut self, arena: &Arena, class: usize, state: u32) -> u32 {
+        let free = &mut self.free[class];
+        if free.is_empty() {
+            arena.take(class, free);
         }
-        let unit = self
-            .free
+        let unit = free
             .pop()
             .expect("the arena hands out units or ends the process");
-        arena.count(unit).store(1, Ordering::Relaxed);
-        arena.state(unit).store(RECORDS, Ordering::Relaxed);
+        arena.count(unit).store(state | 1, Relaxed);
         unit
     }
 
     /// Gives back a unit whose last count was released.
     #[inline]
     pub fn give(&mut self, arena: &Arena, unit: u32) {
-        debug_assert_eq!(
-            arena.count(unit).load(Ordering::Relaxed),
-            0,
-            "a held unit is given back"
-        );
-        self.free.push(unit);
-        if self.free.len() > 16 * BATCH {
-            arena.give(&mut self.free, BATCH);
+        let class = arena.class(unit);
+        let free = &mut self.free[class];
+        free.push(unit);
+        if free.len() > 16 * BATCH {
+            arena.pool().free[class].extend(free.drain(BATCH..));
         }
     }
 
+    /// Bytes of the units at hand.
     pub fn spare(&self) -> usize {
-        self.free.len()
+        (1..=WHOLE)
+            .map(|class| self.free[class].len() * cost(class))
+            .sum()
     }
 
     pub fn give_all(&mut self, arena: &Arena) {
-        arena.give(&mut self.free, 0);
+        let mut pool = arena.pool();
+        for (class, free) in self.free.iter_mut().enumerate() {
+            pool.free[class].append(free);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_goes_back_to_the_system_once_none_of_its_units_is_held() {
+        let arena = Arena::new();
+        let mut hands = Units::default();
+        let one = arena.taken();
+        let many: Vec<u32> = (0..3 * units(2))
+            .map(|_| hands.take(&arena, 2, RECORDS))
+            .collect();
+        assert_eq!(arena.taken(), 4 * one);
+        for unit in &many[1..] {
+            assert!(arena.release(*unit));
+            hands.give(&arena, *unit);
+        }
+        hands.give_all(&arena);
+        arena.words(many[0])[0].store(7, Relaxed);
+        arena.trim();
+        assert_eq!(arena.taken(), 2 * one, "the chunk of the first unit stays");
+        assert_ne!(hands.take(&arena, 2, RECORDS), many[0]);
+        hands.take(&arena, 5, RECORDS);
+        assert_eq!(arena.taken(), 3 * one, "a number given back is used again");
+        assert_eq!(arena.words(many[0])[0].load(Relaxed), 7);
     }
 }

@@ -188,6 +188,18 @@ export function hostBin(root, store, pkg, name, env = {}) {
   return to;
 }
 
+/* The archive of the workspace package `pkg`, whose crate is a staticlib a native engine links, in the engine's regime (`dev`:
+   the host-dev profile), built and installed as hostExample installs an example. */
+export function hostStaticLib(root, store, pkg, dev) {
+  const target = cargoTarget(root, store), profile = dev ? "host-dev" : "release";
+  const lib = "lib" + pkg.replaceAll("-", "_") + ".a", to = join(driverDir(root), profile + "-" + lib);
+  mkdirSync(driverDir(root), { recursive: true });
+  if (!lockedBuild(root, target, { ...process.env, CARGO_TARGET_DIR: target, APICLIENT_REVISION: sourceRevision(root) },
+                   ["--locked", "--profile", profile, "-p", pkg, "--lib"], [[join(target, profile, lib), to]]))
+    throw new Error("[native-host] cargo did not build and install the archive of " + pkg);
+  return to;
+}
+
 /* Asserts that the installed binary at `bin` states the source revision `revision` on `--version`. */
 function assertRevision(bin, name, revision) {
   const v = run(bin, ["--version"]);

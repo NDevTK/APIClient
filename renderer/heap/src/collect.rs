@@ -6,13 +6,95 @@
 //! No handle moves and nothing is charged: a path cannot tell that a trace ran. What is dead stays as a head of kind 0,
 //! and a block with nothing alive leaves the table.
 
-use crate::arena::{Arena, RECORDS, UNIT, VALUES, WRITTEN, ZERO};
-use crate::mem::{Heads, Mem, PLACES, RUN_BYTES, RUN_VALUES};
-use crate::record::{Head, Kind, PLACE};
+use crate::arena::{Arena, CONTENT, RECORDS, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES};
+use crate::packed;
+use crate::record::{Head, Kind};
 use crate::stack::Stack;
-use crate::table::{BITS, ENTRIES, Table, node};
+use crate::table::{BITS, Entry, Table, below, set_entry};
 use crate::value::Value;
-use std::sync::atomic::Ordering;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// The marked places of the blocks, in pages made when one is marked. They lie outside the blocks, or a trace would
+/// write what it only reads.
+struct Marks {
+    pages: Vec<[u32; PAGE]>,
+    /// The number of the first page a place can be on. The numbers of a world's blocks may lie far apart, so the pages next
+    /// to it are found by a row, each plus one, and the others by their numbers.
+    first: u64,
+    near: Vec<u32>,
+    far: HashMap<u64, u32>,
+}
+
+const PAGE: usize = 256;
+/// Pages the row has at most, 128 KiB of it.
+const ROW: usize = 1 << 15;
+const _: () = assert!(
+    WORDS == u32::BITS as usize,
+    "a mark for each place of a block"
+);
+
+impl Marks {
+    /// For places from `from` on.
+    fn new(from: u64) -> Marks {
+        Marks {
+            pages: Vec::new(),
+            first: from / PLACES / PAGE as u64,
+            near: Vec::new(),
+            far: HashMap::new(),
+        }
+    }
+
+    /// Marks `place`; whether it was not marked before.
+    #[inline]
+    fn mark(&mut self, place: u64) -> bool {
+        let block = place / PLACES;
+        let at = block / PAGE as u64 - self.first;
+        let page = match self.near.get(at as usize) {
+            Some(page) if *page != 0 => *page,
+            _ => self.page(at),
+        };
+        let marks = &mut self.pages[page as usize - 1][block as usize % PAGE];
+        let mark = 1 << (place % PLACES);
+        let new = *marks & mark == 0;
+        *marks |= mark;
+        new
+    }
+
+    /// The page `at`, made if there is none.
+    #[cold]
+    fn page(&mut self, at: u64) -> u32 {
+        let next = self.pages.len() as u32 + 1;
+        let page = if at < ROW as u64 {
+            if self.near.len() <= at as usize {
+                self.near.resize(at as usize + 1, 0);
+            }
+            self.near[at as usize] = next;
+            next
+        } else {
+            *self.far.entry(at).or_insert(next)
+        };
+        if page == next {
+            self.pages.push([0; PAGE]);
+        }
+        page
+    }
+
+    fn of(&self, block: u64) -> u32 {
+        let Some(at) = (block / PAGE as u64).checked_sub(self.first) else {
+            return 0;
+        };
+        let page = match self.near.get(at as usize) {
+            Some(page) => *page,
+            None => self.far.get(&at).copied().unwrap_or(0),
+        };
+        match page.checked_sub(1) {
+            Some(page) => self.pages[page as usize][block as usize % PAGE],
+            None => 0,
+        }
+    }
+}
 
 /// Finds what is alive from what names it.
 pub struct Tracer<'a> {
@@ -21,83 +103,70 @@ pub struct Tracer<'a> {
     table: &'a Table,
     /// Records before this place are taken as alive and not looked into.
     from: u64,
+    marks: Marks,
     /// Marked records whose fields were not read yet.
     left: Vec<u64>,
+    /// Blocks found last and their units: what is named together lies together.
+    near: Box<[(u64, u32); NEAR]>,
 }
+
+const NEAR: usize = 256;
 
 impl Tracer<'_> {
     /// The record at `place` is named by a live one.
     #[inline]
     pub(crate) fn reach(&mut self, place: u64) {
-        if place < self.from {
-            return;
-        }
-        let unit = self.table.find(self.arena, place / PLACES);
-        assert!(
-            unit != ZERO,
-            "a live record names the place {place}, which was reclaimed"
-        );
-        let marks = self.arena.marks(unit);
-        let old = marks.load(Ordering::Relaxed);
-        let mark = 1 << (place % PLACES);
-        if old & mark == 0 {
-            marks.store(old | mark, Ordering::Relaxed);
+        if place >= self.from && self.marks.mark(place) {
             self.left.push(place);
         }
+    }
+
+    /// The unit of `block`.
+    #[inline]
+    fn unit(&mut self, block: u64) -> u32 {
+        let near = &mut self.near[block as usize % NEAR];
+        if near.0 != block {
+            *near = (block, self.table.find(self.arena, block));
+        }
+        near.1
     }
 
     fn finish(&mut self) {
         while let Some(place) = self.left.pop() {
             let block = place / PLACES;
-            let unit = self.table.find(self.arena, block);
-            // SAFETY: a unit's bytes, of which the head's two or eight are read and the record at them, whose size keeps
-            // it inside the block.
-            unsafe {
-                let at = self.arena.unit(unit).cast_const();
-                let head = *at.add((place % PLACES) as usize * PLACE).cast::<Head>();
-                match head.kind {
-                    RUN_VALUES => {
-                        let blocks = *at.cast::<u64>() >> 8;
-                        for block in block..block + blocks {
-                            let unit = self.table.find(self.arena, block);
-                            if unit != ZERO {
-                                self.cells(unit, PLACES);
-                            }
+            let offset = (place % PLACES) as usize;
+            let words = packed::at(self.arena, self.unit(block), offset);
+            let head = words.first().map_or(0, |word| word.load(Relaxed));
+            match head as u8 {
+                RUN_VALUES => {
+                    for block in block..block + (head >> 8) {
+                        let unit = self.table.find(self.arena, block);
+                        if unit != ZERO {
+                            self.cells(unit, PLACES);
                         }
                     }
-                    RUN_BYTES => {}
-                    _ => self.record(at, (place % PLACES) as usize, head),
                 }
+                RUN_PLAIN => {}
+                _ => self.record(words, Head::of(head)),
             }
         }
     }
 
-    /// # Safety
-    /// `at` is a block, and `head` was read at its place `offset`.
-    unsafe fn record(&mut self, at: *const u8, offset: usize, head: Head) {
+    /// Reads the record that begins with `words` and has the head `head`.
+    fn record(&mut self, words: &[AtomicU64], head: Head) {
         let Some(kind) = self.kinds[head.kind as usize] else {
+            let kind = head.kind;
             panic!(
-                "a live record names one of kind {} (0 is reclaimed), which the heap was not told of",
-                head.kind
+                "a live record names one of kind {kind} (0 is reclaimed), which the heap was not told of"
             );
         };
-        let places = head.places as usize;
-        assert!(
-            offset + places <= PLACES as usize,
-            "a {} reaches past its block",
-            kind.name
-        );
-        // SAFETY: the record is inside its block, and the kind's own trace reads it.
-        unsafe { (kind.trace)(at.add(offset * PLACE), places, self) };
+        (kind.trace)(&words[..head.places as usize], self);
     }
 
+    /// The first `count` values of `unit`.
     fn cells(&mut self, unit: u32, count: u64) {
-        // SAFETY: a block is 32 values, whatever its bytes; nothing is written while a trace reads.
-        let cells = unsafe {
-            std::slice::from_raw_parts(self.arena.unit(unit).cast::<Value>(), count as usize)
-        };
-        for cell in cells {
-            if let Some(place) = cell.place() {
+        for offset in 0..count as usize {
+            if let Some(place) = Value::of(packed::word(self.arena, unit, offset)).place() {
                 self.reach(place);
             }
         }
@@ -105,27 +174,26 @@ impl Tracer<'_> {
 
     /// Reads every record of `unit`, block `block`, that lies before the traced places, as alive.
     fn whole(&mut self, unit: u32, block: u64) {
-        let state = self.arena.state(unit).load(Ordering::Relaxed) & !WRITTEN;
-        if state == VALUES {
+        let content = self.arena.state(unit) & CONTENT;
+        if content == VALUES {
             self.cells(unit, PLACES);
-        } else if state == RECORDS {
-            let at = self.arena.unit(unit).cast_const();
-            // SAFETY: a block of records, which nobody writes while a trace reads.
-            for (offset, kind, places) in unsafe { Heads::new(at) } {
+        } else if content == RECORDS {
+            let whole = packed::unpack(self.arena, unit);
+            let words = whole.map(AtomicU64::new);
+            for (offset, kind, places) in packed::heads(&whole) {
                 if kind != 0 && block * PLACES + (offset as u64) < self.from {
                     let head = Head {
                         kind,
                         places: places as u8,
                     };
-                    // SAFETY: as found by the walk.
-                    unsafe { self.record(at, offset, head) };
+                    self.record(&words[offset..], head);
                 }
             }
         }
     }
 
-    /// Reads every block before the traced places that this world alone holds, below `unit` of `level` nodes, whose first
-    /// block is `first`.
+    /// Reads every block before the traced places that this world alone holds, below `unit` of `level` levels, whose
+    /// first block is `first`.
     fn own(&mut self, unit: u32, level: u32, first: u64) {
         if first * PLACES >= self.from || !self.arena.alone(unit) {
             return;
@@ -133,14 +201,12 @@ impl Tracer<'_> {
         if level == 0 {
             return self.whole(unit, first);
         }
-        for (i, &below) in node(self.arena, unit).iter().enumerate() {
-            if below != ZERO {
-                self.own(
-                    below,
-                    level - 1,
-                    first + ((i as u64) << (BITS * (level - 1))),
-                );
-            }
+        for (i, below) in below(self.arena, unit) {
+            self.own(
+                below,
+                level - 1,
+                first + ((i as u64) << (BITS * (level - 1))),
+            );
         }
     }
 }
@@ -148,12 +214,13 @@ impl Tracer<'_> {
 /// Reclaims what a trace left unmarked.
 struct Sweep<'a> {
     mem: &'a mut Mem,
+    marks: Marks,
     from: u64,
     /// The block records are being made in.
     open: Option<u64>,
     /// The first block past the run passed last, and whether that run is alive.
     run: (u64, bool),
-    kept: usize,
+    kept: u32,
 }
 
 impl Sweep<'_> {
@@ -162,22 +229,22 @@ impl Sweep<'_> {
         let each = 1 << (BITS * (level - 1));
         let from = self.from / PLACES;
         let mut left = 0;
-        for i in 0..ENTRIES {
-            let block = first + i as u64 * each;
-            let below = node(&self.mem.heap.arena, unit)[i];
-            if below == ZERO {
-                continue;
-            }
+        let entries: Vec<_> = below(&self.mem.heap.arena, unit).collect();
+        for (index, below) in entries {
+            let block = first + index as u64 * each;
             if block + each <= from {
                 left += 1;
                 continue;
             }
-            let empty = if level == 1 {
+            let now = if level == 1 {
                 self.block(below, block)
+            } else if self.node(below, level - 1, block) {
+                ZERO
             } else {
-                self.node(below, level - 1, block)
+                below
             };
-            if empty {
+            left += usize::from(now != ZERO);
+            if now != below {
                 // Everything from `from` on is this world's alone, so its nodes and blocks are too.
                 let arena = &self.mem.heap.arena;
                 assert!(
@@ -185,75 +252,78 @@ impl Sweep<'_> {
                     "a block made since the last fork is shared"
                 );
                 self.mem.units.give(arena, below);
-                // SAFETY: a node this world alone holds, to which no reference stands.
-                unsafe { *arena.unit(unit).cast::<u32>().add(i) = ZERO };
-            } else {
-                left += 1;
+                set_entry(arena, Entry { node: unit, index }, now);
             }
         }
         left == 0
     }
 
-    fn block(&mut self, unit: u32, block: u64) -> bool {
+    /// Sweeps `unit`, the block `block`. Returns the unit that holds what is left, a new one where a packed block lost
+    /// records, or none.
+    fn block(&mut self, unit: u32, block: u64) -> u32 {
         let arena = &self.mem.heap.arena;
-        let marks = arena.marks(unit);
-        let live = marks.load(Ordering::Relaxed);
-        if live != 0 {
-            marks.store(0, Ordering::Relaxed);
-        }
-        let at = arena.unit(unit);
-        if arena.state(unit).load(Ordering::Relaxed) & !WRITTEN != RECORDS {
+        let live = self.marks.of(block);
+        if arena.state(unit) & CONTENT != RECORDS {
             if block >= self.run.0 {
-                // SAFETY: the first block of a run begins with its head.
-                self.run = (block + (unsafe { *at.cast::<u64>() } >> 8), live != 0);
+                // The first block of a run begins with its head.
+                let head = packed::word(arena, unit, 0);
+                self.run = (block + (head >> 8), live != 0);
             }
-            self.kept += usize::from(self.run.1);
-            return !self.run.1;
+            self.kept += u32::from(self.run.1);
+            return if self.run.1 { unit } else { ZERO };
         }
         let start = self.from.saturating_sub(block * PLACES) as usize;
         if live == 0 && start == 0 && self.open != Some(block) {
-            return true;
-        }
-        // SAFETY: a block of records this world alone holds.
-        for (offset, kind, places) in unsafe { Heads::new(at) } {
-            if offset >= start && kind != 0 && live >> offset & 1 == 0 {
-                // SAFETY: the record is inside the block, and the walk has read its head.
-                unsafe {
-                    let dead = at.add(offset * PLACE);
-                    dead.write_bytes(0, places * PLACE);
-                    (*dead.cast::<Head>()).places = places as u8;
-                }
-            }
+            return ZERO;
         }
         self.kept += 1;
-        false
+        let mut whole = packed::unpack(arena, unit);
+        let dead =
+            |head: &(usize, u8, usize)| head.0 >= start && head.1 != 0 && live >> head.0 & 1 == 0;
+        let dead: Vec<_> = packed::heads(&whole).filter(dead).collect();
+        if dead.is_empty() {
+            return unit;
+        }
+        for (offset, _, places) in dead {
+            whole[offset..offset + places].fill(0);
+            whole[offset] = Head::dead(places).word();
+        }
+        if arena.class(unit) != WHOLE {
+            let packed = packed::pack(arena, &mut self.mem.units, &whole, arena.state(unit));
+            return packed.expect("a packed block with less in it fits a class it fitted before");
+        }
+        for (into, word) in arena.words(unit).iter().zip(whole) {
+            into.store(word, Relaxed);
+        }
+        if block < self.mem.unpacked {
+            self.mem.loose.push(block);
+        }
+        unit
     }
 }
 
-const _: () = assert!(
-    UNIT == PLACES as usize * PLACE,
-    "a mark for each place of a block"
-);
-
 /// Traces from what the world itself holds and reclaims the dead among the records made from `from` on: the young ones,
-/// or with `all` every one that no other world shares. `anchor` is the place of the record that names what the host
-/// holds. Returns the blocks left from `from` on.
+/// or with `all` every one that no other world shares. `roots` are the places of the records the host holds. Returns the
+/// blocks left from `from` on.
 pub(crate) fn collect(
     mem: &mut Mem,
     stack: &mut Stack,
-    anchor: u64,
+    roots: &[u64],
     from: u64,
     all: bool,
-) -> usize {
+) -> u32 {
     let mut tracer = Tracer {
         arena: &mem.heap.arena,
         kinds: &mem.heap.kinds,
         table: &mem.table,
         from,
+        marks: Marks::new(from),
         left: Vec::new(),
+        // No block has the last number.
+        near: Box::new([(u64::MAX, ZERO); NEAR]),
     };
-    if anchor != 0 {
-        tracer.reach(anchor);
+    for &place in roots {
+        tracer.reach(place);
     }
     let (cells, below) = if all {
         let (cells, low) = stack.window();
@@ -281,11 +351,12 @@ pub(crate) fn collect(
         }
     }
     tracer.finish();
+    let marks = tracer.marks;
 
     for block in std::mem::take(&mut mem.written) {
-        let unit = mem.table.find(&mem.heap.arena, block);
-        let state = mem.heap.arena.state(unit);
-        state.store(state.load(Ordering::Relaxed) & !WRITTEN, Ordering::Relaxed);
+        let arena = &mem.heap.arena;
+        let unit = mem.table.find(arena, block);
+        arena.set_state(unit, arena.state(unit) & !WRITTEN);
     }
     let open = (!mem.next.is_multiple_of(PLACES)).then_some(mem.next / PLACES);
     let mut kept = 0;
@@ -293,6 +364,7 @@ pub(crate) fn collect(
     if from < mem.next && top != ZERO {
         let mut sweep = Sweep {
             mem: &mut *mem,
+            marks,
             from,
             open,
             run: (0, false),

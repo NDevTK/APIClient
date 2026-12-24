@@ -1,5 +1,5 @@
 /* Chromium's zlib (src/third_party/zlib, zlib 1.4 with Chromium's changes and its chromeconf.h, which prefixes
- * every exported name with Cr_z_), the inflater libpng decodes with, built from the followed Chromium's own tree
+ * every exported name with Cr_z_), the inflater a WOFF table is decoded with (core/fonts/woff_decoder.c), built from the followed Chromium's own tree
  * into the object store.
  *
  * The pin is the directory's git tree id at engine/followed_chromium.json's tag (engine/chromium_dir.mjs checks
@@ -22,7 +22,7 @@ const SELF = fileURLToPath(import.meta.url);
 const PATH = "third_party/zlib";
 const TREE = "4308e02c530bd5b1e43b8c23e24a9c3b1bca49a7";
 const VERSION = "1.4";
-/* The headers a consumer (libpng's sources) includes: zlib.h, zconf.h and the chromeconf.h zconf.h reads. */
+/* The headers a consumer (core/fonts/woff_decoder.c) includes: zlib.h, zconf.h and the chromeconf.h zconf.h reads. */
 const HEADERS = ["zlib.h", "zconf.h", "chromeconf.h"];
 /* BUILD.gn's -O3 (zlib_internal_config's optimize_speed) for a release build. */
 const CFLAGS = ["-std=c11", "-O3", "-w"];

@@ -1,9 +1,9 @@
 //! Random programs over many worlds, each held against a plain model that copies everything at a fork. The model knows no
 //! block, no table and no window, so what the heap shares, copies, remembers or reclaims wrongly shows as a difference.
 
-use renderer_heap::{Heap, Kind, List, Ref, Root, Value, World, record};
+use renderer_heap::{Heap, Item, Kind, List, Ref, Root, Value, World, record};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 record! {
     struct Node = 1 {
@@ -24,7 +24,13 @@ record! {
 
 const NODE: u64 = 1;
 const WIDE: u64 = 2;
-const GLOBALS: usize = 24;
+/// So many that their record fills its block, which is then shared whole and not packed.
+const GLOBALS: usize = 30;
+
+/// Miri runs few steps, over smaller chunks and caches (`cfg!(miri)` in the crate): it asks whether each is sound.
+const fn sized(all: usize, under_miri: usize) -> usize {
+    if cfg!(miri) { under_miri } else { all }
+}
 
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Plain {
@@ -322,17 +328,19 @@ fn run(seed: u64, steps: usize, most: usize) {
 
 #[test]
 fn random_worlds_equal_a_model_that_copies_everything() {
-    for seed in 0..60 {
-        run(seed, 3000, 1 + seed as usize % 12);
+    for seed in 0..sized(60, 3) {
+        run(seed as u64, sized(3000, 120), 1 + seed % 12);
     }
 }
+
+const DEPTH: i32 = sized(5000, 40) as i32;
 
 #[test]
 fn a_deep_stack_returns_to_what_every_frame_held() {
     let heap = heap();
     let mut world = World::new(&heap);
     let World { mem, stack, .. } = &mut world;
-    for depth in 0..5000 {
+    for depth in 0..DEPTH {
         stack.push(
             mem,
             10,
@@ -346,7 +354,7 @@ fn a_deep_stack_returns_to_what_every_frame_held() {
     }
     let mut other = Some(world.fork());
     loop {
-        for depth in (0..5000).rev() {
+        for depth in (0..DEPTH).rev() {
             assert_eq!(world.stack.frame()[5], Value::int(depth));
             assert_eq!(world.stack.frame()[3], Value::int(-depth));
             world.stack.pop(&world.mem);
@@ -383,6 +391,227 @@ fn a_reclaimed_record_is_not_read() {
     let (dead, _) = world.mem.make::<Node>(0);
     world.collect();
     world.mem.get(dead);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "names a record of kind 0")]
+fn a_handle_of_a_sister_world_is_not_read() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    world.mem.make::<Node>(0);
+    let sister = world.fork();
+    let (r, _) = world.mem.make::<Node>(0);
+    world.switch(sister);
+    world.mem.make::<Node>(0);
+    world.mem.get(r);
+}
+
+record! {
+    struct Lists = 3 {
+        gap: u16,
+        gap2: u32,
+        bytes: List<u8>,
+        halves: List<u16>,
+        words: List<u32>,
+        values: List,
+    }
+}
+
+/// The field of `Lists` that a type of items has.
+trait Field: Item + PartialEq + std::fmt::Debug {
+    fn of(random: u64) -> Self;
+    fn field(lists: &mut Lists) -> &mut List<Self>;
+}
+macro_rules! fields {
+    ($($t:ty, $field:ident, $of:expr;)*) => { $(
+        impl Field for $t {
+            fn of(random: u64) -> $t { $of(random) }
+            fn field(lists: &mut Lists) -> &mut List<$t> { &mut lists.$field }
+        }
+    )* };
+}
+fields! {
+    u8, bytes, |v| v as u8;
+    u16, halves, |v| v as u16;
+    u32, words, |v| v as u32;
+    Value, values, |v| Value::int(v as i32);
+}
+
+/// Lists against vectors, in two worlds that change them in turn, through traces and forks.
+fn lists_equal_vectors<T: Field>(seed: u64) {
+    let heap = Heap::new(&[Kind::of::<Lists>()]);
+    let mut random = Random(seed);
+    let mut world = World::new(&heap);
+    let (owner, _) = world.mem.make::<Lists>(0);
+    world.set_anchor(owner);
+    let mut plain: Vec<T> = Vec::new();
+    let mut other: Option<(Root, Vec<T>)> = None;
+    for turn in 0..sized(4000, 80) {
+        let mem = &mut world.mem;
+        let mut list = *T::field(mem.edit(owner));
+        match random.below(40) {
+            0..=24 => {
+                let item = T::of(random.next());
+                list = list.push(mem, item);
+                plain.push(item);
+            }
+            25..=33 if !plain.is_empty() => {
+                let (i, item) = (random.below(plain.len()), T::of(random.next()));
+                list.set(mem, i as u32, item);
+                plain[i] = item;
+            }
+            34 => {
+                let len = random.below(plain.len() + 1);
+                list = list.cut(mem, len as u32);
+                plain.truncate(len);
+            }
+            35 => world.collect_all(),
+            36 => {
+                let more: Vec<T> = (0..random.below(100))
+                    .map(|_| T::of(random.next()))
+                    .collect();
+                list = list.extend(mem, more.iter().copied());
+                plain.extend(more);
+            }
+            37 => other = Some((world.fork(), plain.clone())),
+            _ => {
+                if let Some((root, theirs)) = other.take() {
+                    other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));
+                    continue;
+                }
+            }
+        }
+        *T::field(world.mem.edit(owner)) = list;
+        if turn % sized(50, 20) == 0 {
+            assert_eq!(list.len() as usize, plain.len());
+            assert_eq!(list.get(&world.mem, list.len()), None);
+            let read: Vec<T> = (0..list.len())
+                .filter_map(|i| list.get(&world.mem, i))
+                .collect();
+            assert_eq!(read, plain);
+        }
+    }
+}
+
+#[test]
+fn lists_equal_plain_vectors() {
+    for seed in 0..sized(20, 1) as u64 {
+        lists_equal_vectors::<u8>(seed);
+        lists_equal_vectors::<u16>(seed);
+        lists_equal_vectors::<u32>(seed);
+        lists_equal_vectors::<Value>(seed);
+    }
+}
+
+/// A block that is copied and then dies leaves nothing in the table for the next fork to share: the other side, whose
+/// places begin elsewhere, would find a node with nothing in it that is not its own to take out.
+#[test]
+fn a_fork_shares_no_empty_node() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let (anchor, _) = world.mem.make::<Wide>(4);
+    world.set_anchor(anchor);
+    // Sixteen blocks of 21 places in use, the last filled to its end by a record that dies, so that no block is open.
+    let last = (0..16).map(|_| world.mem.make::<Wide>(20).0).last();
+    let last = last.expect("sixteen records");
+    world.mem.make::<Wide>(10);
+    world.mem.edit(anchor).cells[0] = Value::handle::<WIDE, _>(last);
+    drop(world.fork());
+    world.mem.edit(last).count = 1;
+    world.mem.edit(anchor).cells[0] = Value::HOLE;
+    world.collect_all();
+    let other = world.fork();
+    let _one = world.switch(other);
+    let (r, _) = world.mem.make::<Node>(0);
+    world.mem.edit(anchor).cells[1] = Value::handle::<NODE, _>(r);
+    world.collect_all();
+    assert!(world.mem.stands(r));
+}
+
+/// Two threads write records in blocks their worlds share, one that fills its block and one in a packed block, and read
+/// them back: whoever wrote in place would be seen by the other, and by Miri.
+#[test]
+fn two_threads_write_the_blocks_they_share() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let (full, _) = world.mem.make::<Wide>(31);
+    let (small, _) = world.mem.make::<Wide>(3);
+    let kept = Value::handle::<WIDE, _>(small);
+    world.mem.edit(full).cells[30] = kept;
+    world.set_anchor(full);
+    let roots = [world.fork(), world.fork()];
+    std::thread::scope(|scope| {
+        for (side, root) in roots.into_iter().enumerate() {
+            let heap = &heap;
+            scope.spawn(move || {
+                let mut world = World::new(heap);
+                world.switch(root);
+                for i in 0..20 {
+                    let value = Value::int((side * 100 + i) as i32);
+                    world.mem.edit(full).cells[i] = value;
+                    world.mem.edit(small).cells[i % 3] = value;
+                    assert_eq!(world.mem.get(full).cells[i], value);
+                    assert_eq!(world.mem.get(small).cells[i % 3], value);
+                }
+                let first = Value::int((side * 100) as i32);
+                assert_eq!(world.mem.get(full).cells[0], first);
+            });
+        }
+    });
+    assert_eq!(world.mem.get(full).cells[..30], [Value::HOLE; 30]);
+}
+
+/// Threads take worlds that share blocks from one list, run each a while, fork it and put both sides back, so every world
+/// is run by many threads in turn while its sisters run on others.
+#[test]
+fn threads_run_worlds_that_share_blocks() {
+    let heap = heap();
+    let empty = heap.held();
+    let mut first = World::new(&heap);
+    let mut random = Random(1);
+    let mut model = begin(&mut first);
+    for _ in 0..sized(500, 25) {
+        step(&mut first, &mut model, &mut random);
+    }
+    let list = Mutex::new(vec![(first.fork(), model.clone()), (first.fork(), model)]);
+    drop(first);
+    std::thread::scope(|scope| {
+        for seed in 0..sized(4, 3) {
+            let (heap, list) = (&heap, &list);
+            scope.spawn(move || {
+                let mut random = Random(seed as u64 + 2);
+                let mut world = World::new(heap);
+                for _ in 0..sized(300, 4) {
+                    let Some((root, mut model)) = list.lock().expect("no thread failed").pop()
+                    else {
+                        std::thread::yield_now();
+                        continue;
+                    };
+                    world.switch(root);
+                    check(&mut world, &mut model);
+                    for _ in 0..random.below(sized(100, 12)) {
+                        step(&mut world, &mut model, &mut random);
+                    }
+                    if random.below(3) == 0 {
+                        world.collect_all();
+                    }
+                    let mut back = vec![(world.fork(), model.clone())];
+                    if random.below(4) != 0 {
+                        back.push((world.switch(World::new(heap).fork()), model));
+                    }
+                    let mut list = list.lock().expect("no thread failed");
+                    list.append(&mut back);
+                    let place = random.below(list.len());
+                    list.rotate_left(place);
+                    list.truncate(8);
+                }
+            });
+        }
+    });
+    drop(list);
+    assert_eq!(heap.held(), empty, "units left after every world is gone");
+    heap.trim();
 }
 
 #[test]

@@ -1,12 +1,17 @@
 //! The interpreter. It keeps nothing between two instructions but the frame: a rest writes where the function goes on
 //! into it, and any world of the instance can be run from there, by any thread.
 
+use crate::machine::{self, Machine, Next, Step, Unit};
+use crate::measure::{self, Negative};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
+use crate::origin::Bound;
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
+use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown, ask};
 use renderer_base::Work;
 use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
+use renderer_content::tree::FunctionKind;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::cmp::Ordering;
 
@@ -21,13 +26,36 @@ pub enum Rest {
     Done(Value),
     /// Nothing caught what was thrown.
     Thrown(Value),
+    /// The instruction calls a function whose code of this number is to be made first: it runs again then. The path is
+    /// charged nothing for it, as it paid for the whole text when it evaluated that.
+    Missing(u32),
     /// The instruction asks what the path has not settled: it runs again once `Path::answer` said how the path goes on.
     /// `likely` is the answer the values' examples give.
     Fork {
         code: u32,
         at: u32,
+        question: Question,
         likely: Option<bool>,
     },
+    /// The path reads `source`, for a driver that asked for it with [`Interpreter::asks_sources`]. The read goes on with
+    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place.
+    Source { source: Name, example: Value },
+}
+
+/// Why an instruction did nothing yet, so that it runs again.
+enum Before {
+    Question(Question),
+    Missing(u32),
+}
+
+/// Why the frames on top of the stack stopped running.
+enum Leave {
+    Rest(Rest),
+    /// Another frame stands on top.
+    Frames,
+    /// A machine is to run on these operands.
+    Call(Machine, [Value; 3]),
+    Throw(Value),
 }
 
 /// What a property site met last: a thread's own, so that a path cannot tell whether it stood.
@@ -53,6 +81,8 @@ enum How {
     Added,
 }
 
+/// Where a property's name is found at run time, no site remembers it.
+const NO_SITE: u32 = u32::MAX;
 const NO_SHAPE: ShapeId = ShapeId(u32::MAX);
 const UNSEEN: Seen = Seen {
     shape: NO_SHAPE,
@@ -72,29 +102,106 @@ pub struct Interpreter<'s> {
     roots: [ShapeId; 4],
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// Whether a run rests at each read of a source.
+    pub asks_sources: bool,
+}
+
+/// What a native function comes to: its result, or a machine that finds it.
+pub enum Answer {
+    Now(Value),
+    Run(Machine, [Value; 3]),
 }
 
 /// A native function: the arguments, and `this` before them, lie in the cells of the caller's frame.
-type Native = fn(&mut Interpreter<'_>, &mut Mem, &[Value]) -> Value;
-const NATIVES: &[(Name, Native)] = &[
-    (Name::PRINT, |interpreter, mem, arguments| {
+type Native = fn(&mut Interpreter<'_>, &mut Mem, &[Value]) -> Answer;
+
+/// Whose property a native function is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Home {
+    Global,
+    StringPrototype,
+}
+
+const NATIVES: &[(Home, Name, Native)] = &[
+    (Home::Global, Name::PRINT, |interpreter, mem, arguments| {
         let texts: Vec<_> = arguments[1..]
             .iter()
             .map(|v| interpreter.show(mem, *v))
             .collect();
         interpreter.printed.push(texts.join(" "));
-        Value::UNDEFINED
+        Answer::Now(Value::UNDEFINED)
     }),
     // `unknown(source, example)`: what a page would read from outside, for a script that has no page.
-    (Name::UNKNOWN, |_, mem, arguments| {
-        let source = arguments
-            .get(1)
-            .and_then(|v| v.as_name())
-            .expect("a source is named by a text");
+    (Home::Global, Name::UNKNOWN, |_, _, arguments| {
         let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
-        unknown::from_outside(mem, Name(source), example)
+        Answer::Run(Machine::ReadSource, [arguments[1], example, Value::HOLE])
     }),
+    // ECMAScript §22.1.3.3 String.prototype.charCodeAt ( pos ).
+    (
+        Home::StringPrototype,
+        Name::CHAR_CODE_AT,
+        |interpreter, mem, arguments| {
+            let (this, index) = (arguments[0], position(arguments.get(1), 0));
+            let index = if (0.0..4294967295.0).contains(&index) {
+                index as u32
+            } else {
+                u32::MAX
+            };
+            interpreter.unit_at(mem, this, index, Unit::Code)
+        },
+    ),
+    // ECMAScript §22.1.3.23 String.prototype.slice ( start, end ).
+    (
+        Home::StringPrototype,
+        Name::SLICE,
+        |interpreter, mem, arguments| {
+            let (store, this) = (interpreter.store, arguments[0]);
+            let place = |v: Option<&Value>, otherwise| match v {
+                None | Some(&Value::UNDEFINED) => otherwise,
+                v => {
+                    let at = position(v, 0);
+                    // A text has fewer units than an `u32` counts.
+                    if at < 0.0 {
+                        Bound::End(-at as u32)
+                    } else {
+                        Bound::Start(at as u32)
+                    }
+                }
+            };
+            let from = place(arguments.get(1), Bound::Start(0));
+            let to = place(arguments.get(2), Bound::End(0));
+            Answer::Now(text::cut_at(store, mem, this, from, to))
+        },
+    ),
+    // ECMAScript §22.1.3.9 String.prototype.indexOf ( searchString, position ), from the start of a text.
+    (
+        Home::StringPrototype,
+        Name::INDEX_OF,
+        |interpreter, mem, arguments| {
+            let units = |v| {
+                let text = text::whole(interpreter.store, mem, v);
+                text.units().collect::<Vec<_>>()
+            };
+            let (this, sought) = (units(arguments[0]), units(arguments[1]));
+            let mut at = 0..(this.len() + 1).saturating_sub(sought.len());
+            let at = at.find(|at| this[*at..].starts_with(&sought));
+            Answer::Now(at.map_or(Value::int(-1), |at| Value::int(at as i32)))
+        },
+    ),
 ];
+
+/// ECMAScript §7.1.5 ToIntegerOrInfinity ( argument ), or `otherwise` for an argument not given.
+fn position(v: Option<&Value>, otherwise: u32) -> f64 {
+    match v {
+        None | Some(&Value::UNDEFINED) => f64::from(otherwise),
+        Some(v) => {
+            let v = operate::numeric(*v)
+                .as_number()
+                .expect("ToNumeric gives a number");
+            if v.is_nan() { 0.0 } else { v.trunc() }
+        }
+    }
+}
 
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
@@ -114,6 +221,7 @@ impl<'s> Interpreter<'s> {
             seen: Vec::new(),
             roots: [ordinary, function, array, prototype],
             printed: Vec::new(),
+            asks_sources: false,
         }
     }
 
@@ -126,6 +234,7 @@ impl<'s> Interpreter<'s> {
             |mem: &mut Mem, prototype| Object::make(mem, Class::Ordinary, ordinary, prototype, 4).0;
         let function_prototype = under(mem, object_prototype);
         let array_prototype = under(mem, object_prototype);
+        let string_prototype = under(mem, object_prototype);
         let error_prototype = under(mem, object_prototype);
         let type_error_prototype = under(mem, error_prototype);
         let reference_error_prototype = under(mem, error_prototype);
@@ -143,23 +252,36 @@ impl<'s> Interpreter<'s> {
                 PLAIN & !ENUMERABLE,
             );
         }
-        for (i, (name, _)) in NATIVES.iter().enumerate() {
+        for (i, (home, name, _)) in NATIVES.iter().enumerate() {
             let shape = self.store.root(1);
             let (r, native) = Object::make(mem, Class::Native, shape, function_prototype, 2);
             *native.near_mut(0).expect("a new object's first cell") = Value::int(i as i32);
-            self.define(mem, global, *name, Value::object(r), PLAIN & !ENUMERABLE);
+            let home = match home {
+                Home::Global => global,
+                Home::StringPrototype => string_prototype,
+            };
+            self.define(mem, home, *name, Value::object(r), PLAIN & !ENUMERABLE);
         }
         let (r, realm) = mem.make::<Realm>(0);
         realm.global = global;
         realm.object_prototype = object_prototype;
         realm.function_prototype = function_prototype;
         realm.array_prototype = array_prototype;
+        realm.string_prototype = string_prototype;
         realm.error_prototype = error_prototype;
         realm.type_error_prototype = type_error_prototype;
         realm.reference_error_prototype = reference_error_prototype;
         let (path, new) = mem.make::<Path>(0);
         new.realm = r;
         path
+    }
+
+    /// The value of the global object's own property `name`, for who runs the script.
+    pub fn global(&mut self, mem: &mut Mem, path: Ref<Path>, name: Name) -> Value {
+        let realm = mem.get(path).realm;
+        let global = mem.get(realm).global;
+        self.get(mem, realm, global, name, NO_SITE)
+            .unwrap_or(Value::UNDEFINED)
     }
 
     /// Puts the frame of the script `code` on an empty stack, where `run` finds it.
@@ -237,11 +359,13 @@ impl<'s> Interpreter<'s> {
             .near(function::CODE)
             .and_then(Value::as_int)
             .expect("a function has its code");
-        let code = self.store.code(code as u32);
+        // Its text says all three, so its code need not be made for them.
+        let (source, function) = self.store.source_of(code as u32);
+        let function = &source.tree.functions[function as usize];
         let value = match index {
-            function::LENGTH => Value::int(i32::from(code.parameters)),
-            function::NAME => Value::name(code.name.0),
-            function::PROTOTYPE if code.arrow => Value::UNDEFINED,
+            function::LENGTH => Value::number(f64::from(function.length)),
+            function::NAME => Value::name(function.name.0),
+            function::PROTOTYPE if function.kind == FunctionKind::Arrow => Value::UNDEFINED,
             function::PROTOTYPE => {
                 let above = mem.get(realm).object_prototype;
                 let (prototype, new) = Object::make(mem, Class::Ordinary, self.roots[3], above, 4);
@@ -256,7 +380,8 @@ impl<'s> Interpreter<'s> {
         value
     }
 
-    /// ECMAScript §10.1.8.1 OrdinaryGet ( O, P, Receiver ), for data properties, and what the site remembers of it.
+    /// ECMAScript §10.1.8.1 OrdinaryGet ( O, P, Receiver ), for data properties, and what the site remembers of it, if
+    /// it is not `NO_SITE`.
     #[inline(never)]
     fn get(
         &mut self,
@@ -282,7 +407,10 @@ impl<'s> Interpreter<'s> {
                 if value == Value::HOLE {
                     return Some(self.fill(mem, realm, at, cell));
                 }
-                self.seen[site as usize] = Seen {
+                let Some(seen) = self.seen.get_mut(site as usize) else {
+                    return Some(value);
+                };
+                *seen = Seen {
                     shape,
                     how: [How::Own, How::First, How::Second]
                         .get(depth)
@@ -318,7 +446,9 @@ impl<'s> Interpreter<'s> {
             Object::set_shape(mem, r, grown);
         }
         Object::set_cell(mem, r, seen.cell, value);
-        self.seen[site as usize] = seen;
+        if let Some(remembered) = self.seen.get_mut(site as usize) {
+            *remembered = seen;
+        }
     }
 
     /// An Error of the realm with `text` as its message: ECMAScript §20.5.6 NativeError Object Structure.
@@ -343,17 +473,17 @@ impl<'s> Interpreter<'s> {
                 .get(r)
                 .source()
                 .map_or(String::new(), |name| self.store.text(name).to_string());
-            let example = unknown::example(mem, v).map_or(String::new(), |v| self.text(v));
+            let example = unknown::example(mem, v).map_or(String::new(), |v| self.text(mem, v));
             return format!("unknown({source}) {example}").trim_end().to_owned();
         }
         let Some(r) = v.as_object().filter(|r| mem.get(*r).is(Class::Error)) else {
-            return self.text(v);
+            return self.text(mem, v);
         };
         let part = |name| {
             let mut at = Some(r);
             while let Some(r) = at {
                 if let Some(cell) = self.own(mem, r, name) {
-                    return self.text(Object::cell(mem, r, cell));
+                    return self.text(mem, Object::cell(mem, r, cell));
                 }
                 at = mem.get(r).prototype.some();
             }
@@ -364,13 +494,13 @@ impl<'s> Interpreter<'s> {
 
     /// ECMAScript §7.1.17 ToString ( argument ) of a primitive. An object's own conversion runs the page's code, which only
     /// a step machine can, so an object has one text here whatever it is.
-    fn text(&self, v: Value) -> String {
+    fn text(&self, mem: &Mem, v: Value) -> String {
         match operate::kind(v) {
             Kind::Undefined => "undefined".to_owned(),
             Kind::Null => "null".to_owned(),
             Kind::Boolean(v) => v.to_string(),
-            Kind::Number(v) => number_text(v),
-            Kind::Text(name) => self.store.text(name).to_string(),
+            Kind::Number(v) => operate::number_text(v),
+            Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
             Kind::Object(_) => "[object Object]".to_owned(),
             Kind::Unknown(_) => "[unknown]".to_owned(),
         }
@@ -384,55 +514,144 @@ impl<'s> Interpreter<'s> {
         path: Ref<Path>,
         work: &mut Work,
     ) -> Rest {
-        let realm = mem.get(path).realm;
         self.seen.resize(self.store.site_count(), UNSEEN);
+        loop {
+            let machine = stack.frame()[machine::cell::MACHINE as usize].as_int();
+            let leave = match machine {
+                Some(machine) => self.drive(mem, stack, work, Machine::of(machine)),
+                None => self.execute(mem, stack, path, work),
+            };
+            match leave {
+                Leave::Rest(rest) => return rest,
+                Leave::Frames => {}
+                Leave::Call(machine, operands) => {
+                    stack.push(mem, Machine::CELLS, Value::HOLE, 0, 0, 1);
+                    let frame = &mut stack.frame()[1..Machine::CELLS];
+                    frame.copy_from_slice(&machine::frame(machine, &operands)[1..Machine::CELLS]);
+                }
+                Leave::Throw(value) => {
+                    if !self.unwind(mem, stack, value) {
+                        return Rest::Thrown(value);
+                    }
+                }
+            }
+        }
+    }
+
+    /// ECMAScript §6.2.4 The Completion Record Specification Type: looks for the handler of a throw, frame by frame.
+    /// Whether there is one, at which the running frame then goes on.
+    #[cold]
+    fn unwind(&self, mem: &mut Mem, stack: &mut Stack, value: Value) -> bool {
+        loop {
+            let frame = stack.frame();
+            if frame[machine::cell::MACHINE as usize].as_int().is_none() {
+                let code = self.store.code(running(mem, frame));
+                let at = resting(frame) as u32 - 1;
+                let handler = code.handlers.iter().find(|h| h.from <= at && at < h.to);
+                if let Some(handler) = handler {
+                    frame[handler.value as usize] = value;
+                    frame[cell::PC as usize] = Value::int(handler.at as i32);
+                    return true;
+                }
+            }
+            let first = stack.at_first();
+            stack.pop(mem);
+            if first {
+                return false;
+            }
+        }
+    }
+
+    /// Runs the machine on top of the stack until it returns, calls another or the work is done.
+    fn drive(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        work: &mut Work,
+        machine: Machine,
+    ) -> Leave {
+        let value = loop {
+            if work.is_done() {
+                return Leave::Rest(Rest::Quantum);
+            }
+            if mem.full() {
+                return Leave::Rest(Rest::Full);
+            }
+            let mut step = Step {
+                interpreter: self,
+                mem,
+                frame: stack.frame(),
+                work,
+            };
+            match machine.step(&mut step) {
+                Next::More => {}
+                Next::Return(value) => break value,
+                Next::Call(machine, operands) => return Leave::Call(machine, operands),
+                Next::Source { source, example } => {
+                    return Leave::Rest(Rest::Source { source, example });
+                }
+            }
+        };
+        stack.pop(mem);
+        let frame = stack.frame();
+        if frame[machine::cell::MACHINE as usize].as_int().is_some() {
+            frame[machine::cell::RESULT as usize] = value;
+            return Leave::Frames;
+        }
+        // The instruction that ran the machine says what its result is for.
+        let ops = &self.store.code(running(mem, frame)).ops;
+        let (to, jump) = match ops[resting(frame) - 1] {
+            Op::Compare { to, .. } | Op::GetItem { to, .. } | Op::Call { to, .. } => {
+                (Some(to), None)
+            }
+            Op::JumpStrictEqual { at, .. } | Op::JumpIf { at, .. } | Op::JumpLess { at, .. } => {
+                (None, (value == Value::TRUE).then_some(at))
+            }
+            Op::JumpNotStrictEqual { at, .. }
+            | Op::JumpUnless { at, .. }
+            | Op::JumpNotLess { at, .. } => (None, (value != Value::TRUE).then_some(at)),
+            op => unreachable!("{op:?} runs no machine"),
+        };
+        if let Some(to) = to {
+            frame[to as usize] = value;
+        }
+        if let Some(at) = jump {
+            frame[cell::PC as usize] = Value::int(at as i32);
+        }
+        Leave::Frames
+    }
+
+    /// Runs the function on top of the stack and those it calls, until something else has to be done.
+    fn execute(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        work: &mut Work,
+    ) -> Leave {
+        let realm = mem.get(path).realm;
         let store = self.store;
-        // Counted here and charged at the rest, so that the count stays in a register of the machine.
+        // Counted here and charged at the end, so that the count stays in a register of the machine.
         let begun = work.left();
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
         let mut frame: &mut [Value; FRAME] = stack.frame();
-        let mut pc = frame[cell::PC as usize]
-            .as_int()
-            .expect("a frame says where it goes on") as usize;
+        let mut pc = resting(frame);
 
         macro_rules! rest {
             ($why:expr) => {
-                break Ok($why)
+                break Ok(Leave::Rest($why))
             };
         }
-        // Goes on in the frame that runs now, at the place it says.
-        macro_rules! resume {
-            () => {{
-                frame = stack.frame();
-                code = store.code(running(mem, frame));
-                pc = frame[cell::PC as usize]
-                    .as_int()
-                    .expect("a frame says where it goes on") as usize;
-            }};
-        }
-        // ECMAScript §6.2.4 The Completion Record Specification Type: looks for the handler of a throw, frame by frame.
         macro_rules! throw {
-            ($value:expr) => {{
-                let value = $value;
-                loop {
-                    let at = pc as u32 - 1;
-                    if let Some(handler) = code.handlers.iter().find(|h| h.from <= at && at < h.to)
-                    {
-                        frame[handler.value as usize] = value;
-                        pc = handler.at as usize;
-                        break;
-                    }
-                    let first = stack.at_first();
-                    stack.pop(mem);
-                    if first {
-                        work.charge((begun - left) as u64);
-                        return Rest::Thrown(value);
-                    }
-                    resume!();
-                }
-                continue;
-            }};
+            ($value:expr) => {
+                break Ok(Leave::Throw($value))
+            };
+        }
+        macro_rules! machine {
+            ($machine:expr, $operands:expr) => {
+                break Ok(Leave::Call($machine, $operands))
+            };
         }
         macro_rules! type_error {
             ($($text:tt)*) => { throw!(self.type_error(mem, realm, &format!($($text)*))) };
@@ -449,24 +668,37 @@ impl<'s> Interpreter<'s> {
                 frame[$reg as usize]
             };
         }
-        // The answer to a question, or a rest at this instruction for the driver to give one.
+        // The answer to a question, or the end of the run at this instruction: see below the loop.
         macro_rules! answer {
             ($question:expr) => {{
                 let question = $question;
-                match ask(mem, path, question) {
-                    Some(yes) => yes,
-                    None => break Err(question),
+                match decide(store, mem, path, &question) {
+                    Decided::No => false,
+                    Decided::Yes => true,
+                    Decided::Not => break Err(Before::Question(question)),
                 }
             }};
         }
         macro_rules! equal {
             ($a:expr, $b:expr) => {{
                 let (a, b) = ($a, $b);
-                match (as_unknown(a), as_unknown(b)) {
-                    (None, None) => operate::strictly_equal(a, b),
+                match (a.as_number(), b.as_number()) {
+                    (Some(a), Some(b)) => a == b,
+                    _ if plain(a) && plain(b) => a == b,
                     _ => answer!(Question::Compare(Compare::StrictEqual, a, b)),
                 }
             }};
+        }
+        // Asks what a native function's two places leave open, one behind the other.
+        macro_rules! before_native {
+            ($callee:expr, $given:expr) => {
+                if let Some(question) = before_native(store, mem, $callee, $given) {
+                    answer!(question);
+                }
+                if let Some(question) = before_native(store, mem, $callee, $given) {
+                    answer!(question);
+                }
+            };
         }
         // After an instruction that made records.
         macro_rules! made {
@@ -477,7 +709,20 @@ impl<'s> Interpreter<'s> {
             };
         }
 
-        // Why it rests, or the question it rests at.
+        // The code of a function that is called, or the end of the run at this instruction until it is made.
+        macro_rules! made_code {
+            ($id:expr) => {{
+                let id = $id as u32;
+                // One that another thread made since this run began has sites this thread remembers nothing for yet.
+                let sites = self.seen.len();
+                match store.made(id).filter(|code| code.last_site() <= sites) {
+                    Some(code) => code,
+                    None => break Err(Before::Missing(id)),
+                }
+            }};
+        }
+
+        // Why it rests, or what it rests before.
         let why = loop {
             if left <= 0 {
                 rest!(Rest::Quantum);
@@ -496,7 +741,7 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a + b),
-                            _ => apply(mem, Math::Add, a, b),
+                            _ => apply(store, mem, Math::Add, a, b),
                         },
                     };
                 }
@@ -506,7 +751,7 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a - b),
-                            _ => apply(mem, Math::Sub, a, b),
+                            _ => apply(store, mem, Math::Sub, a, b),
                         },
                     };
                 }
@@ -514,7 +759,7 @@ impl<'s> Interpreter<'s> {
                     let (a, b) = (at!(a), at!(b));
                     at!(to) = match (a.as_number(), b.as_number()) {
                         (Some(a), Some(b)) => Value::number(a * b),
-                        _ => apply(mem, Math::Mul, a, b),
+                        _ => apply(store, mem, Math::Mul, a, b),
                     };
                 }
                 Op::Math { math, to, a, b } => {
@@ -523,21 +768,21 @@ impl<'s> Interpreter<'s> {
                         (Some((a, b)), Math::And) => Value::int(a & b),
                         (Some((a, b)), Math::Or) => Value::int(a | b),
                         (Some((a, b)), Math::Xor) => Value::int(a ^ b),
-                        _ => apply(mem, math, a, b),
+                        _ => apply(store, mem, math, a, b),
                     };
                 }
                 Op::AddInt { to, a, value } => {
                     let a = at!(a);
                     at!(to) = match a.as_int().and_then(|a| a.checked_add(value)) {
                         Some(v) => Value::int(v),
-                        None => apply(mem, Math::Add, a, Value::int(value)),
+                        None => apply(store, mem, Math::Add, a, Value::int(value)),
                     };
                 }
                 Op::SubInt { to, a, value } => {
                     let a = at!(a);
                     at!(to) = match a.as_int().and_then(|a| a.checked_sub(value)) {
                         Some(v) => Value::int(v),
-                        None => apply(mem, Math::Sub, a, Value::int(value)),
+                        None => apply(store, mem, Math::Sub, a, Value::int(value)),
                     };
                 }
                 Op::MathInt { math, to, a, value } => {
@@ -548,22 +793,22 @@ impl<'s> Interpreter<'s> {
                         (Some(a), Math::Shr) if a >= 0 => Value::int(a.wrapping_shr(value as u32)),
                         (Some(a), Math::Sar) => Value::int(a.wrapping_shr(value as u32)),
                         (Some(a), Math::Shl) => Value::int(a.wrapping_shl(value as u32)),
-                        _ => apply(mem, math, a, Value::int(value)),
+                        _ => apply(store, mem, math, a, Value::int(value)),
                     };
                 }
                 Op::Compare { compare, to, a, b } => {
-                    at!(to) = unknown::operate(mem, [at!(a), at!(b)], |_, [a, b]| {
-                        Value::boolean(operate::compare(compare, a, b))
-                    });
+                    let (a, b) = (at!(a), at!(b));
+                    if operate::are_long_texts(store, mem, compare, a, b) {
+                        break Err(Before::Question(Question::Compare(compare, a, b)));
+                    }
+                    at!(to) = compared(store, mem, compare, a, b);
                 }
                 Op::Not { to, a } => {
-                    at!(to) = unknown::operate(mem, [at!(a)], |_, [a]| {
-                        Value::boolean(!operate::truthy(a))
-                    });
+                    at!(to) = unknown::answer(store, mem, Question::Truth(at!(a)), true);
                 }
                 Op::Negate { to, a } => {
                     // §13.5.5 Unary - Operator: 0 becomes -0, which a product keeps and a difference from 0 loses.
-                    at!(to) = apply(mem, Math::Mul, at!(a), Value::int(-1));
+                    at!(to) = apply(store, mem, Math::Mul, at!(a), Value::int(-1));
                 }
                 Op::ToNumber { to, a } => {
                     let a = at!(a);
@@ -572,7 +817,9 @@ impl<'s> Interpreter<'s> {
                         None => unknown::operate(mem, [a], |_, [a]| operate::numeric(a)),
                     };
                 }
-                Op::BitNot { to, a } => at!(to) = apply(mem, Math::Xor, at!(a), Value::int(-1)),
+                Op::BitNot { to, a } => {
+                    at!(to) = apply(store, mem, Math::Xor, at!(a), Value::int(-1))
+                }
                 Op::TypeOf { to, a } => {
                     at!(to) = unknown::operate(mem, [at!(a)], |mem, [a]| operate::type_of(mem, a));
                 }
@@ -623,11 +870,13 @@ impl<'s> Interpreter<'s> {
                     jump!(nullish, at);
                 }
                 Op::JumpIf { compare, a, b, at } => {
-                    let yes = answer!(Question::Compare(compare, at!(a), at!(b)));
+                    let (a, b) = (at!(a), at!(b));
+                    let yes = answer!(Question::Compare(compare, a, b));
                     jump!(yes, at);
                 }
                 Op::JumpUnless { compare, a, b, at } => {
-                    let yes = answer!(Question::Compare(compare, at!(a), at!(b)));
+                    let (a, b) = (at!(a), at!(b));
+                    let yes = answer!(Question::Compare(compare, a, b));
                     jump!(!yes, at);
                 }
 
@@ -767,19 +1016,13 @@ impl<'s> Interpreter<'s> {
                             .get(mem, realm, r, name, slot as u32)
                             .unwrap_or(Value::UNDEFINED);
                         made!();
-                    } else if as_unknown(from).is_some() {
-                        let name = code.sites[site as usize].name;
-                        at!(to) = self.get_of_unknown(mem, realm, from, name, slot as u32);
-                        made!();
                     } else {
-                        let name = store.text(code.sites[site as usize].name);
-                        if from == Value::UNDEFINED || from == Value::NULL {
-                            let from = self.show(mem, from);
-                            type_error!("Cannot read properties of {from} (reading '{name}')");
+                        let name = code.sites[site as usize].name;
+                        match self.get_of_primitive(mem, realm, from, name, slot as u32) {
+                            Ok(value) => at!(to) = value,
+                            Err(error) => throw!(error),
                         }
-                        panic!(
-                            "ECMAScript §6.2.5.5 GetValue of `{name}` of the primitive {from:?} is not built: its prototypes"
-                        );
+                        made!();
                     }
                 }
                 Op::SetProperty {
@@ -813,28 +1056,40 @@ impl<'s> Interpreter<'s> {
                 }
                 Op::GetItem { to, object, key } => {
                     let (from, key) = (at!(object), at!(key));
-                    let Some(r) = from.as_object() else {
-                        panic!(
-                            "ECMAScript §13.3.3 EvaluatePropertyAccessWithExpressionKey on {from:?} is not built"
-                        );
-                    };
-                    let Some(index) = key
-                        .as_int()
-                        .filter(|i| *i >= 0 && mem.get(r).is(Class::Array))
-                    else {
-                        panic!(
-                            "ECMAScript §7.1.19 ToPropertyKey of {key:?} is not built: names found at run time"
-                        );
-                    };
-                    at!(to) = match elements(mem, r).get(mem, index as u32) {
-                        Some(Value::HOLE) | None => Value::UNDEFINED,
-                        Some(value) => value,
-                    };
+                    if let (Some(r), Some(index)) = (from.as_object(), key.as_int())
+                        && index >= 0
+                        && mem.get(r).is(Class::Array)
+                    {
+                        let found = elements(mem, r).get(mem, index as u32);
+                        at!(to) = found
+                            .filter(|v| *v != Value::HOLE)
+                            .unwrap_or(Value::UNDEFINED);
+                        continue;
+                    }
+                    if from == Value::UNDEFINED || from == Value::NULL {
+                        let (from, key) = (self.show(mem, from), self.show(mem, key));
+                        type_error!("Cannot read properties of {from} (reading '{key}')");
+                    }
+                    match self.item(mem, realm, from, key) {
+                        Answer::Now(value) => at!(to) = value,
+                        Answer::Run(machine, operands) => machine!(machine, operands),
+                    }
+                    made!();
                 }
                 Op::SetItem { object, key, value } => {
                     let (into, key, value) = (at!(object), at!(key), at!(value));
                     let index = key.as_int().filter(|i| *i >= 0).map(|i| i as u32);
-                    let r = into.as_object().filter(|r| mem.get(*r).is(Class::Array));
+                    let object = into.as_object();
+                    if let Some(r) =
+                        object.filter(|r| !mem.get(*r).is(Class::Array) || index.is_none())
+                        && as_unknown(key).is_none()
+                    {
+                        let name = self.key(mem, key);
+                        self.set(mem, r, name, value, NO_SITE);
+                        made!();
+                        continue;
+                    }
+                    let r = object.filter(|r| mem.get(*r).is(Class::Array));
                     let (Some(r), Some(index)) = (r, index) else {
                         panic!(
                             "ECMAScript §7.1.19 ToPropertyKey of {key:?} is not built: names found at run time"
@@ -910,8 +1165,8 @@ impl<'s> Interpreter<'s> {
                         ) else {
                             unreachable!("a function has its code and its environment");
                         };
+                        code = made_code!(id);
                         at!(cell::PC) = Value::int(pc as i32);
-                        code = store.code(id as u32);
                         pc = 0;
                         let given = 2 + count.min(code.parameters) as usize;
                         let function = cell::FUNCTION as usize;
@@ -931,9 +1186,25 @@ impl<'s> Interpreter<'s> {
                             .and_then(Value::as_int)
                             .expect("a native has its number");
                         let first = from as usize + 1;
-                        let given = &frame[first..first + 1 + count as usize];
-                        let value = NATIVES[native as usize].1(self, mem, given);
-                        at!(to) = value;
+                        let given = &mut frame[first..first + 1 + count as usize];
+                        let (home, _, run) = NATIVES[native as usize];
+                        // A global one of the engine's own takes unknowns as they are; any other sees none.
+                        if home == Home::Global || unknown::take_known(mem, given) {
+                            match run(self, mem, given) {
+                                Answer::Now(value) => at!(to) = value,
+                                Answer::Run(machine, operands) => machine!(machine, operands),
+                            }
+                        } else {
+                            let given = given.to_vec();
+                            before_native!(callee, &given);
+                            at!(to) = self.call_unknown(mem, callee, &given);
+                        }
+                        made!();
+                    } else if as_unknown(callee).is_some() {
+                        let first = from as usize + 1;
+                        let given = frame[first..first + 1 + count as usize].to_vec();
+                        before_native!(callee, &given);
+                        at!(to) = self.call_unknown(mem, callee, &given);
                         made!();
                     } else {
                         let callee = self.show(mem, callee);
@@ -948,8 +1219,11 @@ impl<'s> Interpreter<'s> {
                     let id = r
                         .and_then(|r| mem.get(r).near(function::CODE))
                         .and_then(Value::as_int);
-                    let (Some(r), Some(id)) = (r, id.filter(|id| !store.code(*id as u32).arrow))
-                    else {
+                    let called = match id {
+                        Some(id) => Some(made_code!(id)),
+                        None => None,
+                    };
+                    let (Some(r), Some(called)) = (r, called.filter(|code| !code.arrow)) else {
                         let callee = self.show(mem, callee);
                         type_error!("{callee} is not a constructor");
                     };
@@ -961,7 +1235,7 @@ impl<'s> Interpreter<'s> {
                     let prototype = prototype
                         .as_object()
                         .unwrap_or_else(|| mem.get(realm).object_prototype);
-                    let room = store.code(id as u32).this_room.max(2) as usize;
+                    let room = called.this_room.max(2) as usize;
                     let (this, _) =
                         Object::make(mem, Class::Ordinary, self.roots[0], prototype, room);
                     at!(from + 1) = Value::object(this);
@@ -970,7 +1244,7 @@ impl<'s> Interpreter<'s> {
                         .near(function::ENVIRONMENT)
                         .expect("a function has its environment");
                     at!(cell::PC) = Value::int(pc as i32);
-                    code = store.code(id as u32);
+                    code = called;
                     pc = 0;
                     let given = 2 + count.min(code.parameters) as usize;
                     let function = cell::FUNCTION as usize;
@@ -992,9 +1266,16 @@ impl<'s> Interpreter<'s> {
                     stack.pop(mem);
                     if first {
                         work.charge((begun - left) as u64);
-                        return Rest::Done(value);
+                        return Leave::Rest(Rest::Done(value));
                     }
-                    resume!();
+                    frame = stack.frame();
+                    if at!(machine::cell::MACHINE).as_int().is_some() {
+                        at!(machine::cell::RESULT) = value;
+                        work.charge((begun - left) as u64);
+                        return Leave::Frames;
+                    }
+                    code = store.code(running(mem, frame));
+                    pc = resting(frame);
                     // The caller's instruction before the one it goes on at is the call, which says where the result goes.
                     match code.ops[pc - 1] {
                         Op::Call { to, .. } => at!(to) = value,
@@ -1012,19 +1293,227 @@ impl<'s> Interpreter<'s> {
                 Op::Throw { a } => throw!(at!(a)),
             }
         };
-        let why = why.unwrap_or_else(|question| {
+        let leave = why.unwrap_or_else(|before| {
+            let question = match before {
+                Before::Question(question) => question,
+                Before::Missing(id) => {
+                    pc -= 1;
+                    left += 1;
+                    return Leave::Rest(Rest::Missing(id));
+                }
+            };
+            if let Question::Compare(compare, a, b) = question
+                && operate::are_long_texts(store, mem, compare, a, b)
+            {
+                // Two texts that a step does not read whole: the instruction has the machine's result for its own.
+                return Leave::Call(Machine::CompareTexts, [a, b, Value::int(compare as i32)]);
+            }
             // The instruction runs again, and is charged then.
             pc -= 1;
             left += 1;
-            Rest::Fork {
+            Leave::Rest(Rest::Fork {
                 code: running(mem, frame),
                 at: pc as u32,
-                likely: question.likely(mem),
-            }
+                question,
+                likely: question.likely(store, mem),
+            })
         });
         frame[cell::PC as usize] = Value::int(pc as i32);
         work.charge((begun - left) as u64);
-        why
+        leave
+    }
+
+    /// ECMAScript §6.2.5.5 GetValue ( V ) of the property `name` of what is no object, or the error it throws.
+    #[inline(never)]
+    fn get_of_primitive(
+        &mut self,
+        mem: &mut Mem,
+        realm: Ref<Realm>,
+        from: Value,
+        name: Name,
+        site: u32,
+    ) -> Result<Value, Value> {
+        if text::is_text(from) {
+            return Ok(self.get_of_text(mem, realm, from, name, site));
+        }
+        if as_unknown(from).is_some() {
+            return Ok(self.get_of_unknown(mem, realm, from, name, site));
+        }
+        let name = self.store.text(name);
+        if from == Value::UNDEFINED || from == Value::NULL {
+            let from = self.show(mem, from);
+            let text = format!("Cannot read properties of {from} (reading '{name}')");
+            return Err(self.type_error(mem, realm, &text));
+        }
+        panic!("ECMAScript §7.1.18 ToObject of {from:?} for `{name}` is not built: its prototype")
+    }
+
+    /// ECMAScript §7.1.19 ToPropertyKey ( argument ), as a name of the store.
+    ///
+    /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the
+    /// store a reader of pieces makes a machine of it; until then a key of a million units takes one step.
+    fn key(&self, mem: &Mem, v: Value) -> Name {
+        match v.as_name() {
+            Some(name) => Name(name),
+            None if text::is_text(v) => self.store.intern(text::whole(self.store, mem, v)),
+            None => self.store.name(&self.text(mem, v)),
+        }
+    }
+
+    /// ECMAScript §6.2.5.5 GetValue ( V ) of `from[key]`, where that is no element of an array.
+    fn item(&mut self, mem: &mut Mem, realm: Ref<Realm>, from: Value, key: Value) -> Answer {
+        if as_unknown(from).is_some() || as_unknown(key).is_some() {
+            let known = unknown::example(mem, from).zip(unknown::example(mem, key));
+            let known =
+                known.filter(|(from, _)| from.as_object().is_some() || text::is_text(*from));
+            let example = known.map_or(Value::HOLE, |(from, key)| {
+                let found = self.known_item(mem, realm, from, key);
+                self.at_once(mem, found)
+            });
+            let example = if as_unknown(example).is_some() {
+                Value::HOLE
+            } else {
+                example
+            };
+            return Answer::Now(unknown::operate(mem, [from, key], |_, _| example));
+        }
+        self.known_item(mem, realm, from, key)
+    }
+
+    fn known_item(&mut self, mem: &mut Mem, realm: Ref<Realm>, from: Value, key: Value) -> Answer {
+        let index = key.as_int().filter(|i| *i >= 0).map(|i| i as u32);
+        if let Some(r) = from.as_object() {
+            if let Some(index) = index.filter(|_| mem.get(r).is(Class::Array)) {
+                let found = elements(mem, r)
+                    .get(mem, index)
+                    .filter(|v| *v != Value::HOLE);
+                return Answer::Now(found.unwrap_or(Value::UNDEFINED));
+            }
+            let name = self.key(mem, key);
+            return Answer::Now(
+                self.get(mem, realm, r, name, NO_SITE)
+                    .unwrap_or(Value::UNDEFINED),
+            );
+        }
+        assert!(
+            text::is_text(from),
+            "ECMAScript §7.1.18 ToObject of {from:?} is not built: its prototype"
+        );
+        match index {
+            Some(index) => self.unit_at(mem, from, index, Unit::Item),
+            None => {
+                let name = self.key(mem, key);
+                Answer::Now(self.get_of_text(mem, realm, from, name, NO_SITE))
+            }
+        }
+    }
+
+    fn unit_at(&mut self, mem: &mut Mem, v: Value, index: u32, how: Unit) -> Answer {
+        if text::in_pieces(self.store, mem, v).is_some() {
+            return Answer::Run(
+                Machine::UnitAt,
+                [v, Value::int(index as i32), Value::int(how as i32)],
+            );
+        }
+        Answer::Now(machine::unit(self.store, mem, v, index, how == Unit::Code))
+    }
+
+    fn get_of_text(
+        &mut self,
+        mem: &mut Mem,
+        realm: Ref<Realm>,
+        from: Value,
+        name: Name,
+        site: u32,
+    ) -> Value {
+        if name == Name::LENGTH {
+            return Value::number(f64::from(text::len(self.store, mem, from)));
+        }
+        let prototype = mem.get(realm).string_prototype;
+        let object = mem.get(prototype);
+        if let Some(seen) = self.seen.get(site as usize)
+            && seen.how == How::Own
+            && seen.shape == object.shape()
+            && let Some(value) = object.near(seen.cell).filter(|v| *v != Value::HOLE)
+        {
+            return value;
+        }
+        self.get(mem, realm, prototype, name, site)
+            .unwrap_or(Value::UNDEFINED)
+    }
+
+    /// The result of a machine run to its end in one go: the solver's own work on an example, which no path is charged for
+    /// or rests in.
+    fn at_once(&mut self, mem: &mut Mem, answer: Answer) -> Value {
+        let (machine, operands) = match answer {
+            Answer::Now(value) => return value,
+            Answer::Run(machine, operands) => (machine, operands),
+        };
+        let mut frames = vec![(machine, machine::frame(machine, &operands))];
+        loop {
+            let (machine, frame) = frames.last_mut().expect("a machine that has not returned");
+            let mut work = Work::new(0);
+            let mut step = Step {
+                interpreter: self,
+                mem,
+                frame,
+                work: &mut work,
+            };
+            match machine.step(&mut step) {
+                Next::More => {}
+                Next::Source { .. } => unreachable!("an example's function reads no source"),
+                Next::Call(machine, operands) => {
+                    frames.push((machine, machine::frame(machine, &operands)))
+                }
+                Next::Return(value) => {
+                    frames.pop();
+                    match frames.last_mut() {
+                        Some((_, frame)) => frame[machine::cell::RESULT as usize] = value,
+                        None => return value,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Calls an unknown: what it returns is another one, whose example is what the example of the function returns for
+    /// those of the arguments.
+    ///
+    /// Residual: only a native function's example is called. One of the page's own has effects of which the solver has
+    /// to say what they mean in a world where another function might stand; until then such a call stops the run.
+    fn call_unknown(&mut self, mem: &mut Mem, callee: Value, given: &[Value]) -> Value {
+        let native = unknown::example(mem, callee).and_then(|v| v.as_object());
+        let native = native.filter(|r| mem.get(*r).is(Class::Native));
+        let native = native
+            .and_then(|r| mem.get(r).near(0))
+            .and_then(Value::as_int);
+        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
+            let places = cut_places(given);
+            return measure::cut(self.store, mem, given[0], places, Negative::FromEnd);
+        }
+        let examples: Option<Vec<_>> = given.iter().map(|v| unknown::example(mem, *v)).collect();
+        assert!(
+            native.is_some() || unknown::example(mem, callee).is_none(),
+            "the call of an unknown whose example is a function of the page is not built"
+        );
+        let example = native.zip(examples).map_or(Value::HOLE, |(native, given)| {
+            let answer = NATIVES[native as usize].2(self, mem, &given);
+            self.at_once(mem, answer)
+        });
+        let from = std::iter::once(&callee).chain(given).copied();
+        let mut from = from.filter(|v| unknown::known(mem, *v).is_none());
+        let first = from.next().expect("one of them is an unknown");
+        let second = from.next().unwrap_or_default();
+        let v = unknown::operate(mem, [first, second], |_, _| example);
+        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::INDEX_OF)
+            && let [this, sought] = *given
+        {
+            let sought = unknown::known(mem, sought);
+            sought
+                .into_iter()
+                .for_each(|sought| measure::measure(mem, v, this, Some(sought)));
+        }
+        v
     }
 
     /// A property of an unknown: another unknown, whose example is the example's property. The page's own run would throw
@@ -1040,12 +1529,21 @@ impl<'s> Interpreter<'s> {
         name: Name,
         site: u32,
     ) -> Value {
-        let object = unknown::example(mem, from).and_then(|v| v.as_object());
-        let found = object.and_then(|r| self.get(mem, realm, r, name, site));
+        let known = unknown::example(mem, from);
+        let found = match known.and_then(|v| v.as_object()) {
+            Some(r) => self.get(mem, realm, r, name, site),
+            None => known
+                .filter(|v| text::is_text(*v))
+                .map(|v| self.get_of_text(mem, realm, v, name, site)),
+        };
         let example = found
             .filter(|v| as_unknown(*v).is_none())
             .unwrap_or(Value::HOLE);
-        unknown::operate(mem, [from], |_, _| example)
+        let v = unknown::operate(mem, [from], |_, _| example);
+        if name == Name::LENGTH {
+            measure::measure(mem, v, from, None);
+        }
+        v
     }
 
     #[cold]
@@ -1064,8 +1562,87 @@ impl<'s> Interpreter<'s> {
 
 /// The operator on values that are not both the numbers its fast form takes.
 #[inline(never)]
-fn apply(mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
-    unknown::operate(mem, [a, b], |_, [a, b]| operate::math(math, a, b))
+fn apply(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
+    let v = unknown::operate(mem, [a, b], |mem, [a, b]| {
+        operate::math(store, mem, math, a, b)
+    });
+    if let Some(by) = b.as_int().filter(|_| matches!(math, Math::Add | Math::Sub)) {
+        let by = if math == Math::Add {
+            Some(by)
+        } else {
+            by.checked_neg()
+        };
+        by.into_iter().for_each(|by| measure::added(mem, v, a, by));
+    }
+    if math == Math::Add {
+        // An operand whose text comes from outside makes this a join.
+        unknown::made(store, mem, v, unknown::Made::Joined(a, b));
+    }
+    v
+}
+
+/// The two places that `slice` was given, or what it takes in their stead.
+fn cut_places(given: &[Value]) -> [Value; 2] {
+    let end = given.get(2).copied().filter(|v| *v != Value::UNDEFINED);
+    [
+        given.get(1).copied().unwrap_or(Value::int(0)),
+        end.unwrap_or(Value::double(f64::INFINITY)),
+    ]
+}
+
+/// What a native function asks of an unknown before it runs.
+fn before_native(store: &Store, mem: &Mem, callee: Value, given: &[Value]) -> Option<Question> {
+    let native = unknown::example(mem, callee)?.as_object()?;
+    let native = Some(mem.get(native)).filter(|native| native.is(Class::Native))?;
+    let native = native.near(0).and_then(Value::as_int)?;
+    let slices = NATIVES[native as usize].1 == Name::SLICE;
+    let mut places = cut_places(given).into_iter().filter(|_| slices);
+    places.find_map(|v| measure::before_cut(store, mem, given[0], v))
+}
+
+/// What a question came to: an answer, or something to be done first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Decided {
+    No,
+    Yes,
+    Not,
+}
+
+#[inline(never)]
+fn decide(store: &Store, mem: &mut Mem, path: Ref<Path>, question: &Question) -> Decided {
+    if let Question::Compare(compare, a, b) = *question
+        && operate::are_long_texts(store, mem, compare, a, b)
+    {
+        return Decided::Not;
+    }
+    match ask(store, mem, path, *question) {
+        Some(true) => Decided::Yes,
+        Some(false) => Decided::No,
+        None => Decided::Not,
+    }
+}
+
+#[inline(never)]
+fn compared(store: &Store, mem: &mut Mem, compare: Compare, a: Value, b: Value) -> Value {
+    unknown::answer(store, mem, Question::Compare(compare, a, b), false)
+}
+
+/// Whether a value that is no number equals another only if it is the same: no text made at run time and no unknown.
+#[inline(always)]
+fn plain(v: Value) -> bool {
+    const _: () = assert!(
+        tag::TEXT == tag::UNKNOWN + 1,
+        "the two tags are asked for as one range"
+    );
+    v.tag().wrapping_sub(tag::UNKNOWN) > 1
+}
+
+/// Where a function's frame goes on.
+#[inline(always)]
+fn resting(frame: &[Value; FRAME]) -> usize {
+    frame[cell::PC as usize]
+        .as_int()
+        .expect("a frame says where it goes on") as usize
 }
 
 /// The number of the running function's code.
@@ -1108,42 +1685,4 @@ fn push(mem: &mut Mem, r: Ref<Object>, value: Value) {
     let at = elements_of(mem, r);
     let list = mem.get(at).cells().push(mem, value);
     mem.edit(at).set_cells(list);
-}
-
-/// ECMAScript §6.1.6.1.20 Number::toString ( x, radix ) for radix 10: Rust writes the shortest digits that read back as
-/// the number, as the section asks, and the form follows from where the point is.
-fn number_text(v: f64) -> String {
-    if v.is_nan() {
-        return "NaN".to_owned();
-    }
-    if v.is_infinite() {
-        return if v > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-    if v == 0.0 {
-        return "0".to_owned();
-    }
-    let text = format!("{:e}", v.abs());
-    let (digits, exponent) = text.split_once('e').expect("Rust writes an exponent");
-    let digits = digits.replace('.', "");
-    let (k, n) = (
-        digits.len() as i32,
-        exponent.parse::<i32>().expect("an exponent") + 1,
-    );
-    let sign = if v < 0.0 { "-" } else { "" };
-    if k <= n && n <= 21 {
-        format!("{sign}{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{sign}{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("{sign}0.{}{digits}", "0".repeat(-n as usize))
-    } else {
-        let e = n - 1;
-        let (first, rest) = digits.split_at(1);
-        let point = if rest.is_empty() { "" } else { "." };
-        format!(
-            "{sign}{first}{point}{rest}e{}{}",
-            if e < 0 { '-' } else { '+' },
-            e.abs()
-        )
-    }
 }

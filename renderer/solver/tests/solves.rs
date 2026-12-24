@@ -1,0 +1,468 @@
+//! Scripts that ask something of a text from outside, and the texts the solver finds for each answer. Every path that says it
+//! was given no answer is run once more as a page runs: with its texts from the start and nobody to ask.
+
+use renderer_base::Work;
+use renderer_compile::compiler;
+use renderer_heap::World;
+use renderer_js::interpret::{Interpreter, Rest};
+use renderer_js::machine;
+use renderer_js::store::Store;
+use renderer_js::unknown::Path;
+use renderer_solver::{Counts, End, Explorer, Waits};
+
+fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
+    let store = Store::new();
+    let code = compiler::compile(&store, source).expect("a script that is read");
+    let mut explorer = Explorer::new(&store, code);
+    while !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {}
+    (explorer.ended, explorer.counts)
+}
+
+/// What the script prints that finds these texts, its questions answered by its own operations.
+fn page(store: &Store, code: u32, held: &[(String, String)]) -> Vec<String> {
+    let mut world = World::new(&renderer_js::heap());
+    let mut interpreter = Interpreter::new(store);
+    interpreter.asks_sources = true;
+    let path = interpreter.path(&mut world.mem);
+    world.set_anchor(path);
+    interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+    loop {
+        let path = world.anchor::<Path>();
+        match interpreter.run(
+            &mut world.mem,
+            &mut world.stack,
+            path,
+            &mut Work::new(1 << 20),
+        ) {
+            Rest::Quantum => {}
+            Rest::Full => world.collect(),
+            Rest::Missing(code) => renderer_js::make(store, code, 1 << 20),
+            Rest::Source { source, .. } => {
+                let source = store.text(source).to_string();
+                let (_, text) = held
+                    .iter()
+                    .find(|held| held.0 == source)
+                    .expect("a source it read before");
+                machine::give(
+                    &mut world.stack,
+                    renderer_heap::Value::name(store.name(text).0),
+                );
+            }
+            Rest::Fork { likely, .. } => {
+                world
+                    .mem
+                    .edit(path)
+                    .answer(likely.expect("a text answers every question about it"));
+            }
+            Rest::Done(_) | Rest::Thrown(_) => return interpreter.printed,
+        }
+    }
+}
+
+/// Every path of the script that was given no answer, as what it held and what it printed, in order; and the counts.
+fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
+    let (ends, counts) = explore(source, 1000);
+    for quantum in [1, 7] {
+        // A search that has not ended when its arm's turn comes lets the arm run with its answer given, and a path found from
+        // there can end before the arm's own text is found and leads to it once more.
+        let [other, same] = [explore(source, quantum).0, ends.clone()].map(|mut ends| {
+            ends.retain(|end| end.given == 0);
+            ends.sort_by_key(|end| end.printed.clone());
+            ends.dedup();
+            ends
+        });
+        assert_eq!(other, same, "in turns of {quantum}");
+    }
+    let given = ends.iter().filter(|end| end.given > 0).count();
+    let store = Store::new();
+    let code = compiler::compile(&store, source).expect("a script that is read");
+    let mut free = Vec::new();
+    for end in ends.iter().filter(|end| end.given == 0) {
+        assert_eq!(
+            page(&store, code, &end.held),
+            end.printed,
+            "a page that finds {:?}",
+            end.held
+        );
+        let held: Vec<_> = end.held.iter().map(|(_, text)| text.as_str()).collect();
+        free.push((held.join(" "), end.printed.join(" / ")));
+    }
+    free.sort();
+    (free, counts, given)
+}
+
+fn check(source: &str, expected: &[(&str, &str)], solved: u32) {
+    let (free, counts, given) = solve(source);
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(held, printed)| (held.to_string(), printed.to_string()))
+        .collect();
+    assert_eq!(free, expected, "{counts:?}");
+    assert_eq!(
+        (counts, given),
+        (
+            Counts {
+                solved,
+                ..Counts::default()
+            },
+            0
+        )
+    );
+}
+
+#[test]
+fn both_arms_of_a_comparison_run_with_a_text_that_leads_there() {
+    check(
+        "var h = unknown('location.hash', '#home'), page = h.slice(1);
+        if (page === 'admin') print('admin', h); else print('other', h);",
+        &[
+            ("#admin", "admin unknown(location.hash) #admin"),
+            ("#home", "other unknown(location.hash) #home"),
+        ],
+        1,
+    );
+}
+
+#[test]
+fn a_part_is_solved_with_all_that_was_asked_before() {
+    check(
+        "var h = unknown('location.hash', '#xy=7');
+        if (h.slice(0, 4) === '#id=') {
+          var id = h.slice(4);
+          if (id === 'new') print('new'); else if ('item-' + id == 'item-42') print('item'); else print('some');
+        } else print('no id');",
+        &[("#id=42", "item"), ("#id=7", "some"), ("#id=new", "new"), ("#xy=7", "no id")],
+        3,
+    );
+}
+
+#[test]
+fn a_loop_over_a_text_is_solved_unit_by_unit() {
+    check(
+        "var h = unknown('location.hash', '?????'), n = 0;
+        while (n < 3 && h.slice(n, n + 1) === 'key'.slice(n, n + 1)) n++;
+        print(n);",
+        &[
+            ("?????", "0"),
+            ("k????", "1"),
+            ("ke???", "2"),
+            ("key??", "3"),
+        ],
+        3,
+    );
+}
+
+#[test]
+fn two_sources_are_solved_each_from_its_own_read() {
+    check(
+        "var a = unknown('a', '1'); if (a === 'x') print('ax');
+        var b = unknown('b', '2'); if (b === 'y') print('by', a);",
+        &[
+            ("1 2", ""),
+            ("1 y", "by unknown(a) 1"),
+            ("x 2", "ax"),
+            ("x y", "ax / by unknown(a) x"),
+        ],
+        3,
+    );
+}
+
+/// Joined with what the page puts before it no text is the other: the arm is not run at all.
+#[test]
+fn an_arm_no_text_leads_to_is_not_run() {
+    let source = "var h = unknown('h', 'a'); if ('id=' + h === 'name') print('never'); else print('always');";
+    let (free, counts, given) = solve(source);
+    assert_eq!(free, [("a".into(), "always".into())]);
+    assert_eq!(
+        (counts, given),
+        (
+            Counts {
+                proven: 1,
+                ..Counts::default()
+            },
+            0
+        )
+    );
+}
+
+/// A question the domain does not hold is no proof: the arm runs with its answer given.
+#[test]
+fn an_arm_without_a_text_runs_all_the_same() {
+    let source = "var h = unknown('h', 'b'); if (h < 'aa') print('before'); else print('behind');";
+    let (ends, counts) = explore(source, 1000);
+    let printed: Vec<_> = ends
+        .iter()
+        .map(|end| (end.given, end.printed.concat()))
+        .collect();
+    assert_eq!(printed, [(0, "behind".into()), (1, "before".into())]);
+    assert_eq!(
+        counts,
+        Counts {
+            given: 1,
+            ..Counts::default()
+        }
+    );
+}
+
+/// A cut that took all there was takes less of a longer text: that no text is both proves nothing.
+#[test]
+fn a_cut_that_took_all_proves_nothing() {
+    let source = "var h = unknown('h', '#id=');
+        if (h.slice(0, 4) === '#id=') { if (h === '#id=5') print('five'); else print('id'); } else print('no id');";
+    let (free, counts, given) = solve(source);
+    let printed: Vec<_> = free.iter().map(|(_, printed)| &printed[..]).collect();
+    assert_eq!(printed, ["no id", "id", "five"], "{free:?}");
+    assert_eq!((counts.proven, given), (0, 0));
+}
+
+/// A question of the whole text is solved from an empty one.
+#[test]
+fn an_empty_text_is_solved() {
+    check(
+        "var h = unknown('h', ''); if (h) { if ('#' + h === '#a') print('a'); else print('some'); } else print('none');",
+        &[("", "none"), ("a", "a"), ("b", "some")],
+        2,
+    );
+}
+
+/// The cut took nothing, but where it was cut says where units of a longer text would be.
+#[test]
+fn a_cut_that_took_nothing_is_solved() {
+    let source = "var h = unknown('h', ''); if (h.slice(1) === 'admin') print('admin'); else print('other');";
+    let (free, counts, given) = solve(source);
+    assert_eq!(
+        free,
+        [
+            ("".into(), "other".into()),
+            ("aadmin".into(), "admin".into())
+        ]
+    );
+    assert_eq!((counts.solved, counts.strayed, given), (1, 0, 0));
+}
+
+/// An answer kept as a value is the question where it is asked for.
+#[test]
+fn a_comparison_kept_in_a_variable_is_solved() {
+    check(
+        "var h = unknown('h', 'a'), ok = h === 'b', not = !ok, long = !!h.slice(1);
+        if (!not && ok === true) print('b', h === 'b'); else if (long === false) print('short'); else print('long', not != true);",
+        &[
+            ("a", "short"),
+            ("aa", "long false"),
+            ("b", "b true"),
+        ],
+        2,
+    );
+}
+
+/// `location.hash` read as many pages do: a name, what stands behind its first `=`, and up to the next `&`.
+#[test]
+fn a_value_behind_its_name_is_solved() {
+    check(
+        "var h = unknown('h', '#a=1'), at = h.indexOf('='), name = h.slice(1, at), rest = h.slice(at + 1);
+        if (at < 0) print('none'); else if (name === 'id') {
+          var end = rest.indexOf('&'), id = end === -1 ? rest : rest.slice(0, end);
+          print(id === '7' ? 'seven' : 'other', end !== -1);
+        } else print('another');",
+        &[
+            ("", "none"),
+            ("#a=1", "another"),
+            ("#id=&", "other true"),
+            ("#id=1", "other false"),
+            ("#id=7", "seven false"),
+            ("#id=7&", "seven true"),
+        ],
+        5,
+    );
+}
+
+/// A length is a question like any other, and a cut counted by it is one from the end.
+#[test]
+fn a_length_is_solved() {
+    let source = "var h = unknown('h', 'ab');
+        if (h.length > 3) print(h.slice(0, h.length - 1) === 'abcd' ? 'abcd' : 'long'); else print(h.length ? 'short' : 'none');";
+    let (free, counts, given) = solve(source);
+    let free: Vec<_> = free
+        .iter()
+        .map(|(h, printed)| (&h[..], &printed[..]))
+        .collect();
+    let expected = [
+        ("", "none"),
+        ("aaaa", "long"),
+        ("ab", "short"),
+        ("abcda", "abcd"),
+    ];
+    assert_eq!(free, expected);
+    // That the length of a long text is nothing is proven.
+    assert_eq!((counts.solved, counts.proven, given), (3, 1, 0));
+}
+
+/// Chooses by a fixed row of numbers.
+struct Chance(u64);
+
+impl Chance {
+    fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        of[(self.0 >> 33) as usize % of.len()]
+    }
+
+    /// A script that asks three questions of what it reads.
+    fn script(&mut self, reads: &str, texts: &[&str], numbers: &[&str]) -> String {
+        let mut source = format!("var {reads}, s = '', ok;\n");
+        for i in 0..3 {
+            let (text, how) = (self.pick(texts), self.pick(&["===", "===", "!=="]));
+            let number = self.pick(numbers);
+            let order = self.pick(&["<", "<=", ">", ">=", "===", "!=="]);
+            let count = self.pick(&["-1", "0", "1", "2", "3"]);
+            let other = self.pick(&["''", "'a'", "'b'", "'ab'", "'bc'", "'abc'", "'aab'", "'bb'"]);
+            let asked = match self.pick(&["compare", "compare", "compare", "number", "truth"]) {
+                "truth" => text.to_string(),
+                "number" if !number.is_empty() => format!("{number} {order} {count}"),
+                _ => format!("{text} {how} {other}"),
+            };
+            let asked = match self.pick(&["asked", "asked", "not", "kept"]) {
+                "not" => format!("!({asked})"),
+                "kept" => format!("(ok = !({asked}), ok === false)"),
+                _ => asked,
+            };
+            let early = self.pick(&["", "", "print(s); "]);
+            source += &format!("if ({asked}) {{ s += '{i}'; {early}}}\n");
+        }
+        source + "print(s);"
+    }
+}
+
+/// Every text of up to `most` of the letters a, b and c.
+fn texts(most: u32) -> Vec<String> {
+    let letters = |(len, n)| (0..len).map(move |i| char::from(b'a' + (n / 3u32.pow(i) % 3) as u8));
+    let numbers = (0..=most).flat_map(|len| (0..3u32.pow(len)).map(move |n| (len, n)));
+    numbers.map(|of| letters(of).collect()).collect()
+}
+
+/// Runs the script as a page on each of these texts, and checks that some path of the solver prints what the page does, and
+/// that a page prints the same as each path that was given no answer. How many pages took a path that was only run with an
+/// answer given.
+fn only_given(source: &str, held: &[Vec<(String, String)>]) -> (usize, Counts) {
+    let (ends, counts) = explore(source, 1000);
+    let store = Store::new();
+    let code = compiler::compile(&store, source).expect("a script that is read");
+    for end in ends.iter().filter(|end| end.given == 0) {
+        let printed = page(&store, code, &end.held);
+        assert_eq!(printed, end.printed, "{end:?}\n{source}");
+    }
+    let given = held.iter().filter(|held| {
+        let printed = page(&store, code, held);
+        let same = ends.iter().filter(|end| end.printed == printed);
+        let least = same.map(|end| end.given).min();
+        let least = least.unwrap_or_else(|| {
+            panic!("a page that finds {held:?} prints {printed:?}: {counts:?} {ends:?}\n{source}")
+        });
+        least > 0
+    });
+    (given.count(), counts)
+}
+
+/// Small scripts by chance, each run as a page on every short text. The number of pages whose text the solver did not find may
+/// only fall.
+#[test]
+fn no_path_a_page_can_take_is_missing() {
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts(4)
+        .into_iter()
+        .map(|text| vec![("h".to_string(), text)]);
+    let texts: Vec<_> = texts.collect();
+    let (mut given, mut proven) = (0, 0);
+    for _ in 0..100 {
+        let example = chance.pick(&["", "a", "b", "ab", "abc", "ca"]);
+        let source = chance.script(
+            &format!("h = unknown('h', '{example}')"),
+            &[
+                "h",
+                "h",
+                "'a' + h",
+                "h + 'b'",
+                "h.slice(0, 1)",
+                "h.slice(1)",
+                "h.slice(-1)",
+                "h.slice(1, 3) + 'c'",
+                "h.slice(0, 3).slice(-1)",
+                "('b' + h.slice(1)).slice(0, 2)",
+                "h.slice(h.indexOf('b') + 1)",
+                "h.slice(0, h.indexOf('b'))",
+                "h.slice(h.indexOf('a'), h.indexOf('b'))",
+                "h.slice(h.indexOf('a') + 2)",
+                "h.slice(0, h.length - 1)",
+                "h.slice(h.length - 2)",
+                "h.slice(1).slice(h.slice(1).indexOf('a') + 1)",
+            ],
+            &[
+                "h.length",
+                "h.indexOf('b')",
+                "(h.indexOf('a') + 1)",
+                "h.slice(1).indexOf('c')",
+                "(h.length - 1)",
+            ],
+        );
+        let (only, counts) = only_given(&source, &texts);
+        given += only;
+        proven += counts.proven;
+    }
+    println!(
+        "{given} of {} pages, {proven} arms proven",
+        100 * texts.len()
+    );
+    assert!(given == 0 && proven > 30, "{given} {proven}");
+}
+
+/// The same with two sources, of whose texts one is sought while the other stays as it is.
+#[test]
+fn no_path_over_two_sources_is_missing() {
+    let mut chance = Chance(0x9E37_79B9_7F4A_7C15);
+    let (one, both) = (texts(2), "h k");
+    let pair = |a: &String, b: &String| {
+        let texts = [a, b].into_iter().cloned();
+        both.split(' ').map(String::from).zip(texts).collect()
+    };
+    let pairs: Vec<Vec<_>> = one
+        .iter()
+        .flat_map(|a| one.iter().map(move |b| pair(a, b)))
+        .collect();
+    let mut given = 0;
+    for _ in 0..100 {
+        let examples = [chance.pick(&["", "a", "ab"]), chance.pick(&["", "b", "ca"])];
+        let source = chance.script(
+            &format!(
+                "h = unknown('h', '{}'), k = unknown('k', '{}')",
+                examples[0], examples[1]
+            ),
+            &[
+                "h",
+                "k",
+                "h + k",
+                "k + 'b' + h",
+                "h.slice(1) + k",
+                "k.slice(0, 1)",
+                "(h + k).slice(1)",
+                "(h + k).slice((h + k).indexOf('b'))",
+                "k.slice(k.indexOf('a') + 1)",
+            ],
+            &["k.length", "h.indexOf('b')", "(h + k).length"],
+        );
+        given += only_given(&source, &pairs).0;
+    }
+    println!("{given} of {} pages", 100 * pairs.len());
+    assert!(given <= 91, "{given}");
+}
+
+/// The end of a cut is one place of a short text and another of a long one.
+#[test]
+fn the_end_of_a_cut_is_no_place_of_its_text() {
+    check(
+        "var h = unknown('h', 'a'), end = h.slice(0, 2).slice(-1);
+        if (end === 'a') { if (h === 'ba') print('two'); else print('one'); } else print('none');",
+        &[("", "none"), ("a", "one"), ("ba", "two")],
+        2,
+    );
+}

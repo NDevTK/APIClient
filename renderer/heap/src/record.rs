@@ -5,6 +5,7 @@
 use crate::collect::Tracer;
 use crate::value::Value;
 use std::marker::PhantomData;
+use std::sync::atomic::AtomicU64;
 
 /// Bytes of a place, the unit of a handle and of a record's size.
 pub const PLACE: usize = 8;
@@ -15,6 +16,27 @@ pub const PLACE: usize = 8;
 pub struct Head {
     pub(crate) kind: u8,
     pub(crate) places: u8,
+}
+
+impl Head {
+    #[inline(always)]
+    pub(crate) fn of(word: u64) -> Head {
+        let [kind, places, ..] = word.to_ne_bytes();
+        Head { kind, places }
+    }
+
+    /// That of `places` places nobody uses.
+    pub(crate) fn dead(places: usize) -> Head {
+        Head {
+            kind: 0,
+            places: places as u8,
+        }
+    }
+
+    /// The first word of a record that has nothing but the head in it.
+    pub(crate) fn word(self) -> u64 {
+        u64::from_ne_bytes([self.kind, self.places, 0, 0, 0, 0, 0, 0])
+    }
 }
 
 /// A handle: the place of a record of type `T` in its world. It means nothing in another world or build. The default
@@ -44,6 +66,13 @@ impl<T: ?Sized> Ref<T> {
     #[inline(always)]
     pub const fn is_none(self) -> bool {
         self.place == 0
+    }
+
+    /// The same place as that of a record of another type, for a handle that may name one of several: `Mem::kind_of` says
+    /// which, and a use as the wrong one is caught like any other.
+    #[inline(always)]
+    pub const fn cast<U: ?Sized>(self) -> Ref<U> {
+        Ref::at(self.place)
     }
 
     #[inline(always)]
@@ -162,18 +191,8 @@ pub unsafe trait Record: 'static {
 
     fn trace(&self, tracer: &mut Tracer<'_>);
 
-    /// The places a reference to a record of the size `places` covers: its size, and at least its fields.
-    #[inline(always)]
-    fn span(places: usize) -> usize {
-        let fields = Self::BASE.div_ceil(PLACE);
-        if Self::Tail::EACH == 0 {
-            fields
-        } else if fields <= 1 {
-            places
-        } else {
-            places.max(fields)
-        }
-    }
+    /// Places the fields before the row take, the least any record of the type has.
+    const FIELDS: usize = Self::BASE.div_ceil(PLACE);
 
     /// Places a record with `tail` elements in its tail takes.
     #[inline(always)]
@@ -191,29 +210,35 @@ pub unsafe trait Record: 'static {
 pub struct Kind {
     pub(crate) kind: u8,
     pub(crate) name: &'static str,
-    /// Traces the record at the address, of as many places as said.
-    pub(crate) trace: unsafe fn(*const u8, usize, &mut Tracer<'_>),
+    /// Traces the record that these words, all of them, are.
+    pub(crate) trace: fn(&[AtomicU64], &mut Tracer<'_>),
 }
 
 impl Kind {
     pub const fn of<T: Record + ?Sized>() -> Kind {
-        /// # Safety
-        /// `at` is a live record of type `T` of `places` places.
-        unsafe fn trace<T: Record + ?Sized>(at: *const u8, places: usize, tracer: &mut Tracer<'_>) {
-            // SAFETY: the caller's promise.
-            unsafe { (*T::cast(at.cast_mut(), places)).trace(tracer) };
-        }
         Kind {
             kind: T::KIND,
             name: T::NAME,
-            trace: trace::<T>,
+            trace: |words, tracer| words_as::<T>(words).trace(tracer),
         }
     }
 }
 
+/// The record of type `T` that `words`, all of them, are: called while a world's tables are borrowed, so that nobody
+/// writes them.
+pub(crate) fn words_as<T: Record + ?Sized>(words: &[AtomicU64]) -> &T {
+    assert!(
+        words.len() >= T::FIELDS,
+        "a {} shorter than its fields",
+        T::NAME
+    );
+    // SAFETY: as many places as the record is said to have, at least its fields, and any bits are a `T`.
+    unsafe { &*T::cast(words.as_ptr().cast_mut().cast(), words.len()) }
+}
+
 /// Declares a record type: `record! { struct Pair = 7 { flags: u16, count: u32, left: Value, right: Value, } }`.
 ///
-/// The number is the type's kind, 1 to 252, one for each type of the renderer. The fields follow a head of two bytes and
+/// The number is the type's kind, 1 to 251, one for each type of the renderer. The fields follow a head of two bytes and
 /// leave no padding: the declaration does not compile otherwise, and says so. The last field may be a row such as
 /// `cells: [Value]`, whose length is given where the record is made. `refused.rs` holds what does not compile.
 #[macro_export]

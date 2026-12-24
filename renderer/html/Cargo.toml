@@ -1,0 +1,16 @@
+# The HTML parser: the tokenizer and the tree builder, one machine that rests anywhere in its input.
+[package]
+name = "renderer-html"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-content.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-js.workspace = true

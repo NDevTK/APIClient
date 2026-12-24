@@ -122,6 +122,17 @@ impl Value {
         }
     }
 
+    /// The value whose bits are `word`: any 64 bits are one.
+    #[inline(always)]
+    pub(crate) const fn of(word: u64) -> Value {
+        Value(word)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn word(self) -> u64 {
+        self.0
+    }
+
     /// The place the value names, if it is a handle of any kind.
     #[inline(always)]
     pub(crate) fn place(self) -> Option<u64> {

@@ -1,5 +1,5 @@
 //! Chromium net/filter/brotli_source_stream_unittest.cc at 159.0.8154.112, case for case, over the files of its
-//! net/data/filter_unittests that brotli/ carries.
+//! net/data/filter_unittests that the compression crate carries.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,10 +16,13 @@ use crate::base::net_errors::{ERR_CONTENT_DECODING_FAILED, ERR_IO_PENDING, NetEr
 const DEFAULT_BUFFER_SIZE: usize = 4096;
 const SMALL_BUFFER_SIZE: usize = 128;
 
-const SOURCE_DATA: &[u8] = include_bytes!("../brotli/filter_unittests/google.txt");
-const ENCODED: &[u8] = include_bytes!("../brotli/filter_unittests/google.br");
-const ENCODED_WITH_DICTIONARY: &[u8] = include_bytes!("../brotli/filter_unittests/google.sbr");
-const DICTIONARY: &[u8] = include_bytes!("../brotli/filter_unittests/test.dict");
+const SOURCE_DATA: &[u8] =
+    include_bytes!("../../../compression/src/brotli/filter_unittests/google.txt");
+const ENCODED: &[u8] = include_bytes!("../../../compression/src/brotli/filter_unittests/google.br");
+const ENCODED_WITH_DICTIONARY: &[u8] =
+    include_bytes!("../../../compression/src/brotli/filter_unittests/google.sbr");
+const DICTIONARY: &[u8] =
+    include_bytes!("../../../compression/src/brotli/filter_unittests/test.dict");
 
 /// TestCompletionCallback: the result its callback was run with, not yet taken.
 #[derive(Clone, Default)]

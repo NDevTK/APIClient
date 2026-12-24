@@ -1,0 +1,573 @@
+//! The search for a shortest text that every test answers as asked.
+
+use crate::alphabet::{Alphabet, Classes, is_lead, is_trail, units};
+use crate::pattern::Automaton;
+use crate::stage::{Stage, reach};
+use crate::test::{Counter, Test};
+use renderer_base::{Text, Work};
+use renderer_regexp::{Instruction, Program};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// What a step came to.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// The work given is used up. Who asked goes on without an example meanwhile.
+    More,
+    /// A text of the fewest characters that has every answer, but for those of the tests [`Search::held`] does not count.
+    Text(Text),
+    /// No text has.
+    None,
+    /// None was found, and texts were left out that a test does not hold: some text may still have every answer.
+    Unproven,
+}
+
+/// A question a path asked, and the answer it took.
+#[derive(Clone, Debug)]
+pub struct Question {
+    pub test: Test,
+    pub yes: bool,
+    /// What lies between the text sought and the string the question was about, from the text on. [`crate::is_counted`] holds of them.
+    pub stages: Vec<Stage>,
+}
+
+impl From<(Test, bool)> for Question {
+    fn from((test, yes): (Test, bool)) -> Question {
+        Question {
+            test,
+            yes,
+            stages: Vec::new(),
+        }
+    }
+}
+
+/// A test that runs beside the others, and the answer it has to give.
+struct Runner {
+    kind: Kind,
+    yes: bool,
+    stages: Vec<Stage>,
+    /// Whether a text was left out that the test does not hold.
+    left_out: bool,
+}
+
+enum Kind {
+    Counter(Counter),
+    Pattern(Automaton, Arc<Program>),
+}
+
+/// How many units are left from one on, itself included; `None` for more than any stage asks.
+type Left = Option<u32>;
+
+impl Runner {
+    fn new(kind: Kind, yes: bool, stages: Vec<Stage>) -> Runner {
+        Runner {
+            kind,
+            yes,
+            stages,
+            left_out: false,
+        }
+    }
+
+    /// The numbers of its state: the test's, then for each stage the units that came to it, or those a split counts, as far as
+    /// it counts them.
+    fn size(&self) -> usize {
+        self.test_size() + self.stages.len()
+    }
+
+    fn test_size(&self) -> usize {
+        match &self.kind {
+            Kind::Counter(_) => 2,
+            Kind::Pattern(automaton, _) => automaton.size(),
+        }
+    }
+
+    /// Reads a character that comes to the stage numbered so; whether the answer can still come out as asked. Decided, the
+    /// state is one for all.
+    fn step(&mut self, state: &mut [u32], stage: usize, c: u32, left: Left) -> bool {
+        let size = self.test_size();
+        let mut passed = [None; 2];
+        let mut count = 0;
+        for unit in units(c) {
+            let mut left = left.map(|left| left - count);
+            let mut inside = true;
+            for (i, stage) in self.stages.iter().enumerate().skip(stage) {
+                match stage {
+                    Stage::Around(_, after) => left = left.map(|left| left + after.len() as u32),
+                    Stage::Cut(cut) => {
+                        let at = &mut state[size + i];
+                        inside = cut.has(*at, left);
+                        if !inside {
+                            *at = (*at + 1).min(cut.most());
+                            break;
+                        }
+                        left = cut.left(*at, left);
+                        *at = (*at + 1).min(cut.most());
+                    }
+                    Stage::Split(split) => {
+                        let at = &mut state[size + i];
+                        inside = split.has(*at, unit);
+                        *at = (*at + u32::from(unit == split.unit)).min(split.most());
+                        if !inside {
+                            break;
+                        }
+                    }
+                }
+            }
+            passed[count as usize] = inside.then_some(u32::from(unit));
+            count += 1;
+        }
+        let state = &mut state[..size];
+        match passed {
+            [None, None] => true,
+            [Some(_), None] if count == 1 => self.test(state, c),
+            [Some(_), Some(_)] => self.test(state, c),
+            // Half of a character past the BMP: which others are like it the classes do not say of a pattern's.
+            [Some(half), None] | [None, Some(half)] => {
+                self.left_out |= matches!(self.kind, Kind::Pattern(..));
+                self.test(state, half)
+            }
+        }
+    }
+
+    fn test(&mut self, state: &mut [u32], c: u32) -> bool {
+        let decided = match &mut self.kind {
+            Kind::Counter(counter) => {
+                let read = units(c).fold((state[0], state[1]), |state, unit| {
+                    counter.step(state, unit)
+                });
+                (state[0], state[1]) = read;
+                if counter.is_outside(read) {
+                    self.left_out = true;
+                    return false;
+                }
+                counter.decided(read)
+            }
+            Kind::Pattern(automaton, _) => {
+                if automaton.code_points() {
+                    automaton.step(state, c);
+                } else {
+                    units(c).for_each(|unit| automaton.step(state, u32::from(unit)));
+                }
+                automaton.decided(state)
+            }
+        };
+        decided.is_none_or(|yes| yes == self.yes)
+    }
+
+    /// The state that a text sought of this length begins in; `None` where the answer cannot come out as asked any more.
+    fn begin(&mut self, length: Left, work: &mut Work) -> Option<Vec<u32>> {
+        let (mut state, decided) = match &self.kind {
+            Kind::Counter(counter) => {
+                let begin = counter.begin();
+                (vec![begin.0, begin.1], counter.decided(begin))
+            }
+            Kind::Pattern(automaton, _) => (automaton.begin(), None),
+        };
+        if decided.is_some_and(|yes| yes != self.yes) {
+            return None;
+        }
+        state.resize(self.size(), 0);
+        // What comes to each stage is this long.
+        let mut lengths = vec![length];
+        for stage in &self.stages {
+            let length = lengths[lengths.len() - 1];
+            lengths.push(match stage {
+                Stage::Around(before, after) => {
+                    length.map(|length| length + (before.len() + after.len()) as u32)
+                }
+                Stage::Cut(cut) => cut.length(length),
+                // No stage behind it asks: see `is_counted`.
+                Stage::Split(_) => None,
+            });
+        }
+        // The text around the outermost comes first.
+        for i in (0..self.stages.len()).rev() {
+            if let Stage::Around(before, after) = &self.stages[i] {
+                let left = lengths[i].map(|length| length + after.len() as u32);
+                let before = before.clone();
+                work.charge(before.len() as u64);
+                if !self.read(&mut state, i + 1, &before, left) {
+                    return None;
+                }
+            }
+        }
+        Some(state)
+    }
+
+    /// Reads a text that is given and comes to this stage, with so many units behind it; whether the answer can still come
+    /// out as asked.
+    fn read(&mut self, state: &mut [u32], stage: usize, text: &Text, behind: Left) -> bool {
+        let mut left = behind.map(|behind| behind + text.len() as u32);
+        let mut characters = char::decode_utf16(text.units());
+        characters.all(|c| {
+            let c = c.map_or_else(|e| u32::from(e.unpaired_surrogate()), u32::from);
+            let on = self.step(state, stage, c, left);
+            left = left.map(|left| left - units(c).count() as u32);
+            on
+        })
+    }
+
+    /// Whether the text that ends here has the answer, with what stands behind it.
+    fn ends(&mut self, state: &[u32], work: &mut Work) -> bool {
+        let mut state = state.to_vec();
+        for i in 0..self.stages.len() {
+            if let Stage::Around(_, after) = &self.stages[i]
+                && !after.is_empty()
+            {
+                let after = after.clone();
+                work.charge(after.len() as u64);
+                if !self.read(&mut state, i + 1, &after, Some(0)) {
+                    return false;
+                }
+            }
+        }
+        let size = self.test_size();
+        self.answers(&state[..size])
+    }
+
+    fn answers(&mut self, state: &[u32]) -> bool {
+        let answer = match &mut self.kind {
+            Kind::Counter(counter) => counter.answer((state[0], state[1])),
+            Kind::Pattern(automaton, _) => Some(automaton.matches(state)),
+        };
+        self.left_out |= answer.is_none();
+        answer == Some(self.yes)
+    }
+}
+
+/// A text found on the way: the one it goes on from, and the character more.
+#[derive(Clone, Copy)]
+struct Node {
+    before: u32,
+    character: u32,
+}
+
+/// No node: the empty text goes on from none.
+const NONE: u32 = u32::MAX;
+/// The payload, where a character is named.
+const PAYLOAD: u32 = u32::MAX;
+
+/// A search in progress. It is no path's state: it follows from the alphabet and the tests alone.
+pub struct Search {
+    alphabet: Alphabet,
+    runners: Vec<Runner>,
+    held: usize,
+    classes: Classes,
+    characters: Vec<u32>,
+    nodes: Vec<Node>,
+    /// What the text has to hold once, as it stands and whatever the alphabet is.
+    payload: Option<Text>,
+    /// The most units left that a stage asks for, if one counts from an end. A text then goes on in as many ways as it may
+    /// come to that: at each character it either is so near its end or is not.
+    reach: Option<u32>,
+    /// Every node's state, in a row, `size` numbers each: the runners', then the units left, or `NONE` for more than `reach`,
+    /// and 1 once the payload was read.
+    states: Vec<u32>,
+    size: usize,
+    seen: HashSet<Box<[u32]>>,
+    phase: Phase,
+}
+
+enum Phase {
+    /// Lists what the runner tells apart, from its instruction numbered so on.
+    Classes {
+        runner: usize,
+        at: usize,
+    },
+    /// Goes on from the node by the character numbered so.
+    Expand {
+        node: usize,
+        by: usize,
+    },
+    Ended(Answer),
+}
+
+impl Search {
+    /// A search for a text over the alphabet that has the answer to each question.
+    pub fn new<Q: Into<Question>>(
+        alphabet: Alphabet,
+        questions: impl IntoIterator<Item = Q>,
+    ) -> Search {
+        let mut runners = Vec::new();
+        let mut held = 0;
+        for Question { test, yes, stages } in questions.into_iter().map(Q::into) {
+            let kind = match (&test, Counter::new(&test)) {
+                (_, Some(counter)) => Some(Kind::Counter(counter)),
+                (Test::Pattern(program), _) => Automaton::new(program.clone())
+                    .map(|automaton| Kind::Pattern(automaton, program.clone())),
+                _ => unreachable!("every test but a pattern has a counter"),
+            };
+            // A test no automaton holds counts as any text in both its answers.
+            held += usize::from(kind.is_some());
+            runners.extend(kind.map(|kind| Runner::new(kind, yes, stages)));
+        }
+        let size = runners.iter().map(Runner::size).sum::<usize>() + 2;
+        let reach = runners
+            .iter()
+            .filter_map(|runner| reach(&runner.stages))
+            .max();
+        Search {
+            alphabet,
+            runners,
+            held,
+            classes: Classes::default(),
+            characters: Vec::new(),
+            nodes: Vec::new(),
+            payload: None,
+            reach,
+            states: Vec::new(),
+            size,
+            seen: HashSet::new(),
+            phase: Phase::Classes { runner: 0, at: 0 },
+        }
+    }
+
+    /// Asks that the text hold these units once: an attack's, which stand as they are and are no choice of the search. Only
+    /// before the first step.
+    #[must_use]
+    pub fn with_payload(mut self, payload: Text) -> Search {
+        self.payload = Some(payload);
+        self
+    }
+
+    /// How many of the tests the search counts. The others are any text's.
+    pub fn held(&self) -> usize {
+        self.held
+    }
+
+    /// Goes on until the work is used up or the answer is known.
+    pub fn step(&mut self, work: &mut Work) -> Answer {
+        while !work.is_done() && !matches!(self.phase, Phase::Ended(_)) {
+            work.charge(1);
+            match self.phase {
+                Phase::Classes { runner, at } => self.list(runner, at, work),
+                Phase::Expand { node, by } => self.expand(node, by, work),
+                Phase::Ended(_) => unreachable!("the loop ends with the search"),
+            }
+        }
+        match &self.phase {
+            Phase::Ended(answer) => answer.clone(),
+            _ => Answer::More,
+        }
+    }
+
+    fn list(&mut self, runner: usize, at: usize, work: &mut Work) {
+        let classes = &mut self.classes;
+        for stage in self
+            .runners
+            .get(runner)
+            .map_or(&[][..], |runner| &runner.stages)
+        {
+            if let Stage::Split(split) = stage
+                && at == 0
+            {
+                classes.units([(split.unit.into(), split.unit.into())]);
+            }
+        }
+        let more = match self.runners.get(runner).map(|runner| &runner.kind) {
+            None => {
+                self.characters = classes.representatives(&self.alphabet);
+                self.characters
+                    .extend(self.payload.is_some().then_some(PAYLOAD));
+                work.charge(self.characters.len() as u64);
+                self.begin(work);
+                return;
+            }
+            Some(Kind::Counter(counter)) => {
+                counter.units().into_iter().for_each(|range| {
+                    classes.units([(range.0.into(), range.1.into())]);
+                    work.charge(1);
+                });
+                false
+            }
+            Some(Kind::Pattern(automaton, program)) => {
+                let mut add = |ranges: &mut dyn Iterator<Item = (u32, u32)>| {
+                    if automaton.code_points() {
+                        classes.characters(ranges)
+                    } else {
+                        classes.units(ranges)
+                    }
+                };
+                let sets = program.sets.len();
+                if at < sets {
+                    add(&mut program.sets[at].ranges().inspect(|_| work.charge(1)));
+                } else if at == sets {
+                    for end in [0x0A, 0x0D, 0x2028, 0x2029] {
+                        add(&mut [(end, end)].into_iter());
+                    }
+                } else if let Instruction::Character { character, .. } = program.code[at - sets - 1]
+                {
+                    add(&mut [(character, character)].into_iter());
+                }
+                at < sets + program.code.len()
+            }
+        };
+        self.phase = if more {
+            Phase::Classes { runner, at: at + 1 }
+        } else {
+            Phase::Classes {
+                runner: runner + 1,
+                at: 0,
+            }
+        };
+    }
+
+    /// Begins at the empty text, for texts of each length up to `reach` and for longer ones.
+    fn begin(&mut self, work: &mut Work) {
+        self.phase = Phase::Expand { node: 0, by: 0 };
+        let lengths = self.reach.map_or(0..0, |reach| 0..reach + 1);
+        for length in lengths.map(Some).chain([None]) {
+            let states = self
+                .runners
+                .iter_mut()
+                .map(|runner| runner.begin(length, work))
+                .collect::<Option<Vec<_>>>();
+            work.charge(1);
+            let Some(states) = states else { continue };
+            let ends = [length.unwrap_or(NONE), u32::from(self.payload.is_none())];
+            let root = Node {
+                before: NONE,
+                character: 0,
+            };
+            self.take(root, [&states.concat()[..], &ends].concat().into(), work);
+            if matches!(self.phase, Phase::Ended(_)) {
+                return;
+            }
+        }
+    }
+
+    /// Takes a text that has not been seen to stand where this one does; it is the answer where every test ends as asked.
+    fn take(&mut self, node: Node, state: Box<[u32]>, work: &mut Work) {
+        if self.seen.contains(&state) {
+            return;
+        }
+        let mut rest = &state[..];
+        let left = state[self.size - 2];
+        let whole = state[self.size - 1] == 1 && (left == 0 || self.reach.is_none());
+        let ends = whole
+            && self.runners.iter_mut().all(|runner| {
+                let (own, others) = rest.split_at(runner.size());
+                rest = others;
+                runner.ends(own, work)
+            });
+        self.nodes.push(node);
+        if ends {
+            self.phase = Phase::Ended(Answer::Text(self.text()));
+            return;
+        }
+        self.states.extend_from_slice(&state);
+        self.seen.insert(state);
+    }
+
+    /// The text of the node taken last.
+    fn text(&self) -> Text {
+        let mut characters = Vec::new();
+        let mut node = self.nodes[self.nodes.len() - 1];
+        while node.before != NONE {
+            characters.push(node.character);
+            node = self.nodes[node.before as usize];
+        }
+        let mut text: Vec<u16> = Vec::new();
+        for character in characters.into_iter().rev() {
+            match &self.payload {
+                Some(payload) if character == PAYLOAD => text.extend(payload.units()),
+                _ => text.extend(units(character)),
+            }
+        }
+        Text::from_units(&text)
+    }
+
+    fn expand(&mut self, node: usize, by: usize, work: &mut Work) {
+        if node == self.nodes.len() {
+            let proven = !self.runners.iter().any(|runner| runner.left_out);
+            self.phase = Phase::Ended(if proven {
+                Answer::None
+            } else {
+                Answer::Unproven
+            });
+            return;
+        }
+        let Some(&character) = self.characters.get(by) else {
+            self.phase = Phase::Expand {
+                node: node + 1,
+                by: 0,
+            };
+            return;
+        };
+        self.phase = Phase::Expand { node, by: by + 1 };
+        // A lead and a trail beside each other are one character, which has its own.
+        if is_trail(character) && is_lead(self.nodes[node].character) {
+            return;
+        }
+        let from = node * self.size..(node + 1) * self.size;
+        let payload = self.payload.clone().filter(|_| character == PAYLOAD);
+        let count = match &payload {
+            Some(payload) => payload.len() as u32,
+            None => units(character).count() as u32,
+        };
+        if payload.is_some() {
+            // Once.
+            if self.states[from.end - 1] == 1 {
+                return;
+            }
+            work.charge(payload.as_ref().map_or(0, |payload| payload.len() as u64));
+        }
+        // How many units are left before this character, where that is known.
+        let known = Some(self.states[from.end - 2]).filter(|left| *left != NONE);
+        let near = match (known, self.reach) {
+            (Some(left), _) if left < count => return,
+            (Some(left), _) => left..left + 1,
+            (None, Some(reach)) => (reach + 1).max(count)..reach + 1 + count,
+            (None, None) => 0..0,
+        };
+        let far = known.is_none().then_some(None);
+        for left in near.map(Some).chain(far) {
+            let state = self.states[from.clone()].into();
+            self.go_on(
+                node,
+                character,
+                payload.as_ref(),
+                (left, count),
+                state,
+                work,
+            );
+            if matches!(self.phase, Phase::Ended(_)) {
+                return;
+            }
+        }
+    }
+
+    /// The text of the node with the character more, `count` units, where so many are left before it.
+    fn go_on(
+        &mut self,
+        node: usize,
+        character: u32,
+        payload: Option<&Text>,
+        (left, count): (Left, u32),
+        mut state: Box<[u32]>,
+        work: &mut Work,
+    ) {
+        let behind = left.map(|left| left - count);
+        state[self.size - 2] = behind.unwrap_or(NONE);
+        state[self.size - 1] |= u32::from(payload.is_some());
+        let mut rest = &mut state[..];
+        for runner in &mut self.runners {
+            let (own, others) = std::mem::take(&mut rest).split_at_mut(runner.size());
+            rest = others;
+            let on = match payload {
+                Some(payload) => runner.read(own, 0, payload, behind),
+                None => runner.step(own, 0, character, left),
+            };
+            if !on {
+                return;
+            }
+        }
+        for runner in &mut self.runners {
+            if let Kind::Pattern(automaton, _) = &mut runner.kind {
+                work.charge(std::mem::take(&mut automaton.visited));
+            }
+        }
+        let before = u32::try_from(node).expect("2^32 texts, more than memory holds");
+        self.take(Node { before, character }, state, work);
+    }
+}

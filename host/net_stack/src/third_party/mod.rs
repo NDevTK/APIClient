@@ -3,5 +3,3 @@
 
 pub mod fiat;
 pub mod serde_json_lenient;
-pub mod zlib;
-pub mod zstd;

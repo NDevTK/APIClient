@@ -49,6 +49,7 @@
 #include "core/dom/attr.h"
 #include "core/loader/data_block.h"   /* HTML §4.12.1's data block text */
 #include "core/dom/name_intern.h"  /* a node's names belong to its document */
+#include "core/html/html_image.h"   /* an img's adopting steps */
 #include "core/dom/node_heap.h"    /* and its storage to the agent */
 #include "core/dom/node_interface.h"
 #include "core/dom/text_content.h"
@@ -592,6 +593,7 @@ static void node_adopting_steps(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_
 {
     lxb_html_template_element_t *t;
 
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) html_image_adopted(ctx, lxb_dom_interface_element(n));   /* HTML §4.8.4.3.2 */
     if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || !lxb_html_tree_node_is(n, LXB_TAG_TEMPLATE)) return;
     t = lxb_html_interface_template(n);
     /* HTML §4.12.3 gives a template its contents when it is created. */
