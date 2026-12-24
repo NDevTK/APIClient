@@ -367,6 +367,45 @@ fn the_zone(sans: &[u8], mono: &[u8]) {
     }
 }
 
+/// The machine's own fonts have each generic family that a page begins with.
+fn the_machine() {
+    let around = Surroundings::of_the_process();
+    let mut t = FontTable::of(&around, None, &mut scanner(&[SWITCH])).expect("a table");
+    println!("ok    the machine: {:?}", t.made);
+    let say = |t: &mut FontTable, question| {
+        let font = t.ask(&question).expect("a question");
+        let bytes = font.map(|font| t.file(font.file).expect("its bytes").len());
+        println!("      {question:?}: {font:?}, {bytes:?} bytes");
+        font.is_some()
+    };
+    let look = REGULAR;
+    use fonts::Generic::*;
+    for kind in [Standard, Serif, SansSerif, Monospace, SystemUi] {
+        assert!(say(&mut t, Question::Generic { kind, look }), "{kind:?}");
+    }
+    for (character, language) in [
+        (0x416, "ru"),
+        (0x628, "ar"),
+        (0x5D0, "he"),
+        (0xE01, "th"),
+        (0x915, "hi"),
+        (0x4E00, "ja"),
+        (0x4E00, "zh-CN"),
+        (0x4E00, "zh-TW"),
+        (0xAC00, "ko"),
+        (0x2200, "en"),
+        (0x1F600, "en"),
+    ] {
+        let language = Str::new(language).expect("it is short");
+        let question = Question::Character {
+            character,
+            language,
+        };
+        // Which of these a machine has is its own: they are for whoever reads this.
+        say(&mut t, question);
+    }
+}
+
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     let args: Vec<String> = std::env::args().collect();
@@ -390,5 +429,6 @@ fn main() {
     the_table(&sans, &mono);
     a_collection(&sans, &mono);
     the_zone(&sans, &mono);
+    the_machine();
     println!("font_process: every row holds");
 }
