@@ -77,6 +77,15 @@ pub static ANY: TypeId = {
     i as TypeId
 };
 
+/// That of DOMString.
+pub static TEXT: TypeId = {
+    let mut i = 0;
+    while !matches!(TYPES[i], Type::Text(TextKind::Plain)) {
+        i += 1;
+    }
+    i as TypeId
+};
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Given {
     Required,

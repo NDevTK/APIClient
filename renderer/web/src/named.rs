@@ -10,17 +10,13 @@ use crate::storage;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, QName};
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_idl::{Home, TYPES, TextKind, Type, TypeId};
+use renderer_idl::{Home, TEXT};
 use renderer_js::builtins::{Call, Names, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Next, Step, operands};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::property::{Key, Place, Property};
 use renderer_js::store::{Name, PLAIN, Store};
-
-/// DOMString.
-const TEXT: TypeId = 0;
-const _: () = assert!(matches!(TYPES[TEXT as usize], Type::Text(TextKind::Plain)));
 
 /// `dataset` of an HTML, SVG or MathML element.
 pub fn dataset(call: &mut Call<'_, '_>) -> Result<Value, Stop> {

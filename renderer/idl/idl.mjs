@@ -23,22 +23,92 @@ const FILE = here("src/table.rs");
 const asked = process.argv.indexOf("--ask");
 const lacks = new Set(asked < 0 ? readFileSync(here("lacks.txt"), "utf8").split("\n") : []);
 
-// A name may end in `*`. What a file declares beside these is no type a value can have.
+// One a line and in alphabetical order, so that two changes that add some meet in none. A name may have a `*`. What a file declares beside these is no type a value can have.
 const INTERFACES = `
-  EventTarget Event CustomEvent UIEvent MouseEvent KeyboardEvent FocusEvent InputEvent CompositionEvent PointerEvent WheelEvent
-  ErrorEvent PromiseRejectionEvent MessageEvent PopStateEvent HashChangeEvent PageTransitionEvent BeforeUnloadEvent ProgressEvent
-  SubmitEvent ToggleEvent StorageEvent
-  AbortController AbortSignal DOMException
-  Node Document HTMLDocument XMLDocument DocumentType DocumentFragment ShadowRoot Element Attr CharacterData Text CDATASection
-  ProcessingInstruction Comment
-  NodeList HTMLCollection HTMLFormControlsCollection RadioNodeList HTMLOptionsCollection HTMLAllCollection NamedNodeMap
-  DOMTokenList DOMStringMap
-  DOMImplementation AbstractRange StaticRange Range NodeIterator TreeWalker NodeFilter MutationObserver MutationRecord
-  XPathResult XPathExpression XPathEvaluator DOMParser XMLSerializer
-  HTML*Element SVGElement MathMLElement
-  Window Location History Navigator Storage
-  Headers Request Response
-  Performance PerformanceEntry PerformanceMark PerformanceMeasure PerformanceTiming PerformanceObserver PerformanceObserverEntryList Crypto IdleDeadline MessageChannel MessagePort
+  AbortController
+  AbortSignal
+  AbstractRange
+  Attr
+  BeforeUnloadEvent
+  CDATASection
+  CharacterData
+  Comment
+  CompositionEvent
+  Crypto
+  CustomEvent
+  Document
+  DocumentFragment
+  DocumentType
+  DOMException
+  DOMImplementation
+  DOMParser
+  DOMStringMap
+  DOMTokenList
+  Element
+  ErrorEvent
+  Event
+  EventTarget
+  FocusEvent
+  HashChangeEvent
+  Headers
+  History
+  HTML*Element
+  HTMLAllCollection
+  HTMLCollection
+  HTMLDocument
+  HTMLFormControlsCollection
+  HTMLOptionsCollection
+  IdleDeadline
+  InputEvent
+  KeyboardEvent
+  Location
+  MathMLElement
+  MessageChannel
+  MessageEvent
+  MessagePort
+  MouseEvent
+  MutationObserver
+  MutationRecord
+  NamedNodeMap
+  Navigator
+  Node
+  NodeFilter
+  NodeIterator
+  NodeList
+  PageTransitionEvent
+  Performance
+  PerformanceEntry
+  PerformanceMark
+  PerformanceMeasure
+  PerformanceObserver
+  PerformanceObserverEntryList
+  PerformanceTiming
+  PointerEvent
+  PopStateEvent
+  ProcessingInstruction
+  ProgressEvent
+  PromiseRejectionEvent
+  RadioNodeList
+  Range
+  Request
+  Response
+  ShadowRoot
+  StaticRange
+  Storage
+  StorageEvent
+  SubmitEvent
+  SVGElement
+  Text
+  ToggleEvent
+  TreeWalker
+  UIEvent
+  WheelEvent
+  Window
+  XMLDocument
+  XMLSerializer
+  XPathEvaluator
+  XPathExpression
+  XPathResult
 `.trim().split(/\s+/);
 
 // HTML §2.3.3 Keywords and enumerated attributes, and which IDL attributes are "limited to only known values": the standard
