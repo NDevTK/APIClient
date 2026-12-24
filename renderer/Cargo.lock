@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "cookies"
+version = "0.0.0"
+
+[[package]]
 name = "renderer-base"
 version = "0.0.0"
 
@@ -142,6 +146,7 @@ dependencies = [
 name = "renderer-web"
 version = "0.0.0"
 dependencies = [
+ "cookies",
  "renderer-base",
  "renderer-compile",
  "renderer-content",

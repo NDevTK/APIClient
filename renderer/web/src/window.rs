@@ -2,6 +2,7 @@
 //! outside, so the first read of each on a path asks who holds it (`Machine::ReadSource`), and the later ones find it.
 
 use crate::convert::given_back;
+use crate::cookie::Cookies;
 use crate::given::Given;
 use crate::member::{Act, Built, does};
 use crate::platform;
@@ -37,6 +38,7 @@ record! {
         location: Value,
         /// Of each `storage::Kind`: a hole, its area, or the object that a script found it by.
         pub areas: [Value; 2],
+        pub cookies: Ref<Cookies>,
     }
 }
 
@@ -176,6 +178,15 @@ pub fn open(
         Value::handle::<{ tag::STATE }, _>(state),
     );
     document
+}
+
+/// What the visit has for one of `SOURCES`, whatever the path read there.
+pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
+    let place = SOURCES.iter().position(|of| of.0 == name);
+    let held = mem.get(window(interpreter, mem)).held;
+    let place = place.expect("one of the sources") as u32;
+    let text = held.get(mem, place).expect("a text for each source");
+    renderer_js::text::whole(interpreter.store, mem, text).to_string()
 }
 
 /// The state of the global object.

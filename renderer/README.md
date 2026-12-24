@@ -19,7 +19,8 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
-`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
+`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. One crate comes from outside this
+directory: `cookies`, the rules of a cookie that is set, which the zone's store and `document.cookie` must have alike.
 
 | Crate | Holds | Uses |
 |---|---|---|
