@@ -334,13 +334,7 @@ void        session_history_set_scroll_restoration(JSContext *ctx, const char *m
  * spelling the atom itself is a second place the field's name lives, and the first rename breaks the one that
  * is not checked.
  *
- * THE KEY AND THE ID ARE DERIVED, NOT DRAWN AT RANDOM — the same rule and the same reason core/file/blob.c
- * gives for a blob URL's UUID. §7.4.1.1 says each is "the result of generating a random UUID"; this engine is
- * deterministic on purpose, because a time-travel resume must produce the byte-identical key or a flow that
- * stored one and a flow that resumes to traverse by it disagree about which entry they mean. A counter on the
- * per-realm record is unique by construction rather than with high probability, and because the counter is a
- * property the COW delta captures, two arms of a fork minting an entry at the same source line mint the same
- * key — which is what makes two timelines comparable rather than accidentally distinct. */
+ * The key and the id are §7.4.1.1's "result of generating a random UUID", drawn from core/crypto/random_source.h. */
 /* §7.4.1.4's GET SESSION HISTORY ENTRIES FOR THE NAVIGATION API, at the traversable's CURRENT session history
    step — the same-origin contiguous run around the entry this document is at, which is the only part of the
    session history §7.2.6 ever exposes. A new Array of the entries themselves; OWNED. */

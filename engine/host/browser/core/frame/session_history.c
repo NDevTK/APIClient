@@ -9,6 +9,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/crypto/random_source.h"
 #include "core/agent_state.h"
 #include "core/dom/document.h"
 #include "core/events/event_target.h"
@@ -136,11 +137,6 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
 #define SH_R_STATE   "state"
 #define SH_R_LENGTH  "length"
 #define SH_R_INDEX   "index"
-/* THE COUNTER §7.4.1.1's "generate a random UUID" IS ANSWERED FROM — see session_history.h for why a counter
-   and not a draw. It is on the RECORD rather than in a C static for the reason core/file/blob.c's mint counter
-   is: a static is one number for the whole agent, so two arms of a fork minting an entry at the same source
-   line would get DIFFERENT keys, which is precisely what the determinism exists to prevent. */
-#define SH_R_UUID    "uuidCounter"
 #define SH_R_KEPT    "keptScroll"   /* the {x, y} the Document's load scrolls to (session_history_kept_scroll) */
 
 static void sh_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
@@ -317,21 +313,13 @@ static JSValue sh_document_state_new(JSContext *ctx)
     return ds;
 }
 
-/* §7.4.1.1's "the result of GENERATING A RANDOM UUID", answered deterministically — see session_history.h for
-   why, and core/file/blob.c for the same rule stated where it was first paid for. The shape is a version-4
-   UUID's, because a page reads these as opaque UUID strings and some of them validate the shape; what fills it
-   is this DOCUMENT's id and a counter on the per-realm record, which makes it unique by construction across
-   every entry of every document in the agent rather than unique with high probability. OWNED. */
+/* §7.4.1.1's "the result of generating a random UUID". OWNED. */
 static JSValue sh_mint_uuid(JSContext *ctx)
 {
-    JSValue rec = sh_record(ctx);
-    uint32_t n = rec_uint(ctx, rec, SH_R_UUID);
-    char buf[40];
+    char uuid[RANDOM_UUID_SIZE];
 
-    rec_set_uint(ctx, rec, SH_R_UUID, n + 1);
-    JS_FreeValue(ctx, rec);
-    snprintf(buf, sizeof buf, "%08x-0000-4000-8000-%012x", (unsigned)document_doc(ctx), (unsigned)n);
-    return JS_NewString(ctx, buf);
+    random_source_uuid(CONCOLIC_ENV_CALL_HISTORY_ENTRY_UUID, uuid);
+    return JS_NewString(ctx, uuid);
 }
 
 /* §7.4.1.1's "a session history entry is a struct with the following items", built with the seven this engine
@@ -2939,7 +2927,6 @@ static void session_history_install_realm(JSContext *ctx)
     JS_SetPropertyStr(ctx, rec, SH_R_STATE, JS_NULL);
     JS_SetPropertyStr(ctx, rec, SH_R_LENGTH, JS_NewUint32(ctx, 0));
     JS_SetPropertyStr(ctx, rec, SH_R_INDEX, JS_NewUint32(ctx, 0));
-    JS_SetPropertyStr(ctx, rec, SH_R_UUID, JS_NewUint32(ctx, 0));
     realm_value_set(ctx, g_slot, rec);
 }
 

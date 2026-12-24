@@ -55,7 +55,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/crypto/aes_gcm_key.h"
-#include "core/crypto/crypto.h"
+#include "core/crypto/random_source.h"
 #include "core/crypto/crypto_key.h"
 #include "core/crypto/jwk.h"
 #include "core/idl_slots.h"
@@ -278,15 +278,12 @@ JSValue aes_gcm_generate_key(JSContext *ctx, uint32_t length_bits, bool extracta
         return JS_ThrowDOMException(ctx, "OperationError", "%s",
                                     "an AES-GCM key must be 128, 192 or 256 bits long");
     /* STEP 3: "Generate an AES key of length equal to the length member of normalizedAlgorithm." The source is
-       §10.1's stream, reached through crypto.h's entry so that the draw counts this realm's Crypto carries
-       name it — that header states what a second stream would cost a forked search.
-       Step 4 — "If the key generation step fails, then throw an OperationError" — has no arm here, and that is
-       a statement rather than an omission: the draw is a counter mixer over a name that cannot fail, so
-       the step's condition is false by construction. A device-backed source would put its failure here. */
+       random_source.h's, whose draw cannot fail, so step 4's "If the key generation step fails, then throw an
+       OperationError" has no arm here. */
     DCHECK(length_bits / 8u <= sizeof material,
            "§29.4.3 step 3 was asked for more key material than step 2 admits — the three lengths step 2 "
            "leaves standing are 128, 192 and 256 bits and this buffer holds the largest of them");
-    crypto_random_bytes(ctx, CRYPTO_DRAW_AES_KEY, material, length_bits / 8u);
+    random_source_draw(CONCOLIC_ENV_CALL_AES_KEY, material, length_bits / 8u);
     /* STEPS 5-13. `byte_len * 8` inside that tail IS §29.4.3 step 8's "the length member of
        normalizedAlgorithm", and the equality is asserted rather than left to the reader — the two chapters
        write that one sentence differently and they agree here only because step 3 drew exactly this many
