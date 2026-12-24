@@ -1,5 +1,6 @@
 //! ECMAScript §21.4 Date Objects.
 
+use crate::builtins::intl::{self, settings::Service};
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps};
 use crate::convert::{Hint, Unary};
 use crate::date::{self, DAYS, MONTHS, Parts, clip, make_date, make_day, make_time, parts};
@@ -36,7 +37,7 @@ pub const NATIVES: &[Native] = &[
         0 => s.convert(Unary::Text, A, 1),
         _ => {
             let units = text::units(s.interpreter.store, s.mem, s.at(A));
-            Next::Return(Value::number(date::parse(&units, &s.interpreter.zone)))
+            Next::Return(Value::number(date::parse(&units, &s.interpreter.person)))
         }
     }),
     // §21.4.3.4 Date.UTC ( year [ , month [ , date [ , hours [ , minutes [ , seconds [ , ms ] ] ] ] ] ] ).
@@ -76,7 +77,7 @@ pub const NATIVES: &[Native] = &[
     get("valueOf", |call| Ok(Value::number(time(call)?))),
     get("getTimezoneOffset", |call| {
         let t = time(call)?;
-        let offset = call.interpreter.zone.offset(t);
+        let offset = call.interpreter.person.offset(t);
         Ok(Value::number(if t.is_nan() {
             t
         } else {
@@ -119,7 +120,7 @@ pub const NATIVES: &[Native] = &[
             let old = own_time(s.mem, s.frame[THIS]);
             let mut all = local(s, old.unwrap_or(0.0));
             all[YEAR] = date::full_year(year);
-            let t = clip(s.interpreter.zone.utc(joined(all)));
+            let t = clip(s.interpreter.person.utc(joined(all)));
             keep(s, t)
         }
     }),
@@ -149,9 +150,15 @@ pub const NATIVES: &[Native] = &[
         );
         Ok(call.text(&text))
     }),
-    get("toLocaleString", |call| said_here(call, true, true)),
-    get("toLocaleDateString", |call| said_here(call, true, false)),
-    get("toLocaleTimeString", |call| said_here(call, false, true)),
+    steps(HERE, "toLocaleString", 0, 1, |s| {
+        in_locale(s, Service::Date)
+    }),
+    steps(HERE, "toLocaleDateString", 0, 1, |s| {
+        in_locale(s, Service::Day)
+    }),
+    steps(HERE, "toLocaleTimeString", 0, 1, |s| {
+        in_locale(s, Service::Time)
+    }),
     steps(HERE, "toJSON", 1, 2, |s| match s.stage() {
         0 => {
             let r = need!(s.to_object(s.frame[THIS], "Date.prototype.toJSON"));
@@ -251,7 +258,7 @@ fn part(call: &mut Call<'_, '_>, utc: bool, of: fn(Parts) -> f64) -> Result<Valu
         return Ok(Value::number(t));
     }
     if !utc {
-        t += call.interpreter.zone.offset(t);
+        t += call.interpreter.person.offset(t);
     }
     Ok(Value::number(of(parts(t))))
 }
@@ -270,7 +277,7 @@ fn split(p: Parts) -> [f64; PARTS] {
 }
 
 fn local(s: &Step<'_, '_>, t: f64) -> [f64; PARTS] {
-    split(parts(t + s.interpreter.zone.offset(t)))
+    split(parts(t + s.interpreter.person.offset(t)))
 }
 
 fn joined(all: [f64; PARTS]) -> f64 {
@@ -305,7 +312,7 @@ fn change(s: &mut Step<'_, '_>, first: usize, count: usize, utc: bool) -> Next {
         }
         t = 0.0;
         if !utc {
-            t -= s.interpreter.zone.offset(0.0);
+            t -= s.interpreter.person.offset(0.0);
         }
     }
     let mut all = if utc { split(parts(t)) } else { local(s, t) };
@@ -313,7 +320,7 @@ fn change(s: &mut Step<'_, '_>, first: usize, count: usize, utc: bool) -> Next {
         all[first + i] = s.number(OWN + i);
     }
     let t = joined(all);
-    let t = if utc { t } else { s.interpreter.zone.utc(t) };
+    let t = if utc { t } else { s.interpreter.person.utc(t) };
     keep(s, clip(t))
 }
 
@@ -362,7 +369,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         1 => match operate::kind(s.at(A)) {
             Kind::Text(v) => {
                 let units = text::units(s.interpreter.store, s.mem, v);
-                let t = date::parse(&units, &s.interpreter.zone);
+                let t = date::parse(&units, &s.interpreter.person);
                 s.give(TIME, Value::number(t), 5)
             }
             _ => s.convert(Unary::Number, A, 2),
@@ -381,7 +388,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         }
         _ => match composed(s, SEVERAL) {
             Ok(t) => {
-                let t = clip(s.interpreter.zone.utc(t));
+                let t = clip(s.interpreter.person.utc(t));
                 s.give(TIME, Value::number(t), 5)
             }
             Err(next) => next,
@@ -390,7 +397,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Writes a time in the zone: ECMAScript §21.4.4.41.4 ToDateString ( tv ).
-struct Said<'a>(&'a date::Zone);
+struct Said<'a>(&'a date::Person);
 
 fn year_of(year: i64) -> String {
     let sign = if year < 0 { "-" } else { "" };
@@ -399,7 +406,7 @@ fn year_of(year: i64) -> String {
 
 impl Said<'_> {
     fn of<'a>(interpreter: &'a Interpreter<'_>) -> Said<'a> {
-        Said(&interpreter.zone)
+        Said(&interpreter.person)
     }
 
     fn day(&self, t: f64) -> String {
@@ -449,29 +456,11 @@ fn said(call: &mut Call<'_, '_>, how: fn(f64, Said<'_>) -> String) -> Result<Val
     Ok(call.text(&text))
 }
 
-/// ECMA-402 §20.4 Properties of the Date Prototype Object in the locale `en-US` without options.
-fn said_here(call: &mut Call<'_, '_>, day: bool, time_of_day: bool) -> Result<Value, Stop> {
-    if [0, 1].iter().any(|i| call.argument(*i) != Value::UNDEFINED) {
-        return Err(Stop::Gap(
-            "a date in a locale or with options: Intl.DateTimeFormat",
-        ));
+/// ECMA-402 §20.4 Properties of the Date Prototype Object.
+fn in_locale(s: &mut Step<'_, '_>, service: Service) -> Next {
+    if date_of(s.mem, s.frame[THIS]).is_none() {
+        return s.type_error(NO_DATE);
     }
-    let t = time(call)?;
-    if t.is_nan() {
-        return Ok(call.text("Invalid Date"));
-    }
-    let p = parts(t + call.interpreter.zone.offset(t));
-    let mut text = String::new();
-    if day {
-        text += &format!("{}/{}/{}", p.month + 1, p.date, p.year);
-    }
-    if day && time_of_day {
-        text += ", ";
-    }
-    if time_of_day {
-        let half = if p.hour < 12 { "AM" } else { "PM" };
-        let hour = (p.hour + 11) % 12 + 1;
-        text += &format!("{hour}:{:02}:{:02} {half}", p.minute, p.second);
-    }
-    Ok(call.text(&text))
+    let t = own_time(s.mem, s.frame[THIS]).unwrap_or(f64::NAN);
+    intl::date::to_locale_text(s, service, t)
 }

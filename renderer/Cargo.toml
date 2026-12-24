@@ -3,7 +3,7 @@
 # trusted zone. What it shares with that lies beside this directory and is taken by path: `cookies`, `math`, `unicode` and `url`. README.md
 # says what lies where.
 [workspace]
-members = ["base", "compile", "content", "css", "dom", "faces", "heap", "html", "idl", "js", "layout", "page", "regexp", "solver", "string_domain", "web"]
+members = ["base", "compile", "content", "css", "dom", "faces", "heap", "html", "idl", "js", "layout", "locale", "page", "regexp", "solver", "string_domain", "web"]
 resolver = "3"
 
 [workspace.package]
@@ -24,6 +24,7 @@ renderer-html = { path = "html" }
 renderer-idl = { path = "idl" }
 renderer-js = { path = "js" }
 renderer-layout = { path = "layout" }
+renderer-locale = { path = "locale" }
 renderer-page = { path = "page" }
 renderer-regexp = { path = "regexp" }
 renderer-string-domain = { path = "string_domain" }

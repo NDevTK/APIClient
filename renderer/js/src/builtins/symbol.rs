@@ -8,7 +8,7 @@ use crate::realm::Intrinsic::*;
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
 use renderer_content::store::{Symbol, SymbolSort};
-use renderer_heap::Value;
+use renderer_heap::{Mem, Value};
 
 pub const NATIVES: &[Native] = &[
     // §20.4.1.1 Symbol ( [ description ] ).
@@ -180,12 +180,17 @@ pub const CONSTANTS: &[ConstantOf] = &[
 /// The primitive value of `this`, a value or the object of one: §20.4.3.4.1 ThisSymbolValue ( value ) and its like.
 pub fn this_primitive(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let this = call.known(call.this)?;
-    let own = this.as_object().and_then(|r| {
-        let object = call.mem.get(r);
+    Ok(primitive_of(call.mem, this))
+}
+
+/// The value that an object is of, or the value itself.
+pub fn primitive_of(mem: &Mem, v: Value) -> Value {
+    let own = v.as_object().and_then(|r| {
+        let object = mem.get(r);
         let holds = object.is(Class::Primitive) || object.is(Class::Text);
         holds.then(|| object.own_cell(0))
     });
-    Ok(own.unwrap_or(this))
+    own.unwrap_or(v)
 }
 
 fn this_symbol(call: &mut Call<'_, '_>, method: &str) -> Result<Name, Stop> {

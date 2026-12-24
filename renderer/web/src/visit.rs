@@ -10,6 +10,7 @@ use crate::storage::{self, Kind};
 use crate::window;
 use renderer_dom::node::Node;
 use renderer_heap::{Mem, Ref, Value};
+use renderer_js::date::Person;
 use renderer_js::interpret::Interpreter;
 
 /// What a page finds. Its default is a page of no address that was never there before.
@@ -164,6 +165,8 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.time = visit.time.unwrap_or(of.time);
     of.draws = visit.seed.unwrap_or(of.draws);
     of.secret = visit.secret.unwrap_or(of.secret);
+    let language = visit.browser.languages.first().unwrap_or(&"en-US");
+    interpreter.person = Person::of(language, visit.browser.time_zone);
     let document = window::open(interpreter, mem, visit.sources, &visit.browser);
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);

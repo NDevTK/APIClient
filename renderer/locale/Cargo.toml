@@ -1,0 +1,9 @@
+# Locales: tags and their canonical forms, and the formats of numbers and dates, from the Unicode CLDR as Chrome has it.
+[package]
+name = "renderer-locale"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

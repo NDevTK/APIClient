@@ -2095,3 +2095,58 @@ fn typed_arrays_refuse_what_chrome_refuses() {
         ],
     );
 }
+
+#[test]
+fn numbers_and_dates_are_written_as_the_locale_does() {
+    check(
+        r#"
+            var d = new Date(1.7e12), say = f => { try { var r = f(); print(typeof r === "object" ? JSON.stringify(r) : r); } catch (e) { print(e.name + ": " + e.message); } };
+            say(() => d.toLocaleDateString("de-DE", { weekday: "long", year: "numeric", month: "long", day: "numeric" }));
+            say(() => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "|" + d.toLocaleTimeString("en-US", { timeZone: "America/New_York", timeZoneName: "short" }));
+            say(() => new Intl.DateTimeFormat("ja-JP", { dateStyle: "full", timeStyle: "short", timeZone: "Asia/Tokyo" }).format(d));
+            say(() => new Intl.DateTimeFormat("th").format(d) + "|" + new Intl.DateTimeFormat("fa").format(d));
+            say(() => new Intl.DateTimeFormat("en", { dateStyle: "medium" }).formatToParts(d));
+            say(() => new Intl.DateTimeFormat("en-GB-u-hc-h12", { hour: "numeric", minute: "numeric" }).resolvedOptions());
+            say(() => new Intl.DateTimeFormat("en", { dateStyle: "full", year: "numeric" }));
+            say(() => new Intl.DateTimeFormat("en", { timeZone: "Mars/Olympus" }));
+            say(() => new Intl.DateTimeFormat().format(NaN));
+            say(() => [1234.5, d, 5n].toLocaleString("de", { maximumFractionDigits: 0 }));
+            say(() => new Intl.NumberFormat("fr", { style: "currency", currency: "eur" }).formatToParts(-1234.567));
+            say(() => new Intl.NumberFormat("en", { notation: "compact" }).resolvedOptions());
+            say(() => ["en-IN", "de-CH", "ar-EG", "zh-TW"].map(l => new Intl.NumberFormat(l, { notation: "compact", compactDisplay: "long" }).format(123456789) + " " + (1234567.891).toLocaleString(l)).join("|"));
+            say(() => new Intl.NumberFormat("en", { style: "unit", unit: "kilometer-per-hour", unitDisplay: "long" }).format("12345678901234567890.5"));
+            say(() => new Intl.NumberFormat("en", { style: "currency" }));
+            say(() => new Intl.NumberFormat("en_US"));
+            say(() => Intl.NumberFormat.prototype.format);
+            var order = []; new Intl.NumberFormat({ get length() { order.push("length"); return 0; } }, new Proxy({}, { get: (t, k) => { order.push(k); } })); print(order.join());
+            var f = new Intl.NumberFormat("en"); print(f.format === f.format, f.format.name === "", [3000, 1].map(f.format).join(";"));
+            say(() => ["en", "ru", "ar", "pl"].map(l => [0, 1, 2, 3, 5, 11, 21, 1.5].map(n => new Intl.PluralRules(l).select(n)).join()).join("|"));
+            say(() => Intl.PluralRules());
+            say(() => Intl.getCanonicalLocales(["EN-us", "zh-hant-tw", "iw", "en-US"]).join() + Intl.NumberFormat.supportedLocalesOf(["en", "xx", "de-DE-u-nu-latn"]).join() + Intl.supportedValuesOf("timeZone").length);
+        "#,
+        &[
+            "Dienstag, 14. November 2023",
+            "10:13 PM|5:13:20 PM EST",
+            "2023年11月15日水曜日 7:13",
+            "14/11/2566|۱۴۰۲/۸/۲۳",
+            r#"[{"type":"month","value":"Nov"},{"type":"literal","value":" "},{"type":"day","value":"14"},{"type":"literal","value":", "},{"type":"year","value":"2023"}]"#,
+            r#"{"locale":"en-GB-u-hc-h12","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","hourCycle":"h12","hour12":true,"hour":"numeric","minute":"2-digit"}"#,
+            "TypeError: Invalid option : option",
+            "RangeError: Invalid time zone specified: Mars/Olympus",
+            "RangeError: Invalid time value",
+            "1.235,14.11.2023, 22:13:20,5",
+            r#"[{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"group","value":" "},{"type":"integer","value":"234"},{"type":"decimal","value":","},{"type":"fraction","value":"57"},{"type":"literal","value":" "},{"type":"currency","value":"€"}]"#,
+            r#"{"locale":"en","numberingSystem":"latn","style":"decimal","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"useGrouping":"min2","notation":"compact","compactDisplay":"short","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"morePrecision","trailingZeroDisplay":"auto"}"#,
+            "12 crore 12,34,567.891|123 Millionen 1'234'567.891|١٢٣ مليون ١٬٢٣٤٬٥٦٧٫٨٩١|1.2億 1,234,567.891",
+            "12,345,678,901,234,567,890.5 kilometers per hour",
+            "TypeError: Currency code is required with currency style.",
+            "RangeError: Invalid language tag: en_US",
+            "TypeError: Method UnwrapNumberFormat called on incompatible receiver #<NumberFormat>",
+            "length,localeMatcher,numberingSystem,style,currency,currencyDisplay,currencySign,unit,unitDisplay,notation,minimumIntegerDigits,minimumFractionDigits,maximumFractionDigits,minimumSignificantDigits,maximumSignificantDigits,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay,compactDisplay,useGrouping,signDisplay",
+            "true true 3,000;1",
+            "other,one,other,other,other,other,other,other|many,one,few,few,many,many,one,other|zero,one,two,few,few,many,many,other|many,one,few,few,many,many,many,other",
+            "TypeError: Constructor Intl.PluralRules requires 'new'",
+            "en-US,zh-Hant-TW,heen,de-DE-u-nu-latn418",
+        ],
+    );
+}

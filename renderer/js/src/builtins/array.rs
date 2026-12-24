@@ -988,8 +988,8 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     }
 }
 
-/// The elements as one text: the object, its length, the text between two of them, and whether each is asked for its
-/// `toLocaleString`. An array that is being joined already, further out, gives no text, as in Chromium.
+/// The elements as one text: the object, its length, the text between two of them, and false, or an array of what the
+/// `toLocaleString` of each is given. An array that is being joined already, further out, gives no text, as in Chromium.
 pub fn join_all(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C, D, OWN};
     const AT: usize = OWN;
@@ -1038,7 +1038,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
                 // The text of an unknown is one, and what it is joined into is.
                 return s.text_of(NOW, 5);
             }
-            if s.at(D) != Value::TRUE {
+            if s.at(D) == Value::FALSE {
                 return s.text_of(NOW, 5);
             }
             let name = s.interpreter.store.name("toLocaleString");
@@ -1046,7 +1046,9 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
         }
         3 => {
             let method = need!(s.callable(s.frame[OWN + 3]));
-            s.call(method, s.at(NOW), &[], NOW, 4)
+            let asked = s.object(D);
+            let given = [0, 1].map(|i| s.interpreter.get_now(s.mem, asked, Key::Index(i)));
+            s.call(method, s.at(NOW), &given, NOW, 4)
         }
         4 => s.convert(Unary::Text, NOW, 5),
         5 => {
@@ -1091,7 +1093,11 @@ pub fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
         0 | 1 => begin(s, "Array.prototype.toLocaleString", 2),
         2 => {
             let comma = Value::name(s.interpreter.store.name(",").0);
-            let given = [s.at(O), s.at(LENGTH), comma, Value::TRUE];
+            // ECMA-402 §20.5.1 Array.prototype.toLocaleString ( [ locales [ , options ] ] ).
+            let asked = [s.argument(0), s.argument(1)];
+            let asked = List::default().extend(s.mem, asked);
+            let asked = s.array(asked);
+            let given = [s.at(O), s.at(LENGTH), comma, asked];
             s.run(Machine::JoinAll, given, NOW, 3)
         }
         _ => Next::Return(s.at(NOW)),

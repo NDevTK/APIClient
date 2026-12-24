@@ -39,6 +39,8 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | GNU C Library `resolv/resolv.h` and `resolv/bits/types/res_state.h`: the option bits and limits res_ninit uses | glibc-2.39 | `host/net_stack/src/dns/public/res_state.rs` | LGPL-2.1-or-later |
 | Linux man-pages, resolv.conf(5) | man-pages-6.20 | `host/net_stack/src/dns/public/res_state.rs`, written from its description of the format | BSD-4-Clause-UC-style (the man page's PERMISSIVE_MISC notice, below) |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
+| The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,japanese,persian,roc}-full | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
+| ICU | as Chromium 159.0.8154.112 carries it | `renderer/locale/src`: `pattern.rs`'s distances and order of patterns, after `i18n/dtptngen.cpp`, and the order of `date.rs`'s and `number.rs`'s choices, after `i18n/smpdtfmt.cpp` and `i18n/number_*.cpp` | Unicode-3.0 |
 | The Unicode Character Database, with its emoji sequences and its IDNA mapping table | 17.0.0 | `unicode/src`: `tables.bin` and `names.rs` | Unicode-3.0 |
 
 ## Specification text
