@@ -412,6 +412,7 @@ impl Step<'_> {
     ///
     /// Residual: the names so far are looked through one by one, so a tag of n attributes takes n² / 2 looks, which are
     /// charged. A set of the names, once they are many, would end that; a tag of 100,000 attributes shows it.
+    #[inline(never)]
     fn end_attribute_name<U: Unit>(&mut self, source: Source<'_, U>) {
         self.attribute = self.part_name(source);
         self.add_attribute();
@@ -444,6 +445,7 @@ impl Step<'_> {
     }
 
     /// Emits the `</` and the name of an end tag that is not appropriate, whose name ends before `at`.
+    #[inline(never)]
     fn emit_unmatched<U: Unit>(&mut self, source: Source<'_, U>, at: usize) {
         match at.checked_sub(self.part.len() as usize + 2) {
             Some(from) => self.emit(source, from, at),
@@ -457,6 +459,7 @@ impl Step<'_> {
     }
 
     /// Begins a character reference that goes back to the current state.
+    #[inline(never)]
     fn refer(&mut self) -> Took {
         self.back = self.state;
         self.reference_length = 0;
@@ -550,6 +553,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.42 Markup declaration open state.
+    #[inline(never)]
     fn open_declaration<U: Unit>(&mut self, source: Source<'_, U>, at: usize, unit: u16) -> Took {
         const KEYWORDS: [(&[u8], bool); 3] =
             [(b"--", false), (b"doctype", true), (b"[CDATA[", false)];
@@ -613,6 +617,7 @@ impl Step<'_> {
     }
 
     /// The states before a DOCTYPE's identifier: a quote begins it.
+    #[inline(never)]
     fn begin_identifier<U: Unit>(
         &mut self,
         source: Source<'_, U>,
@@ -628,6 +633,7 @@ impl Step<'_> {
     }
 
     /// Reads a DOCTYPE's identifier up to its end, which is its quote or a `>`.
+    #[inline(never)]
     fn identifier<U: Unit>(
         &mut self,
         source: Source<'_, U>,
@@ -880,6 +886,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.9 to §13.2.5.17 and §13.2.5.23 to §13.2.5.25: an end tag in a content that only its own ends.
+    #[inline(never)]
     fn text_end_tag<U: Unit>(&mut self, source: Source<'_, U>, at: usize, unit: u16) -> Took {
         match self.state {
             State::TextLess if unit == SLASH => self.switch(State::TextEndTagOpen),
@@ -921,6 +928,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.15 to §13.2.5.31: the escaped and double escaped states of script data.
+    #[inline(never)]
     fn script<U: Unit>(&mut self, source: Source<'_, U>, at: usize, unit: u16) -> Took {
         let is_escaped = matches!(
             self.state,
@@ -1133,6 +1141,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.41 and §13.2.5.43 to §13.2.5.52: a comment.
+    #[inline(never)]
     fn comment<U: Unit>(&mut self, source: Source<'_, U>, at: usize, unit: u16) -> Took {
         match self.state {
             State::BogusComment => match self.data(source, at, unit, [b'>', 0, CR as u8]) {
@@ -1204,6 +1213,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.53 to §13.2.5.68: a DOCTYPE.
+    #[inline(never)]
     fn doctype<U: Unit>(&mut self, source: Source<'_, U>, at: usize, unit: u16) -> Took {
         if is_space(unit)
             && !matches!(
@@ -1296,6 +1306,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.72 to §13.2.5.76: a processing instruction.
+    #[inline(never)]
     fn instruction<U: Unit>(&mut self, source: Source<'_, U>, at: usize, unit: u16) -> Took {
         match self.state {
             State::InstructionOpen => {
@@ -1340,6 +1351,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.5.77 to §13.2.5.84: a character reference.
+    #[inline(never)]
     fn character_reference<U: Unit>(&mut self, source: Source<'_, U>, unit: u16) -> Took {
         match self.state {
             State::CharacterReference => match unit {

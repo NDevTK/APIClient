@@ -176,6 +176,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.1 The "initial" insertion mode
+    #[inline(never)]
     pub fn initial(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => {
@@ -215,6 +216,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.2 The "before html" insertion mode
+    #[inline(never)]
     pub fn before_html(&mut self, token: Token) -> Next {
         match token {
             Token::Doctype => Next::Done,
@@ -241,6 +243,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.3 The "before head" insertion mode
+    #[inline(never)]
     pub fn before_head(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => self.insert_data(token, None),
@@ -281,6 +284,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.4 The "in head" insertion mode
+    #[inline(never)]
     pub fn in_head(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => return self.insert_data(token, None),
@@ -412,6 +416,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.5 The "in head noscript" insertion mode
+    #[inline(never)]
     pub fn in_head_noscript(&mut self, token: Token) -> Next {
         match token {
             Token::Doctype => return Next::Done,
@@ -446,6 +451,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.6 The "after head" insertion mode
+    #[inline(never)]
     pub fn after_head(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => return self.insert_data(token, None),
@@ -490,6 +496,7 @@ impl Step<'_> {
     /// Residual: a script element carries none of the marks that keep it from running twice or at all (HTML §4.12.1
     /// "already started", "parser document"). Its record comes with the diff that prepares scripts, whose first test is a
     /// script that innerHTML made.
+    #[inline(never)]
     pub fn in_text(&mut self, token: Token) -> Next {
         let node = self.current;
         self.pop();
@@ -512,6 +519,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.9 The "in table" insertion mode
+    #[inline(never)]
     pub fn in_table(&mut self, token: Token) -> Next {
         const CONTEXT: [Name; 1] = [Name::TABLE];
         match token {
@@ -607,6 +615,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.11 The "in caption" insertion mode
+    #[inline(never)]
     pub fn in_caption(&mut self, token: Token) -> Next {
         let next = match token {
             Token::End(Name::CAPTION) => Next::Done,
@@ -637,6 +646,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.12 The "in column group" insertion mode
+    #[inline(never)]
     pub fn in_column_group(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => return self.insert_data(token, None),
@@ -663,6 +673,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.13 The "in table body" insertion mode
+    #[inline(never)]
     pub fn in_table_body(&mut self, token: Token) -> Next {
         const CONTEXT: [Name; 3] = [Name::TBODY, Name::TFOOT, Name::THEAD];
         match token {
@@ -728,6 +739,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.14 The "in row" insertion mode
+    #[inline(never)]
     pub fn in_row(&mut self, token: Token) -> Next {
         match token {
             Token::Start(tag @ (Name::TH | Name::TD)) => {
@@ -774,6 +786,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.15 The "in cell" insertion mode
+    #[inline(never)]
     pub fn in_cell(&mut self, token: Token) -> Next {
         match token {
             Token::End(tag @ (Name::TD | Name::TH)) => {
@@ -806,6 +819,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.16 The "in template" insertion mode
+    #[inline(never)]
     pub fn in_template(&mut self, token: Token) -> Next {
         let mode = match token {
             Token::Start(tag) => match tag {
@@ -843,6 +857,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.17 The "after body" insertion mode
+    #[inline(never)]
     pub fn after_body(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => {
@@ -869,6 +884,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.18 The "in frameset" insertion mode
+    #[inline(never)]
     pub fn in_frameset(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => return self.insert_data(token, None),
@@ -891,6 +907,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.19 The "after frameset" insertion mode
+    #[inline(never)]
     pub fn after_frameset(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => return self.insert_data(token, None),
@@ -904,6 +921,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.20 The "after after body" insertion mode
+    #[inline(never)]
     pub fn after_after_body(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => {
@@ -923,6 +941,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.21 The "after after frameset" insertion mode
+    #[inline(never)]
     pub fn after_after_frameset(&mut self, token: Token) -> Next {
         match token {
             Token::Comment(_) | Token::Instruction(..) => {
@@ -937,6 +956,7 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.4.1 "reset the insertion mode appropriately"
+    #[inline(never)]
     pub fn reset_mode(&mut self) {
         for at in (0..self.open.len()).rev() {
             self.walked += 1;
@@ -1035,7 +1055,7 @@ impl Step<'_> {
     }
 
     fn html_attributes(&mut self) -> Ref<renderer_dom::Attributes> {
-        renderer_dom::Attributes::of(self.mem, &self.attributes, self.more_attributes)
+        renderer_dom::Attributes::of(self.mem, &self.attributes, self.more_attributes, false)
     }
 
     /// Inserts a marker at the end of the list of active formatting elements.
