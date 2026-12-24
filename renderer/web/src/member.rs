@@ -5,7 +5,8 @@ use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
 use crate::{
-    BUILT, collection, event, handler, module, named, platform, reflect, script, storage, tasks,
+    BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
+    search_params, storage, tasks, url_record,
 };
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -67,14 +68,10 @@ pub const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Ne
 /// The interface's constructor among its `Built`.
 pub const NEW: &str = "constructor";
 
-/// What iterates over pairs, and what `forEach` takes: any two values.
-const PAIRS: [&str; 4] = ["entries", "forEach", "keys", "values"];
-static EACH: [Argument; 2] = [
-    (renderer_idl::ANY, Given::Required),
-    (renderer_idl::ANY, Given::Optional),
-];
 /// The interface's legacy factory function among its `Built`.
 pub const FACTORY: &str = "factory";
+/// The algorithm of a stringifier that is no attribute.
+const STRINGIFIER: &str = "toString";
 
 /// What a function of script does for a member.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,6 +134,13 @@ pub struct Web {
     pub content_loaded: Machine,
     pub execute: Machine,
     pub loaded: Machine,
+    /// Those of `url_record` and `search_params`.
+    pub parse_address: Machine,
+    pub encode: Machine,
+    pub divide: Machine,
+    pub write_form: Machine,
+    /// The prototypes of the iterators of the interfaces whose declaration has pairs.
+    pub iterators: Vec<(Home, builtins::Home)>,
     pub idle: Machine,
     /// Those of `fetch` and `body`.
     pub fetched: Machine,
@@ -590,7 +594,7 @@ pub fn tables() -> Tables {
         Machine::native(number)
     };
     let mut bound = Vec::new();
-    let convert = machine(&mut tables, "convert", 5, convert::convert);
+    let convert = machine(&mut tables, "convert", 6, convert::convert);
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
@@ -634,6 +638,10 @@ pub fn tables() -> Tables {
     let rejects = function(module::rejects);
     let reads_named = function(named::read_named);
     let writes_named = function(named::write_named);
+    let parse_address = machine(&mut tables, "parse_address", 5, url_record::parse);
+    let encode = machine(&mut tables, "encode", 0, url_record::encode);
+    let divide = machine(&mut tables, "divide", 4, search_params::divide);
+    let write_form = machine(&mut tables, "write_form", 3, search_params::write);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -660,6 +668,15 @@ pub fn tables() -> Tables {
     }
     crate::ambient::console(&mut tables);
     crate::css::namespace(&mut tables);
+    let pairs = |home: &Home| {
+        let iterable = home.interface().special.iterable;
+        built(*home).is_some() && iterable.is_some_and(|of| of.len() == 2)
+    };
+    let pairs: Vec<Home> = Home::all().filter(pairs).collect();
+    let iterators = pairs
+        .into_iter()
+        .map(|home| (home, iterable::members(&mut tables, home)));
+    let iterators = iterators.collect();
     tables.global = (Class::Platform, prototype_home(Home::Window));
     let resolve = Native::of(
         0,
@@ -707,6 +724,11 @@ pub fn tables() -> Tables {
         content_loaded,
         execute,
         loaded,
+        parse_address,
+        encode,
+        divide,
+        write_form,
+        iterators,
         idle,
         fetched,
         consumed,
@@ -850,7 +872,7 @@ fn members(
         assert!(
             has || built.name == NEW
                 || built.name == FACTORY
-                || interface.special.iterable.is_some(),
+                || built.name == STRINGIFIER && interface.special.stringifier == Some(""),
             "{} has no member {}",
             interface.name,
             built.name
@@ -921,9 +943,12 @@ fn members(
         }
     }
     if let Some(of_text) = interface.special.stringifier
-        && let Some(built) = of.iter().find(|built| built.name == of_text)
+        && let Some(built) = of.iter().find(|built| match of_text {
+            "" => built.name == STRINGIFIER,
+            of_text => built.name == of_text,
+        })
     {
-        // Web IDL §3.7.8 Stringifiers, of an attribute.
+        // Web IDL §3.7.8 Stringifiers, of an attribute or with an algorithm of its own.
         let of = Bound {
             home,
             name: "toString",
@@ -947,27 +972,6 @@ fn members(
                 let same = Constant::Same(Intrinsic::ArrayPrototype, name);
                 tables.constants.push((object, name, same, PLAIN));
             }
-        }
-    }
-    // Web IDL §3.7.9 Iterable declarations, of pairs.
-    for built in of.iter().filter(|_| !interface.special.indexed_getter) {
-        if !PAIRS.contains(&built.name) || interface.special.iterable.is_none() {
-            continue;
-        }
-        let of = Bound {
-            home,
-            name: built.name,
-            side: Side::Call,
-            flags: 0,
-            does: Does::Built(built.does),
-            takes: vec![if built.name == "forEach" { &EACH } else { &[] }],
-            promises: false,
-        };
-        let native = native(bound, object, of).role(Role::Fixed(PLAIN));
-        tables.natives.push(native);
-        if built.name == "entries" {
-            let same = Constant::SameAs(object, "entries");
-            tables.constants.push((object, "@@iterator", same, HIDDEN));
         }
     }
     let hidden = |member: &&Member| {

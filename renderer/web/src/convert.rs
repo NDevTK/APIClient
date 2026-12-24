@@ -11,7 +11,7 @@ use renderer_js::convert::{Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
-use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
 use renderer_js::store::{Name, Store};
@@ -214,25 +214,10 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
 /// it is, so that what the script asks of it is asked of the path. The whole text of an unknown is that one again, of which the
 /// path knows what it was asked before.
 pub fn given_back(store: &Store, mem: &mut Mem, v: Value) -> Value {
-    if !text::is_text(v) || !text::has_parts(store, mem, v) {
-        return v;
+    match text::is_text(v) {
+        true => unknown::whole(store, mem, v),
+        false => v,
     }
-    let of = unknown::of_text(mem, v);
-    if of != v {
-        return of;
-    }
-    let runs = text::runs(store, mem, v, 0, text::len(store, mem, v));
-    let mut of: Vec<Value> = Vec::new();
-    for run in runs {
-        let unknown = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
-        if !of.contains(&unknown) {
-            of.push(unknown);
-        }
-    }
-    if of.is_empty() {
-        return v;
-    }
-    unknown::derived(mem, &of, v)
 }
 
 /// Web IDL §3.2.4.9 ConvertToInt ( V, bitLength, signedness ).
@@ -456,6 +441,8 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN + 2;
     const ITERATOR: usize = OWN + 3;
     const NEXT: usize = OWN + 4;
+    /// Whether a key of a record became another as a text, which may be one that is there.
+    const REMADE: usize = OWN + 5;
     let to = s.number(B) as TypeId;
     let stage = s.stage();
     if stage == 0 {
@@ -549,6 +536,16 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 if v == Value::HOLE {
                     return Next::Return(s.at(OUT));
                 }
+                if let Now::Wrong(why) = now(s.interpreter, s.mem, inner, v) {
+                    // It is no argument, which a message would count.
+                    return match why.strip_prefix("is not of type ") {
+                        Some(which) => wrong(s, &format!("Failed to convert value to {which}")),
+                        None => match why.starts_with(char::is_lowercase) {
+                            true => wrong(s, &format!("The provided value {why}")),
+                            false => wrong(s, &why),
+                        },
+                    };
+                }
                 let machine = web(s.interpreter.store).convert;
                 s.run(machine, [v, Value::int(inner.into()), s.at(C)], NOW, 5)
             }
@@ -560,12 +557,12 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             }
         },
         // §3.2.23 Records: a `Row` of the keys and the values by turns.
-        Type::Record(_, inner) => match stage {
+        Type::Record(names, inner) => match stage {
             1 => {
                 let out = Row::value(Row::of(s.mem, List::default()));
                 s.set(OUT, out);
                 s.set_number(AT, 0.0);
-                let flags = keys::TEXTS | keys::VISIBLE;
+                let flags = keys::ALL | keys::VISIBLE;
                 s.run(
                     Machine::Keys,
                     [s.at(A), Value::int(flags.into())],
@@ -578,8 +575,19 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 let Some(key) = keys.get(s.mem, s.number(AT) as u32) else {
                     return Next::Return(s.at(OUT));
                 };
-                s.set(NEXT, key);
-                s.get(s.at(A), Key::from_kept(key), NOW, 3)
+                let (from, key) = (s.at(A), Key::from_kept(key));
+                let name = key.value(s.mem);
+                match now(s.interpreter, s.mem, names, name) {
+                    Now::Is(made) => {
+                        s.set(NEXT, made);
+                        if made != name {
+                            s.set(REMADE, Value::TRUE);
+                        }
+                    }
+                    Now::Wrong(why) => return wrong(s, &why),
+                    Now::Runs | Now::Gap(_) => unreachable!("a key is a text or a symbol"),
+                }
+                s.get(from, key, NOW, 3)
             }
             3 => {
                 let machine = web(s.interpreter.store).convert;
@@ -592,9 +600,24 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             }
             _ => {
                 let (out, key, v) = (s.row(OUT), s.frame[NEXT], s.frame[NOW]);
-                let key = Key::from_kept(key).value(s.mem);
-                Row::push(s.mem, out, key);
-                Row::push(s.mem, out, v);
+                // Residual: once a key was remade each looks at all before it. The diff that finds names by a map ends that; until
+                // then a record of thousands of texts, one with a lone surrogate, is converted in steps that grow.
+                let cells = s.mem.get(out).cells;
+                let store = s.interpreter.store;
+                let is_same = |i: &u32| {
+                    let of = cells.get(s.mem, *i).expect("inside of the list");
+                    operate::strictly_equal(store, s.mem, of, key)
+                };
+                let may_be_there = s.at(REMADE) == Value::TRUE;
+                let mut places = (0..cells.len()).step_by(2).filter(|_| may_be_there);
+                let same = places.find(is_same);
+                match same {
+                    Some(at) => cells.set(s.mem, at + 1, v),
+                    None => {
+                        Row::push(s.mem, out, key);
+                        Row::push(s.mem, out, v);
+                    }
+                }
                 s.set_number(AT, s.number(AT) + 1.0);
                 s.to(2)
             }
@@ -609,7 +632,11 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 }
             }
             _ => {
-                let iterates = renderer_js::need!(s.method(NOW)).is_some();
+                let method = s.at(NOW);
+                let iterates = !matches!(method, Value::UNDEFINED | Value::NULL);
+                if iterates && !operate::is_callable(s.mem, method) {
+                    return wrong(s, "@@iterator must be a callable.");
+                }
                 let fits = |of: &&TypeId| match TYPES[**of as usize] {
                     Type::Sequence(_) | Type::Frozen(_) => iterates,
                     Type::Fields(_) | Type::Record(..) | Type::Text(_) => !iterates,

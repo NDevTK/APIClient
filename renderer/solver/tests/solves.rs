@@ -855,3 +855,74 @@ fn a_path_that_takes_all_memory_ends() {
         expected.map(|(h, printed, gap)| (h, printed.to_string(), gap))
     );
 }
+
+/// The paths that were given no answer, whatever was given on others before their text was found.
+fn leads(source: &str, expected: &[(&str, &str)]) {
+    let free = solve(source).0;
+    let free: Vec<_> = free
+        .iter()
+        .map(|(held, printed)| (&held[..], &printed[..]))
+        .collect();
+    assert_eq!(free, expected);
+}
+
+/// A name that a page asks its address for is one question, whatever else stands there.
+#[test]
+fn a_parameter_of_an_address_is_solved() {
+    leads(
+        "var q = new URLSearchParams(unknown('location.search', '?a=1'));
+        print(q.has('id') ? q.get('b b') === null ? 'some' : 'both' : 'none');",
+        &[
+            ("?a=1", "none"),
+            ("?b+b&id", "both"),
+            ("?b+b=&id", "both"),
+            ("?id", "some"),
+        ],
+    );
+    leads(
+        "var q = new URLSearchParams(unknown('location.search', '?a=1'));
+        print(q.get('b') === '<p id=x>' ? 'found' : 'none');",
+        &[
+            ("?a=1", "none"),
+            ("?b", "none"),
+            ("?b=", "none"),
+            ("?b=%3Cp+id=x%3E", "found"),
+        ],
+    );
+}
+
+/// The parts of an address that is made of a text from outside, and what the parser asks of it: whether it leaves all of it as it
+/// is, and where its parts begin.
+#[test]
+fn an_address_made_of_an_unknown_is_solved() {
+    leads(
+        "var u = new URL('/item/' + unknown('id', '7'), 'https://a.test/x?y');
+        print(u.pathname === '/item/new' ? 'new' : 'some', u.host, u.search ? 'search' : 'none');",
+        &[
+            ("#", "some a.test none"),
+            (".", "some a.test none"),
+            ("7", "some a.test none"),
+            ("?", "some a.test none"),
+            ("?#", "some a.test none"),
+            ("?a", "some a.test search"),
+            ("?a#", "some a.test search"),
+            ("new", "new a.test none"),
+            ("new#", "new a.test none"),
+            ("new?", "new a.test none"),
+            ("new?#", "new a.test none"),
+            ("new?a", "new a.test search"),
+            ("new?a#", "new a.test search"),
+        ],
+    );
+    leads(
+        "var u = new URL('https://a.test/?q=1' + unknown('hash', '#k'));
+        print(u.pathname, u.hash === '#new' ? 'new' : 'some');",
+        &[
+            ("", "/ some"),
+            (" ", "/ some"),
+            ("#", "/ some"),
+            ("#k", "/ some"),
+            ("#new", "/ new"),
+        ],
+    );
+}

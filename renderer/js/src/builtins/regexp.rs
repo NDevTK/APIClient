@@ -626,6 +626,28 @@ pub fn test(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// The text of a group of what `Machine::Find` found, or undefined, for a pattern of the browser's own.
+pub fn group(
+    s: &mut Step<'_, '_>,
+    bounds: Value,
+    text: Value,
+    pattern: u32,
+    group: u32,
+) -> machine::Early<Value> {
+    let cells = s.mem.get(Row::at(bounds)).cells;
+    let found = Found {
+        cells,
+        text,
+        pattern,
+    };
+    match found.took_part(s, group) {
+        Some(asks) if unknown::fixed(s.interpreter.store, s.mem, asks).is_none() => {
+            Err(Next::Ask(asks))
+        }
+        _ => Ok(found.group(s, group)),
+    }
+}
+
 /// A match as the engine's own `exec` found it, whose text and pattern stand behind the bounds.
 #[derive(Clone, Copy)]
 struct Found {

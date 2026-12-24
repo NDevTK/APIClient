@@ -108,6 +108,8 @@ const INTERFACES = `
   ToggleEvent
   TreeWalker
   UIEvent
+  URL
+  URLSearchParams
   WheelEvent
   Window
   XMLDocument

@@ -1,16 +1,13 @@
 //! Fetch §5.1 Headers class, and §2.2.2 Headers, which it stands for.
 
 use crate::given::{Given, GivenText};
-use crate::member::{Built, NEW, does, steps};
+use crate::member::{Built, NEW, does};
 use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
-use renderer_js::operate;
-use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -263,7 +260,8 @@ impl Headers {
         Ok(())
     }
 
-    /// §2.2.2 "sort and combine": the names in their order, `set-cookie` as often as it stands.
+    /// §2.2.2 "sort and combine", which are the value pairs to iterate over: the names in their order, `set-cookie` as often as
+    /// it stands.
     fn sorted(store: &Store, mem: &mut Mem, r: Ref<Headers>) -> Vec<[Value; 2]> {
         let list = mem.get(r).list;
         let names = (0..list.len()).step_by(2).filter_map(|i| list.get(mem, i));
@@ -384,63 +382,8 @@ pub const MEMBERS: &[Built] = &[
     }),
 ];
 
-/// Web IDL §3.7.9 Iterable declarations, of names with their values.
-///
-/// Residual: an iterator is an array's over what the list was when it was asked for. One of its own class, which looks at the list
-/// again at each step, comes with the other pair iterators, FormData's and URLSearchParams'; until then a header that is added
-/// while a page iterates is not met.
-pub const ITERATES: &[Built] = &[
-    steps("entries", 1, |s| {
-        iterates(s, |s, pair| {
-            let pair = List::default().extend(s.mem, pair);
-            s.interpreter.array(s.mem, pair)
-        })
-    }),
-    steps("keys", 1, |s| iterates(s, |_, pair| pair[0])),
-    steps("values", 1, |s| iterates(s, |_, pair| pair[1])),
-    steps("forEach", 1, |s| {
-        let r = of(s.mem, s.this_node());
-        if s.stage() == 0 {
-            let callback = s.given(0);
-            if !operate::is_callable(s.mem, callback) {
-                return s.type_error(
-                    "Failed to execute 'forEach' on 'Headers': parameter 1 is not of type 'Function'.",
-                );
-            }
-            s.set(OWN, Value::int(0));
-            return s.to(1);
-        }
-        let at = s.at(OWN).as_int().expect("a count");
-        let all = Headers::sorted(s.interpreter.store, s.mem, r);
-        let Some([name, value]) = all.get(at as usize).copied() else {
-            return Next::Return(Value::UNDEFINED);
-        };
-        s.set(OWN, Value::int(at + 1));
-        let (this, callback) = (Value::object(s.this_node()), s.given(0));
-        let on = match s.given(1) {
-            Value::HOLE => Value::UNDEFINED,
-            on => on,
-        };
-        s.call(
-            callback,
-            on,
-            &[value, name, this],
-            renderer_js::machine::cell::INTO as usize,
-            1,
-        )
-    }),
-];
-
-/// The iterator over an array of what `gives` makes of each pair.
-fn iterates(s: &mut Step<'_, '_>, gives: fn(&mut Step<'_, '_>, [Value; 2]) -> Value) -> Next {
-    if s.stage() == 1 {
-        return Next::Return(s.at(OWN));
-    }
-    let r = of(s.mem, s.this_node());
-    let all = Headers::sorted(s.interpreter.store, s.mem, r);
-    let all: Vec<Value> = all.into_iter().map(|pair| gives(s, pair)).collect();
-    let all = List::default().extend(s.mem, all);
-    let array = s.interpreter.array(s.mem, all);
-    let values = s.interpreter.intrinsic(s.mem, Intrinsic::ArrayValues);
-    s.call(Value::object(values), array, &[], OWN, 1)
+/// For the iterators of a Headers: the pair with a number, of what the list is now.
+pub fn pair_at(store: &Store, mem: &mut Mem, headers: Ref<Object>, i: u32) -> Option<[Value; 2]> {
+    let r = of(mem, headers);
+    Headers::sorted(store, mem, r).get(i as usize).copied()
 }

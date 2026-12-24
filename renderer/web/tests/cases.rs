@@ -276,3 +276,13 @@ fn texts_are_encoded_as_in_chrome() {
 fn times_are_marked_and_measured_as_in_chrome() {
     check("timing");
 }
+
+#[test]
+fn pairs_of_headers_iterate_as_in_chrome() {
+    check("pairs");
+}
+
+#[test]
+fn addresses_and_their_parameters_are_those_of_chrome() {
+    check("url");
+}

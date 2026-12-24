@@ -4,8 +4,9 @@
 use crate::assumed::Assumed;
 use crate::convert::integer;
 use crate::keys::TEXTS;
-use crate::machine::{A, B, C, D, E, Machine, Next, Operands, Step, operands};
+use crate::machine::{A, B, C, D, E, Early, Machine, Next, Operands, Step, operands};
 use crate::measure::{self, Negative};
+use crate::need;
 use crate::object::{Class, ObjectValue, Row};
 use crate::operate;
 use crate::pattern;
@@ -241,47 +242,67 @@ pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// What stands before the first `separator`, a text of one unit, in `left`, and what behind it; `None` if the path has none there.
+/// It is asked of the path, and `cell`, a hole at first, holds the place meanwhile.
+pub fn parted(
+    step: &mut Step<'_, '_>,
+    left: Value,
+    separator: Value,
+    cell: usize,
+) -> Early<Option<[Value; 2]>> {
+    let store = step.interpreter.store;
+    if step.at(cell) == Value::HOLE {
+        let place = first(store, step.mem, left, separator);
+        step.set(cell, place);
+        step.work.charge(1);
+    }
+    let place = step.at(cell);
+    let there = Question::Compare(Compare::GreaterEqual, place, Value::int(0));
+    let asks = measure::before_cut(store, step.mem, left, place);
+    if let Some(question) = asks {
+        return Err(Next::Ask(question));
+    }
+    step.set(cell, Value::HOLE);
+    if unknown::fixed(store, step.mem, there) != Some(true) {
+        return Ok(None);
+    }
+    let places = [Value::int(0), place];
+    let before = measure::cut(store, step.mem, left, places, Negative::FromEnd);
+    let at = example(step.mem, place)
+        .and_then(Value::as_number)
+        .expect("a place has its number");
+    let mut behind = Value::number(at + 1.0);
+    if known(step.mem, place).is_none() {
+        behind = unknown::derived(step.mem, &[place], behind);
+        measure::added(step.mem, behind, place, 1);
+    }
+    let places = [behind, Value::double(f64::INFINITY)];
+    let behind = measure::cut(store, step.mem, left, places, Negative::FromEnd);
+    Ok(Some([before, behind]))
+}
+
 /// `split` of an unknown's text at one unit: whether another one stands in what is left is asked of the path before each
 /// piece. The operands are what is left, the unit, and its place there once that is known, and the array.
 ///
 /// A text may hold any number of pieces, so the paths have no end: the scheduler ranks them.
 pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
-    let store = step.interpreter.store;
-    let [left, separator, mut place] = [step.at(A), step.at(B), step.at(C)];
-    if place == Value::HOLE {
-        if step.at(D) == Value::HOLE {
-            let array = step.array(List::default());
-            step.set(D, array);
-        }
-        place = first(store, step.mem, left, separator);
-        step.set(C, place);
-        step.work.charge(1);
+    if step.at(D) == Value::HOLE {
+        let array = step.array(List::default());
+        step.set(D, array);
     }
     let array = step.object(D);
-    if let Some(question) = measure::before_cut(store, step.mem, left, place) {
-        return Next::Ask(question);
-    }
-    let there = Question::Compare(Compare::GreaterEqual, place, Value::int(0));
-    if unknown::fixed(store, step.mem, there) == Some(true) {
-        let places = [Value::int(0), place];
-        let piece = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-        step.interpreter.push(step.mem, array, piece);
-        let at = example(step.mem, place)
-            .and_then(Value::as_number)
-            .expect("a place has its number");
-        let mut behind = Value::number(at + 1.0);
-        if known(step.mem, place).is_none() {
-            behind = unknown::derived(step.mem, &[place], behind);
-            measure::added(step.mem, behind, place, 1);
+    let [left, separator] = [step.at(A), step.at(B)];
+    match need!(parted(step, left, separator, C)) {
+        Some([piece, left]) => {
+            step.interpreter.push(step.mem, array, piece);
+            step.set(A, left);
+            Next::More
         }
-        let places = [behind, Value::double(f64::INFINITY)];
-        let left = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-        step.set(A, left);
-        step.set(C, Value::HOLE);
-        return Next::More;
+        None => {
+            step.interpreter.push(step.mem, array, left);
+            Next::Return(Value::object(array))
+        }
     }
-    step.interpreter.push(step.mem, array, left);
-    Next::Return(Value::object(array))
 }
 
 /// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has

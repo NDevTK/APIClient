@@ -310,6 +310,50 @@ pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made) {
     mem.edit(r).for_every = u16::from(every);
 }
 
+/// A text with units from outside as the unknown whose example it is, so that what is asked of it is asked of the path. Any other
+/// text is given back.
+pub fn whole(store: &Store, mem: &mut Mem, v: Value) -> Value {
+    if !text::has_parts(store, mem, v) {
+        return v;
+    }
+    let one = of_text(mem, v);
+    if one != v {
+        return one;
+    }
+    let mut of: Vec<Value> = Vec::new();
+    for run in text::runs(store, mem, v, 0, text::len(store, mem, v)) {
+        let unknown = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
+        if !of.contains(&unknown) {
+            of.push(unknown);
+        }
+    }
+    if of.is_empty() {
+        return v;
+    }
+    let (mut left, mut every) = (vec![v], true);
+    while let Some(v) = left.pop() {
+        match text::pieces(store, mem, v) {
+            text::Made::Known => {}
+            text::Made::Of(part) => {
+                let part = Value::handle::<{ tag::UNKNOWN }, _>(part);
+                every &= holds(mem, part) == Holds::ForEvery;
+            }
+            text::Made::Other => every = false,
+            text::Made::Join(one, two) => left.extend([two, one]),
+            text::Made::Cut(from, _) => {
+                every &= text::says_places(store, mem, v);
+                left.push(from);
+            }
+            text::Made::Decoded(from, _) => left.push(from),
+        }
+    }
+    let whole = derived(mem, &of, v);
+    if let Some(r) = as_unknown(whole) {
+        mem.edit(r).for_every = u16::from(every);
+    }
+    whole
+}
+
 /// What a question about the value says. A value the path knows is the same on every path with the same answers.
 pub fn holds(mem: &Mem, v: Value) -> Holds {
     if known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).for_every != 0) {

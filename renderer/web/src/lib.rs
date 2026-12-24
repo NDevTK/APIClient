@@ -25,6 +25,7 @@ pub mod handler;
 pub mod headers;
 pub mod history;
 pub mod import_map;
+pub mod iterable;
 pub mod javascript;
 pub mod markup;
 pub mod media;
@@ -40,6 +41,7 @@ pub mod platform;
 pub mod reflect;
 pub mod request;
 pub mod script;
+pub mod search_params;
 pub mod select;
 pub mod state;
 pub mod storage;
@@ -50,6 +52,8 @@ pub mod timeline;
 pub mod tokens;
 pub mod traversal;
 pub mod tree;
+pub mod url;
+pub mod url_record;
 pub mod window;
 
 pub use member::tables;
@@ -76,6 +80,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<headers::Headers>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
+    Kind::of::<url_record::Address>(),
+    Kind::of::<url::Of>(),
+    Kind::of::<search_params::Params>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
@@ -127,7 +134,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     ]),
     (Home::Event, &[event::MEMBERS]),
     (Home::EventTarget, &[target::MEMBERS]),
-    (Home::Headers, &[headers::MEMBERS, headers::ITERATES]),
+    (Home::Headers, &[headers::MEMBERS]),
     (Home::History, &[history::HISTORY]),
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
@@ -172,6 +179,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TextEncoder, &[encoding::ENCODER]),
     (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
+    (Home::URL, &[url::URL]),
+    (Home::URLSearchParams, &[search_params::PARAMS]),
     (Home::Window, &[
         window::MEMBERS,
         storage::WINDOW,
