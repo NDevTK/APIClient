@@ -177,6 +177,7 @@ const INTERFACES = `
   StyleSheet
   StyleSheetList
   SubmitEvent
+  SubtleCrypto
   SVG*
   Text
   TextDecoder

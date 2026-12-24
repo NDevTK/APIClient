@@ -29,6 +29,7 @@ renderer-page = { path = "page" }
 renderer-regexp = { path = "regexp" }
 renderer-string-domain = { path = "string_domain" }
 math = { path = "../math" }
+sha = { path = "../sha" }
 unicode = { path = "../unicode" }
 url = { path = "../url" }
 renderer-web = { path = "web" }

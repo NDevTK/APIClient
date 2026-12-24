@@ -224,8 +224,13 @@ dependencies = [
  "renderer-idl",
  "renderer-js",
  "renderer-layout",
+ "sha",
  "url",
 ]
+
+[[package]]
+name = "sha"
+version = "0.0.0"
 
 [[package]]
 name = "unicode"

@@ -86,6 +86,7 @@ pub mod streams;
 pub mod style;
 pub mod stylesheet;
 pub mod submission;
+mod subtle;
 pub mod svg;
 pub mod tables;
 pub mod target;
@@ -193,6 +194,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CSSRuleList, &[stylesheet::RULE_LIST]),
     (Home::CSSScopeRule, &[]),
     (Home::CSSStartingStyleRule, &[]),
+    (Home::SubtleCrypto, &[subtle::MEMBERS]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
     (Home::CSSStyleRule, &[stylesheet::STYLE_RULE, stylesheet::GROUP]),
     (Home::CSSStyleSheet, &[stylesheet::CSS_STYLE_SHEET]),

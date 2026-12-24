@@ -322,6 +322,11 @@ fn an_image_keeps_its_promises() {
 }
 
 #[test]
+fn a_digest_is_that_of_chrome() {
+    check("digest");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }
