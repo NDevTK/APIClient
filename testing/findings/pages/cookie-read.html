@@ -1,0 +1,4 @@
+<!doctype html><body><p id=out></p><script>
+var name = location.search.slice(1), c = document.cookie.split('; ').find(function (p) { return p.startsWith(name + '='); });
+if (c) out.innerHTML = decodeURIComponent(c.slice(name.length + 1));
+</script>

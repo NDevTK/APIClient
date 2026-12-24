@@ -79,6 +79,9 @@ node testing/firing_range/measure.mjs --report <out-dir> <out-dir before>
 node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
 ```
 
+`testing/findings/` holds small pages with attacks on them, each attack with its steps and the verdict a solver must give
+it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all in real Chrome against a local server.
+
 ## The served fixtures
 
 `testing/fixtures/` holds documents this project wrote, each stating in its own prose what it predicts. They are
