@@ -196,7 +196,7 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
         viewport_device_pixel_ratio(ctx) == whole->dpr && kept->bars == flow_running_bar_moves() &&
         kept_paint_order_stands(kept, flow_running_ink_writes()) &&
         (scroll = document_paint_scroll_ask(whole, ctx, &n)) != NULL &&
-        display_list_lays_beside(&whole->dl, (const double (*)[2])scroll)) {
+        (!kept_paint_written_on_plane(kept) || display_list_lays_beside(&whole->dl, (const double (*)[2])scroll))) {
         f = dp_frame_new(ctx);
         f->region = f->walked = true;
         memcpy(f->rect, whole->rect, sizeof f->rect);
