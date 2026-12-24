@@ -45,8 +45,8 @@ pub(crate) type Mark = Rc<Cell<bool>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Way {
-    /// In the order they were read, which is a few.
-    pub sources: Vec<Source>,
+    /// In the order they were read, which is a few. A path that learns nothing of one shares it with those that it came from.
+    pub sources: Vec<Rc<Source>>,
     /// What it is to find at the first read of others.
     pub later: Vec<(Name, Text)>,
     /// The questions it was asked that nothing on it had settled: how many, and what it answered.
@@ -96,6 +96,7 @@ impl Way {
                 wanted.all.iter().for_each(|held| way.know(held));
                 for source in wanted.held.sources() {
                     if let Some(of) = way.sources.iter_mut().find(|of| of.name == source) {
+                        let of = Rc::make_mut(of);
                         of.asked = wanted.digest(of.asked);
                     }
                 }
@@ -119,6 +120,7 @@ impl Way {
         let fact = Rc::new(fact);
         for source in &mut self.sources {
             if fact.is_about(source.name) {
+                let source = Rc::make_mut(source);
                 source.facts = source.facts.with(fact.clone());
                 source.asked = fact.digest(source.asked);
             }
@@ -143,7 +145,7 @@ impl Way {
         let json = self.made(&held.steps);
         let text = json.and_then(|json| json::text(&json, &held.pointer));
         let text = Text::from_units(&text.unwrap_or_default());
-        self.sources.push(Source {
+        self.sources.push(Rc::new(Source {
             name: held.name,
             held: text.clone(),
             visit: text,
@@ -152,7 +154,7 @@ impl Way {
             asked: 0,
             read,
             within: Some(held.clone()),
-        });
+        }));
     }
 
     /// The text that the steps make of what the sources hold on this path. `None` where one of them does not decode.
@@ -189,7 +191,8 @@ impl Way {
 
     /// The sources that the page reads.
     pub fn read(&self) -> impl Iterator<Item = &Source> {
-        self.sources.iter().filter(|of| of.within.is_none())
+        let all = self.sources.iter().map(|of| &**of);
+        all.filter(|of| of.within.is_none())
     }
 
     /// The sources that are no attacker's and hold another text than on the visit.
@@ -238,7 +241,8 @@ impl Way {
     }
 
     pub fn source(&self, name: Name) -> Option<&Source> {
-        self.sources.iter().find(|source| source.name == name)
+        let mut all = self.sources.iter().map(|of| &**of);
+        all.find(|source| source.name == name)
     }
 
     pub fn questions(&self) -> u32 {

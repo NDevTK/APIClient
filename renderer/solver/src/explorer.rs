@@ -637,13 +637,13 @@ impl<'s> Explorer<'s> {
         way.later = later.collect();
         way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
-        way.sources.push(Source {
+        way.sources.push(Rc::new(Source {
             held,
             facts: self.texts(source),
             asked: 0,
             read,
             ..known.clone()
-        });
+        }));
         Stand::at(root, way)
     }
 
@@ -1090,7 +1090,7 @@ impl<'s> Explorer<'s> {
         };
         let visit = text::whole(self.store, &self.world.mem, example);
         let class = source_of(&self.store.text(source).to_string()).class;
-        here.way.sources.push(Source {
+        here.way.sources.push(Rc::new(Source {
             name: source,
             held,
             visit,
@@ -1099,7 +1099,7 @@ impl<'s> Explorer<'s> {
             asked: 0,
             read,
             within: None,
-        });
+        }));
     }
 
     /// The program of the pattern that all texts of a source match, if not every text is one.

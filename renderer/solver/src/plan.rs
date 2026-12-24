@@ -68,7 +68,7 @@ impl Plan {
     }
 
     /// Seeks the text of the first source of the fact with nothing but that and what the source can hold.
-    pub fn only(fact: Fact, of: &[Source]) -> Option<Plan> {
+    pub fn only(fact: Fact, of: &[Rc<Source>]) -> Option<Plan> {
         let source = fact.sources().next()?;
         let to = self::source(of, source).held.len() as u32;
         Some(Plan {
@@ -84,7 +84,7 @@ impl Plan {
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
     /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
-    pub fn all(last: &Fact, of: &[Source]) -> Vec<Plan> {
+    pub fn all(last: &Fact, of: &[Rc<Source>]) -> Vec<Plan> {
         let mut plans: Vec<Plan> = Vec::new();
         for source in last.sources() {
             if plans.iter().all(|plan| plan.source != source) {
@@ -94,7 +94,7 @@ impl Plan {
         plans
     }
 
-    fn of(last: &Fact, name: Name, of: &[Source]) -> Vec<Plan> {
+    fn of(last: &Fact, name: Name, of: &[Rc<Source>]) -> Vec<Plan> {
         let source = source(of, name);
         let whole = Part {
             from: 0,
@@ -137,7 +137,12 @@ impl Plan {
     }
 
     /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
-    pub fn questions(&self, held: &Text, of: &[Source], tried: &[(Name, Text)]) -> Vec<Question> {
+    pub fn questions(
+        &self,
+        held: &Text,
+        of: &[Rc<Source>],
+        tried: &[(Name, Text)],
+    ) -> Vec<Question> {
         let part = *self.left.last().expect("a plan that is not at its end");
         let source = source(of, self.source);
         let mut questions = Vec::new();
@@ -190,7 +195,7 @@ impl Plan {
     }
 
     /// A few units that the facts about the source name, and one that they do not.
-    pub fn letters(&self, of: &[Source]) -> Vec<u16> {
+    pub fn letters(&self, of: &[Rc<Source>]) -> Vec<u16> {
         let source = source(of, self.source);
         let known = source.facts.iter().flat_map(|fact| {
             let test = match &fact.test {
@@ -218,7 +223,7 @@ impl Plan {
     }
 }
 
-fn source(of: &[Source], name: Name) -> &Source {
+fn source(of: &[Rc<Source>], name: Name) -> &Source {
     let source = of.iter().find(|source| source.name == name);
     source.expect("a text says it came from a source the path has read")
 }
@@ -241,7 +246,7 @@ struct Sought {
 
 impl Sought {
     /// `None` where the text is not made of these units and others that are known.
-    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &[Source]) -> Option<Sought> {
+    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &[Rc<Source>]) -> Option<Sought> {
         /// Of a text put together so far.
         enum Made {
             Known(Vec<u16>),
