@@ -1,33 +1,13 @@
 {
-  "name": "APIClient",
-  "version": "1.0.0",
-  "description": "A spec-compliant concolic web browser: a native host running pages' unmodified bundles on the engine under forced multi-path execution, producing their API surface and security findings proven by firing.",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/NDevTK/APIClient.git"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "MIT",
+  "name": "apiclient",
+  "private": true,
+  "description": "The packages the tree's own checks and generators parse with. Nothing of the browser is built from or ships them.",
+  "license": "GPL-3.0-only",
   "type": "commonjs",
-  "bugs": {
-    "url": "https://github.com/NDevTK/APIClient/issues"
-  },
-  "homepage": "https://github.com/NDevTK/APIClient#readme",
-  "dependencies": {
-    "@jridgewell/trace-mapping": "^0.3.31",
-    "binaryen": "^130.0.0"
-  },
   "devDependencies": {
     "@babel/parser": "^7.29.9",
-    "@babel/types": "^7.29.8",
     "@webref/idl": "^3.81.3",
     "esbuild": "^0.27.3",
-    "puppeteer": "^25.0.4",
-    "typescript": "^5.9.3",
     "webidl2": "^24.5.0"
   }
 }

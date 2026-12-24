@@ -230,6 +230,7 @@ no workflow, landing check or build calls goes at once.
 | The gate suite (`stages.mjs`) and the gates of C code (layout of records, step machines, capture audits) | deleted; the compiler refuses what they looked for, or a crate's own test does |
 | What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
 | The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
+| `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
 | The fixture documents (`host/fixture/`) | their pages and expected rows moved to `testing/fixtures/`, judged from the new engine's output |
 
 A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
