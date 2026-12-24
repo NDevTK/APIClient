@@ -145,8 +145,10 @@ fn gap(what: &str) -> Said {
 /// requests, whose bodies need that too, are built; until then the zone has a gap of that name in the finding's place.
 fn said(finding: &renderer_solver::Finding) -> Said {
     let sink = match finding.sink {
-        "document.write" => Sink::DocumentWrite,
-        sink => panic!("messages/ has no sink {sink}: add it to `Sink` with the solver's"),
+        renderer_solver::Sink::DocumentWrite => Sink::DocumentWrite,
+        renderer_solver::Sink::InnerHtml => Sink::InnerHtml,
+        renderer_solver::Sink::OuterHtml => Sink::OuterHtml,
+        renderer_solver::Sink::InsertAdjacentHtml => Sink::InsertAdjacentHtml,
     };
     let step = |(source, text): &(String, String)| {
         let source = match &source[..] {

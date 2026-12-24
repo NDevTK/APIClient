@@ -133,5 +133,11 @@ choice! {
     pub enum Sink {
         /// HTML §8.4.3 document.write()
         DocumentWrite = 1,
+        /// HTML §8.5.5 The innerHTML property
+        InnerHtml = 2,
+        /// HTML §8.5.6 The outerHTML property
+        OuterHtml = 3,
+        /// HTML §8.5.7 The insertAdjacentHTML() method
+        InsertAdjacentHtml = 4,
     }
 }

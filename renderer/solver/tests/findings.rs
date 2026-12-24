@@ -7,7 +7,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_page::{Pages, Rest};
-use renderer_solver::{End, Explorer, Finding, Waits};
+use renderer_solver::{End, Explorer, Finding, Sink, Waits};
 
 const VISIT: &[(&str, &str)] = &[
     ("location.hash", "#a"),
@@ -76,7 +76,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
 fn check(markup: &str, expected: &[(&str, &str)]) {
     let found = findings(markup);
     for finding in &found {
-        assert_eq!(finding.sink, "document.write");
+        assert_eq!(finding.sink, Sink::DocumentWrite);
         assert!(
             fires(markup, finding),
             "{finding:?} runs nothing on\n{markup}"
