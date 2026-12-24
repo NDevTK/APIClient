@@ -172,6 +172,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-messages"
+version = "0.0.0"
+
+[[package]]
 name = "apiclient-net"
 version = "0.0.0"
 dependencies = [
@@ -219,6 +223,14 @@ dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
  "yoke",
+]
+
+[[package]]
+name = "apiclient-renderer"
+version = "0.0.0"
+dependencies = [
+ "apiclient-messages",
+ "apiclient-sandbox",
 ]
 
 [[package]]

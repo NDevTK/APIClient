@@ -1,0 +1,25 @@
+# The cargo-fuzz target for what the zone reads of a renderer (libFuzzer through libfuzzer-sys). Its own workspace, so the host's
+# `--locked` build never resolves libfuzzer-sys. testing/ci/fuzz_smoke.sh runs it over its corpus for a bounded time.
+[package]
+name = "apiclient-renderer-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+apiclient-messages = { path = "../../../messages" }
+apiclient-renderer = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "conversation"
+path = "fuzz_targets/conversation.rs"
+test = false
+doc = false
+bench = false

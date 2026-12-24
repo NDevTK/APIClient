@@ -1,0 +1,15 @@
+# The zone's side of a renderer process (docs/renderer-design.md §12): it starts one in the engine role, says what the messages crate
+# lets it say, and judges what comes back against its own record of that renderer's documents.
+[package]
+name = "apiclient-renderer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "../build_revision.rs"
+
+[dependencies]
+apiclient-messages.workspace = true
+apiclient-sandbox.workspace = true
+
+[lints]
+workspace = true
