@@ -12,7 +12,9 @@ pub mod animation;
 mod color;
 pub mod crc32;
 pub mod edge;
+pub mod emoji;
 pub mod exif;
+pub mod glyph;
 pub mod png;
 
 use std::sync::Arc;
