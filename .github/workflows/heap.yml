@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Revision to test (branch, tag or SHA)"
+        description: "Revision to test (branch, tag or full SHA)"
         required: true
         default: main
 
@@ -30,11 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: Revision
-        env:
-          REF: ${{ inputs.ref }}
-        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+          ref: ${{ inputs.ref }}
       - name: Toolchain
         run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - name: Stacked borrows, five orders of threads

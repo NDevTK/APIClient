@@ -259,8 +259,3 @@ say(`tree at ${sha.slice(0, 7)} holds ${files} file(s) -- the pointer check abov
     "there is a tree under it");
 if (bad) die(1, `${bad} destination(s) do not hold ${sha.slice(0, 7)}. The publication is INCOMPLETE.`);
 say(`published ${n} commit(s) to ${dests.length} ref(s), verified by content.`);
-
-/* The results site shows what main holds, so it is rebuilt here (.github/workflows/pages.yml) and not after each run. */
-const site = spawnSync("gh", ["api", "-X", "POST", "repos/{owner}/{repo}/actions/workflows/pages.yml/dispatches", "-f", "ref=main"],
-                       { encoding: "utf8" });
-say(site.status === 0 ? "the results site is being rebuilt." : `the results site was not rebuilt: ${(site.stderr || String(site.error)).trim()}`);
