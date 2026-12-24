@@ -278,3 +278,24 @@ no workflow, landing check or build calls goes at once.
 
 A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
 Any other is deleted.
+
+## 11. One sandbox
+
+The new renderer is a native program in the OS sandbox and in no other. WebAssembly was the second wall of an engine written in C,
+where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate, and the second wall costs 1.5 to
+2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
+WebAssembly goes in the diff that ships this renderer, with wasmtime; until then the C engine keeps it.
+
+What is lost with it: a fault in the heap crate reads and writes the whole process, and tries the system calls the sandbox still
+allows. So the process holds nothing but its own agent cluster's data, and the sandbox is judged as if the engine were hostile. Each
+row stands before the switch, on Linux, Windows and macOS:
+
+| What holds | How it is shown |
+|---|---|
+| Every layer the OS offers refuses what it names | `testing/native/sandbox_probe.rs`: each row beside a control where the same act succeeds. A control that has nothing to refuse on a test machine is made to have it, never left out |
+| A hostile engine gets nothing | a test program in the engine's place, with machine code of its own: files, the network, other processes and their memory, the person's windows, input and clipboard, devices, new programs, new executable memory |
+| A hostile engine gets nothing from the zone | every message of the host ABI checked by the zone before it is used, and fuzzed from the engine's side: wrong lengths, handles, orders and origins end that engine and nothing else |
+| No machine code but the program's own | Linux: no mapping or protection with PROT_EXEC after the seal. Windows: dynamic code prohibited, and hardware shadow stacks, which wasmtime could not have. macOS: a signed program without the right to make code |
+| A ceiling on memory | the heap refuses its next block at the ceiling the zone gave and the instance ends as a stated result; the OS holds a limit above it where it has one |
+| No other site's data to read, by a fault or by timing | one process for one agent cluster, and no process kept for another after its end |
+| No less than the followed Chrome's renderer | its sandbox policy at the followed version read beside ours for each OS, and each difference where ours allows more is closed or stated with its reason |
