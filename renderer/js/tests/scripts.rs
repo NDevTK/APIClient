@@ -6,26 +6,27 @@ use renderer_base::Work;
 use renderer_heap::World;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
+use renderer_js::unknown::Path;
 use renderer_js::{compiler, finish, heap};
 
 fn begin(store: &Store, source: &str) -> (World, u32) {
     let code = compiler::compile(store, source).expect("a script that is read");
     let mut world = World::new(&heap());
     let interpreter = Interpreter::new(store);
-    let realm = interpreter.realm(&mut world.mem);
-    world.set_anchor(realm);
-    interpreter.enter(&mut world.mem, &mut world.stack, realm, code);
+    let path = interpreter.path(&mut world.mem);
+    world.set_anchor(path);
+    interpreter.enter(&mut world.mem, &mut world.stack, path, code);
     (world, code)
 }
 
 /// One instruction; whether the script has ended.
 fn step(interpreter: &mut Interpreter<'_>, world: &mut World) -> bool {
     let mut work = Work::new(1);
-    let realm = world.anchor();
-    match interpreter.run(&mut world.mem, &mut world.stack, realm, &mut work) {
+    let path = world.anchor();
+    match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
         Rest::Quantum | Rest::Full => false,
         Rest::Done(_) => true,
-        Rest::Thrown(_) => panic!("the script threw"),
+        rest => panic!("the script ended in {rest:?}"),
     }
 }
 
@@ -95,6 +96,10 @@ fn errors_are_thrown_and_caught_at_any_depth() {
             try { q; let q = 1 } catch (e) { print(e) }
             const k = 1; try { k = 2 } catch (e) { print(e) }
             try { k() } catch (e) { print(e) }
+            var e; try { k() } catch (x) { e = x } e.message = e; print(e);
+            var first = e, last = e;
+            for (let i = 0; i < 1000; i++) { try { k() } catch (x) { last.message = x; last = x } }
+            print(first);
         })();",
         &[
             "TypeError: Cannot read properties of null (reading 'x')",
@@ -103,6 +108,8 @@ fn errors_are_thrown_and_caught_at_any_depth() {
             "ReferenceError: Cannot access 'q' before initialization",
             "TypeError: Assignment to constant variable.",
             "TypeError: 1 is not a function",
+            "TypeError: [object Object]",
+            "TypeError: [object Object]",
         ],
     );
 }
@@ -147,4 +154,111 @@ fn each_turn_of_a_loop_has_its_own_bindings() {
         { function inner() { return 'inner' } print(inner()) }",
         &["3 0 22 33", "3 0", "inner"],
     );
+}
+
+/// Runs every world the script's questions lead to, the likely answer first, in turns of `quantum` with a trace after
+/// each, and returns what each printed.
+fn explore(source: &str, quantum: u32) -> Vec<Vec<String>> {
+    let store = Store::new();
+    let (mut world, _) = begin(&store, source);
+    let mut interpreter = Interpreter::new(&store);
+    let mut others = Vec::new();
+    let mut ended = Vec::new();
+    loop {
+        let path = world.anchor::<Path>();
+        let mut work = Work::new(quantum);
+        match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
+            Rest::Quantum | Rest::Full => world.collect_all(),
+            Rest::Fork { likely, .. } => {
+                let mut other = world.fork();
+                let first = likely.unwrap_or(true);
+                world.mem.edit(path).answer(first);
+                other = world.switch(other);
+                world.mem.edit(path).answer(!first);
+                other = world.switch(other);
+                others.push((other, interpreter.printed.clone()));
+            }
+            Rest::Done(_) => {
+                ended.push(std::mem::take(&mut interpreter.printed));
+                let Some((root, printed)) = others.pop() else {
+                    return ended;
+                };
+                interpreter.printed = printed;
+                world.switch(root);
+            }
+            Rest::Thrown(_) => panic!("the script threw"),
+        }
+    }
+}
+
+fn worlds(source: &str, expected: &[&[&str]]) {
+    for quantum in [1, 3, 1000] {
+        assert_eq!(explore(source, quantum), expected, "in turns of {quantum}");
+    }
+}
+
+#[test]
+fn a_question_nothing_settles_runs_a_world_for_each_answer() {
+    worlds(
+        "var u = unknown('q', 5), o = { n: 0 };
+        if (u) { o.n = 1; print('yes') } else { o.n = 2; print('no') }
+        if (u) print('again yes', o.n); else print('again no', o.n);",
+        &[&["yes", "again yes 1"], &["no", "again no 2"]],
+    );
+    worlds(
+        "var u = unknown('q', 3); var s = 0;
+        if (u === 7) { s = u + 1; print(s) } else print(u + 1);",
+        &[&["unknown() 4"], &["8"]],
+    );
+    worlds(
+        "var u = unknown('q'); print(u, typeof u, u.length, !u); print(u > 2 ? 'more' : 'less');
+        print(u === undefined || u == null ? 'none' : 'some');",
+        &[
+            &["unknown(q) unknown() unknown() unknown()", "more", "none"],
+            &["unknown(q) unknown() unknown() unknown()", "more", "none"],
+            &["unknown(q) unknown() unknown() unknown()", "more", "some"],
+            &["unknown(q) unknown() unknown() unknown()", "less", "none"],
+            &["unknown(q) unknown() unknown() unknown()", "less", "none"],
+            &["unknown(q) unknown() unknown() unknown()", "less", "some"],
+        ],
+    );
+}
+
+#[test]
+fn a_loop_that_forks_each_turn_holds_only_what_lives() {
+    let source = "var log = [], n = 0; while (unknown('go', 1)) { n++; log = [n]; }";
+    let store = Store::new();
+    let (mut world, _) = begin(&store, source);
+    let mut interpreter = Interpreter::new(&store);
+    let path = world.anchor::<Path>();
+    let mut held = Vec::new();
+    for turn in 0..100_000 {
+        loop {
+            let mut work = Work::new(100);
+            match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
+                Rest::Quantum => {}
+                Rest::Full => world.collect(),
+                Rest::Fork { likely, .. } => {
+                    assert_eq!(likely, Some(true));
+                    break;
+                }
+                rest => panic!("the loop ended in {rest:?}"),
+            }
+        }
+        // The arm that leaves the loop runs to its end and is dropped.
+        let mut other = world.fork();
+        world.mem.edit(path).answer(false);
+        assert!(matches!(
+            finish(&mut interpreter, &mut world, 100),
+            Rest::Done(_)
+        ));
+        other = world.switch(other);
+        drop(other);
+        world.mem.edit(path).answer(true);
+        if turn % 10_000 == 9_999 {
+            held.push(world.held());
+        }
+    }
+    // What is young when it is read is garbage of the last turns, at most a trace's worth.
+    assert!(held.iter().all(|held| *held < 1 << 20), "{held:?}");
 }

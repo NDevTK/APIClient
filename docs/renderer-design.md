@@ -133,6 +133,9 @@ Both are measured against the C engine on the same machine in the same session, 
 If the interpreter mark fails, the table is changed (a flat table of the running world's blocks, brought up to date at a
 switch) before the plan is. First reading, 2026-12-24: 0.10 to 0.45 times the C interpreter's processor time over twelve loops
 (`renderer/js/bench`), without accessors, texts made at run time and unknowns. It is read again as each of those is built.
+Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. The table read without the remembered addresses
+took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 120 to 330 ns, refilling them
+included, and in turns of 1,024 instructions the loops ran 2 to 14% longer than in one world.
 
 ## 7. Order after the slice
 

@@ -4,17 +4,21 @@ The page engine, the JavaScript engine and the solver in Rust, on one heap made 
 the design and holds its marks; this page says what lies where. Nothing here ships yet: `engine/` is the product until the switch.
 
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
+    node engine/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
+    node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns, each as Chrome judges it
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
 | Crate | Holds | Uses |
 |---|---|---|
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
+| `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
-| `js` | objects, shapes, the interpreter; for now also the store, lexer, parser and compiler | `base`, `heap` |
+| `js` | objects, shapes, unknowns, the interpreter; for now also the store, lexer, parser and compiler | `base`, `heap` |
+| `regexp` | a pattern's syntax and early errors, resumable; the program and the matcher follow | `base`, `unicode` |
 
-To come: `content` (the store of names and code, with `code.rs`), `compile` (lexer, parser, compiler), `regexp`, `string_domain`,
+To come: `content` (the store of names and code, with `code.rs`), `compile` (lexer, parser, compiler), `string_domain`,
 `html`, `dom`. A crate of its own for each part that can be tested alone.
 
 ## The shared pieces
@@ -50,4 +54,8 @@ at most 256; what does not fit lives in an environment.
 - A property is named by a site, a number counted from the code's first. A thread remembers per site the shape and the cell it met
   last. Shapes are contents and hold the keys; the prototype is the object's own.
 - Throws go through the code's table of handlers, inner ones first.
+- An unknown is a value like any other: a handle to a record of its source and its example (`js/src/unknown.rs`). An operation
+  finds it where it asks for the kind of a value that is no number, and the match over `operate::Kind` does not compile without
+  it. An instruction that asks what the path has not settled rests with `Rest::Fork`, and runs again once the driver, who
+  forked the world, gave each side its answer.
 - An instruction that makes a record ends with it: the interpreter may rest for a trace right behind it.

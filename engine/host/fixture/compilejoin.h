@@ -1,6 +1,5 @@
 /* The compile-join documents: a classic script branches on `location.hash`, so two worlds stand before the program
-   that follows, which is longer than many quanta of compile, so a world is still compiling it when the next arrives and
-   no world finds it finished and let go. Every world that reaches the long row pays the
+   that follows, which is longer than many quanta of compile. Every world that reaches the long row pays the
    compile's work whoever ran its stints, so the worlds take the thread in turn and the later one pays what the
    first ran. `compilejoin` holds a root module there; `compilejoinclassic` a classic script. The long body opens
    with a regular expression literal, a tagged template and a class with computed keys, whose values its request
@@ -17,8 +16,8 @@
 
 #define CJ_FORK "<script>var cjArm = location.hash === '#cj' ? 'a' : 'b';</script>"
 #define CJ_X16(s) s s s s s s s s s s s s s s s s
-#define CJ_LINE "cjN = (cjN * 31 + 7) % 1000003;\n"
-#define CJ_PAD CJ_X16(CJ_X16(CJ_X16(CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE CJ_LINE)))
+#define CJ_PAD CJ_X16(CJ_X16(CJ_X16("cjN = (cjN * 31 + 7) % 1000003;\n" "cjN = (cjN * 31 + 7) % 1000003;\n"       \
+                                    "cjN = (cjN * 31 + 7) % 1000003;\n" "cjN = (cjN * 31 + 7) % 1000003;\n")))
 #define CJ_BODY(path)                                                                                 \
     "const cjRx = /a(b+)c/g;\n"                                                                       \
     "const cjTag = (s, ...v) => s.raw.join('-') + v.length;\n"                                        \

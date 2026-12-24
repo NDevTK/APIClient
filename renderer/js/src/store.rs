@@ -30,6 +30,7 @@ known! {
     CONSTRUCTOR = "constructor",
     MESSAGE = "message",
     PRINT = "print",
+    UNKNOWN = "unknown",
     UNDEFINED = "undefined",
     NULL = "null",
     TRUE = "true",

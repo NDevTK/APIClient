@@ -96,6 +96,23 @@ void journal_share(Journal *dst, const Journal *src)
 {
     for (int k = 0; k < JOURNAL_KINDS; k++) journal_share_kind(dst, src, k);
     dst->foreign = src->foreign;
+    dst->left = src->left;
+}
+
+void journal_cut(Journal *j, JournalKind k, uint64_t last)
+{
+    JournalRow *old = j->newest[k];
+    const int n = journal_n(j, k);
+    Journal kept = { 0 };
+
+    for (const JournalRow *r = old; r; r = r->up)
+        if (r->e.name > last) {
+            for (int i = 0; i < n; i++)
+                if (journal_at(j, k, i)->name <= last) journal_push(&kept, k, *journal_at(j, k, i));
+            j->newest[k] = kept.newest[k];
+            rows_release(old);
+            return;
+        }
 }
 
 void journal_release(Journal *j)
