@@ -56,15 +56,18 @@ fn pseudo(name: &str) -> Option<Option<Pseudo>> {
 
 /// The work of one step, which the question paid for: see `Work::rest`.
 const PIECE: u32 = 1 << 15;
+/// What a change costs behind which a style is asked for: whom it reaches, and their styles.
+const CHANGE: u64 = 16;
 
 /// Has the style of an element of the page's document made, or what the machine is to do before it asks again.
 pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
-    if node::styled(s.mem, document) != count {
+    let changes = count.wrapping_sub(node::styled(s.mem, document));
+    if changes != 0 {
         node::set_styled(s.mem, document, count);
-        s.work.charge(styled.nodes.into());
+        s.work.charge(u64::from(changes) * CHANGE);
     }
     let answers = Answers::new(s.interpreter.store, s.mem);
     let style = styled.style(&answers, element, None, &mut Work::new(PIECE));

@@ -74,7 +74,7 @@ impl Matching<'_> {
         self.store.intern(Text::from_units(units))
     }
 
-    fn element(self, r: Ref<Node>) -> Option<Ref<Node>> {
+    pub(crate) fn element(self, r: Ref<Node>) -> Option<Ref<Node>> {
         r.some().filter(|r| self.mem.get(*r).is_a(Kind::Element))
     }
 

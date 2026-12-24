@@ -4,7 +4,7 @@ use crate::flow::{Layouter, Run};
 use crate::fragment::{Fragment, Parts, Point, Shows};
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, LEFT, Outer, RIGHT, TOP};
-use crate::tree::{Boxes, Content, Item, Place};
+use crate::tree::{Boxes, Content, Item};
 use crate::unit::LayoutUnit;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
@@ -99,14 +99,12 @@ impl<'a> Laid<'a> {
 
     /// Whether the element has a box, be it one in lines.
     pub fn is_shown(self, element: Ref<Node>) -> bool {
-        self.boxes.places.get(element).is_some()
+        self.boxes.way(element).is_some()
     }
 
     fn find(self, r: Ref<Node>) -> Option<Found<'a>> {
-        let get = |r: &Ref<Node>| self.boxes.places.get(*r).copied();
         // From its own out to that of the root, which is in none.
-        let mut way: Vec<Place> =
-            std::iter::successors(Some(get(&r)?), |place| get(&place.of)).collect();
+        let mut way = self.boxes.way(r)?;
         way.pop();
         let root = self.layouter.get(self.run.fragment());
         let corner = self.run.corner(self.contents, root);

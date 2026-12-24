@@ -9,15 +9,14 @@ use renderer_layout::fragment::{Fragment, FragmentId, Parts, Point, Shows};
 use renderer_layout::place::Laid;
 use renderer_layout::store::BoxId;
 use renderer_layout::style::{BoxStyle, Overflow, Position};
-use renderer_layout::tree::{Content, Inline, Item, Shown};
+use renderer_layout::tree::{Content, Inline, Item, Shown, ShownId};
 
 /// A box at its place on the page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Unit {
     pub of: BoxId,
     pub fragment: FragmentId,
-    /// Its number in `Boxes::shown`.
-    pub shown: u32,
+    pub shown: ShownId,
     pub at: Point,
     /// The clip that it is painted in, by its number among those of the picture.
     pub clip: Option<u32>,
@@ -37,8 +36,8 @@ pub struct Space {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoration {
     pub parent: Option<u32>,
-    /// The box's number in `Boxes::shown`.
-    pub shown: u32,
+    /// That of the box.
+    pub shown: ShownId,
 }
 
 /// What the walks over a page's contexts find that stands apart from the boxes.
@@ -132,7 +131,7 @@ impl Unit {
     }
 
     pub fn shown(self, laid: Laid<'_>) -> &Shown {
-        &laid.boxes.shown[self.shown as usize]
+        laid.boxes.shown(self.shown)
     }
 
     pub fn style(self, laid: Laid<'_>) -> &BoxStyle {
@@ -315,8 +314,8 @@ impl Walk {
 
 impl Found {
     /// The decoration of the texts in a box: one of its own, or that around it.
-    fn decorate(&mut self, laid: Laid<'_>, around: Option<u32>, shown: u32) -> Option<u32> {
-        let style = &laid.boxes.shown[shown as usize].style;
+    fn decorate(&mut self, laid: Laid<'_>, around: Option<u32>, shown: ShownId) -> Option<u32> {
+        let style = &laid.boxes.shown(shown).style;
         if !style.as_deref().is_some_and(is_decorated) {
             return around;
         }
@@ -331,7 +330,7 @@ impl Found {
         &mut self,
         laid: Laid<'_>,
         inline: &Inline,
-        kids: &[Option<u32>],
+        kids: &[Option<ShownId>],
         around: Option<u32>,
     ) -> Vec<Option<u32>> {
         let mut open = vec![around];

@@ -1,10 +1,6 @@
 //! The style of each element of a tree, from the rules that match it, its attributes and the style around. Elements that the same
-//! declarations match in one style share theirs. All of it is derived: made anew where the tree or the rules change. What a `Maker`
+//! declarations match in one style share theirs. All of it is derived: made anew where the rules change. What a `Maker`
 //! keeps is good for any tree under the same rules, a `Resolver` is one tree's.
-//!
-//! Residual. Not covered: what of it a change leaves as it was, so each change makes all styles anew, but for those that are shared. The
-//! next diff builds the ways from a changed fact to its subjects (docs/renderer-design.md §13). Absence shows as: a page that writes a
-//! class and reads a style in turn takes time by its elements for each.
 
 use crate::block::{Block, BlockReader};
 use crate::cascade::{Declared, Origin};
@@ -13,6 +9,7 @@ use crate::hints::hints;
 use crate::matching::Matching;
 use crate::memo::Memo;
 use crate::pseudo::Element;
+use crate::recalc::{self, Round};
 use crate::rules::{Finding, Found, Rules};
 use crate::style::Style;
 use crate::styles::{Kind as ElementKind, On, Styles};
@@ -28,7 +25,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What styles are the same by: that around, the rules in the order of the cascade, and the element's own blocks, by their places in memory,
-/// which `Maker` keeps.
+/// which `Shared` keeps.
 #[derive(PartialEq, Eq, Hash)]
 struct Key {
     around: usize,
@@ -36,20 +33,47 @@ struct Key {
     hints: usize,
     own: usize,
     kind: ElementKind,
+    pseudo: Option<(Element, u32)>,
 }
 
-/// An element's style, and what was found out on the way for its pseudo-elements.
-#[derive(Clone)]
-struct Entry {
+/// A style, with what its key names by a place in memory: nothing else comes to stand there as long as the key is there.
+struct Shared {
     style: Arc<Style>,
+    _around: Option<Arc<Style>>,
+    _blocks: [Option<Arc<Block>>; 2],
+}
+
+/// Styles kept. A page that makes more, such as one that writes a `style` for each frame of a movement, has them made again.
+const KEPT: usize = 1 << 15;
+
+/// An element's style, and what was found out on the way.
+#[derive(Clone)]
+pub(crate) struct Entry {
+    pub style: Arc<Style>,
     /// The rules for its pseudo-elements, if there are such.
-    pseudo: Option<Arc<[Found]>>,
+    pub pseudo: Option<Arc<[Found]>>,
+    /// Its own in the order of the cascade.
+    pub rules: Arc<[Found]>,
+    /// The elements in it, as of the last change that was followed up.
+    pub children: Arc<[Ref<Node>]>,
+    /// How many elements are around it.
+    pub depth: u32,
+    /// Its style asked for its place among its siblings.
+    pub placed: bool,
+}
+
+/// The rules of an element in the order of the cascade, and those of its pseudo-elements.
+pub(crate) fn split(rules: &Rules, found: &[Found]) -> (Arc<[Found]>, Option<Arc<[Found]>>) {
+    let (mut own, pseudo): (Vec<Found>, Vec<Found>) =
+        found.iter().partition(|found| found.pseudo.is_none());
+    rules.sort(&mut own);
+    (own.into(), (!pseudo.is_empty()).then(|| pseudo.into()))
 }
 
 /// The styles that were made under one row of rules, and what else making them found out.
 pub struct Maker {
     styles: Styles,
-    shared: HashMap<Key, Arc<Style>, Seeded>,
+    shared: HashMap<Key, Shared, Seeded>,
     /// The blocks of `style` attributes and of hints, by their texts.
     blocks: HashMap<Text, Arc<Block>, Seeded>,
     own: QName,
@@ -57,14 +81,34 @@ pub struct Maker {
     pub made: u32,
 }
 
-/// The styles of a tree's elements, as far as they were asked for.
+/// The styles of a tree's elements, as far as they were asked for: where an element has one, those around it have theirs.
 pub struct Resolver {
-    memo: Memo,
-    finding: Finding,
-    entries: Derived<Node, Entry>,
+    pub(crate) memo: Memo,
+    pub(crate) finding: Finding,
+    pub(crate) entries: Derived<Node, Entry>,
     /// The element whose rules are being looked for.
-    now: Option<Ref<Node>>,
+    pub(crate) now: Option<Ref<Node>>,
+    /// The last one with a style that has no element around.
+    pub(crate) root: Option<Ref<Node>>,
+    pub(crate) round: Round,
 }
+
+/// For a world that goes on from the same styles, and finds the rules of the element that is next once more.
+impl Clone for Resolver {
+    fn clone(&self) -> Resolver {
+        Resolver {
+            memo: self.memo.clone(),
+            finding: Finding::default(),
+            entries: self.entries.clone(),
+            now: None,
+            root: self.root,
+            round: self.round.clone(),
+        }
+    }
+}
+
+/// Chains that a resolver knows, beyond which it is worth more to begin with a new one.
+const CHAINS: usize = 1 << 14;
 
 impl Resolver {
     pub fn new(heap: &Arc<Heap>, store: &Store, rules: &Rules) -> Resolver {
@@ -73,14 +117,19 @@ impl Resolver {
             finding: Finding::default(),
             entries: Derived::new(heap),
             now: None,
+            root: None,
+            round: Round::default(),
         }
     }
 
-    /// The tree changed, or an attribute or a text in it.
-    pub fn changed(&mut self, heap: &Arc<Heap>) {
-        self.memo.changed();
-        self.entries = Derived::new(heap);
-        self.now = None;
+    /// Whether it holds much that no element has any longer, so a new one is to take its place.
+    pub fn is_full(&self) -> bool {
+        self.memo.len() > CHAINS
+    }
+
+    /// Whether the element has a style, be it one of before a change.
+    pub fn has(&self, element: Ref<Node>) -> bool {
+        self.entries.get(element).is_some()
     }
 
     /// The style of an element, once those around it are made.
@@ -92,10 +141,10 @@ impl Resolver {
         element: Ref<Node>,
         work: &mut Work,
     ) -> Poll<Arc<Style>> {
-        let around = |r: Ref<Node>| {
-            let parent = of.mem.get(r).parent().some();
-            parent.filter(|r| of.mem.get(*r).is_a(Kind::Element))
-        };
+        if self.follow(maker, rules, of, work).is_pending() {
+            return Poll::Pending;
+        }
+        let around = |r| of.parent(r);
         loop {
             if let Some(entry) = self.entries.get(element) {
                 return Poll::Ready(entry.style.clone());
@@ -105,10 +154,13 @@ impl Resolver {
             while let Some(parent) = around(next).filter(|r| self.entries.get(*r).is_none()) {
                 next = parent;
             }
-            let parent = around(next)
-                .and_then(|r| self.entries.get(r))
-                .map(|entry| entry.style.clone());
-            let root = self.root(of.mem, next);
+            let parent = around(next).and_then(|r| self.entries.get(r));
+            let depth = parent.map_or(0, |entry| entry.depth + 1);
+            let parent = parent.map(|entry| entry.style.clone());
+            if parent.is_none() {
+                self.root = Some(next);
+            }
+            let root = self.root_style(of.mem, next);
             if self.now != Some(next) {
                 self.finding.begin(rules, of, &mut self.memo, next);
                 self.now = Some(next);
@@ -117,13 +169,16 @@ impl Resolver {
             let Poll::Ready(found) = step else {
                 return Poll::Pending;
             };
-            let (mut own, pseudo): (Vec<Found>, Vec<Found>) =
-                found.iter().partition(|found| found.pseudo.is_none());
             self.now = None;
-            rules.sort(&mut own);
+            let (own, pseudo) = split(rules, found);
+            let (style, placed) = maker.made(rules, of, next, parent.as_ref(), root.as_ref(), &own);
             let entry = Entry {
-                style: maker.made(rules, of, next, parent.as_ref(), root.as_ref(), &own),
-                pseudo: (!pseudo.is_empty()).then(|| pseudo.into()),
+                style,
+                pseudo,
+                rules: own,
+                children: recalc::children(of.mem, next),
+                depth,
+                placed,
             };
             self.entries.entry(next, || entry);
         }
@@ -149,23 +204,42 @@ impl Resolver {
             .copied()
             .collect();
         rules.sort(&mut own);
+        let key = Key {
+            around: Arc::as_ptr(&entry.style) as usize,
+            rules: own.iter().map(|found| found.rule).collect(),
+            hints: 0,
+            own: 0,
+            kind: ElementKind::Generated,
+            pseudo: Some(name),
+        };
+        if let Some(shared) = maker.shared.get(&key) {
+            return shared.style.clone();
+        }
         let declared = declared(rules, &own);
-        let root = self.root(of.mem, element);
+        let root = self.root_style(of.mem, element);
+        let asked = Cell::new(false);
         let on = On {
             around: Some(&entry.style),
             root: root.as_deref(),
-            attribute: &|name| attribute(of.store, of.mem, element, QName::plain(name)),
+            attribute: &|name| {
+                asked.set(true);
+                attribute(of.store, of.mem, element, QName::plain(name))
+            },
             place: &|| (0, 0),
             kind: match name.0 {
                 Element::Before | Element::After => ElementKind::Generated,
                 _ => ElementKind::Plain,
             },
         };
-        Arc::new(maker.styles.make(of.store, &on, &declared))
+        let style = Arc::new(maker.styles.make(of.store, &on, &declared));
+        if !asked.get() {
+            maker.keep(key, &style, Some(&entry.style), [None, None]);
+        }
+        style
     }
 
     /// The style of the root of the element's tree, if it is made.
-    fn root(&self, mem: &Mem, element: Ref<Node>) -> Option<Arc<Style>> {
+    pub(crate) fn root_style(&self, mem: &Mem, element: Ref<Node>) -> Option<Arc<Style>> {
         let parent = |r: &Ref<Node>| {
             let parent = mem.get(*r).parent().some();
             parent.filter(|r| mem.get(*r).is_a(Kind::Element))
@@ -186,6 +260,25 @@ impl Maker {
         }
     }
 
+    fn keep(
+        &mut self,
+        key: Key,
+        style: &Arc<Style>,
+        around: Option<&Arc<Style>>,
+        blocks: [Option<Arc<Block>>; 2],
+    ) {
+        if self.shared.len() >= KEPT {
+            self.shared.clear();
+            self.blocks.clear();
+        }
+        let shared = Shared {
+            style: style.clone(),
+            _around: around.cloned(),
+            _blocks: blocks,
+        };
+        self.shared.insert(key, shared);
+    }
+
     fn block(&mut self, store: &Store, text: Text, quirks: bool) -> Arc<Block> {
         if let Some(block) = self.blocks.get(&text) {
             return block.clone();
@@ -204,7 +297,8 @@ impl Maker {
         block
     }
 
-    fn made(
+    /// The style of an element by its rules, and whether it asked for its place among its siblings.
+    pub(crate) fn made(
         &mut self,
         rules: &Rules,
         of: Matching<'_>,
@@ -212,7 +306,7 @@ impl Maker {
         around: Option<&Arc<Style>>,
         root: Option<&Arc<Style>>,
         found: &[Found],
-    ) -> Arc<Style> {
+    ) -> (Arc<Style>, bool) {
         let (store, mem) = (of.store, of.mem);
         let hints = hints(store, mem, element);
         let hints =
@@ -245,9 +339,10 @@ impl Maker {
             hints: place(&hints),
             own: place(&own),
             kind,
+            pseudo: None,
         };
-        if let Some(style) = self.shared.get(&key) {
-            return style.clone();
+        if let Some(shared) = self.shared.get(&key) {
+            return (shared.style.clone(), false);
         }
         let base = self.styles.environment().base.clone();
         let base = base.as_deref();
@@ -261,7 +356,7 @@ impl Maker {
             declared.push(Declared::of_block(own, Origin::Author, base));
         }
         // One that asks for what the key does not say is the element's alone.
-        let asked = Cell::new(false);
+        let (asked, placed) = (Cell::new(false), Cell::new(false));
         let on = On {
             around: around.map(|style| &**style),
             root: root.map(|style| &**style),
@@ -270,17 +365,17 @@ impl Maker {
                 attribute(store, mem, element, QName::plain(name))
             },
             place: &|| {
-                asked.set(true);
+                placed.set(true);
                 place_of(mem, element)
             },
             kind,
         };
         let style = Arc::new(self.styles.make(store, &on, &declared));
         self.made += 1;
-        if !asked.get() {
-            self.shared.insert(key, style.clone());
+        if !asked.get() && !placed.get() {
+            self.keep(key, &style, around, [hints, own]);
         }
-        style
+        (style, placed.get())
     }
 }
 

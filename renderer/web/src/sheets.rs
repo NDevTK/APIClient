@@ -1,6 +1,6 @@
 //! The style sheets of the page's document and the styles that they give its elements: HTML §4.2.4 The link element, for `stylesheet`,
 //! and §4.2.6 The style element. A link's request is a record; which sheets hold is found in the tree at each change, and with it all
-//! that follows is derived (docs/renderer-design.md §13).
+//! that follows is derived, and goes on from what stood before the change (docs/renderer-design.md §13).
 //!
 //! Residual. Not covered: what `@import` names, sheets in shadow trees, `adoptedStyleSheets`, alternative sheets by their title, and a
 //! request that goes out before the parser comes to its link. The next diffs build: a request for each import, which its sheet waits
@@ -35,7 +35,7 @@ use renderer_js::object::{Row, tag};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::Poll;
 use url::Url;
 
@@ -70,8 +70,11 @@ pub struct Styled {
     maker: Arc<Mutex<Maker>>,
     resolver: Mutex<Resolver>,
     pub boxes: Making,
-    /// How many nodes the document has.
-    pub nodes: u32,
+    /// The address that those of the sheets of `style` elements are relative to.
+    base: Option<Arc<Url>>,
+    is_quirky: bool,
+    /// The elements that have or may have a sheet.
+    owners: Arc<[Ref<Node>]>,
 }
 
 /// What no panic of another thread left half done: a step that panicked ends its instance.
@@ -236,13 +239,24 @@ fn is_text_css(
     mem.get(document).has(flag::QUIRKS) && rest.is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The sheets of the document in the order of the tree, and how many nodes that has.
+/// Whether the element may have a sheet.
+fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
+    let node = mem.get(r);
+    let names = [
+        QName::html(Name::STYLE),
+        QName::svg(Name::STYLE),
+        QName::html(Name::LINK),
+    ];
+    node.is_a(Kind::Element) && names.contains(&node.name())
+}
+
+/// The sheets of the document in the order of the tree, and all elements that may have one.
 fn sheets(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     document: Ref<Node>,
-    base: Option<&Url>,
-) -> (Vec<Used>, u32) {
+    base: Option<&Arc<Url>>,
+) -> (Vec<Used>, Vec<Ref<Node>>) {
     let store: &Store = interpreter.store;
     let quirks = mem.get(document).has(flag::QUIRKS);
     let key = thread(interpreter).request;
@@ -251,24 +265,22 @@ fn sheets(
         sheet: renderer_css::browser_sheet::read(store),
         base: None,
     }];
-    let base = base.cloned().map(Arc::new);
-    let (style, svg) = (QName::html(Name::STYLE), QName::svg(Name::STYLE));
-    let (mut at, mut nodes) = (document, 1);
+    let (mut at, mut owners) = (document, Vec::new());
     while let Some((next, _)) = node::after(mem, document, at) {
-        (at, nodes) = (next, nodes + 1);
-        if !mem.get(at).is_a(Kind::Element) {
+        at = next;
+        if !is_owner(mem, at) {
             continue;
         }
-        let name = mem.get(at).name();
-        let (text, base) = if name == style || name == svg {
+        owners.push(at);
+        let (text, base) = if !is_link(mem, at) {
             if !is_css(word(store, mem, at, "type")) {
                 continue;
             }
             match script::child_text(store, mem, at) {
-                Ok(text) => (text, base.clone()),
+                Ok(text) => (text, base.cloned()),
                 Err(_) => continue,
             }
-        } else if name == QName::html(Name::LINK) {
+        } else {
             let kept = interpreter.own_name(mem, at, key);
             let answer = kept.map(|kept| mem.get(request(kept.value)).answer);
             let sheet = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
@@ -277,8 +289,6 @@ fn sheets(
             let of = |i| cells.get(mem, i).expect("a text and an address");
             let address = text::whole(store, mem, of(1)).to_string();
             (of(0), Url::parse(&address, None).map(Arc::new))
-        } else {
-            continue;
         };
         if !applies(store, mem, at) {
             continue;
@@ -298,7 +308,7 @@ fn sheets(
             base,
         });
     }
-    (used, nodes)
+    (used, owners)
 }
 
 fn parsed(store: &Store, text: &Text, quirks: bool) -> Sheet {
@@ -317,18 +327,80 @@ fn parsed(store: &Store, text: &Text, quirks: bool) -> Sheet {
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
-    let kept = mem.derived::<Styled>();
-    if let Some(kept) = kept.filter(|kept| kept.document == document && kept.seen == seen) {
-        return kept;
+    let old = mem.derived::<Styled>();
+    let old = old.filter(|old| old.document == document);
+    if let Some(old) = old.as_ref().filter(|old| old.seen == seen) {
+        return old.clone();
     }
-    let store: &Store = interpreter.store;
+    // It is let go of here, so what only this world has is taken over and not copied.
+    mem.forget_derived();
+    let old = old.filter(|old| !old.boxes.took_examples());
+    let old = old.and_then(|old| Some((Changes::since(mem, document, old.seen)?, old)));
     let base = address::base_of(interpreter, mem, document);
-    let base = Url::parse(&text::whole(store, mem, base).to_string(), None);
-    let (used, nodes) = sheets(interpreter, mem, document, base.as_ref());
+    let base = Url::parse(&text::whole(interpreter.store, mem, base).to_string(), None);
+    let is_quirky = mem.get(document).has(flag::QUIRKS);
+    let stand = old.as_ref().filter(|(changed, old)| {
+        old.base.as_deref() == base.as_ref()
+            && old.is_quirky == is_quirky
+            && !old.has_other_owners(mem, changed)
+    });
+    let (rules, maker, base, owners) = match stand {
+        Some((_, old)) => (
+            old.rules.clone(),
+            old.maker.clone(),
+            old.base.clone(),
+            old.owners.clone(),
+        ),
+        None => {
+            let base = base.map(Arc::new);
+            let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
+            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky));
+            (rules, maker, base, owners.into())
+        }
+    };
+    let layouts = &mut thread(interpreter).sheets.layouts;
+    let old =
+        old.filter(|(_, old)| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full());
+    let boxes = Making::new(layouts, old.as_ref().map(|(_, old)| &old.boxes));
+    let resolver = match old {
+        Some((changed, old)) => {
+            let mut resolver = match Arc::try_unwrap(old) {
+                Ok(old) => old
+                    .resolver
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner),
+                Err(old) => held(&old.resolver).clone(),
+            };
+            resolver.changed(changed);
+            resolver
+        }
+        None => Resolver::new(mem.heap(), interpreter.store, &rules),
+    };
+    let new = Arc::new(Styled {
+        document,
+        seen,
+        rules,
+        maker,
+        resolver: Mutex::new(resolver),
+        boxes,
+        base,
+        is_quirky,
+        owners,
+    });
+    mem.keep_derived(new.clone());
+    new
+}
+
+/// The rules of some sheets for a document with the base address, in quirks mode or not, and what makes styles of them.
+fn set(
+    interpreter: &mut Interpreter<'_>,
+    used: Vec<Used>,
+    (base, quirks): (Option<Arc<Url>>, bool),
+) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
     let environment = Environment {
         viewport: ambient::VIEW.map(f64::from),
-        quirks: mem.get(document).has(flag::QUIRKS),
-        base: base.map(Arc::new),
+        quirks,
+        base,
         ..Environment::default()
     };
     let place = |used: &Used| {
@@ -336,9 +408,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         (Arc::as_ptr(&used.sheet) as usize, base)
     };
     let sheets: Vec<_> = used.iter().map(place).collect();
-    let read = &mut thread(interpreter).sheets;
-    let boxes = Making::new(&mut read.layouts, nodes);
-    let sets = &mut read.sets;
+    let store = interpreter.store;
+    let sets = &mut thread(interpreter).sheets.sets;
     let is = |set: &Set| set.sheets == sheets && set.environment == environment;
     let set = match sets.iter().position(is) {
         Some(at) => sets.remove(at),
@@ -354,23 +425,59 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
         }
     };
-    let new = Arc::new(Styled {
-        document,
-        seen,
-        rules: set.rules.clone(),
-        maker: set.maker.clone(),
-        resolver: Mutex::new(Resolver::new(mem.heap(), store, &set.rules)),
-        boxes,
-        nodes,
-    });
+    let found = (set.rules.clone(), set.maker.clone());
     sets.insert(0, set);
-    mem.keep_derived(new.clone());
-    new
+    found
 }
 
 impl Styled {
     pub fn rules(&self) -> &Rules {
         &self.rules
+    }
+
+    /// Whether the changes of these nodes may be of a sheet, or of which elements have one.
+    fn has_other_owners(&self, mem: &Mem, changed: &[Ref<Node>]) -> bool {
+        let resolver = held(&self.resolver);
+        let is_reached = |r: &Ref<Node>| {
+            let mut around = std::iter::successors(Some(*r), |r| mem.get(*r).parent().some());
+            around.any(|r| changed.contains(&r)) || !is_connected(mem, *r)
+        };
+        // An element with a style stood there before, and what is in it.
+        let may_have = |r: &Ref<Node>| {
+            let mut open = vec![*r];
+            while let Some(at) = open.pop() {
+                if is_owner(mem, at) {
+                    return true;
+                }
+                open.extend(node::children(mem, at).filter(|r| !resolver.has(*r)));
+            }
+            false
+        };
+        let holds = |r: &Ref<Node>| self.owners.contains(&mem.get(*r).parent());
+        self.owners.iter().any(is_reached) || changed.iter().any(|r| holds(r) || may_have(r))
+    }
+
+    /// `Resolver::take_told`, once all changes are followed up.
+    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+        let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let of = self.matching(answers);
+        let step = resolver.follow(&mut maker, &self.rules, of, work);
+        step.map(|()| resolver.take_told())
+    }
+
+    fn matching<'a>(&self, answers: &'a Answers<'_>) -> Matching<'a> {
+        static NONE: OnceLock<Selectors> = OnceLock::new();
+        let States { store, mem } = answers.states;
+        Matching {
+            store,
+            mem,
+            selectors: NONE.get_or_init(Selectors::default),
+            sheet: 0,
+            elements: answers,
+            scope: Ref::NONE,
+            html: node::is_html_document(mem, self.document),
+            quirks: self.is_quirky,
+        }
     }
 
     /// The style of an element of the document, or of a pseudo-element of it. `answers`: what the path says of unknown attributes.
@@ -381,17 +488,7 @@ impl Styled {
         pseudo: Option<Pseudo>,
         work: &mut Work,
     ) -> Poll<Arc<Style>> {
-        let States { store, mem } = answers.states;
-        let of = Matching {
-            store,
-            mem,
-            selectors: &Selectors::default(),
-            sheet: 0,
-            elements: answers,
-            scope: Ref::NONE,
-            html: node::is_html_document(mem, self.document),
-            quirks: mem.get(self.document).has(flag::QUIRKS),
-        };
+        let of = self.matching(answers);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let style = resolver.style(&mut maker, &self.rules, of, element, work);
         match pseudo {

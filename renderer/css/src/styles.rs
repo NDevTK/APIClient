@@ -817,6 +817,10 @@ impl Making<'_> {
         }
         let blockified =
             is_root || away || self.parent.blockifies || self.word(ids.float) != "none";
+        // css-display-3 §2.8 The Root Element's Principal Box: the root has one.
+        if is_root && self.word(ids.display) == "contents" {
+            self.put_word(ids.display, "block");
+        }
         let display = self.word(ids.display);
         if blockified && let Some(block) = blockified_as(display) {
             self.put_word(ids.display, block);

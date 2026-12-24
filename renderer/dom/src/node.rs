@@ -84,8 +84,8 @@ record! {
 }
 
 record! {
-    /// Which nodes of a document changed last: `row[n % row.len()]` is the node whose children, attributes or text the change
-    /// number `n` changed. What is derived from the tree is not part of a world, so it remembers the number it was derived
+    /// Which nodes of a document changed last: `row[n % row.len()]` is the node whose children, attributes, text or state, or
+    /// what was loaded for it, the change number `n` changed. What is derived from the tree is not part of a world, so it remembers the number it was derived
     /// at. A reader behind by more than the row takes the whole document as changed.
     pub struct Changes = 19 {
         gap: u16,
@@ -1150,7 +1150,7 @@ impl Changes {
         mem.edit(changes).watch = watch;
     }
 
-    /// Notes that the children, the attributes or the text of `r` changed.
+    /// Notes that the children, the attributes, the text or a state of `r` changed, or that what it shows was loaded.
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
         changes.count = changes.count.wrapping_add(1);

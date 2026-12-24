@@ -1,6 +1,7 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
+use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
 use crate::memo::Memo;
@@ -38,7 +39,7 @@ pub enum Key {
 
 impl Key {
     /// How well it tells elements apart, the best first.
-    fn rank(self) -> u32 {
+    pub(crate) fn rank(self) -> u32 {
         match self {
             Key::Id(_) => 0,
             Key::Class(_) => 1,
@@ -46,6 +47,23 @@ impl Key {
             Key::Tag(_) => 3,
             Key::Any => 4,
         }
+    }
+
+    /// That of a simple selector itself.
+    pub(crate) fn of(all: &Selectors, part: Simple) -> Option<Key> {
+        let low = |at: u32| all.cased[at as usize][1];
+        Some(match part {
+            Simple::Id(id) => Key::Id(id),
+            Simple::CasedId(id) => Key::Id(low(id)),
+            Simple::Class(class) => Key::Class(class),
+            Simple::CasedClass(class) => Key::Class(low(class)),
+            Simple::Attribute(at) => Key::Attribute(all.attributes[at as usize].lower),
+            Simple::Tag(tag) => Key::Tag(tag),
+            Simple::CasedTag(tag) => Key::Tag(low(tag)),
+            Simple::State(state) if is_rare(state) => Key::State(state),
+            Simple::Host | Simple::HostIs(_) => Key::Host,
+            _ => return None,
+        })
     }
 }
 
@@ -190,6 +208,7 @@ pub struct Rules {
     pub registered: Arc<Registry>,
     /// The names of attributes, in lower case, that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
+    pub(crate) invalidation: Invalidation,
 }
 
 /// Selectors by their keys, while they are gathered.
@@ -248,23 +267,6 @@ struct Wants {
 }
 
 impl Wants {
-    /// That of the simple selector itself.
-    fn key(all: &Selectors, part: Simple) -> Option<Key> {
-        let low = |at: u32| all.cased[at as usize][1];
-        Some(match part {
-            Simple::Id(id) => Key::Id(id),
-            Simple::CasedId(id) => Key::Id(low(id)),
-            Simple::Class(class) => Key::Class(class),
-            Simple::CasedClass(class) => Key::Class(low(class)),
-            Simple::Attribute(at) => Key::Attribute(all.attributes[at as usize].lower),
-            Simple::Tag(tag) => Key::Tag(tag),
-            Simple::CasedTag(tag) => Key::Tag(low(tag)),
-            Simple::State(state) if is_rare(state) => Key::State(state),
-            Simple::Host | Simple::HostIs(_) => Key::Host,
-            _ => return None,
-        })
-    }
-
     /// What a selector wants from the part `from` on, where `lists` has what the lists in it do.
     fn of(all: &Selectors, lists: &[Wants], complex: Complex, from: u32) -> Wants {
         let mut wants = Wants::default();
@@ -305,7 +307,7 @@ impl Wants {
                     (of.one_of.clone(), of.own.clone(), &of.around[..])
                 }
                 None => {
-                    let key = Wants::key(all, *part);
+                    let key = Key::of(all, *part);
                     (key.map(|key| vec![key]), key.into_iter().collect(), &[][..])
                 }
             };
@@ -443,6 +445,8 @@ impl Rules {
             }
             rules.keys.insert(key, start..rules.entries.len() as u32);
         }
+        let inherited = rules.invalidation.inherited.iter();
+        rules.asked_around.extend(inherited);
         rules.registered = Arc::new(registered);
         rules.sheets = sheets;
         rules
@@ -487,6 +491,11 @@ impl Rules {
                 part,
                 whole,
             };
+            let ask = Ask {
+                all,
+                subject: wants.one_of.as_deref(),
+            };
+            self.invalidation.put(&ask, part..complex.end);
             match wants.one_of {
                 Some(keys) => keys.iter().for_each(|key| to.put(*key, entry)),
                 None => to.put(Key::Any, entry),
