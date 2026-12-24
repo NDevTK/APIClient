@@ -714,6 +714,25 @@ fn every_answer_is_the_operations_own() {
     );
 }
 
+/// `decodeURIComponent('%' + h)` and `decodeURIComponent(h + '61')`: an escape whose other part is known is not proposed, and that
+/// none was found is no proof.
+#[test]
+fn an_escape_that_is_known_in_part_proves_nothing() {
+    for (before, after) in [("%", ""), ("%6", ""), ("", "61")] {
+        let question = Question {
+            test: Test::Equal("a".into()),
+            yes: true,
+            stages: vec![
+                Stage::Around(before.into(), after.into()),
+                Stage::Decode { plus: false },
+            ],
+        };
+        let mut search = Search::new(Alphabet::any(), [question]);
+        let answer = search.step(&mut Work::new(1 << 24));
+        assert_eq!(answer, Answer::Unproven, "{before:?} {after:?}");
+    }
+}
+
 /// Applies the stages as a page does; `None` where a text spells none.
 fn staged(text: &str, stages: &[Stage]) -> Option<Vec<u16>> {
     let mut text: Vec<u16> = text.encode_utf16().collect();

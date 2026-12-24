@@ -376,6 +376,21 @@ impl Search {
             stages.any(|stage| matches!(stage, Stage::Decode { .. }))
         };
         runners.sort_by_key(decodes);
+        // An escape that is known in part and sought in part is none of those proposed.
+        let is_digit =
+            |unit: u16| char::from_u32(unit.into()).is_some_and(|c| c.is_ascii_hexdigit());
+        let is_parted = |stage: &Stage| match stage {
+            Stage::Around(before, after) => {
+                before.units().any(|unit| unit == u16::from(b'%'))
+                    || after.unit(0).is_some_and(is_digit)
+            }
+            _ => false,
+        };
+        let parts = |runner: &Runner| {
+            let mut stages = runner.stages.iter();
+            stages.any(is_parted) && stages.any(|stage| matches!(stage, Stage::Decode { .. }))
+        };
+        let sees_escapes = runners.iter().any(parts);
         let size = runners.iter().map(Runner::size).sum::<usize>() + 2;
         let reach = runners
             .iter()
@@ -387,7 +402,7 @@ impl Search {
             held,
             classes: Classes::default(),
             raw: None,
-            sees_escapes: false,
+            sees_escapes,
             characters: Vec::new(),
             nodes: Vec::new(),
             payload: None,
