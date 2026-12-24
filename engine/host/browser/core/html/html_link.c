@@ -36,6 +36,7 @@
 #include "core/css/css_sheet_build.h"   /* its rules, built a rest unit at a time */
 #include "solver/rest_unit.h"   /* the rest units the process steps rest at */
 #include "core/encoding/encoding.h" /* the decoding of its bytes */
+#include "core/loader/import_map.h"   /* HTML §8.1.4.2's resolve a module integrity metadata */
 #include "core/loader/module_map.h"   /* modulepreload fetches into the document's module map */
 #include "core/loader/script_fetch.h" /* an ok status */
 #include "solver/concolic.h"
@@ -542,15 +543,15 @@ static char *link_url_absolute(JSContext *ctx, const char *href, size_t href_n)
 }
 
 /* Makes a link's request and parks it: what is common to the three link types. The caller states what its own
-   steps decide, which is the destination, the parser metadata, the credentials mode, the mode and the steps for
-   the response. `wrap` and `abs` stay the caller's.
+   steps decide, which is the destination, the parser metadata, the integrity metadata of an element with no
+   `integrity` attribute, the credentials mode, the mode and the steps for the response. `wrap` and `abs` stay the caller's.
 
    `deliver` receives the reply when `deliver_stepid` is negative, and otherwise only the network error of a
    request that is refused here. Both get the element, the request's URL and `deliver_extra` as their data. */
 static void link_fetch_request(JSContext *ctx, lxb_dom_element_t *el, JSValueConst wrap, const char *abs,
                                const char *destination, CspParserMetadata parser_metadata,
-                               FetchCredentialsMode credentials, FetchMode mode, JSCFunctionData *deliver,
-                               int deliver_stepid, JSValueConst deliver_extra)
+                               const char *unstated_integrity, FetchCredentialsMode credentials, FetchMode mode,
+                               JSCFunctionData *deliver, int deliver_stepid, JSValueConst deliver_extra)
 {
     char *upgraded;
     size_t integrity_n = 0;
@@ -581,9 +582,8 @@ static void link_fetch_request(JSContext *ctx, lxb_dom_element_t *el, JSValueCon
     nonce = JS_ToCString(ctx, nonce_slot);
     CHECK(nonce != NULL, "§4.2.4.3: OOM reading a link element's cryptographic nonce metadata");
     metadata = csp_request_metadata(nonce, strlen(nonce),
-                                    /* No attribute is the empty string. §4.6.8.12 step 10 would look in the
-                                       import map's integrity entries, and no import map is parsed. */
-                                    integrity ? integrity : "", integrity_n,
+                                    integrity ? integrity : unstated_integrity,
+                                    integrity ? integrity_n : strlen(unstated_integrity),
                                     parser_metadata);
 
     /* Fetch §4.1 "Main fetch" steps 4, 6 and 7. They run in the engine because the policy is the document's.
@@ -755,7 +755,7 @@ static void link_preload(JSContext *ctx, lxb_dom_element_t *el)
     CHECK(!JS_IsException(destv), "§4.6.8.20: OOM carrying a preload's destination to its reply");
     /* A potential-CORS request (§2.5.1 "Terminology"), so without `crossorigin` it carries credentials.
        §4.2.4.3 states no parser metadata. */
-    link_fetch_request(ctx, el, wrap, abs, destination, CSP_PARSER_METADATA_EMPTY,
+    link_fetch_request(ctx, el, wrap, abs, destination, CSP_PARSER_METADATA_EMPTY, "",
                        cors_potential_request_credentials(cors_settings_attribute_state(el)),
                        cors_potential_request_mode(cors_settings_attribute_state(el)), link_preload_refused,
                        g_preloaded_stepid, destv);
@@ -867,10 +867,15 @@ static void link_modulepreload(JSContext *ctx, lxb_dom_element_t *el)
               "§4.6.8.12: OOM minting a modulepreload's step 14 onComplete");
         derived = JS_PerformPromiseThen(ctx, promise, on[0], on[1]);
         CHECK(!JS_IsException(derived), "§4.6.8.12: OOM attaching a modulepreload's step 14 onComplete");
-        if (ask == MODULE_MAP_FETCH)
-            link_fetch_request(ctx, el, wrap, abs, destination, CSP_PARSER_METADATA_NOT_PARSER_INSERTED,
+        if (ask == MODULE_MAP_FETCH) {
+            /* Step 10's integrity metadata where the element states none. */
+            char *mapped = import_map_module_integrity(ctx, abs);
+
+            link_fetch_request(ctx, el, wrap, abs, destination, CSP_PARSER_METADATA_NOT_PARSER_INSERTED, mapped,
                                cors_settings_attribute_credentials(cors_settings_attribute_state(el)),
                                FETCH_MODE_CORS, link_module_deliver, -1, fetch);
+            free(mapped);
+        }
         JS_FreeValue(ctx, derived);
         JS_FreeValue(ctx, on[0]);
         JS_FreeValue(ctx, on[1]);
@@ -1315,7 +1320,7 @@ static void link_stylesheet(JSContext *ctx, lxb_dom_element_t *el, bool by_parse
         if (title) style_sheet_list_prefer(ctx, lxb_dom_interface_node(el)->owner_document, title, title_n);
     }
     load = link_load_begin(ctx, wrap, el, by_parser);
-    link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
+    link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY, "",
                        cors_potential_request_credentials(cors_settings_attribute_state(el)),
                        cors_potential_request_mode(cors_settings_attribute_state(el)),
                        link_stylesheet_refused, g_sheet_stepid, load);

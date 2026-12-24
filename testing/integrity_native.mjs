@@ -44,10 +44,12 @@ const mo=(i)=>new Promise(r=>{const e=document.createElement('script');e.type='m
  out.mp=await li('modulepreload','/mod','sha256-'+D.sha256.mod);out.mpbad=await li('modulepreload','/mod',C.wrong);
  out.pre=await li('preload','/js',C.ok,undefined,'script');out.prebad=await li('preload','/js',C.wrong,undefined,'script');
  out.mod=await mo('sha256-'+D.sha256.mod);out.modbad=await mo(C.wrong);
- const im=document.createElement('script');im.type='importmap';im.textContent=JSON.stringify({imports:{},integrity:{'/mod?im1':C.wrong,'/mod?im2':'sha256-'+D.sha256.mod,'/mod?im3':C.wrong,'/mod?im4':C.wrong}});document.head.append(im);
+ const im=document.createElement('script');im.type='importmap';im.textContent=JSON.stringify({imports:{},integrity:{'/mod?im1':C.wrong,'/mod?im2':'sha256-'+D.sha256.mod,'/mod?im3':C.wrong,'/mod?im4':C.wrong,'/mod?im5':C.wrong,'/mod?im6':C.wrong}});document.head.append(im);
  out.im1=await import('/mod?im1').then(()=>'ok',()=>'fail');out.im2=await import('/mod?im2').then(()=>'ok',()=>'fail');
  const top=(u,i)=>new Promise(r=>{const e=document.createElement('script');e.type='module';if(i!==undefined)e.setAttribute('integrity',i);e.onload=()=>r('ok');e.onerror=()=>r('fail');e.src=u;document.head.append(e)});
  out.imtop=await top('/mod?im3');out.imempty=await top('/mod?im4','');
+ const pre=(u,i)=>new Promise(r=>{const e=document.createElement('link');e.rel='modulepreload';if(i!==undefined)e.setAttribute('integrity',i);e.onload=()=>r('ok');e.onerror=()=>r('fail');e.href=u;document.head.append(e)});
+ out.impre=await pre('/mod?im5');out.impreempty=await pre('/mod?im6','');
  out.data=await f('data:text/plain,hi',{integrity:C.wrong});out.blob=await f(URL.createObjectURL(new Blob(['x'])),{integrity:C.wrong});out.sdata=await sc('data:text/javascript,1//',C.wrong);
  out.ran=window.ran;
  fetch('/said', { method: 'POST', body: JSON.stringify(out) });
