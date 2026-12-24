@@ -22,6 +22,7 @@
 #include "core/css/css_value_parse.h"
 #include "core/css/font_metrics.h"   /* the parent's x-height `middle` aligns against */
 #include "core/layout/block_flow.h"
+#include "core/layout/image_fallback.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/control_text.h"
@@ -1279,7 +1280,7 @@ static bool lb_fill_distribute_begin_ask(TextRunFill *d, TextRunMeasure *m, lxb_
 {
     CssPx available = css_px(0.0);
     LayoutJobCommit commit;
-    const CssTextIndent indent = css_computed_text_indent(style);
+    const CssTextIndent indent = image_fallback_text_indent(style);
     const bool first = block_flow_run_is_first(style, run);
     char *last = lb_line_alignment(style, true);
     const bool justifies = strcmp(last, "justify") == 0;

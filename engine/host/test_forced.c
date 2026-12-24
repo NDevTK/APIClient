@@ -2493,6 +2493,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/emojifont.h"
+#include "fixture/imgfallback.h"
 #include "fixture/imgmove.h"
 #include "fixture/pngdecode.h"
 #include "fixture/imgorient.h"
@@ -3508,6 +3509,7 @@ TF_DOCS[] = {
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "emojifont", HTML_EMOJIFONT },
+    { "imgfallback", HTML_IMGFALLBACK },
     { "imgmove", HTML_IMGMOVE },
     { "pngdecode", HTML_PNGDECODE },
     { "imgorient", HTML_IMGORIENT },

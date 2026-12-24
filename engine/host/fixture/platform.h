@@ -461,16 +461,17 @@ static const char HTML_PLATFORM[] =
     " getComputedStyle(rz).width === '0px' && getComputedStyle(rz).height === '0px' ? 'iszero' : 'wrong'));"
     /* AN `img` WHOSE REQUEST IS STILL OUTSTANDING is §15.4.2's SECOND rule — the user agent "has reason to
        believe the image will become available", which is a fact about this moment and not about whether this
-       agent owns a decoder. That rule gives the replaced element no natural dimensions at all, so §10.3.2's
-       LAST arm and §10.6.2's last arm size it: 300 by 150.
+       agent owns a decoder. By that rule the replaced element has no natural dimensions, and §10.3.2's last arm
+       and §10.6.2's would size it 300 by 150. Chrome 159.0.8154.112, whose server holds the reply, gives it 0 by
+       0, with an `alt` and without one, and so does this engine.
        THE ELEMENT IS `display: inline`, which is the whole point of the probe. CSS 2.1 §10.2's "Applies to:"
        line is "all elements but NON-REPLACED inline elements", so answering this at all is CSSOM §9's first
        conjunct being decided by HTML §15.4 rather than by a tag list — an inline `<span>` one line below still
        resolves `width` to the computed `auto`. */
     "var rd = document.createElement('img'); rd.src = '/api/replaced-pending.png';"
     "document.body.appendChild(rd);"
-    "fetch('/api/replaceddefault?v=' + (rd.width === 300 && rd.height === 150 &&"
-    " getComputedStyle(rd).width === '300px' && getComputedStyle(rd).height === '150px' ? 'is300' : 'wrong'));"
+    "fetch('/api/replaceddefault?v=' + (rd.width === 0 && rd.height === 0 &&"
+    " getComputedStyle(rd).width === '0px' && getComputedStyle(rd).height === '0px' ? 'is0' : 'wrong'));"
     "var rs = document.createElement('span'); document.body.appendChild(rs);"
     "fetch('/api/replacedspan?v=' + (getComputedStyle(rs).width === 'auto' ? 'isauto' : 'wrong'));"
     /* ---- CSSOM VIEW §2 "Terminology"'s SCROLLING AREA over CSS 2.2 §9.4.2 "Inline formatting contexts" ----
@@ -551,13 +552,13 @@ static const char HTML_PLATFORM[] =
        THE ROW THAT MAKES A REAL PAGE RENDER. Hacker News ships `<img src="y18.svg" width="18" height="18">`
        and every engine without this mapping lays it out at CSS 2.1 §10.3.2's 300px — a visible, whole-page
        divergence from one missing row. EVERY NUMBER BELOW IS A LITERAL THIS FIXTURE WROTE: 18 comes from the
-       attribute and 300 is the default these same elements take when the attribute does not parse, so a run
+       attribute and 0 is what these same elements take when the attribute does not parse, so a run
        that answers these lines has read the attribute rather than measured anything.
        ALL FOUR IMAGES ARE PENDING FOR THE WHOLE OF THIS BLOCK — §4.8.4.3.5 writes a current URL after a
        MICROTASK, so nothing here can be `complete` in the task that set it — which is HTML §15.4.2 "Images"'
-       SECOND rule, a replaced element with no natural dimensions. That is what makes 300 the control: the
-       failing arms fall to a number this file already asserts one probe above, and not to a number some
-       decoder produced. */
+       SECOND rule, which is 0 by 0 in Chrome 159.0.8154.112. That is what makes 0 the control: the failing
+       arms fall to a number this file already asserts one probe above, and not to a number some decoder
+       produced. */
     "var dimA = document.createElement('img'); dimA.src = '/api/dim-a.png';"
     "dimA.setAttribute('width', '18'); dimA.setAttribute('height', '18');"
     "document.body.appendChild(dimA);"
@@ -566,20 +567,20 @@ static const char HTML_PLATFORM[] =
     /* HTML §2.3.4.4 "Percentages and lengths"' rules for parsing dimension values stop at the first code
        point that is not a digit and then ask ONE question of it — is it U+0025 — so TRAILING CONTENT IS NOT
        AN ERROR and `18px` is eighteen. A parser that required the whole attribute to be a number would
-       answer 300 here, which is the arm this separates. */
+       answer 0 here, which is the arm this separates. */
     "var dimB = document.createElement('img'); dimB.src = '/api/dim-b.png';"
     "dimB.setAttribute('width', '18px');"
     "document.body.appendChild(dimB);"
     "fetch('/api/preshintdimtrail?v=' + (getComputedStyle(dimB).width === '18px' ? 'is18' : 'wrong'));"
     /* A FAILING PARSE IS THE ABSENCE OF THE HINT AND NEVER A DEFAULT. §2.3.4.4 takes no sign — a `-` is not
        an ASCII digit, so its step 4 returns failure — and HTML §15.2 conditions the whole mapping on the
-       parse, so the property is simply undeclared by this origin and §10.3.2's last arm answers. §15.3.2's
+       parse, so the property is simply undeclared by this origin and the image still to come answers its 0. §15.3.2's
        8px fallback is that section's own sentence and reaching for it here would be a number invented out of
        a different row. */
     "var dimC = document.createElement('img'); dimC.src = '/api/dim-c.png';"
     "dimC.setAttribute('width', '-5');"
     "document.body.appendChild(dimC);"
-    "fetch('/api/preshintdimfail?v=' + (getComputedStyle(dimC).width === '300px' ? 'isdefault' : 'wrong'));"
+    "fetch('/api/preshintdimfail?v=' + (getComputedStyle(dimC).width === '0px' ? 'isdefault' : 'wrong'));"
     /* §2.3.4.4's OTHER CATEGORY — "If the code point at position within input is U+0025 (%), then return
        value as a percentage." This EMITS rather than comparing, because a percentage width resolves against
        the containing block and pinning a number here would assert this fixture's viewport rather than the
