@@ -14,8 +14,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use crate::coverage::{Coverage, LAST};
 use crate::languages::{LangSet, normalized};
 use crate::pattern::{Binding, Object, Pattern, Truth, Value};
@@ -155,8 +153,6 @@ pub struct Settings {
     pub unread: BTreeMap<String, u32>,
     /// The files that were refused, with why.
     pub refused: Vec<String>,
-    /// The hash of every file and of the languages.
-    pub hash: [u8; 32],
 }
 
 /// A reading of settings.
@@ -166,7 +162,6 @@ struct Reading<'a> {
     made_up: Vec<String>,
     /// The files read, by where they really are, so that none is read twice.
     seen: HashSet<PathBuf>,
-    hash: Sha256,
 }
 
 impl Settings {
@@ -332,17 +327,11 @@ impl<'a> Reading<'a> {
             settings: Settings::default(),
             made_up: Vec::new(),
             seen: HashSet::new(),
-            hash: Sha256::new(),
         }
     }
 
     fn done(mut self) -> Settings {
-        for lang in &self.around.languages {
-            self.hash.update(lang.as_bytes());
-            self.hash.update([0]);
-        }
         self.settings.languages = self.around.languages.clone();
-        self.settings.hash = self.hash.finalize().into();
         self.settings
     }
 
@@ -445,8 +434,6 @@ impl<'a> Reading<'a> {
         if root.name != "fontconfig" {
             return Err(format!("a <{}> where <fontconfig> stands", root.name));
         }
-        self.hash.update((bytes.len() as u64).to_le_bytes());
-        self.hash.update(bytes);
         for e in root.elements() {
             match e.name.as_str() {
                 "dir" | "remap-dir" => self.dir(e, path),

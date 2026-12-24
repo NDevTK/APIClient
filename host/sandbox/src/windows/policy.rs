@@ -100,7 +100,7 @@ pub(super) fn of(role: Role) -> Policy {
     match role {
         // AddDefaultConfigForSandboxedProcess and the kRenderer arms. CSRSS's port stays open, as in Chrome: kEnableCsrssLockdown is
         // FEATURE_DISABLED_BY_DEFAULT (sandbox/policy/features.cc).
-        Role::Renderer => Policy {
+        Role::Renderer | Role::Fonts => Policy {
             initial_token: TokenLevel::RestrictedSameAccess,
             final_token: TokenLevel::Lockdown,
             delayed_integrity: Some(WinUntrustedLabelSid),

@@ -58,4 +58,9 @@ impl Profile {
     pub fn panel_width(&self) -> PathBuf {
         self.dir.join("Panel Width")
     }
+
+    /// What is in the machine's font files, as they were last read (apiclient_fonts).
+    pub fn font_list(&self) -> PathBuf {
+        self.dir.join("Font List")
+    }
 }

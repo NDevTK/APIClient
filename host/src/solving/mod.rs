@@ -19,6 +19,7 @@ use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origin};
+use crate::font_service;
 
 use rows::{AskedFor, Solved};
 
@@ -96,6 +97,8 @@ pub struct Heard {
     pub said: Vec<Said>,
     /// The requests that the zone's fetch began, for each of which `answered` is owed.
     pub owed: Vec<(FetchId, Owed)>,
+    /// What it asks of the machine's fonts, for each of which `give_font` is owed.
+    pub fonts: Vec<font_service::Asked>,
     /// Why the renderer ends that was to go on.
     pub gone: Option<String>,
     /// The page has nothing left now, after so many slices of work, and had something before.
@@ -112,7 +115,7 @@ struct Solver {
     state: State,
     /// How many slices of work it was given.
     slices: u64,
-    /// How many requests of it have no answer.
+    /// How many requests of it have no answer, and questions about fonts.
     open: usize,
     crashed: Option<String>,
     /// Whether it was told that it has nothing left.
@@ -185,14 +188,16 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
         let Some(Next::Peer(_, event)) = pump.next_any(None) else {
             return Err("nothing came of it".to_owned());
         };
-        match renderer.hear(event).into_iter().next() {
-            // A part of a message.
-            None => {}
-            Some(Event::Said(ToHost::Resting { .. })) => {
-                renderer.end();
-                return Ok(());
+        for event in renderer.hear(event) {
+            match event {
+                Event::Said(ToHost::Resting { .. }) => {
+                    renderer.end();
+                    return Ok(());
+                }
+                // An empty page has its load events.
+                Event::Long(_, long) if matches!(*long, Long::Did { .. }) => {}
+                event => return Err(format!("{event:?}")),
             }
-            Some(event) => return Err(format!("{event:?}")),
         }
     }
 }
@@ -276,6 +281,7 @@ impl Solving {
         let Heard {
             said,
             owed,
+            fonts,
             gone,
             done,
         } = &mut heard;
@@ -291,6 +297,14 @@ impl Solving {
                 Event::Said(ToHost::Threw { what, .. }) => said.push(Said::Threw(what.to_string())),
                 Event::Said(ToHost::Resting { waits, .. }) => page.state = State::Rests(waits),
                 Event::Said(ToHost::Crashed { what }) => page.crashed = Some(what.to_string()),
+                Event::Said(ToHost::AskFace { ask, question }) => {
+                    page.open += 1;
+                    fonts.push(font_service::Asked::Face(ask, question));
+                }
+                Event::Said(ToHost::AskFont { file }) => {
+                    page.open += 1;
+                    fonts.push(font_service::Asked::Bytes(file));
+                }
                 Event::Said(message) => unreachable!("{message:?} is a part of a request"),
                 Event::Asked(asked) => match page.ask(&asked, zone) {
                     Ok((fetch, since)) => {
@@ -349,9 +363,27 @@ impl Solving {
         let answer = requests::answer(&owed.asked, outcome);
         let took = u32::try_from(owed.since.elapsed().as_millis()).unwrap_or(u32::MAX);
         page.renderer.answer(owed.asked.request, answer, took);
-        if page.state == State::Rests(Waits::Answers) {
-            page.state = State::Rests(Waits::Paths);
+        page.goes_on();
+    }
+
+    /// The answer to what a page's renderer asked of the machine's fonts. Why the renderer ends, where no renderer of ours asks that.
+    pub fn give_font(&mut self, page: PageId, answer: font_service::Answer) -> Option<String> {
+        let page = self.pages.get_mut(&page)?;
+        page.open -= 1;
+        if page.state == State::Ends {
+            return None;
         }
+        match answer {
+            font_service::Answer::Face(_, Err(refused)) => return page.breaks(refused.0),
+            font_service::Answer::Face(ask, Ok(font)) => {
+                page.renderer.say(&ToRenderer::Face { ask, font });
+            }
+            font_service::Answer::Bytes(file, bytes) => {
+                page.renderer.font(file, &bytes.unwrap_or_default());
+            }
+        }
+        page.goes_on();
+        None
     }
 
     /// The pages that would go on with more work, each with the slices it had.
@@ -437,6 +469,13 @@ impl Solving {
 }
 
 impl Solver {
+    /// An answer came that it may have rested for.
+    fn goes_on(&mut self) {
+        if self.state == State::Rests(Waits::Answers) {
+            self.state = State::Rests(Waits::Paths);
+        }
+    }
+
     /// Whether it rests and would go on with more work.
     fn has_more(&self) -> bool {
         match self.state {

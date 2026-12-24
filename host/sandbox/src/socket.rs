@@ -54,40 +54,6 @@ impl crate::Channel {
     }
 }
 
-/// The open files the zone handed over beside a channel's bytes and that were not yet taken, oldest first.
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-pub struct FileInbox(backend::socket::Inbox);
-
-#[cfg(target_os = "linux")]
-impl FileInbox {
-    pub fn take(&mut self) -> Option<std::fs::File> {
-        backend::socket::take_any(&mut self.0).map(Into::into)
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl crate::Channel {
-    /// Writes `frame` with `file` beside its first byte, for a sandboxed process that opens no file of its own.
-    pub fn write_handing_file(&self, frame: Vec<u8>, file: std::fs::File) -> std::io::Result<()> {
-        backend::socket::write_handing(&self.0, frame, Some(file.into()))
-    }
-
-    /// As `read_receiving`, of files: more at once than a read takes are an error, and the ones past it are closed.
-    pub fn read_receiving_files(
-        &self,
-        buf: &mut [u8],
-        inbox: &mut FileInbox,
-    ) -> std::io::Result<usize> {
-        crate::read_or_end(
-            match backend::socket::read_attached(&self.0, buf, &mut inbox.0) {
-                Ok((_, true)) => Err(std::io::ErrorKind::InvalidData.into()),
-                read => read.map(|(n, _)| n),
-            },
-        )
-    }
-}
-
 impl Inbox {
     /// The socket a frame carrying `bytes` for it was handed, non-blocking, which the caller now owns. The sender is the zone,
     /// whose frames this process trusts: a frame naming a socket that did not arrive is a broken contract.

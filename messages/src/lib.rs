@@ -1,8 +1,10 @@
-//! What the host and a renderer say to each other (docs/renderer-design.md §12): typed messages over one stream of bytes each way.
+//! What the host and a sandboxed process say to each other, a renderer (docs/renderer-design.md §12) or the font process (fonts.rs):
+//! typed messages over one stream of bytes each way.
 //! Neither side waits for an answer. The host does not trust what it reads here: a frame is a value of its type or it is `Wrong`.
 #![forbid(unsafe_code)]
 
 mod field;
+pub mod fonts;
 mod frame;
 mod kinds;
 pub mod records;
