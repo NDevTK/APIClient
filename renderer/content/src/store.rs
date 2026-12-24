@@ -7,6 +7,7 @@
 use crate::code::Code;
 use crate::source::{Entry, Plan, Source};
 use crate::tree::Tree;
+use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -245,7 +246,8 @@ known! {
 
 #[derive(Default)]
 struct Indexes {
-    names: HashMap<Text, Name>,
+    /// Each text is the shelf's own.
+    names: HashMap<Arc<Text>, Name, Seeded>,
     /// The sources of each digest.
     digests: HashMap<u64, Vec<u32>>,
     /// The number of each source's first code, which grows with its own.
@@ -255,7 +257,7 @@ struct Indexes {
 }
 
 pub struct Store {
-    names: Shelf<Text>,
+    names: Shelf<Arc<Text>>,
     sources: Shelf<Source>,
     codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
@@ -300,6 +302,7 @@ impl Store {
             return name;
         }
         let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
+        let text = Arc::new(text);
         self.names.put(name.0, text.clone());
         indexes.names.insert(text, name);
         name

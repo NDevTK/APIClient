@@ -17,50 +17,82 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// The marked places of the blocks, in pages made when one is marked. They lie outside the blocks, or a trace would
-/// write what it only reads. The numbers of a world's blocks may lie far apart, so the pages are found by theirs.
+/// write what it only reads.
 struct Marks {
     pages: Vec<[u32; PAGE]>,
-    /// Which page has the blocks from this number times `PAGE` on, and the one asked for last.
-    numbers: HashMap<u64, usize>,
-    last: (u64, usize),
+    /// The number of the first page a place can be on. The numbers of a world's blocks may lie far apart, so the pages next
+    /// to it are found by a row, each plus one, and the others by their numbers.
+    first: u64,
+    near: Vec<u32>,
+    far: HashMap<u64, u32>,
 }
 
 const PAGE: usize = 256;
+/// Pages the row has at most, 128 KiB of it.
+const ROW: usize = 1 << 15;
 const _: () = assert!(
     WORDS == u32::BITS as usize,
     "a mark for each place of a block"
 );
 
 impl Marks {
-    fn new() -> Marks {
+    /// For places from `from` on.
+    fn new(from: u64) -> Marks {
         Marks {
             pages: Vec::new(),
-            numbers: HashMap::new(),
-            last: (u64::MAX, 0),
+            first: from / PLACES / PAGE as u64,
+            near: Vec::new(),
+            far: HashMap::new(),
         }
     }
 
     /// Marks `place`; whether it was not marked before.
+    #[inline]
     fn mark(&mut self, place: u64) -> bool {
         let block = place / PLACES;
-        let number = block / PAGE as u64;
-        if self.last.0 != number {
-            let page = *self.numbers.entry(number).or_insert(self.pages.len());
-            if page == self.pages.len() {
-                self.pages.push([0; PAGE]);
-            }
-            self.last = (number, page);
-        }
-        let marks = &mut self.pages[self.last.1][block as usize % PAGE];
+        let at = block / PAGE as u64 - self.first;
+        let page = match self.near.get(at as usize) {
+            Some(page) if *page != 0 => *page,
+            _ => self.page(at),
+        };
+        let marks = &mut self.pages[page as usize - 1][block as usize % PAGE];
         let mark = 1 << (place % PLACES);
         let new = *marks & mark == 0;
         *marks |= mark;
         new
     }
 
+    /// The page `at`, made if there is none.
+    #[cold]
+    fn page(&mut self, at: u64) -> u32 {
+        let next = self.pages.len() as u32 + 1;
+        let page = if at < ROW as u64 {
+            if self.near.len() <= at as usize {
+                self.near.resize(at as usize + 1, 0);
+            }
+            self.near[at as usize] = next;
+            next
+        } else {
+            *self.far.entry(at).or_insert(next)
+        };
+        if page == next {
+            self.pages.push([0; PAGE]);
+        }
+        page
+    }
+
     fn of(&self, block: u64) -> u32 {
-        let page = self.numbers.get(&(block / PAGE as u64));
-        page.map_or(0, |page| self.pages[*page][block as usize % PAGE])
+        let Some(at) = (block / PAGE as u64).checked_sub(self.first) else {
+            return 0;
+        };
+        let page = match self.near.get(at as usize) {
+            Some(page) => *page,
+            None => self.far.get(&at).copied().unwrap_or(0),
+        };
+        match page.checked_sub(1) {
+            Some(page) => self.pages[page as usize][block as usize % PAGE],
+            None => 0,
+        }
     }
 }
 
@@ -74,7 +106,11 @@ pub struct Tracer<'a> {
     marks: Marks,
     /// Marked records whose fields were not read yet.
     left: Vec<u64>,
+    /// Blocks found last and their units: what is named together lies together.
+    near: Box<[(u64, u32); NEAR]>,
 }
+
+const NEAR: usize = 256;
 
 impl Tracer<'_> {
     /// The record at `place` is named by a live one.
@@ -85,11 +121,21 @@ impl Tracer<'_> {
         }
     }
 
+    /// The unit of `block`.
+    #[inline]
+    fn unit(&mut self, block: u64) -> u32 {
+        let near = &mut self.near[block as usize % NEAR];
+        if near.0 != block {
+            *near = (block, self.table.find(self.arena, block));
+        }
+        near.1
+    }
+
     fn finish(&mut self) {
         while let Some(place) = self.left.pop() {
             let block = place / PLACES;
             let offset = (place % PLACES) as usize;
-            let words = packed::at(self.arena, self.table.find(self.arena, block), offset);
+            let words = packed::at(self.arena, self.unit(block), offset);
             let head = words.first().map_or(0, |word| word.load(Relaxed));
             match head as u8 {
                 RUN_VALUES => {
@@ -271,8 +317,10 @@ pub(crate) fn collect(
         kinds: &mem.heap.kinds,
         table: &mem.table,
         from,
-        marks: Marks::new(),
+        marks: Marks::new(from),
         left: Vec::new(),
+        // No block has the last number.
+        near: Box::new([(u64::MAX, ZERO); NEAR]),
     };
     for &place in roots {
         tracer.reach(place);
