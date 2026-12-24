@@ -45,7 +45,9 @@ pub struct Made {
     pub files: usize,
     pub read: usize,
     pub skipped: usize,
-    /// The files whose fonts are of colour glyphs, which are left out.
+    /// The files whose fonts draw glyphs of colour outlines, which are left out. Named residual. Not covered: those of 'COLR', and an
+    /// 'sbix' beside outlines. Next diff builds: 'COLR' in host/images's glyph.rs. Absence shows as: no emoji on a system whose only
+    /// emoji font is one of 'COLR'.
     pub colored: usize,
     /// The fonts, a variable font's named instances each one, that the settings take.
     pub fonts: usize,
@@ -180,7 +182,7 @@ impl FontTable {
         // A file whose name is no text has no font here: a pattern names its file by one.
         let named = files.iter().filter(|f| f.path.to_str().is_some());
         let patterns = named.flat_map(|f| {
-            let drawn = f.fonts.iter().filter(|font| !font.color);
+            let drawn = f.fonts.iter().filter(|font| !(font.color && font.outline));
             drawn.flat_map(|font| font.patterns(&f.path))
         });
         let machine = Machine::new(settings, patterns);
@@ -198,7 +200,7 @@ impl FontTable {
                 skipped: files.iter().filter(|f| f.fonts.is_empty()).count(),
                 colored: files
                     .iter()
-                    .filter(|f| f.fonts.iter().any(|font| font.color))
+                    .filter(|f| f.fonts.iter().any(|font| font.color && font.outline))
                     .count(),
                 fonts: machine.fonts().len(),
                 unread: unread.into_iter().collect(),
