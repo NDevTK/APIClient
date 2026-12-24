@@ -6,7 +6,9 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
     node tools/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
-    cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out
+    cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
+                                                                  # with --rests also at every rest, on forks
+    node renderer/url/wpt.mjs <wpt> <rows> <chrome>               # the web platform tests' addresses, as Chrome has them
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
     node renderer/html/tests/chrome.mjs <chrome> <out.dat> ...    # Chrome's trees of files and random markup, for `--example trees`
@@ -22,11 +24,12 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | Crate | Holds | Uses |
 |---|---|---|
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
-| `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
+| `unicode` | Unicode's properties, as ECMAScript names them, its case mappings, the normalization forms, and UTS #46's ASCII form of a domain | nothing |
+| `url` | the URL Standard: addresses, their parser and serializer, percent-encoding, and `application/x-www-form-urlencoded` | `base`, `unicode` |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace, and `Derived`, a map of what was derived of a world's records | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
-| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `regexp` |
+| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `regexp`, `unicode` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, the texts that lead them where a page's questions ask, and attacks that a page itself runs | `base`, `content`, `heap`, `html`, `js`, `page`, `regexp`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |

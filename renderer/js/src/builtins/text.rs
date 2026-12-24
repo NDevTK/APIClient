@@ -19,6 +19,8 @@ use crate::realm::Intrinsic::{
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
 use renderer_heap::{Mem, Value};
+use renderer_unicode::normal::{Form, normalized};
+use renderer_unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
 
 const THIS_TEXT: To = To::ThisText;
 
@@ -144,19 +146,23 @@ pub const NATIVES: &[Native] = &[
             Value::UNDEFINED => "NFC".to_owned(),
             form => String::from_utf16_lossy(&call.units(form)),
         };
-        if !["NFC", "NFD", "NFKC", "NFKD"].contains(&form.as_str()) {
-            return Err(
-                call.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")
-            );
-        }
+        let form = match &form[..] {
+            "NFC" => Form::Nfc,
+            "NFD" => Form::Nfd,
+            "NFKC" => Form::Nfkc,
+            "NFKD" => Form::Nfkd,
+            _ => {
+                return Err(call
+                    .range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD."));
+            }
+        };
         // Nothing below U+0300 is composed of others, and nothing below U+0080 is taken apart.
-        let end = if form == "NFC" { 0x300 } else { 0x80 };
-        if units.iter().any(|unit| *unit >= end) {
-            return Err(Stop::Gap(
-                "String.prototype.normalize beyond ASCII: the decompositions' table",
-            ));
+        let end = if form == Form::Nfc { 0x300 } else { 0x80 };
+        if units.iter().all(|unit| *unit < end) {
+            return Ok(call.this);
         }
-        Ok(call.this)
+        let made = normalized(code_points(&units), form);
+        Ok(call.of_code_points(&made))
     }),
     method("padEnd", 1, &[To::Length, To::MaybeText], |call| {
         pad(call, false)
@@ -275,6 +281,18 @@ pub const CONSTANTS: &[ConstantOf] = &[
 ];
 
 impl Call<'_, '_> {
+    /// See `code_points`.
+    fn of_code_points(&mut self, of: &[u32]) -> Value {
+        let mut units = Vec::with_capacity(of.len());
+        for c in of {
+            match char::from_u32(*c) {
+                Some(c) => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+                None => units.push(*c as u16),
+            }
+        }
+        text::of_units(self.mem, &units)
+    }
+
     /// The length of `this`, which was converted to a text.
     fn length(&self) -> f64 {
         f64::from(text::len(self.interpreter.store, self.mem, self.this))
@@ -842,29 +860,36 @@ fn cased(call: &mut Call<'_, '_>, upper: bool) -> Value {
             text::of_units(call.mem, &mapped)
         };
     }
-    let mut out = Vec::new();
-    // A lone surrogate is no character and stays.
-    let mut words = String::new();
-    let flush = |words: &mut String, out: &mut Vec<u16>| {
-        let mapped = if upper {
-            words.to_uppercase()
-        } else {
-            words.to_lowercase()
-        };
-        out.extend(mapped.encode_utf16());
-        words.clear();
-    };
-    for c in char::decode_utf16(units) {
-        match c {
-            Ok(c) => words.push(c),
-            Err(lone) => {
-                flush(&mut words, &mut out);
-                out.push(lone.unpaired_surrogate());
-            }
+    let of: Vec<u32> = code_points(&units).collect();
+    let mut out = Vec::with_capacity(of.len());
+    for (at, c) in of.iter().copied().enumerate() {
+        let mapped = if upper { uppercase(c) } else { lowercase(c) };
+        match mapped {
+            Some(_) if c == SIGMA && !upper && is_final(&of, at) => out.push(FINAL_SIGMA),
+            Some(mapped) => out.extend_from_slice(mapped),
+            None => out.push(c),
         }
     }
-    flush(&mut words, &mut out);
-    text::of_units(call.mem, &out)
+    call.of_code_points(&out)
+}
+
+/// The Unicode Standard §3.13 Default Case Algorithms, the condition Final_Sigma: a cased letter stands before it and none behind
+/// it, whatever stands between that a word passes over.
+///
+/// A row of what is passed over is looked through again at each sigma beside it.
+fn is_final(of: &[u32], at: usize) -> bool {
+    let cased = |c: &u32| match beside(*c) {
+        Beside::Ignored => None,
+        side => Some(side == Beside::Cased),
+    };
+    let before = of[..at].iter().rev().find_map(cased);
+    before == Some(true) && of[at + 1..].iter().find_map(cased) != Some(true)
+}
+
+/// The code points of a text, where a surrogate that is no half of a pair is one.
+fn code_points(units: &[u16]) -> impl Iterator<Item = u32> + '_ {
+    let characters = char::decode_utf16(units.iter().copied());
+    characters.map(|c| c.map_or_else(|lone| lone.unpaired_surrogate().into(), u32::from))
 }
 
 /// §22.1.3.32.1 TrimString ( string, where ).

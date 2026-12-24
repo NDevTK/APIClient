@@ -554,6 +554,34 @@ fn an_optional_chain_ends_where_nothing_is() {
 }
 
 #[test]
+fn a_script_runs_behind_another_one() {
+    let sources = [
+        "let a = 1; print((() => this === globalThis)(), typeof b);",
+        "let b = 2; print((() => this === globalThis)(), a, b); if (a > b) import('./never.js');",
+        "print('never'); let a;",
+    ];
+    let store = Store::new();
+    let (mut world, _) = begin(&store, sources[0]);
+    let mut interpreter = Interpreter::new(&store);
+    let mut ends = Vec::new();
+    for source in &sources[1..] {
+        ends.push(finish(&mut interpreter, &mut world, 1000));
+        let code = compiler::compile(&store, source).expect("a script that is read");
+        let path = world.anchor();
+        interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+    }
+    assert!(ends.iter().all(|end| matches!(end, Rest::Done(_))));
+    let Rest::Thrown(error) = finish(&mut interpreter, &mut world, 1000) else {
+        panic!("a name is declared once");
+    };
+    assert_eq!(
+        interpreter.show(&world.mem, error),
+        "SyntaxError: Identifier 'a' has already been declared"
+    );
+    assert_eq!(interpreter.printed, ["true undefined", "true 1 2"]);
+}
+
+#[test]
 fn a_loop_over_an_iterable_closes_it() {
     check(
         r#"
@@ -1558,6 +1586,24 @@ fn templates_join_and_tag() {
 }
 
 #[test]
+fn texts_change_their_case_and_form() {
+    check(
+        r#"
+            print('ΑΣ ΑΣΑ Σ Α.Σ ΑΣ. ΑΣ.Α a\u0301Σ\u0301'.toLowerCase(), 'ß ŉ ﬁ İ ı'.toUpperCase(), 'İ'.toLowerCase().length, 'e\u0301'.normalize().length, '\ud800É'.toLowerCase()=='\ud800é', 'x'.normalize('NFC')); try{'x'.normalize('y')}catch(e){print(e)}
+            for (let f of ['NFC','NFD','NFKC','NFKD']) print([...'\u1e9b\u0323\ufb01\u212b\ud55c\u0958'.normalize(f)].map(c=>c.codePointAt().toString(16)).join());
+            "#,
+        &[
+            "ας ασα σ α.ς ας. ασ.α áς́ SS ʼN FI İ I 2 1 true x",
+            "RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD.",
+            "1e9b,323,fb01,c5,d55c,915,93c",
+            "17f,323,307,fb01,41,30a,1112,1161,11ab,915,93c",
+            "1e69,66,69,c5,d55c,915,93c",
+            "73,323,307,66,69,41,30a,1112,1161,11ab,915,93c",
+        ],
+    );
+}
+
+#[test]
 fn texts_have_a_longest_length() {
     check(
         r#"
@@ -1819,33 +1865,4 @@ fn typed_arrays_refuse_what_chrome_refuses() {
             "Object.defineProperty(new U(1), 5, { value: 1 }) TypeError: Invalid typed array index",
         ],
     );
-}
-
-/// The scripts of one page share their global declarations and nothing else.
-#[test]
-fn a_script_runs_behind_another_one() {
-    let sources = [
-        "let a = 1; print((() => this === globalThis)(), typeof b);",
-        "let b = 2; print((() => this === globalThis)(), a, b); if (a > b) import('./never.js');",
-        "print('never'); let a;",
-    ];
-    let store = Store::new();
-    let (mut world, _) = begin(&store, sources[0]);
-    let mut interpreter = Interpreter::new(&store);
-    let mut ends = Vec::new();
-    for source in &sources[1..] {
-        ends.push(finish(&mut interpreter, &mut world, 1000));
-        let code = compiler::compile(&store, source).expect("a script that is read");
-        let path = world.anchor();
-        interpreter.enter(&mut world.mem, &mut world.stack, path, code);
-    }
-    assert!(ends.iter().all(|end| matches!(end, Rest::Done(_))));
-    let Rest::Thrown(error) = finish(&mut interpreter, &mut world, 1000) else {
-        panic!("a name is declared once");
-    };
-    assert_eq!(
-        interpreter.show(&world.mem, error),
-        "SyntaxError: Identifier 'a' has already been declared"
-    );
-    assert_eq!(interpreter.printed, ["true undefined", "true 1 2"]);
 }

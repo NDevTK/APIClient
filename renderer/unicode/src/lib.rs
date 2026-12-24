@@ -2,9 +2,21 @@
 //! §22.2.2.9.7 UnicodeMatchProperty and the case mappings of §22.2.2.7.3 Canonicalize. ../generate.mjs writes the tables.
 #![forbid(unsafe_code)]
 
+pub mod idna;
 mod names;
+pub mod normal;
+pub mod texts;
 
 use std::sync::OnceLock;
+
+/// A set that is asked again and again: the place of one that `names` has, or the name of one that `property` finds.
+macro_rules! asked {
+    ($set:expr) => {{
+        static SET: std::sync::OnceLock<$crate::Asked> = std::sync::OnceLock::new();
+        SET.get_or_init(|| $crate::Asked::of($crate::Set::from($set)))
+    }};
+}
+use asked;
 
 /// Every code point is below it.
 pub const END: u32 = 0x11_0000;
@@ -162,11 +174,23 @@ struct Asked {
     ranges: Box<[(u32, u32)]>,
 }
 
+impl From<u32> for Set {
+    fn from(at: u32) -> Set {
+        Set(at)
+    }
+}
+
+impl From<&str> for Set {
+    fn from(name: &str) -> Set {
+        match property(None, name) {
+            Some(Property::Set(set)) => set,
+            _ => panic!("no set of code points is named {name}"),
+        }
+    }
+}
+
 impl Asked {
-    fn new(name: &str) -> Asked {
-        let Some(Property::Set(set)) = property(None, name) else {
-            panic!("no set of code points is named {name}")
-        };
+    fn of(set: Set) -> Asked {
         let ranges: Box<[(u32, u32)]> = set.ranges().collect();
         let has = |c: u32| ranges.iter().any(|&(first, last)| first <= c && c <= last);
         let ascii = (0..128)
@@ -186,22 +210,17 @@ impl Asked {
 
 /// Unicode's ID_Start: ECMA-262 §12.7 Names and Keywords adds `$` and `_`.
 pub fn is_id_start(code_point: u32) -> bool {
-    static SET: OnceLock<Asked> = OnceLock::new();
-    SET.get_or_init(|| Asked::new("ID_Start")).has(code_point)
+    asked!("ID_Start").has(code_point)
 }
 
 /// Unicode's ID_Continue: ECMA-262 §12.7 Names and Keywords adds `$`.
 pub fn is_id_continue(code_point: u32) -> bool {
-    static SET: OnceLock<Asked> = OnceLock::new();
-    SET.get_or_init(|| Asked::new("ID_Continue"))
-        .has(code_point)
+    asked!("ID_Continue").has(code_point)
 }
 
 /// Unicode's Space_Separator, which ECMA-262 §12.2 White Space takes whole.
 pub fn is_space_separator(code_point: u32) -> bool {
-    static SET: OnceLock<Asked> = OnceLock::new();
-    SET.get_or_init(|| Asked::new("Space_Separator"))
-        .has(code_point)
+    asked!("Space_Separator").has(code_point)
 }
 
 #[cfg(test)]
