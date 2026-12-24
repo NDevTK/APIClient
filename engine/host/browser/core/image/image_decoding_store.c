@@ -11,6 +11,7 @@
 
 typedef struct Decoding {
     struct Decoding *next;
+    uint64_t         id;        /* no other's, in the process's life */
     uint8_t         *bytes;     /* its content, a copy (owned) */
     size_t           n;
     ImageDecodeGoal  goal;
@@ -25,6 +26,7 @@ typedef struct Decoding {
 /* Chained by content length, which seldom is two images'. */
 #define DECODING_LISTS 64u
 static Decoding *g_lists[DECODING_LISTS];
+static uint64_t g_last_id;
 
 static Decoding *decoding_of(const uint8_t *bytes, size_t n, ImageDecodeGoal goal)
 {
@@ -34,6 +36,7 @@ static Decoding *decoding_of(const uint8_t *bytes, size_t n, ImageDecodeGoal goa
         if (d->n == n && d->goal == goal && (n == 0 || memcmp(d->bytes, bytes, n) == 0)) return d;
     d = calloc(1, sizeof *d);
     CHECK(d != NULL && (d->bytes = malloc(n ? n : 1)) != NULL, "image decoding store: OOM beginning a decode");
+    d->id = ++g_last_id;
     if (n) memcpy(d->bytes, bytes, n);
     d->n = n;
     d->goal = goal;
@@ -41,6 +44,28 @@ static Decoding *decoding_of(const uint8_t *bytes, size_t n, ImageDecodeGoal goa
     d->kind = image_decoder_work_kind(d->decoder);
     d->next = *list;
     *list = d;
+    return d;
+}
+
+static void decoding_free(Decoding **at)
+{
+    Decoding *d = *at;
+
+    *at = d->next;
+    image_decoder_free(d->decoder);
+    free(d->bytes);
+    free(d->costs);
+    free(d->rgba);
+    free(d);
+}
+
+/* The decode a walk's last step found, where the store still has it. */
+static Decoding *decoding_hinted(size_t n, const ImageDecodingHint *hint)
+{
+    Decoding *d = hint != NULL ? g_lists[n % DECODING_LISTS] : NULL;
+
+    while (d != NULL && d->id != hint->id) d = d->next;
+    DCHECK(d == NULL || d->n == n, "an image decode's hint was kept over other bytes");
     return d;
 }
 
@@ -89,19 +114,31 @@ static void decoding_rederive(Decoding *d, uint32_t steps)
     METRIC_ADD(image_decodes_rederived, 1);
 }
 
-const ImageDecoding *image_decoding_step(const uint8_t *bytes, size_t n, ImageDecodeGoal goal, uint32_t *steps)
+/* A step of the path's. */
+static const ImageDecoding *decoding_step(Decoding *d, uint32_t *steps)
 {
-    Decoding *d = decoding_of(bytes, n, goal);
-
     decoding_rederive(d, *steps);
     if (d->steps == *steps) decoding_advance(d);
     decoding_charge(d, (*steps)++);
     return d->decoder == NULL && *steps == d->steps ? &d->out : NULL;
 }
 
-const ImageDecoding *image_decoding_of(const uint8_t *bytes, size_t n, ImageDecodeGoal goal)
+const ImageDecoding *image_decoding_step(const uint8_t *bytes, size_t n, uint32_t *steps, ImageDecodingHint **hint)
 {
-    Decoding *d = decoding_of(bytes, n, goal);
+    Decoding *d = decoding_hinted(n, *hint);
+
+    if (d == NULL) {
+        d = decoding_of(bytes, n, IMAGE_DECODE_FIRST_FRAME);
+        if (*hint == NULL) *hint = malloc(sizeof **hint);
+        CHECK(*hint != NULL, "image decoding store: OOM noting a decode");
+        (*hint)->id = d->id;
+    }
+    return decoding_step(d, steps);
+}
+
+const ImageDecoding *image_decoding_of(const uint8_t *bytes, size_t n)
+{
+    Decoding *d = decoding_of(bytes, n, IMAGE_DECODE_FIRST_FRAME);
 
     decoding_rederive(d, UINT32_MAX);
     return &d->out;
@@ -109,31 +146,25 @@ const ImageDecoding *image_decoding_of(const uint8_t *bytes, size_t n, ImageDeco
 
 ImageHeaderAnswer image_decoding_header_step(const uint8_t *bytes, size_t n, uint32_t *steps, ImageHeader *hdr)
 {
+    Decoding *const held = decoding_of(bytes, n, IMAGE_DECODE_HEADER), **at = &g_lists[n % DECODING_LISTS];
     const ImageDecoding *d;
+    bool sized;
 
     rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
-    d = image_decoding_step(bytes, n, IMAGE_DECODE_HEADER, steps);
+    d = decoding_step(held, steps);
     rest_unit_end();
     if (d == NULL) return IMAGE_HEADER_RESTS;
-    if (d->status != IMAGE_DECODE_DONE || d->header.width == 0) return IMAGE_HEADER_NONE;
-    *hdr = d->header;
-    return IMAGE_HEADER_SIZED;
+    sized = d->status == IMAGE_DECODE_DONE && d->header.width != 0;
+    if (sized) *hdr = d->header;
+    while (*at != held) at = &(*at)->next;
+    decoding_free(at);
+    return sized ? IMAGE_HEADER_SIZED : IMAGE_HEADER_NONE;
 }
 
 void image_decoding_store_shed(void)
 {
     size_t i;
 
-    for (i = 0; i < DECODING_LISTS; i++) {
-        while (g_lists[i] != NULL) {
-            Decoding *d = g_lists[i];
-
-            g_lists[i] = d->next;
-            image_decoder_free(d->decoder);
-            free(d->bytes);
-            free(d->costs);
-            free(d->rgba);
-            free(d);
-        }
-    }
+    for (i = 0; i < DECODING_LISTS; i++)
+        while (g_lists[i] != NULL) decoding_free(&g_lists[i]);
 }

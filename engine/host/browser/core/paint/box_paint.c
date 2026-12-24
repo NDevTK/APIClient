@@ -3771,6 +3771,7 @@ struct BoxPaintWalk {
     PaintStep         step;
     lxb_dom_element_t *el;
     size_t            decoded;   /* how many of `st.pending` have been decoded and filled, in order */
+    ImageDecodingHint *hint;     /* where the decode of `st.pending[decoded]` is, a re-derivable cache */
     CanvasFlush       *flush;    /* …and where it is a canvas's mark, the walk painting it (canvas_flush.h) */
     bool              barred;    /* the window's scroll bars are laid, as the marks from `bars[0]` to `bars[1]` */
     uint32_t          bars[2];
@@ -4011,7 +4012,7 @@ static bool bp_decode_pending(BoxPaintWalk *w)
               : bp_image_record(w->st.ctx, p->el);
     DCHECK(JS_IsObject(img), "an image mark's element lost its image data while the walk that laid it rested");
     rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
-    ended = bitmap_image_decode_step(w->st.ctx, img);
+    ended = bitmap_image_decode_step(w->st.ctx, img, &w->hint);
     rest_unit_end();
     if (ended) {
         CHECK(bitmap_image_frame(w->st.ctx, img, &rgba, &iw, &ih), "bitmap image: an ended decode holds no frame");
@@ -4171,6 +4172,7 @@ bool box_paint_end(BoxPaintWalk *w)
     ok = w->ok;
     if (w->order != NULL) paint_order_free(w->order);
     paint_property_tree_builder_free(w->st.tree);
+    free(w->hint);
     canvas_flush_destroy(w->st.ctx, w->flush);
     for (size_t k = 0; k < w->st.npending; k++) free(w->st.pending[k].url);
     free(w->st.pending);
