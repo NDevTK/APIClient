@@ -4,6 +4,7 @@
 //! unknown it came from. A text without such a part pays nothing for that.
 
 use crate::object::tag;
+use crate::origin::{Bound, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
 use renderer_base::Text;
@@ -57,6 +58,8 @@ record! {
         gap: u32,
         start: u32,
         of: Value,
+        /// Between which places it was cut, where that is known and a part lies in it: `start` and `len` are those of this text.
+        window: Ref<Window>,
     }
 }
 
@@ -211,6 +214,30 @@ pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
     }
     let (r, new) = mem.make::<Join>(0);
     (new.marks, new.len, new.left, new.right) = (marks, len, left, right);
+    handle(r)
+}
+
+/// The units of `v` between two places, which are the same places of any text in its stead.
+pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) -> Value {
+    let (all, marks) = head(store, mem, v);
+    let places = Places::between(from, to);
+    let (start, len) = places.of(all);
+    if marks & PARTS == 0 {
+        return cut(store, mem, v, start, len);
+    }
+    // A cut of a cut is one of the whole, where that can say its places.
+    let (of, first, places) = match form(mem, v) {
+        Form::Cut { of, start: first } => {
+            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            let window = mem.get(r).window.some().map(|r| mem.get(r).places());
+            (of, first, window.and_then(|outer| outer.then(places)))
+        }
+        _ => (v, 0, Some(places)),
+    };
+    let window = places.map_or(Ref::NONE, |places| Window::make(mem, places));
+    let (r, new) = mem.make::<Cut>(0);
+    (new.marks, new.len, new.start, new.of) = (marks, len, first + start, of);
+    new.window = window;
     handle(r)
 }
 
@@ -568,6 +595,55 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
         }
     }
     runs
+}
+
+/// What a text was made of last.
+pub enum Made {
+    /// No unknown has a part in it.
+    Known,
+    /// The whole text of an unknown.
+    Of(Ref<Unknown>),
+    /// Units made of an unknown's, or some of its whole text's.
+    Other,
+    Join(Value, Value),
+    Cut(Value, Places),
+}
+
+pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
+    if head(store, mem, v).1 & PARTS == 0 {
+        return Made::Known;
+    }
+    match form(mem, v) {
+        Form::Name(_) | Form::Leaf(_) | Form::Flat(_) => unreachable!("a row has no part"),
+        Form::Part(r) => {
+            let part = mem.get(r);
+            if part.made != 0 || part.start != 0 {
+                Made::Other
+            } else {
+                Made::Of(part.of)
+            }
+        }
+        Form::Join(left, right) => Made::Join(left, right),
+        Form::Laid(_, pieces) => {
+            let pieces = pieces
+                .as_handle::<{ tag::STATE }, Pieces>()
+                .expect("a join with a part keeps its pieces");
+            Made::Join(mem.get(pieces).left, mem.get(pieces).right)
+        }
+        Form::Cut { of, start } => {
+            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            let cut = mem.get(r);
+            let places = cut.window.some().map(|r| mem.get(r).places());
+            // Where nobody said how it was counted, from the start, and to the end if that is where it ends.
+            let to = if start + cut.len == len(store, mem, of) {
+                Bound::End(0)
+            } else {
+                Bound::Start(start + cut.len)
+            };
+            let counted = Places::between(Bound::Start(start), to);
+            Made::Cut(of, places.unwrap_or(counted))
+        }
+    }
 }
 
 /// The whole text, for the store and for output.

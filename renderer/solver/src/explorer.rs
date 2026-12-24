@@ -6,7 +6,7 @@
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
 use crate::fact::{Fact, Said, said};
-use crate::plan::{Part, Plan};
+use crate::plan::Plan;
 use crate::trail::Trail;
 use crate::way::{Mark, Read, Source, Way};
 use renderer_base::{Text, Work};
@@ -54,15 +54,16 @@ impl Aim {
 
 /// A search for the text that leads to an arm, a part of it at a time.
 struct Seek {
-    /// For the first of the plan's parts, those found being gone.
+    /// For the plan's next part.
     search: Search,
     plan: Plan,
     /// What the plan's source holds, with the parts that were found.
     held: Text,
     /// What is sought where the plan's text is not found, the last first.
     otherwise: Vec<Plan>,
-    /// The path it is for.
+    /// The path that goes back, and the arm whose answers are sought.
     of: Way,
+    arm: Way,
     aim: Aim,
 }
 
@@ -184,10 +185,9 @@ impl<'s> Explorer<'s> {
                 return self.wait(seek);
             }
             Answer::Text(text) => {
-                let part = seek.plan.parts.remove(0);
-                seek.held = part.filled(&seek.held, &text);
-                if let Some(next) = seek.plan.parts.first() {
-                    seek.search = search(next);
+                seek.held = seek.plan.found(&seek.held, &text);
+                if !seek.plan.is_at_end() {
+                    seek.search = search(&seek.plan, &seek.held, &seek.arm);
                     return self.wait(seek);
                 }
                 if !seek.aim.has_tried(seek.plan.source, &seek.held) {
@@ -203,9 +203,9 @@ impl<'s> Explorer<'s> {
         match seek.otherwise.pop() {
             None => self.give(&mut seek.aim),
             Some(plan) => {
-                seek.search = search(&plan.parts[0]);
                 let source = seek.of.source(plan.source);
                 seek.held = source.expect("a plan is for a source").held.clone();
+                seek.search = search(&plan, &seek.held, &seek.arm);
                 seek.plan = plan;
                 self.wait(seek);
             }
@@ -458,18 +458,19 @@ impl<'s> Explorer<'s> {
         };
         let source = from.source(plan.source).expect("a plan is for a source");
         self.wait(Box::new(Seek {
-            search: search(&plan.parts[0]),
+            search: search(&plan, &source.held, way),
             plan,
             held: source.held.clone(),
             otherwise,
             of: from.clone(),
+            arm: way.clone(),
             aim,
         }));
     }
 }
 
-fn search(part: &Part) -> Search {
-    Search::new(Alphabet::any(), part.questions.iter().cloned())
+fn search(plan: &Plan, held: &Text, arm: &Way) -> Search {
+    Search::new(Alphabet::any(), plan.questions(held, &arm.sources))
 }
 
 /// The path that runs.

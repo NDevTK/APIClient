@@ -4,6 +4,7 @@
 use crate::machine::{self, Machine, Next, Step, Unit};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
+use crate::origin::Bound;
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown, ask};
@@ -154,20 +155,21 @@ const NATIVES: &[(Home, Name, Native)] = &[
         Name::SLICE,
         |interpreter, mem, arguments| {
             let (store, this) = (interpreter.store, arguments[0]);
-            let len = text::len(store, mem, this);
-            let place = |v, otherwise| {
-                let v = position(v, otherwise);
-                let from_end = if v < 0.0 { f64::from(len) + v } else { v };
-                from_end.clamp(0.0, f64::from(len)) as u32
+            let place = |v: Option<&Value>, otherwise| match v {
+                None | Some(&Value::UNDEFINED) => otherwise,
+                v => {
+                    let at = position(v, 0);
+                    // A text has fewer units than an `u32` counts.
+                    if at < 0.0 {
+                        Bound::End(-at as u32)
+                    } else {
+                        Bound::Start(at as u32)
+                    }
+                }
             };
-            let (start, end) = (place(arguments.get(1), 0), place(arguments.get(2), len));
-            Answer::Now(text::cut(
-                store,
-                mem,
-                this,
-                start,
-                end.saturating_sub(start),
-            ))
+            let from = place(arguments.get(1), Bound::Start(0));
+            let to = place(arguments.get(2), Bound::End(0));
+            Answer::Now(text::cut_at(store, mem, this, from, to))
         },
     ),
 ];
@@ -1469,7 +1471,11 @@ impl<'s> Interpreter<'s> {
         let mut from = from.filter(|v| unknown::known(mem, *v).is_none());
         let first = from.next().expect("one of them is an unknown");
         let second = from.next().unwrap_or_default();
-        unknown::operate(mem, [first, second], |_, _| example)
+        let v = unknown::operate(mem, [first, second], |_, _| example);
+        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
+            unknown::cut(mem, v, given[0], &given[1..]);
+        }
+        v
     }
 
     /// A property of an unknown: another unknown, whose example is the example's property. The page's own run would throw

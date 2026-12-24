@@ -225,9 +225,9 @@ fn an_empty_text_is_solved() {
     );
 }
 
-/// The cut took nothing, so that nothing says yet where its units would be: the first text shows it.
+/// The cut took nothing, but where it was cut says where units of a longer text would be.
 #[test]
-fn a_cut_that_took_nothing_is_solved_by_a_second_text() {
+fn a_cut_that_took_nothing_is_solved() {
     let source = "var h = unknown('h', ''); if (h.slice(1) === 'admin') print('admin'); else print('other');";
     let (free, counts, given) = solve(source);
     assert_eq!(
@@ -237,7 +237,7 @@ fn a_cut_that_took_nothing_is_solved_by_a_second_text() {
             ("aadmin".into(), "admin".into())
         ]
     );
-    assert_eq!((counts.solved, counts.strayed, given), (1, 1, 0));
+    assert_eq!((counts.solved, counts.strayed, given), (1, 0, 0));
 }
 
 /// An answer kept as a value is the question where it is asked for.
@@ -351,7 +351,7 @@ fn no_path_a_page_can_take_is_missing() {
         "{given} of {} pages, {proven} arms proven",
         100 * texts.len()
     );
-    assert!(given <= 471 && proven > 30, "{given} {proven}");
+    assert!(given == 0 && proven > 30, "{given} {proven}");
 }
 
 /// The same with two sources, of whose texts one is sought while the other stays as it is.
@@ -387,5 +387,5 @@ fn no_path_over_two_sources_is_missing() {
         given += only_given(&source, &pairs).0;
     }
     println!("{given} of {} pages", 100 * pairs.len());
-    assert!(given <= 138, "{given}");
+    assert!(given <= 121, "{given}");
 }

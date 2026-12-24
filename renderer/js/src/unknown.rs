@@ -16,8 +16,8 @@ record! {
     pub struct Unknown = 5 {
         /// Whether the path has settled that it is falsy (1) or truthy (2); 0 while it has not.
         truth: u16,
-        /// Whether it is its source's text, or joined of known texts and such, whatever that text is. Any other unknown may
-        /// have been made another way from another text: a cut, say, that took all there was.
+        /// Whether it is its source's text, or joined and cut of known texts and such at known places, whatever that text is.
+        /// Any other unknown may have been made another way from another text.
         whole: u16,
         gap: u16,
         /// The value a question has settled it to be, or a hole.
@@ -215,6 +215,16 @@ pub fn operate<const N: usize>(
 /// Whether a value is the same text, or the same but for its source's units, whatever its source holds.
 pub fn is_whole(mem: &Mem, v: Value) -> bool {
     known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).whole != 0)
+}
+
+/// Says of `cut`, a cut of `v` between places that `counted` say, that it is as whole as `v` if these are known.
+pub fn cut(mem: &mut Mem, cut: Value, v: Value, counted: &[Value]) {
+    if is_whole(mem, v)
+        && counted.iter().all(|v| known(mem, *v).is_some())
+        && let Some(r) = as_unknown(cut)
+    {
+        mem.edit(r).whole = 1;
+    }
 }
 
 /// Says of `joined`, the text `a` with `b` behind it, that it is as whole as they are.

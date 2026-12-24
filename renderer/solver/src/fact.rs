@@ -3,20 +3,22 @@
 use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::{Mem, Value};
+use renderer_js::origin::{self, Places};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Question};
 use renderer_string_domain::{Interval, Test};
 
-/// A piece of the text a question was about.
+/// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
 #[derive(Clone, Debug)]
-pub(crate) enum Piece {
-    /// Units the page has of its own.
+pub(crate) enum Step {
     Known(Text),
-    /// The units from `from` to `to` of what the source holds.
-    Of { source: Name, from: u32, to: u32 },
+    /// What the source holds.
+    Of(Name),
     /// Units made of a source's, which none of them is.
     Made,
+    Join,
+    Cut(Places),
 }
 
 /// A question a test of the string domain asks, and its answer.
@@ -29,14 +31,19 @@ pub(crate) struct Fact {
     /// Whether another text from outside would be asked the same with its own units in the place of these: see
     /// [`unknown::is_whole`]. Of any other fact it is only likely.
     pub exact: bool,
-    pub pieces: Vec<Piece>,
+    pub steps: Vec<Step>,
 }
 
 impl Fact {
+    pub fn sources(&self) -> impl Iterator<Item = Name> {
+        self.steps.iter().filter_map(|step| match step {
+            Step::Of(source) => Some(*source),
+            _ => None,
+        })
+    }
+
     pub fn is_about(&self, source: Name) -> bool {
-        let of =
-            |piece: &Piece| matches!(piece, Piece::Of { source: other, .. } if *other == source);
-        self.pieces.iter().any(of)
+        self.sources().any(|of| of == source)
     }
 }
 
@@ -95,22 +102,24 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
     let of_outside = |v: Value| {
         let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
         let exact = unknown::is_whole(mem, v);
-        let pieces = pieces(store, mem, example);
-        let outside = pieces.iter().any(|piece| !matches!(piece, Piece::Known(_)));
-        outside.then_some((pieces, exact))
+        let steps: Vec<_> = steps(store, mem, example);
+        let outside = steps
+            .iter()
+            .any(|step| matches!(step, Step::Of(_) | Step::Made));
+        outside.then_some((steps, exact))
     };
     let about = |v, test| {
-        of_outside(v).map_or(Said::Nothing, |(pieces, exact)| {
+        of_outside(v).map_or(Said::Nothing, |(steps, exact)| {
             Said::Fact(Fact {
                 test,
                 yes,
                 given: false,
                 exact,
-                pieces,
+                steps,
             })
         })
     };
-    let (compare, (pieces, exact), other) = match question {
+    let (compare, (steps, exact), other) = match question {
         // ECMAScript §7.1.2 ToBoolean: every text but the empty one is true.
         Question::Truth(v) => {
             let test = Test::Length {
@@ -152,7 +161,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             yes: yes == equal,
             given: false,
             exact,
-            pieces,
+            steps,
         });
     }
     let strict = matches!(compare, Compare::StrictEqual | Compare::StrictNotEqual);
@@ -169,44 +178,19 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         yes: yes != unequal,
         given: false,
         exact,
-        pieces,
+        steps,
     })
 }
 
-/// What a text is made of, its known units between those from outside.
-///
-/// Residual: it is read in one step, and a fact keeps its own copy of the known units. The diff that gives the solver's own
-/// work a machine reads it at the quantum and names a long text by its content; until then a question about a text of
-/// megabytes holds the driver up for as long.
-fn pieces(store: &Store, mem: &Mem, v: Value) -> Vec<Piece> {
-    let len = text::len(store, mem, v);
-    let mut pieces = Vec::new();
-    let mut at = 0;
-    let known = |from: u32, to: u32| {
-        (to > from).then(|| {
-            let mut units = vec![0; (to - from) as usize];
-            text::read(store, mem, v, from, &mut units);
-            Piece::Known(Text::from_units(&units))
+fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
+    let steps = origin::steps(store, mem, v).into_iter();
+    steps
+        .map(|step| match step {
+            origin::Step::Known(text) => Step::Known(text),
+            origin::Step::Of(unknown) => mem.get(unknown).source().map_or(Step::Made, Step::Of),
+            origin::Step::Made(_) => Step::Made,
+            origin::Step::Join => Step::Join,
+            origin::Step::Cut(places) => Step::Cut(places),
         })
-    };
-    for run in text::runs(store, mem, v, 0, len) {
-        pieces.extend(known(at, run.at));
-        at = run.at + run.len;
-        let Some(source) = mem.get(run.of).source() else {
-            // An unknown the page made, of whose text no unit is known to come from outside.
-            pieces.extend(known(run.at, at));
-            continue;
-        };
-        pieces.push(if run.made {
-            Piece::Made
-        } else {
-            Piece::Of {
-                source,
-                from: run.from,
-                to: run.from + run.from_len,
-            }
-        });
-    }
-    pieces.extend(known(at, len));
-    pieces
+        .collect()
 }

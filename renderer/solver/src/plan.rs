@@ -1,136 +1,133 @@
 //! From the facts of a path to searches for a text: which units of which source are sought, and what every fact says of them.
 
-use crate::fact::{Fact, Piece};
-use crate::trail::Trail;
+use crate::fact::{Fact, Step};
 use crate::way::Source;
 use renderer_base::Text;
+use renderer_js::origin::{ALL, Places};
 use renderer_js::store::Name;
-use renderer_string_domain::Question;
-use std::rc::Rc;
+use renderer_string_domain::{Cut, Question, Stage, is_counted};
 
-/// The units `from` to `to` of what a source holds are sought, so that every question has its answer.
-#[derive(Debug)]
-pub(crate) struct Part {
+/// Some units of what a source holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Part {
     from: u32,
     to: u32,
-    pub questions: Vec<Question>,
+}
+
+impl Part {
+    fn is_apart(self, other: Part) -> bool {
+        self.to <= other.from || other.to <= self.from
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// Seeks the units the last fact is about, and those of every other fact that the source's text does not have, one after
+    /// the other. All other units stay as they are, for what the page asked and no fact says.
+    Parts,
+    /// Seeks the whole text with every fact.
+    Whole,
+    /// The same with the exact facts alone. What the others say of another text, only the page itself shows.
+    Exact,
 }
 
 /// What is sought so that a source's text has every answer of a path.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Plan {
     pub source: Name,
-    /// Apart from each other, the last first.
-    pub parts: Vec<Part>,
-    /// Whether every question is one that any other text of the source would be asked, so that finding none proves that no
-    /// text leads there.
+    kind: Kind,
+    /// Those that are still to be found, apart from each other and the first last, so that a text of another length moves none
+    /// of them.
+    left: Vec<Part>,
+    /// Whether finding none proves that no text leads there, whatever the other sources hold.
     pub proves: bool,
-}
-
-/// The one run of this source's own units that a fact is about.
-fn run(fact: &Fact, of: Name) -> Option<(u32, u32)> {
-    let mut runs = fact.pieces.iter().filter_map(|piece| match *piece {
-        Piece::Of { source, from, to } if source == of => Some((from, to)),
-        _ => None,
-    });
-    runs.next().filter(|_| runs.next().is_none())
-}
-
-fn held(of: &[Source], name: Name) -> &Text {
-    let source = of.iter().find(|source| source.name == name);
-    &source
-        .expect("a text says it came from a source the path has read")
-        .held
 }
 
 impl Plan {
     /// What is sought for the last fact, one plan after the other: in each source it is about, the others staying as they are.
-    /// None where it is about no one run of a source's own units.
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
     /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
     pub fn all(last: &Fact, of: &[Source]) -> Vec<Plan> {
         let mut plans: Vec<Plan> = Vec::new();
-        for piece in &last.pieces {
-            let Piece::Of { source, .. } = *piece else {
-                continue;
-            };
-            if plans.iter().any(|plan| plan.source == source) || run(last, source).is_none() {
-                continue;
+        for source in last.sources() {
+            if plans.iter().all(|plan| plan.source != source) {
+                plans.extend(Plan::of(last, source, of));
             }
-            let facts = of.iter().find(|of| of.name == source);
-            let facts = &facts.expect("a source the path has read").facts;
-            let likely = Plan::likely(facts, source, of);
-            let exact =
-                (!likely.proves && is_exact(last, source)).then(|| Plan::exact(facts, source, of));
-            plans.push(likely);
-            plans.extend(exact);
         }
         plans
     }
 
-    /// Seeks the units that the last fact is about, and those of every other fact that the source's text does not have: one
-    /// whose answer was given. All other units stay as they are.
-    fn likely(facts: &Trail<Rc<Fact>>, source: Name, of: &[Source]) -> Plan {
-        let mut parts: Vec<Part> = Vec::new();
-        let given = facts.iter().filter(|fact| fact.given);
-        for (from, to) in given.filter_map(|fact| run(fact, source)) {
-            let apart = |part: &Part| to <= part.from || part.to <= from;
-            if parts.iter().all(apart) {
-                parts.push(Part {
-                    from,
-                    to,
-                    questions: Vec::new(),
-                });
-            }
-        }
-        // From the end, so that a text of another length moves no units that are still to be sought.
-        parts.sort_by_key(|part| std::cmp::Reverse(part.from));
-        let mut proves = true;
-        for part in &mut parts {
-            for fact in facts.iter() {
-                if let Some(question) = question(fact, source, (part.from, part.to), of) {
-                    part.questions.push(question);
-                    proves &= is_exact(fact, source);
-                }
-            }
-        }
-        Plan {
-            source,
-            parts,
-            proves,
-        }
-    }
-
-    /// Seeks the whole text of the source by the exact facts alone. What the others say of a text of another length, only the
-    /// page itself shows.
-    fn exact(facts: &Trail<Rc<Fact>>, source: Name, of: &[Source]) -> Plan {
-        let (from, to) = (0, held(of, source).len() as u32);
-        let exact = facts.iter().filter(|fact| is_exact(fact, source));
-        let questions = exact.filter_map(|fact| question(fact, source, (from, to), of));
-        let part = Part {
-            from,
-            to,
-            questions: questions.collect(),
+    fn of(last: &Fact, name: Name, of: &[Source]) -> Vec<Plan> {
+        let source = source(of, name);
+        let whole = Part {
+            from: 0,
+            to: source.held.len() as u32,
         };
-        Plan {
-            source,
-            parts: vec![part],
-            proves: true,
+        let Some(sought) = Sought::of(last, name, whole, &source.held, of) else {
+            return Vec::new();
+        };
+        let mut parts = vec![sought.run];
+        for fact in source.facts.iter().filter(|fact| fact.given) {
+            let sought = Sought::of(fact, name, whole, &source.held, of);
+            parts.extend(sought.map(|sought| sought.run).filter(|run| {
+                let mut others = parts.iter();
+                others.all(|part| part.is_apart(*run))
+            }));
         }
+        parts.sort_by_key(|part| part.from);
+        let plan = |kind, left, proves| Plan {
+            source: name,
+            kind,
+            left,
+            proves,
+        };
+        let is_exact = |fact: &Fact| is_exact(fact, name);
+        let all = source.facts.iter().all(|fact| is_exact(fact));
+        let mut plans = Vec::new();
+        if parts != [whole] {
+            plans.push(plan(Kind::Parts, parts, false));
+        }
+        plans.push(plan(Kind::Whole, vec![whole], all));
+        if !all && is_exact(last) {
+            plans.push(plan(Kind::Exact, vec![whole], true));
+        }
+        plans
     }
-}
 
-/// Whether the fact asks the same of every text the source may hold, whatever other sources do.
-fn is_exact(fact: &Fact, of: Name) -> bool {
-    let other = |piece: &Piece| matches!(piece, Piece::Of { source, .. } if *source != of);
-    fact.exact && !fact.pieces.iter().any(other)
-}
+    /// The questions about the next part to be found, where the source holds this text.
+    pub fn questions(&self, held: &Text, of: &[Source]) -> Vec<Question> {
+        let part = *self.left.last().expect("a plan that is not at its end");
+        let source = source(of, self.source);
+        let mut questions = Vec::new();
+        for fact in source.facts.iter() {
+            if self.kind == Kind::Exact && !is_exact(fact, self.source) {
+                continue;
+            }
+            let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
+                continue;
+            };
+            // What the text does not have yet of a part that is found later is not asked.
+            let later = self.left.iter().rev().skip(1);
+            if fact.given
+                && sought.run.is_apart(part)
+                && later.into_iter().any(|part| !part.is_apart(sought.run))
+            {
+                continue;
+            }
+            questions.push(Question {
+                test: fact.test.clone(),
+                yes: fact.yes,
+                stages: sought.stages,
+            });
+        }
+        questions
+    }
 
-impl Part {
-    /// What the source holds with `text` in the place of the units sought.
-    pub fn filled(&self, held: &Text, text: &Text) -> Text {
-        let (from, to) = (self.from as usize, self.to as usize);
+    /// What the source holds with `text` in the place of the units that were sought. The plan goes on to the next part.
+    pub fn found(&mut self, held: &Text, text: &Text) -> Text {
+        let part = self.left.pop().expect("a plan that is not at its end");
+        let (from, to) = (part.from as usize, part.to as usize);
         let units = (0..from)
             .chain(to..held.len())
             .filter_map(|at| held.unit(at));
@@ -138,60 +135,130 @@ impl Part {
         units.splice(from..from, text.units());
         Text::from_units(&units)
     }
+
+    pub fn is_at_end(&self) -> bool {
+        self.left.is_empty()
+    }
 }
 
-/// What a fact asks of the units sought. `None` where it asks nothing, or nothing that a question of the string domain asks:
-/// a search without it takes more texts, never fewer.
-fn question(fact: &Fact, source: Name, (from, to): (u32, u32), of: &[Source]) -> Option<Question> {
-    let (mut before, mut after): (Vec<u16>, Vec<u16>) = (Vec::new(), Vec::new());
-    let mut found = false;
-    let own = held(of, source);
-    let mut add = |found: bool, text: &Text, units: std::ops::Range<u32>| {
-        let into = if found { &mut after } else { &mut before };
-        into.extend(units.filter_map(|at| text.unit(at as usize)));
-    };
-    for piece in &fact.pieces {
-        match *piece {
-            Piece::Known(ref text) => add(found, text, 0..text.len() as u32),
-            Piece::Of {
-                source: other,
-                from: first,
-                to: last,
-            } if other != source => add(found, held(of, other), first..last),
-            Piece::Of {
-                from: first,
-                to: last,
-                ..
-            } => {
-                let beside = if from == to {
-                    // What stands at an empty place is the empty text there, or the source's whole.
-                    !(fact.exact || (first, last) == (from, to))
-                } else {
-                    last <= from || first >= to
-                };
-                if beside {
-                    add(found, own, first..last);
-                    continue;
+fn source(of: &[Source], name: Name) -> &Source {
+    let source = of.iter().find(|source| source.name == name);
+    source.expect("a text says it came from a source the path has read")
+}
+
+/// Whether the fact asks the same of every text the source may hold, whatever other sources do.
+fn is_exact(fact: &Fact, of: Name) -> bool {
+    fact.exact && fact.sources().all(|source| source == of)
+}
+
+/// How the text of a fact comes from the units that are sought.
+struct Sought {
+    stages: Vec<Stage>,
+    /// How long it is as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
+    length: u32,
+    at: u32,
+    run: Part,
+}
+
+impl Sought {
+    /// `None` where the text is not made of these units and others that are known.
+    fn of(fact: &Fact, name: Name, part: Part, held: &Text, of: &[Source]) -> Option<Sought> {
+        /// Of a text put together so far.
+        enum Made {
+            Known(Vec<u16>),
+            Sought(Sought),
+        }
+        let mut made: Vec<Made> = Vec::new();
+        for step in &fact.steps {
+            let next = match step {
+                Step::Known(text) => Made::Known(text.units().collect()),
+                Step::Of(other) if *other != name => {
+                    Made::Known(source(of, *other).held.units().collect())
                 }
-                if found || first > from || last < to {
-                    return None;
+                Step::Of(_) => {
+                    let length = held.len() as u32;
+                    let units = |from: u32, to: u32| {
+                        let units = (from..to).filter_map(|at| held.unit(at as usize));
+                        Text::from_units(&units.collect::<Vec<_>>())
+                    };
+                    let mut sought = Sought {
+                        stages: Vec::new(),
+                        length,
+                        at: 0,
+                        run: Part {
+                            from: 0,
+                            to: length,
+                        },
+                    };
+                    sought.stage_around(units(0, part.from), units(part.to, length));
+                    Made::Sought(sought)
                 }
-                add(false, own, first..from);
-                add(true, own, to..last);
-                found = true;
-            }
-            // Units made of a source's, whose text this search does not know.
-            Piece::Made => return None,
+                Step::Made => return None,
+                Step::Join => match (made.pop()?, made.pop()?) {
+                    (Made::Known(right), Made::Known(mut left)) => {
+                        left.extend(right);
+                        Made::Known(left)
+                    }
+                    (Made::Known(right), Made::Sought(mut sought)) => {
+                        sought.around(&[], &right);
+                        Made::Sought(sought)
+                    }
+                    (Made::Sought(mut sought), Made::Known(left)) => {
+                        sought.around(&left, &[]);
+                        Made::Sought(sought)
+                    }
+                    (Made::Sought(_), Made::Sought(_)) => return None,
+                },
+                Step::Cut(places) => match made.pop()? {
+                    Made::Known(units) => {
+                        let (start, count) = places.of(units.len() as u32);
+                        let from = start as usize;
+                        Made::Known(units[from..from + count as usize].to_vec())
+                    }
+                    Made::Sought(mut sought) => {
+                        sought.cut(*places);
+                        Made::Sought(sought)
+                    }
+                },
+            };
+            made.push(next);
+        }
+        match made.pop() {
+            Some(Made::Sought(sought)) if is_counted(&sought.stages) => Some(sought),
+            _ => None,
         }
     }
-    if !found {
-        return None;
+
+    fn stage_around(&mut self, before: Text, after: Text) {
+        if !before.is_empty() || !after.is_empty() {
+            self.stages.push(Stage::Around(before, after));
+        }
     }
-    let around = (Text::from_units(&before), Text::from_units(&after));
-    let around = (!around.0.is_empty() || !around.1.is_empty()).then_some(around);
-    Some(Question {
-        test: fact.test.clone(),
-        yes: fact.yes,
-        around,
-    })
+
+    fn around(&mut self, before: &[u16], after: &[u16]) {
+        self.length += (before.len() + after.len()) as u32;
+        self.at += before.len() as u32;
+        self.stage_around(Text::from_units(before), Text::from_units(after));
+    }
+
+    fn cut(&mut self, places: Places) {
+        let (start, count) = places.of(self.length);
+        let count_of = |units: u32| (units != ALL).then_some(units);
+        self.stages.push(Stage::Cut(Cut {
+            skip: places.skip,
+            last: count_of(places.last),
+            first: count_of(places.first),
+            drop: places.drop,
+        }));
+        // The units of the source that are inside, or the place between two where they would be.
+        let (begin, end) = (self.at, self.at + self.run.to - self.run.from);
+        let inside = |at: u32| at.clamp(start, start + count).clamp(begin, end);
+        let (from, to) = (inside(begin), inside(end));
+        self.run = Part {
+            from: self.run.from + from - begin,
+            to: self.run.from + to - begin,
+        };
+        self.at = from.saturating_sub(start);
+        self.length = count;
+    }
 }
