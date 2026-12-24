@@ -279,7 +279,7 @@ no workflow, landing check or build calls goes at once.
 |---|---|
 | `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
 | What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
-| The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
+| `wpt`, `idlgen`, `ghtest`, `getbuild` and the generators of C tables | deleted; WPT's runner is written anew over the messages of section 12. `test262` runs on the renderer already (`js/examples/test262.rs`, daily) |
 | `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
 | The fixture documents (`host/fixture/`) and `engine/tests/` | deleted |
 
