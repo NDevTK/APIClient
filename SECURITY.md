@@ -12,10 +12,9 @@ either the mechanism or its absence, and an absence is a finding about this file
 
 | Zone | Trust | What confines it |
 |------|-------|------------------|
-| Web page and its bundle | untrusted | attacker code, run only inside an engine instance |
-| Engine instance (the Memory64 WASM build, `host/engine`) | untrusted | one OS-sandboxed process per agent cluster (`host/sandbox`), the WASM sandbox inside it, and no import but the list `host/engine/src/imports.rs` states, checked at the link and at instantiation |
+| Web page and its bundle | untrusted | attacker code, run only inside a renderer process |
 | Renderer process (`apiclient-renderer-process`, `renderer_process`) | untrusted | solves one page: our own memory-safe Rust, whose one crate with `unsafe` is the heap, in a process of its own under the OS sandbox (`host/sandbox`), handed no file and no connection; it speaks typed messages (`messages/`) that `host/renderer` checks, and a request it asks for is the tool's act, which the default sends nowhere |
-| Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no engine instance reaches it |
+| Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
 | Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the registry, the cookie jar, the HTTP cache and every document record |
 
@@ -66,7 +65,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   through the real filter, and the path's value domain), never from a payload table. Absence of a PoC
   is never a "safe" verdict.
 - An open redirect is not a finding class: a redirect executes nothing, so there is nothing for the one oracle
-  to fire (`engine/host/browser/core/frame/location.c`).
+  to fire.
 
 ## Known residuals
 

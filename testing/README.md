@@ -1,30 +1,16 @@
 # Testing
 
-The tools here measure the shipped host and the engine; none of them is product code. `node engine/build.mjs`
-installs the WASM engine at `engine/host/out/abi/` (qjs.wasm, its loader qjs.mjs and its stamp
-qjs.mjs.build.json), which the native host and every wasm driver load.
+The tools here measure the shipped browser; none of them is product code. `node tools/host_build.mjs` builds its three programs into
+`out/`: `apiclient-host`, `apiclient-net-process` and `apiclient-renderer-process`, which runs and solves pages.
 
-## The native host on a real seed
-
-The shipped host's run of a seed address is the native host over the WASM engine. `node engine/build.mjs
-native-host` compiles that engine for this platform (`qjs.cwasm`, which only the host built with it runs) and builds
-`engine/host/out/apiclient-host`, `apiclient-net-process` and, beside them, `apiclient-renderer-process`, which solves pages:
+## The host on a real seed
 
 ```
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
-  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
+out/apiclient-host --user-data-dir <profile directory> --net-process out/apiclient-net-process [--additional-trust-anchors <pem>] \
   --seed https://example.com/
 ```
 
-A host built alone (`cargo build`) runs `--engine <qjs.wasm> --store <object store>`: it compiles the module at its first
-run, which takes about a minute, and keeps it in the store.
-
 `--user-data-dir` is the host's profile; one fresh profile per case, so no case starts from another's product.
-
-`--engine-native <qjs-native program>` in place of `--engine` is the development vehicle: the
-native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native-none`) runs as the engine
-process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE`, and `@PROCESS` names the
-engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
 
 `--scripted-window <file>` in place of `--window` runs the session in a window with no screen, whose person is the file:
 an act a line, listed in `host/window/src/scripted.rs`. `-` reads the acts from the standard input as they arrive, so a test
@@ -48,11 +34,11 @@ known gaps, and to the shipped one, whose visible text and height it compares wi
 that share a profile:
 
 ```
-node testing/two_sessions_native.mjs --host engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm
+node testing/two_sessions_native.mjs --host out/apiclient-host
 ```
 
 Four more read what a server is asked by a session without a window, each run as
-`node testing/<name>.mjs --host <apiclient-host> --engine <qjs.cwasm>`, the last two with `--chrome <binary>` too.
+`node testing/<name>.mjs --host <apiclient-host>`, the last two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's

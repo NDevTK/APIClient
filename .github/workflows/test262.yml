@@ -40,7 +40,7 @@ jobs:
           REF: ${{ inputs.ref || github.sha }}
         run: |
           git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
-          git -c submodule."engine/qjs/test262".update=checkout submodule update -q --init --depth 1 engine/qjs/test262
+          git -c submodule."testing/test262".update=checkout submodule update -q --init --depth 1 testing/test262
       - name: Build
         if: steps.ask.outputs.run == 'true'
         shell: bash
@@ -56,11 +56,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/runs"; rc=0
-          renderer/target/corpus/examples/test262 engine/qjs/test262 "$RUNNER_TEMP/runs/runs.txt" -j4 \
+          renderer/target/corpus/examples/test262 testing/test262 "$RUNNER_TEMP/runs/runs.txt" -j4 \
             > "$RUNNER_TEMP/runs/summary.txt" 2>&1 || rc=$?
           # An eighth of it once more, another one each day, resting and forking at every step of the engine: what a run does may
           # not depend on that.
-          renderer/target/corpus/examples/test262 engine/qjs/test262 "$RUNNER_TEMP/runs/rests.txt" -j4 --rests \
+          renderer/target/corpus/examples/test262 testing/test262 "$RUNNER_TEMP/runs/rests.txt" -j4 --rests \
             "$(($(date +%s) / 86400 % 8 + 1))/8" > "$RUNNER_TEMP/runs/rests-summary.txt" 2>&1 || rc=$?
           { echo; echo "With a rest and a fork at every step:"; cat "$RUNNER_TEMP/runs/rests-summary.txt"; } >> "$RUNNER_TEMP/runs/summary.txt"
           cat "$RUNNER_TEMP/runs/summary.txt"; echo "rc=$rc" >> "$GITHUB_OUTPUT"

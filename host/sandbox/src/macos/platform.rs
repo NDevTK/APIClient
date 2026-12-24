@@ -28,7 +28,7 @@ pub(crate) fn fill_random(out: &mut [u8]) {
     }
 }
 
-/// engine/obj_store.mjs's token for a system without /proc: `<pid>@pid`.
+/// The token of a system without /proc: `<pid>@pid`.
 pub(crate) fn owner_token() -> String {
     format!("{}@pid", std::process::id())
 }

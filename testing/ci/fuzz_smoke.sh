@@ -7,7 +7,7 @@
 set -u
 out="$1" seconds="$2"
 cd "$(dirname "$0")/../../host" || exit 2
-APICLIENT_REVISION="$(node ../engine/native_host.mjs --revision)" || exit 2
+APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)" || exit 2
 export APICLIENT_REVISION
 . ../testing/ci/report.sh
 report_open "$out" "host fuzz smoke"

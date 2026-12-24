@@ -59,7 +59,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "$local_ref" ] || continue
   SAW=$((SAW + 1))
   [ "$local_sha" != "$Z" ] || refuse "this is a DELETE of $remote_ref, which nothing here publishes"
-  # A lane's test branch (engine/ghtest.mjs) is the one ref a push may create; its range is counted from main.
+  # A lane's test branch (tools/ghtest.mjs) is the one ref a push may create; its range is counted from main.
   if [ "$remote_sha" = "$Z" ]; then
     case "$remote_ref" in
       refs/heads/claude/lane-?*) remote_sha=$(git rev-parse "refs/remotes/$REMOTE_NAME/main") ;;

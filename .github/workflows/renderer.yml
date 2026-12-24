@@ -61,7 +61,7 @@ jobs:
         if: "!cancelled()"
         working-directory: .
         run: |
-          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          export APICLIENT_REVISION="$(node tools/host_build.mjs --revision)"
           # As testing/ci/host_matrix.sh: a runner that restricts user namespaces gets the profile an install would carry.
           if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
             sudo bash host/sandbox/apparmor/install.sh "$PWD/renderer_process/target/debug/**"

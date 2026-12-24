@@ -46,7 +46,7 @@ jobs:
             || sudo bash host/sandbox/apparmor/install.sh "$PWD/host/target/host-dev/**"
       - name: Tests
         run: |
-          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          export APICLIENT_REVISION="$(node tools/host_build.mjs --revision)"
           cd host && cargo fmt --check && cargo test --locked --profile host-dev --workspace --no-fail-fast
       # The host's own crates are compiled anew each time, so the cache is not kept waiting for them.
       - name: Leave the host's own crates out of the cache

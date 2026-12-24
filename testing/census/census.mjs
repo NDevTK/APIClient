@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 
 import { solverResult } from '../solver_result.mjs';
-import { trustAnchorArgs } from '../../engine/native_host.mjs';
+import { trustAnchorArgs } from '../../tools/host_build.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /* The cgroup v1 memory controller's directory of this process, from /proc/self/cgroup's `memory` line; null where

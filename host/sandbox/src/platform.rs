@@ -14,7 +14,7 @@ pub fn fill_random(out: &mut [u8]) {
     backend::platform::fill_random(out);
 }
 
-/// engine/obj_store.mjs's owner token for this process: `<pid>@<boot>.<start>`, which no other process,
+/// This process's owner token: `<pid>@<boot>.<start>`, which no other process,
 /// including a later one given the same pid, holds.
 pub fn owner_token() -> String {
     backend::platform::owner_token()

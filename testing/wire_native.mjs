@@ -11,8 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hostBin, hostExample } from '../engine/native_host.mjs';
-import { objStore } from '../engine/obj_store.mjs';
+import { hostBin, hostExample } from '../tools/host_build.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CAPTURE = join(ROOT, 'testing', 'wire_capture.mjs');
@@ -24,9 +23,8 @@ if (!args.chrome) {
   console.log('usage: node testing/wire_native.mjs --chrome <binary>');
   process.exit(2);
 }
-const store = objStore(join(ROOT, 'engine'));
-const processBin = hostBin(ROOT, store, 'apiclient-net-process', 'apiclient-net-process');
-const replayBin = hostExample(ROOT, store, 'apiclient-net', 'net_send_replay');
+const processBin = hostBin('apiclient-net-process', 'apiclient-net-process');
+const replayBin = hostExample('apiclient-net', 'net_send_replay');
 
 const run = (cmd, argv, opts = {}) => new Promise((resolve) => {
   const c = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'inherit'], ...opts });

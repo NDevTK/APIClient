@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { solverResult } from '../solver_result.mjs';
-import { trustAnchorArgs } from '../../engine/native_host.mjs';
+import { trustAnchorArgs } from '../../tools/host_build.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');

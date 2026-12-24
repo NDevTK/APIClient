@@ -1,5 +1,4 @@
-//! The fonts of the machine a visit runs on, asked by the visit's engine instances (engine/host/browser/core/fonts/
-//! font_platform.h). A visit has one table: the person's instance and its solvers ask the same one, and it is named by the hash
+//! The fonts of the machine a visit runs on, asked by what runs its pages. A visit has one table, and it is named by the hash
 //! of its fonts and their settings, which a recipe and a park state (environment.rs's `font-table`).
 //!
 //! The machine's font files are strangers' bytes, and the settings are its own files. So the zone finds the files, reads the settings

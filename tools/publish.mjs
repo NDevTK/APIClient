@@ -50,7 +50,7 @@ if (rev === null || expect === null)
          "  --expect <n> is how many commits you believe that publishes. It is REQUIRED, and it is required",
          "  here for the same reason tools/pubgate.mjs requires it: the count is the part a redirection hides,",
          "  so it is an input. Run the gate with no --cut first to read the chain and every allowed cut.",
-         "  --prose <a.c,b.mjs> states that those paths' diffs across this range emit NO code. It is checked by",
+         "  --prose <a.rs,b.mjs> states that those paths' diffs across this range emit NO code. It is checked by",
          "  tools/prosediff.mjs before anything is pushed, and a nonzero verdict pushes nothing.");
 
 /* The sha is resolved once and every later command names the resolved value, never the ref: `HEAD` moves in a
@@ -170,31 +170,9 @@ if (prose.length) {
   const pd = spawnSync(process.execPath,
                        [new URL("prosediff.mjs", import.meta.url).pathname, ...prose, "--base", old, "--head", sha],
                        { stdio: "inherit" });
-  /* The message is chosen by which of prosediff's bands decided: a declined path was not judged and a void
-     one had no armed control, and neither is a failed claim. Every band refuses the push. */
-  if (pd.status !== 0) {
-    const bar = "──────────────────────────────────────────────────────────────────────────────────────────────────────";
-    if (pd.status === 6)
-      die(6, bar,
-          "the --prose claim was not judged in full and NOTHING was pushed. At least one path you named was",
-          "DECLINED: this instrument answers about a `.c` by what the C preprocessor emits and about a `.js` or",
-          "`.mjs` by its token stream, and about nothing else. A header has no translation unit, a `.md` has",
-          "neither, and a JavaScript file the parser reports errors on has no comparable token stream.",
-          "That is a BLIND SPOT and not a finding about your diff, so there is no statement to go looking for.",
-          "Name a `.c` that includes the header, or take the declined path out of --prose: for a file this check",
-          "cannot read, the claim is not one it can hold, and the push needs no claim it cannot verify.");
-    if (pd.status === 5)
-      die(5, bar,
-          "the --prose claim is VOID and NOTHING was pushed. A path's CONTROL DID NOT SPEAK — an injected",
-          "statement produced no masked difference — so a clean answer for it would mean `my input never reached",
-          "this check`, which is indistinguishable from `this check cannot see this`. Nothing is published off an",
-          "unarmed control. Read which path above; the include roots or the base revision are where to look.");
-    die(pd.status === null ? 3 : pd.status, bar,
-        `the prose-only claim FAILED (prosediff exited ${pd.status}) and NOTHING was pushed. Read its verdict`,
-        "above: a NON-NUMERIC difference is a statement, an expression or a datum your diff emits; an",
-        "UNEXPLAINED numeric delta is one no hunk boundary accounts for. Either the claim is wrong, or drop",
-        "--prose and say in the message what the diff emits.");
-  }
+  if (pd.status !== 0)
+    die(pd.status ?? 3, "the --prose claim did not hold, or was not judged, and NOTHING was pushed. Its verdict is above: say in the",
+        "message what the diff changes and drop --prose, or take out a path that the check cannot read.");
   say("the prose-only claim HELD ─────────────────────────────────────────────────────────────────────────────");
 }
 

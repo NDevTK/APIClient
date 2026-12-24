@@ -9,8 +9,7 @@ node_modules
 /raster/target/
 /unicode/target/
 /url/target/
-/engine/host/out
-/engine/.work
+/out/
 
 # What test runs write.
 /testing/profile*/

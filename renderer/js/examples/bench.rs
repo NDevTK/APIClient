@@ -1,4 +1,4 @@
-//! Runs each script given and writes the processor time it took: this engine's half of js/bench/compare.mjs.
+//! Runs each script given and writes the processor time it took, such as those of js/bench.
 
 use renderer_compile::compiler;
 use renderer_heap::World;

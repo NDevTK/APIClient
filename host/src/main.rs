@@ -119,7 +119,7 @@ fn native_engine(program: &str) -> (EngineBinary, String) {
 }
 
 fn main() {
-    // The source revision this binary was compiled from (build_revision.rs), which engine/native_host.mjs reads
+    // The source revision this binary was compiled from (build_revision.rs), which tools/host_build.mjs reads
     // back after installing it.
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("apiclient-host {}", env!("APICLIENT_REVISION"));

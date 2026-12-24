@@ -1,5 +1,4 @@
-//! The engine's edge to the decoders: core/image/image_host.h's calls, over bytes and pixels the engine holds. The engine process
-//! answers them as host imports (host/engine/src/imports.rs), and a native engine is linked with them (host/images/native, engine/native_host.mjs's hostStaticLib).
+//! The edge between an engine and the decoders: numbered decodes over bytes and pixels the engine holds.
 //!
 //! The engine is not trusted. A call that breaks the contract ends its process, and what a file holds is an answer.
 
@@ -185,54 +184,6 @@ impl Edge {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The words image_host.h spells are the ones read and written here.
-    #[test]
-    fn as_the_engine_declares() {
-        let h = include_str!("../../../engine/host/browser/core/image/image_host.h");
-        let words = |of: &str| {
-            let body = &h[..h.find(of).expect(of)];
-            let body = &body[body.rfind('{').expect("its start") + 1..];
-            let code: Vec<&str> = body
-                .split('\n')
-                .map(|l| l.split("/*").next().expect("a line"))
-                .collect();
-            let code = code
-                .join(" ")
-                .replace("uint32_t", "")
-                .replace("int32_t", "");
-            code.split([',', ';', '}'])
-                .map(|w| w.trim().to_owned())
-                .filter(|w| !w.is_empty())
-                .collect::<Vec<_>>()
-        };
-        let states = words(" ImageHostState;");
-        let mut named = vec![String::new(); 5];
-        for (value, name) in [
-            (RESTS, "RESTS"),
-            (SIZED, "SIZED"),
-            (DONE, "DONE"),
-            (INCOMPLETE, "INCOMPLETE"),
-            (CORRUPT, "CORRUPT"),
-        ] {
-            named[value as usize] = format!("IMAGE_HOST_{name}");
-        }
-        assert_eq!(states, named);
-        let step = words(" ImageHostStep;");
-        let own = ["state", "width", "height", "orientation", "left"];
-        let shown = ["density_corrected_width", "density_corrected_height"];
-        assert_eq!(step, [&own[..], &shown[..]].concat());
-        let glyph = words(" ImageHostGlyph;");
-        assert_eq!(glyph, ["left", "top", "width", "height", "work"]);
-        let kinds = words(" ImageHostEmoji;");
-        assert_eq!(kinds.len(), 5);
-        assert_eq!(kinds[4], format!("IMAGE_HOST_TOKEN = {:#x}", emoji::BEGINS));
-        let samples = words(" ImageHostSamples;");
-        assert_eq!(
-            samples,
-            ["IMAGE_HOST_RGB", "IMAGE_HOST_GREY", "IMAGE_HOST_CMYK"]
-        );
-    }
 
     /// A number ended is given again, and one never given is no decode.
     #[test]

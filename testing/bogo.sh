@@ -21,7 +21,7 @@ git -C "$dir/boringssl" checkout -q "$BORINGSSL"
 export GOPATH="$dir/go" GOMODCACHE="$dir/go/mod" GOCACHE="$dir/go/cache" GOTOOLCHAIN=auto
 (cd "$dir/boringssl/ssl/test/runner" && go test -c -o "$dir/runner.test" .)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$dir/target}"
-APICLIENT_REVISION="$(node "$here/../engine/native_host.mjs" --revision)"
+APICLIENT_REVISION="$(node "$here/../tools/host_build.mjs" --revision)"
 export APICLIENT_REVISION
 (cd "$here/../host" && cargo build --locked -p apiclient-net-stack --example bogo_shim)
 cd "$dir/boringssl/ssl/test/runner"
