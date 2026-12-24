@@ -392,7 +392,7 @@ impl<U: Unit> Grammar<U> for Reading<'_> {
         Poll::Ready(None)
     }
 
-    fn end(&mut self, (): ()) {}
+    fn end(&mut self, _: Text<'_, U>, (): (), _: Span) {}
 }
 
 impl BlockReader {

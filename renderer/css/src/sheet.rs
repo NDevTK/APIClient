@@ -55,6 +55,11 @@ pub struct Rule {
     pub descriptors: Place,
     /// One of its declarations is important.
     pub important: bool,
+    /// All of it, and what stands in its block. Declarations that are a rule are told where they begin alone.
+    pub place: Place,
+    pub block: Place,
+    /// It is closed, and with it all that is in it, where another one may end with the text.
+    pub is_closed: bool,
 }
 
 /// The rules that Chrome 159 has. What it does not know is left out of the row.
@@ -253,6 +258,8 @@ struct Maker {
     scope: Option<ListId>,
     /// The value that a declaration is being read as.
     value: Option<ValueReader>,
+    /// Where the item begins that is being read.
+    start: u32,
 }
 
 struct Making<'a> {
@@ -278,6 +285,9 @@ impl Maker {
             declarations: next..next,
             descriptors: described..described,
             important: false,
+            place: self.start..self.start,
+            block: self.start..self.start,
+            is_closed: true,
         });
         self.scope = None;
         In { rule, style, holds }
@@ -552,6 +562,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 _ => None,
             };
             if let Some(kind) = kind {
+                self.maker.start = text.tokens[declared.name as usize].start;
                 self.maker.begin(kind, context, Holds::Declarations);
             }
         }
@@ -593,6 +604,9 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         prelude: Span,
         work: &mut Work,
     ) -> Poll<Begun<In>> {
+        if let Some(first) = text.get(prelude.start) {
+            self.maker.start = first.start;
+        }
         match context.holds {
             Holds::Sheet | Holds::Rules => {
                 let nested = context.style;
@@ -625,6 +639,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         work: &mut Work,
     ) -> Poll<Begun<In>> {
         let token = text.tokens[name as usize];
+        self.maker.start = token.start;
         let known = text.source.name(token);
         let known: String = char::decode_utf16(known)
             .map(|c| c.map_or(char::REPLACEMENT_CHARACTER, |c| c.to_ascii_lowercase()))
@@ -794,6 +809,11 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         }
         let context = self.maker.begin(kind, context, holds);
         if !block {
+            let close = text.get(text.skip_spaces(prelude.end));
+            let whole = text.source.units.len() as u32;
+            let rule = self.maker.sheet.rules.last_mut().expect("it was begun");
+            rule.place.end = close.map_or(whole, |token| token.end);
+            (rule.block, rule.is_closed) = (rule.place.end..rule.place.end, close.is_some());
             // What it says, it says itself.
             return Poll::Ready(Some((context, Contents::Declarations)));
         }
@@ -806,9 +826,17 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         Poll::Ready(Some((context, contents)))
     }
 
-    fn end(&mut self, context: In) {
+    fn end(&mut self, text: Text<'_, U>, context: In, block: Span) {
         let rules = &mut self.maker.sheet.rules;
-        rules[context.rule as usize].behind = rules.len() as u32;
+        let whole = text.source.units.len() as u32;
+        let start = text.get(block.start).map_or(whole, |token| token.start);
+        let close = text.get(block.end);
+        let behind = rules.len() as u32;
+        let rule = &mut rules[context.rule as usize];
+        rule.behind = behind;
+        rule.block = start..close.map_or(whole, |token| token.start);
+        rule.place.end = close.map_or(whole, |token| token.end);
+        rule.is_closed = close.is_some();
     }
 }
 

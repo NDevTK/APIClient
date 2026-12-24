@@ -11,7 +11,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
 use crate::state::States;
-use crate::{forms, plugins, style, svg, tables, tokens};
+use crate::{forms, plugins, style, stylesheet, svg, tables, tokens};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -514,6 +514,15 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    if matches!(home, Home::CSSRuleList | Home::StyleSheetList)
+        && let Key::Index(index) = key
+    {
+        return stylesheet::at(interpreter, mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
     let is_control = matches!(home, Home::HTMLSelectElement | Home::HTMLFormElement);
     if is_control && let Key::Index(index) = key {
         let found = control_at(store, mem, r, index)?;
@@ -632,6 +641,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
         Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
+        Some(Home::CSSRuleList | Home::StyleSheetList) => stylesheet::length(interpreter, mem, r),
         _ => 0,
     }
 }

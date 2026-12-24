@@ -30,6 +30,7 @@ mod recalc;
 pub mod registered;
 pub mod resolved;
 pub mod resolver;
+pub mod rule_text;
 pub mod rules;
 pub mod selector;
 pub mod selector_parser;

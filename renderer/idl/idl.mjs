@@ -44,7 +44,36 @@ const INTERFACES = `
   CompositionEvent
   CountQueuingStrategy
   Crypto
+  CSSConditionRule
+  CSSContainerRule
+  CSSCounterStyleRule
+  CSSFontFaceRule
+  CSSFontFeatureValuesRule
+  CSSFontPaletteValuesRule
+  CSSFunctionDeclarations
+  CSSFunctionRule
+  CSSGroupingRule
+  CSSImportRule
+  CSSKeyframeRule
+  CSSKeyframesRule
+  CSSLayerBlockRule
+  CSSLayerStatementRule
+  CSSMarginRule
+  CSSMediaRule
+  CSSNamespaceRule
+  CSSNestedDeclarations
+  CSSPageRule
+  CSSPositionTryRule
+  CSSPropertyRule
+  CSSRule
+  CSSRuleList
+  CSSScopeRule
+  CSSStartingStyleRule
   CSSStyleDeclaration
+  CSSStyleRule
+  CSSStyleSheet
+  CSSSupportsRule
+  CSSViewTransitionRule
   CustomElementRegistry
   CustomEvent
   Document
@@ -143,6 +172,8 @@ const INTERFACES = `
   Storage
   StorageEvent
   StorageManager
+  StyleSheet
+  StyleSheetList
   SubmitEvent
   SVG*
   Text
@@ -237,7 +268,17 @@ const TYPES = {
   "HTMLScriptElement.referrerPolicy": "DOMString?",
   // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
   "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
+  "CSSFontFaceRule.style": "CSSStyleDeclaration",
+  "CSSKeyframeRule.style": "CSSStyleDeclaration",
+  "CSSMarginRule.style": "CSSStyleDeclaration",
+  "CSSNestedDeclarations.style": "CSSStyleDeclaration",
+  "CSSPageRule.style": "CSSStyleDeclaration",
+  "CSSStyleRule.style": "CSSStyleDeclaration",
 };
+
+// The interface that Chrome 159 has above one, where it is not the file's.
+const PARENTS = { CSSStyleRule: "CSSRule" };
+const parentOf = node => PARENTS[node.name] ?? node.inheritance;
 
 const known = new Set();
 const all = [];
@@ -264,7 +305,7 @@ function place(name) {
   if (homes.some(home => home.name === name)) return;
   const node = [...declared("interface", name), ...declared("callback interface", name)].find(node => !node.partial);
   if (!node) throw new Error(`no file declares the interface ${name}`);
-  if (node.inheritance) place(node.inheritance);
+  if (parentOf(node)) place(parentOf(node));
   homes.push(node);
 }
 const names = all
@@ -529,7 +570,7 @@ for (const home of homes) {
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
     : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
-    name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")},
+    name: ${quote(home.name)}, parent: ${parentOf(home) ? `Some(Home::${parentOf(home)})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")},
     constructors: ${list("", constructors)}, factory: ${made},
     constants: ${list("", constants)},
     special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },

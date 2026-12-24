@@ -1,6 +1,9 @@
 # What Google Chrome for Testing 159.0.8154.112 lacks of the Web IDL files: written by idl.mjs --ask.
 AbstractRange.endContainer
 AbstractRange.startContainer
+CSSFontFeatureValuesRule.historicalForms
+CSSMediaRule.matches
+CSSSupportsRule.matches
 Document.convertPointFromNode
 Document.convertQuadFromNode
 Document.convertRectFromNode
