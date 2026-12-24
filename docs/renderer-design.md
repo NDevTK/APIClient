@@ -444,9 +444,16 @@ direction. Animations stand between the two passes and transitions behind both, 
 | `@property` | The merged index holds the registered names, those of `CSS.registerProperty()` in the document's record before them. A custom property of no registration keeps its tokens. |
 | Quirks mode | In a sheet's name, for the values' syntax, and in the index's: there it compares classes and ids without their case. |
 
-**An unknown** in a class, an id, an attribute or a style's text is matched by its example. Whether a selector it is asked by
-holds is decided by its text, so a read of a style that would differ is a question of the path. *Open:* the form of that
-question, agreed with the solver before matching is built.
+**An unknown** in a class, an id, an attribute or a style's text is matched by its example. A read of a style that another text
+would change is a question of the path. The style side gives the solver a list with that read: one entry for each name a
+selector asks the text for, with the answer the example has. An id and `[a=v]` ask whether the value equals a text; every other
+test is a pattern over the value, with its units escaped and letters of either case spelt out, since a pattern's own folding is
+Unicode's. The value is the attribute's own, so that its units say where they came from. `[a]` asks nothing, nor does a test
+that no text passes, such as `[a^=""]`.
+
+The list holds every name whose answer could change what was read, alone or together with others of it. A name too many costs a
+fork. One left out lets the solver claim that no text changes the read, so what is unsure is listed. How the list is asked, all
+at once or name by name, is the solver's.
 
 A world's derived maps go with its last root, and under memory pressure those that were not asked for longest go first.
 

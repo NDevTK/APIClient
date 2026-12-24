@@ -21,7 +21,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 |---|---|---|
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
 | `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
-| `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
+| `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace, and `Derived`, a map of what was derived of a world's records | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
 | `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `regexp` |

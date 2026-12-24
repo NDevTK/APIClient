@@ -6,6 +6,7 @@
 mod arena;
 mod census;
 mod collect;
+mod derived;
 mod list;
 mod mem;
 mod packed;
@@ -18,6 +19,7 @@ mod value;
 mod world;
 
 pub use census::Census;
+pub use derived::Derived;
 pub use list::{Item, List};
 pub use mem::{Mem, Moment};
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
