@@ -74,3 +74,19 @@ adopt a document throws NotSupportedError Failed to execute 'adoptNode' on 'Docu
 #document(html HTML(HEAD(TITLE('title')) BODY)) CSS1Compat
 true null true true
 true true
+"a title" "  a \n\t title\f " 14
+a%20title%20%A0%20more %20%20a%20%0A%09%20title%0C%20%A0%20more%20
+"new one" 1 " new  one "
+0 true
+null
+true 0
+<title>again</title>
+true <html><body></body></html>
+in the body
+<p><title>x</title><title>second</title></p>
+true 0
+drawn http://www.w3.org/2000/svg title drawn
+http://www.w3.org/1999/xhtml title ,http://www.w3.org/2000/svg title over over
+true 0
+of another
+of another

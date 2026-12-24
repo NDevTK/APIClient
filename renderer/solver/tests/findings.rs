@@ -6,7 +6,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_page::{Answer, Pages, Rest};
+use renderer_page::{Answer, Pages, Rest, Visit};
 use renderer_solver::{Explorer, Finding, Sink, Waits};
 
 const VISIT: &[(&str, &str)] = &[
@@ -22,7 +22,7 @@ fn findings(markup: &str) -> Vec<Finding> {
 /// The findings, and how many attacks were made.
 fn explore(markup: &str) -> (Vec<Finding>, i32) {
     let store = renderer_page::store();
-    let mut explorer = Explorer::new(&store, markup, VISIT);
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(VISIT));
     let mut turns = 0;
     while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
@@ -47,7 +47,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
     let store = renderer_page::store();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let mut pages = Pages::new(&store);
-    pages.open(&mut world, &sources);
+    pages.open(&mut world, &Visit::of(&sources));
     let parser = Pages::parser(&world);
     Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
     Parser::close(&mut world.mem, parser);
@@ -229,7 +229,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "<div id=d></div><script>var d = document.getElementById('d'),
              text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
         );
-        let hash = "#%3Cimg%20src=x%20onerror=fired(1)%3E";
+        let hash = "#%3Cimg%20src=x%3A%20onerror=fired(1)%3E";
         check_at(sink, &page, &[("location.hash", hash)]);
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
@@ -247,7 +247,28 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
         ),
     ] {
         let page = format!("<p id=p></p><script>document.getElementById('p').{member}</script>");
-        let name = format!("{ends}<img src=x onerror=fired(1)>");
+        let name = format!("{ends}<img src=x: onerror=fired(1)>");
         check_at(sink, &page, &[("window.name", &name)]);
     }
+}
+
+/// Whether a name is in a `Set` is not asked yet, only looked up for the name at hand. So nobody seeks a name that the page would
+/// write, and the result says that it is not whole.
+#[test]
+fn what_is_only_assumed_is_said() {
+    let store = renderer_page::store();
+    let page = "<script>if (new Set(['<img']).has(name.slice(0, 4))) document.write(name)</script>";
+    let mut explorer = Explorer::new(&store, page, &Visit::of(VISIT));
+    while explorer.turn(1000) == Waits::New {}
+    let words = "an unknown as a key of a map or a set";
+    assert!(explorer.findings.is_empty());
+    assert_eq!(explorer.assumed().collect::<Vec<_>>(), [words]);
+    assert_eq!(explorer.ended[0].assumed, [words]);
+    let page = "<script>if (['<img'].includes(name.slice(0, 4))) document.write(name)</script>";
+    let mut explorer = Explorer::new(&store, page, &Visit::of(VISIT));
+    while explorer.turn(1000) == Waits::New {}
+    assert_eq!(
+        (explorer.findings.len(), explorer.assumed().count()),
+        (1, 0)
+    );
 }

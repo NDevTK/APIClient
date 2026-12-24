@@ -1,6 +1,5 @@
-# The results site (testing/ci/results_site.mjs) on GitHub Pages, rebuilt from the ci-results branch when the coordinator
-# lands a range (tools/publish.mjs) and once a day after the daily runs. The repository's Pages source must be "GitHub
-# Actions".
+# The results site (testing/ci/results_site.mjs) on GitHub Pages, rebuilt from the ci-results branch once a day,
+# after the daily runs. The repository's Pages source must be "GitHub Actions".
 name: pages
 
 on:

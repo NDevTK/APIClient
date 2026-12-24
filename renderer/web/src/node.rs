@@ -1,11 +1,12 @@
 //! DOM §4.4 Interface Node.
 
+use crate::address;
 use crate::collection::{self, Filter};
 use crate::convert::given_back;
+use crate::element;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, steps};
-use crate::script;
 use crate::tree::{self, Mode, PIECE, or_null};
 use renderer_base::Text;
 use renderer_content::store::Name;
@@ -56,6 +57,7 @@ pub const MEMBERS: &[Built] = &[
         let this = call.this_node();
         Ok(Value::name(name_of(call.store(), call.mem, this).0))
     }),
+    steps("baseURI", 1, address::base_uri),
     steps("isConnected", 1, |s| {
         let root = need_root!(s, true);
         s.return_boolean(s.mem.get(root).is_a(Kind::Document))
@@ -349,7 +351,11 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
                 .flat_map(|(name, value)| [name.value(), value])
                 .collect();
             let copy = Attributes::of(mem, &pairs, renderer_heap::List::default(), false);
-            node::element(store, mem, document, name, copy, flags)
+            let copy = node::element(store, mem, document, name, copy, flags);
+            if name != QName::html(Name::OPTION) {
+                node::copy_control(mem, r, copy);
+            }
+            copy
         }
         Kind::Text => node::text(mem, document, node.data()),
         Kind::CDataSection => node::cdata_section(mem, document, node.data()),
@@ -459,9 +465,7 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
 /// `clone_one`, and what the new element does for its attributes.
 fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
     let new = clone_one(s.interpreter.store, s.mem, of, document);
-    if s.mem.get(new).name() == QName::html(Name::IMG) {
-        script::update_image(s.interpreter, s.mem, new);
-    }
+    element::made(s.interpreter, s.mem, new);
     new
 }
 

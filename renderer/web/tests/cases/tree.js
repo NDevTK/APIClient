@@ -58,3 +58,16 @@ print(show(document.importNode(two, true)), show(document.importNode(two)), show
 tries("import a document", function () { return document.importNode(document); }); tries("adopt a document", function () { return document.adoptNode(document); });
 var other = document.implementation.createHTMLDocument("title"); print(show(other), other.compatMode);
 var moved = other.adoptNode(two); print(moved === two, two.parentNode, two.ownerDocument === other, two.firstChild.ownerDocument === other); g.appendChild(two); print(two.ownerDocument === document, two.firstChild.ownerDocument === document);
+
+let titled = document.implementation.createHTMLDocument("  a \n\t title\f "), title = titled.querySelector("title");
+print(JSON.stringify(titled.title), JSON.stringify(title.text), title.textContent.length);
+title.append(document.createElement("b"), "\u00a0 more "); title.childNodes[1].append("not this"); print(escape(titled.title), escape(title.text));
+titled.title = " new  one "; print(JSON.stringify(titled.title), title.childNodes.length, JSON.stringify(title.textContent)); titled.title = ""; print(title.childNodes.length, titled.title === "");
+title.text = null; print(titled.title); title.remove(); print(titled.title === "", titled.head.childNodes.length); titled.title = "again"; print(titled.head.innerHTML);
+titled.head.remove(); titled.title = "nowhere"; print(titled.title === "", titled.documentElement.outerHTML); titled.body.innerHTML = "<p><title>in the body</title><title>second</title>"; print(titled.title); titled.title = "x"; print(titled.body.innerHTML);
+titled = document.implementation.createHTMLDocument(); print(titled.title === "", titled.head.childNodes.length);
+var inside = function (r) { return Array.from(r.childNodes, function (of) { return of.namespaceURI + " " + of.nodeName + " " + of.textContent; }).join(); };
+titled = document.implementation.createDocument("http://www.w3.org/2000/svg", "svg", null); titled.title = "drawn"; print(titled.title, inside(titled.documentElement));
+titled.documentElement.prepend(titled.createElementNS("http://www.w3.org/1999/xhtml", "title")); titled.title = "over"; print(inside(titled.documentElement), titled.title);
+titled = document.implementation.createDocument(null, "root", null); titled.title = "none"; print(titled.title === "", titled.documentElement.childNodes.length);
+titled.documentElement.append(titled.createElementNS("http://www.w3.org/1999/xhtml", "title")); titled.documentElement.firstChild.append("of another"); print(titled.title); titled.title = "y"; print(titled.title);

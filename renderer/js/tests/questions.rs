@@ -5,7 +5,7 @@ use renderer_heap::{Value, World};
 use renderer_js::interpret::Interpreter;
 use renderer_js::store::Store;
 use renderer_js::unknown::{self, Question};
-use renderer_js::{heap, pattern, questions};
+use renderer_js::{heap, pattern, questions, reads};
 
 /// What a path is asked, one after the other, that answers as the text would, and what it then says of each name: whether it is
 /// a word of the text, and at last whether the text is `a b`.
@@ -57,4 +57,21 @@ fn names_that_no_text_has_are_one_question() {
         asked("a", "a b", &names),
         (8, vec![false, false, false, true, true, false, true])
     );
+}
+
+/// URL §5.1 application/x-www-form-urlencoded parsing: a broken escape stays, of an unknown text as of a known one.
+#[test]
+fn a_form_is_decoded() {
+    let store = Store::new();
+    let mut world = World::new(&heap(1 << 30));
+    let mem = &mut world.mem;
+    let value = Value::name(store.name("a+b%26%zz").0);
+    let shown = |mem: &_, v| renderer_js::text::whole(&store, mem, v).to_string();
+    let known = reads::form(&store, mem, value);
+    assert_eq!(shown(mem, known), "a b&%zz");
+    let v = unknown::from_outside(&store, mem, store.name("q"), value);
+    let v = reads::form(&store, mem, v);
+    let example = unknown::example(mem, v).expect("a text has a decoding");
+    assert_eq!(shown(mem, example), "a b&%zz");
+    assert_eq!(unknown::holds(mem, v), unknown::Holds::ForEvery);
 }

@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 cookies.workspace = true
+math.workspace = true
 renderer-base.workspace = true
 renderer-content.workspace = true
 renderer-css.workspace = true
@@ -18,7 +19,7 @@ renderer-heap.workspace = true
 renderer-html.workspace = true
 renderer-idl.workspace = true
 renderer-js.workspace = true
-renderer-url.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 renderer-compile.workspace = true

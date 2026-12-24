@@ -1,28 +1,20 @@
 #!/usr/bin/env node
-/* The call-graph recursion census: every cycle of direct calls and tail calls in a linked native engine binary.
- * A cycle is C-stack recursion, which a flow cannot park inside and whose depth an input can grow until the stack
- * overflows; the standing target is zero. The graph comes from the binary's own disassembly, so it is what
- * compiled, after inlining. A call through a function pointer does not appear there, so the count is a floor; the
- * tables in DISPATCH below are read from the binary's data and their entries added as their caller's edges.
+/* The call-graph recursion census of the renderer and the rasterizer: every cycle of direct calls and tail calls in the test programs
+ * of their crates that renderer/recursion.txt does not name. A cycle is recursion on the machine's stack, which a path cannot park
+ * inside and whose depth an input can grow until the stack overflows. The graph comes from the program's own disassembly, so it is
+ * what compiled, after inlining. A call through a function pointer does not appear there, so the count is a floor.
  *
- *   node tools/recgate.mjs <native binary> [--list] [--why=NAME]
  *   node tools/recgate.mjs --renderer
  *
- * --renderer reads the test programs of renderer/'s crates, for the cycles renderer/recursion.txt does not name.
- * --why=NAME prints the shortest call chain from NAME back to itself, which names the edges to cut.
- *
- * Exit 0: no cycle. 1: cycles found, each printed with its area and members. 2: the census could not be taken
- * (no binary, no objdump, or its own control failed), so nothing was judged. */
+ * Exit 0: no cycle. 1: cycles found, or one named that is in none. 2: the census could not be taken (no objdump, or its own control
+ * failed), so nothing was judged. */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const argv = process.argv.slice(2);
-const bin = argv.find((a) => !a.startsWith('--'));
-const list = argv.includes('--list');
-const why = (argv.find((a) => a.startsWith('--why=')) || '').slice('--why='.length);
 const die = (msg) => { console.error('[recgate] ' + msg); process.exit(2); };
 
 /* Strongly connected components of `edges` (Map name -> Set of names) that are cycles: more than one member, or
@@ -74,39 +66,8 @@ function control() {
                                            `${cycles(graph).length}, so a reading of the binary would mean nothing`);
 }
 
-/* The dispatch tables whose entries one function calls: the table's symbol and that caller. */
-const DISPATCH = [{ table: 'BF_BODIES', caller: 'layout_job_body_run' }];
-
-/* The functions a table holds, read from its relocations in the position-independent binary: each entry is a
-   relative relocation inside the symbol's extent whose addend is the function's address. */
-function tableEntries(table, nameAt) {
-  const tool = (cmd, args) => execFileSync(cmd, args, { maxBuffer: 1 << 30, encoding: 'utf8' });
-  const sym = tool('nm', ['-S', bin]).split('\n').map((l) => l.split(' ')).filter((c) => c[3] === table);
-  if (sym.length !== 1) die(`the binary defines ${sym.length} symbol(s) named ${table}, where DISPATCH names one`);
-  const lo = parseInt(sym[0][0], 16), hi = lo + parseInt(sym[0][1], 16), out = [];
-  for (const m of tool('readelf', ['-rW', bin]).matchAll(/^([0-9a-f]+)\s+[0-9a-f]+\s+R_\w+_RELATIVE\s+([0-9a-f]+)\s*$/gm)) {
-    const at = parseInt(m[1], 16);
-    if (at < lo || at >= hi) continue;
-    const fn = nameAt.get(parseInt(m[2], 16));
-    if (!fn) die(`${table} holds 0x${m[2]}, which starts no function`);
-    out.push(fn);
-  }
-  if (!out.length) die(`${table} read as empty, so its caller's edges would be missing from the graph`);
-  return out;
-}
-
-/* A function's area, by what it links from: Lexbor by its symbol prefix (its objects carry relative paths),
-   everything else by the source path its debug line names. */
-function area(name, file) {
-  if (/^(lxb_|lexbor_)/.test(name)) return 'lexbor';
-  for (const [key, label] of [['/engine/qjs/', 'quickjs'], ['/engine/host/browser/', 'browser'],
-                              ['/engine/host/solver/', 'solver'], ['/engine/host/', 'host']])
-    if (file.includes(key)) return label;
-  return 'other';
-}
-
 /* The direct calls and tail calls of a binary: each function's address, and the functions it reaches. The disassembly is
-   streamed, since a whole engine's runs past what one string may hold. */
+   streamed, since a program's may run past what one string may hold. */
 async function calls(bin) {
   const fnRe = /^([0-9a-f]+) <([^>]+)>:$/;
   const callRe = /\s(call|jmp)\s+[0-9a-f]+ <([^>+]+)(\+0x[0-9a-f]+)?>/;
@@ -129,7 +90,7 @@ async function calls(bin) {
   return { addr, edges };
 }
 
-/* The renderer's half: its programs link Rust's library, whose own cycles are not judged. */
+/* The programs link Rust's library, whose own cycles are not judged. */
 async function renderer() {
   const root = fileURLToPath(new URL('../renderer/', import.meta.url));
   const fixed = readFileSync(root + 'recursion.txt', 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => {
@@ -137,20 +98,22 @@ async function renderer() {
     if (!reason) die(`renderer/recursion.txt names ${l} without its reason`);
     return { name, reason, met: false };
   });
-  const built = execFileSync('cargo', ['test', '--no-run', '--quiet', '--message-format=json'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const test = (cwd) => execFileSync('cargo', ['test', '--no-run', '--quiet', '--message-format=json'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  /* The renderer's tests link the crates beside it that it uses; the rasterizer has only its own. */
+  const built = test(root) + test(fileURLToPath(new URL('../raster/', import.meta.url)));
   const programs = built.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => m.executable).filter(Boolean);
   if (!programs.length) die('cargo named no test program');
   const bad = new Set();
   let functions = 0;
   for (const program of programs) {
     const { addr, edges } = await calls(program);
-    const own = [...addr.keys()].filter((n) => /renderer_/.test(n));
+    const own = [...addr.keys()].filter((n) => /renderer_|\d(cookies|math|fonts|raster|unicode|url)\d/.test(n));
     if (!own.length) die(`${program} has no function of the renderer's crates, so its names were not read`);
     functions += own.length;
     for (const comp of cycles(edges)) {
       const names = execFileSync('c++filt', comp, { encoding: 'utf8' }).trim().split('\n').map((n) => n.replace(/\[[0-9a-f]+\]/g, ''));
       /* A library's own cycle over a closure of ours has our name in its type alone; if the closure is in it, by itself. */
-      if (!names.some((n) => /^<?renderer_/.test(n))) continue;
+      if (!names.some((n) => /^<?(renderer_|cookies::|math::|fonts::|raster::|unicode::|url::)/.test(n))) continue;
       const known = fixed.find((f) => names.includes(f.name));
       if (known) known.met = true; else bad.add(names.join(' -> '));
     }
@@ -163,58 +126,5 @@ async function renderer() {
 }
 
 control();
-if (argv.includes('--renderer')) process.exit(await renderer());
-if (!bin) die('usage: node tools/recgate.mjs <native binary> [--list]');
-if (!existsSync(bin)) die(`no binary at ${bin}`);
-const { addr, edges } = await calls(bin);
-
-const nameAt = new Map([...addr].map(([name, a]) => [parseInt(a, 16), name]));
-let tabled = 0;
-for (const { table, caller } of DISPATCH) {
-  if (!edges.has(caller)) die(`no function ${caller}, which DISPATCH names as the caller of ${table}`);
-  for (const fn of tableEntries(table, nameAt)) if (!edges.get(caller).has(fn)) { edges.get(caller).add(fn); tabled++; }
-}
-
-const found = cycles(edges);
-const members = [...new Set(found.flat())].filter((n) => addr.has(n));
-const lines = members.length
-  ? execFileSync('addr2line', ['-e', bin, ...members.map((n) => addr.get(n))], { maxBuffer: 1 << 28, encoding: 'utf8' })
-      .split('\n')
-  : [];
-const fileOf = new Map(members.map((n, i) => [n, (lines[i] || '?').split(':')[0]]));
-const byArea = new Map();
-found.sort((a, b) => b.length - a.length);
-for (const comp of found) {
-  const areas = [...new Set(comp.map((n) => area(n, fileOf.get(n) || '?')))].sort();
-  for (const a of areas) byArea.set(a, (byArea.get(a) || 0) + 1);
-  if (list || comp.length > 1)
-    console.log(`[recgate] ${String(comp.length).padStart(4)}  ${areas.join(',').padEnd(16)} ` +
-                comp.slice(0, 10).join(' ') + (comp.length > 10 ? ` … (+${comp.length - 10})` : ''));
-}
-/* The shortest cycle through `why`, by breadth-first search inside its own component. */
-if (why) {
-  const comp = found.find((c) => c.includes(why));
-  if (!comp) console.log(`[recgate] --why=${why}: ${addr.has(why) ? 'it is in no cycle' : 'no such function'}`);
-  else {
-    const inComp = new Set(comp), prev = new Map([[why, null]]), queue = [why];
-    let closer = null;
-    while (queue.length && closer === null) {
-      const v = queue.shift();
-      for (const w of edges.get(v) || []) {
-        if (w === why) { closer = v; break; }
-        if (inComp.has(w) && !prev.has(w)) { prev.set(w, v); queue.push(w); }
-      }
-    }
-    const chain = [why];
-    for (let v = closer; v !== why; v = prev.get(v)) chain.splice(1, 0, v);
-    console.log(`[recgate] --why=${why}: ${chain.join(' -> ')} -> ${why}`);
-  }
-}
-const selfLoops = found.filter((c) => c.length === 1).length;
-console.log(`[recgate] ${found.length} cycle(s) over ${addr.size} function(s) and ` +
-            `${[...edges.values()].reduce((s, e) => s + e.size, 0) - tabled} direct call edge(s) and ${tabled} from ` +
-            `dispatch tables (${DISPATCH.map((d) => d.table).join(', ')}): ` +
-            `${found.length - selfLoops} mutual, ${selfLoops} self (listed with --list); by area ` +
-            [...byArea].map(([a, n]) => `${a} ${n}`).join(', '));
-console.log('[recgate] not read: a call through any other function pointer, so this count is a floor');
-process.exit(found.length ? 1 : 0);
+if (argv.length !== 1 || argv[0] !== '--renderer') die('usage: node tools/recgate.mjs --renderer');
+process.exit(await renderer());

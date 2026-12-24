@@ -3,13 +3,16 @@
 
 use crate::member::{self, web};
 use crate::platform;
-use renderer_heap::{List, Mem, Value};
+use math::power_of_two;
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
+use renderer_js::builtins::buffer::buffer_of;
+use renderer_js::bytes::Window;
 use renderer_js::convert::{Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
-use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
 use renderer_js::store::{Name, Store};
@@ -55,7 +58,30 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 Picked::Null => return Now::Is(Value::NULL),
                 Picked::Iterates => return Now::Runs,
                 Picked::None => {
-                    return Now::Wrong("is not of a type that is taken here.".to_owned());
+                    let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
+                    let is_whole = |of: &TypeId| {
+                        matches!(TYPES[usize::from(*of)], Type::Buffer("ArrayBuffer"))
+                    };
+                    let interface = |of: &TypeId| match TYPES[usize::from(*of)] {
+                        Type::Is(home) => Some(home.interface().name),
+                        _ => None,
+                    };
+                    let interfaces: Option<Vec<&str>> = members.iter().map(interface).collect();
+                    if let Some(mut names) = interfaces {
+                        names.sort_unstable();
+                        let names = names.join(" or ");
+                        return Now::Wrong(format!(
+                            "The provided value is not of type '({names})'."
+                        ));
+                    }
+                    let what = if members.iter().any(is_whole) {
+                        "type 'ArrayBuffer'"
+                    } else if members.len() > 2 && members.iter().all(is_view) {
+                        "type 'ArrayBufferView'"
+                    } else {
+                        "a type that is taken here"
+                    };
+                    return Now::Wrong(format!("is not of {what}."));
                 }
             },
             _ => break,
@@ -80,7 +106,8 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 if free || v.is_finite() {
                     Now::Is(Value::number(v))
                 } else {
-                    Now::Wrong("The provided double value is non-finite.".to_owned())
+                    let kind = if single { "float" } else { "double" };
+                    Now::Wrong(format!("The provided {kind} value is non-finite."))
                 }
             }
             other => other.into(),
@@ -94,6 +121,10 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         },
         Type::Symbol if v.as_symbol().is_some() => Now::Is(v),
         Type::Object if v.as_object().is_some() => Now::Is(v),
+        Type::Is(home) if home.interface().is_callback => match v.as_object() {
+            Some(_) => Now::Is(v),
+            None => wrong("Object"),
+        },
         Type::Is(home) => match v.as_object() {
             Some(r) if platform::implements(store, mem, r, home) => Now::Is(v),
             _ => wrong(home.interface().name),
@@ -104,11 +135,12 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
             }
             _ => wrong("Window"),
         },
+        Type::Buffer(name) if is_buffer(mem, v, name) => Now::Is(v),
         Type::Unbuilt(name) | Type::Buffer(name) => wrong(name),
         Type::CallbackInterface(_) if v.as_object().is_some() => Now::Is(v),
         Type::CallbackInterface(_) => wrong("Object"),
         Type::Callback if operate::is_callable(mem, v) => Now::Is(v),
-        Type::Callback => Now::Wrong("is not a function.".to_owned()),
+        Type::Callback => Now::Wrong("is not of type 'Function'.".to_owned()),
         Type::Handler => Now::Is(if v.as_object().is_some() {
             v
         } else {
@@ -124,7 +156,9 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
             match v.as_object() {
                 Some(_) => Now::Runs,
-                None => Now::Wrong("cannot be converted to a sequence.".to_owned()),
+                None => {
+                    Now::Wrong("The provided value cannot be converted to a sequence.".to_owned())
+                }
             }
         }
         Type::Nullable(_) | Type::Union(_) => unreachable!("it is one of those inside"),
@@ -135,8 +169,25 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
     }
 }
 
-/// An unknown as a type that keeps it. As a text it is its example, each of whose units says where it came from, so that a text of
-/// the DOM is always one.
+/// Web IDL §3.2.25 Buffer source types: whether the value is one of this name.
+fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
+    if name == "ArrayBuffer" {
+        return buffer_of(mem, v).is_some();
+    }
+    let is_view =
+        |r: &Ref<Object>| matches!(mem.get(*r).class(), Class::TypedArray | Class::DataView);
+    let Some(r) = v.as_object().filter(is_view) else {
+        return false;
+    };
+    let of = match mem.get(r).class() {
+        Class::DataView => "DataView",
+        _ => Window::of(mem, r).element.name(),
+    };
+    name == "ArrayBufferView" || name == of
+}
+
+/// An unknown as a type that keeps it. As a text it is the text of the unknown, with the example's units, each of which says where
+/// it came from, so that a text of the DOM is always one.
 ///
 /// Residual: beside a text only `any` is taken. The diff that asks (`Next::Ask`) for a truth or a number has their arms here;
 /// until then such an argument ends its path by this name.
@@ -161,35 +212,27 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
         }
     }
     let example = unknown::example(mem, v).unwrap_or(Value::HOLE);
-    let example = match at_once(store, mem, Unary::Text, example) {
-        Ok(example) if example != Value::HOLE => example,
-        _ => return Now::Gap("Web IDL: an unknown without an example as a text"),
-    };
-    if text::has_parts(store, mem, example) {
-        return Now::Is(example);
+    if text::is_text(example) {
+        let of = as_unknown(v).expect("an unknown");
+        return Now::Is(text::part(store, mem, of, example));
     }
-    let of = as_unknown(v).expect("an unknown");
-    Now::Is(text::part(store, mem, of, example))
+    match at_once(store, mem, Unary::Text, example) {
+        Ok(units) if units != Value::HOLE => {
+            let text = unknown::as_text(store, mem, v, units);
+            Now::Is(unknown::example(mem, text).expect("it has these units"))
+        }
+        _ => Now::Gap("Web IDL: an unknown without an example as a text"),
+    }
 }
 
 /// A text of the DOM as script gets it: the counterpart of `of_unknown`. One with units from outside is an unknown whose example
-/// it is, so that what the script asks of it is asked of the path.
+/// it is, so that what the script asks of it is asked of the path. The whole text of an unknown is that one again, of which the
+/// path knows what it was asked before.
 pub fn given_back(store: &Store, mem: &mut Mem, v: Value) -> Value {
-    if !text::is_text(v) || !text::has_parts(store, mem, v) {
-        return v;
+    match text::is_text(v) {
+        true => unknown::whole(store, mem, v),
+        false => v,
     }
-    let runs = text::runs(store, mem, v, 0, text::len(store, mem, v));
-    let mut of: Vec<Value> = Vec::new();
-    for run in runs {
-        let unknown = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
-        if !of.contains(&unknown) {
-            of.push(unknown);
-        }
-    }
-    if of.is_empty() {
-        return v;
-    }
-    unknown::derived(mem, &of, v)
 }
 
 /// Web IDL §3.2.4.9 ConvertToInt ( V, bitLength, signedness ).
@@ -198,10 +241,10 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
         (64, true) => (-9007199254740991.0, 9007199254740991.0),
         (64, false) => (0.0, 9007199254740991.0),
         (_, true) => (
-            -(2f64.powi(i32::from(bits) - 1)),
-            2f64.powi(i32::from(bits) - 1) - 1.0,
+            -(power_of_two(i32::from(bits) - 1)),
+            power_of_two(i32::from(bits) - 1) - 1.0,
         ),
-        (_, false) => (0.0, 2f64.powi(i32::from(bits)) - 1.0),
+        (_, false) => (0.0, power_of_two(i32::from(bits)) - 1.0),
     };
     let v = match how {
         Integers::Enforced => {
@@ -218,7 +261,7 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
         Integers::Clamped => v.clamp(least, most).round_ties_even(),
         Integers::Wrapped if !v.is_finite() => 0.0,
         Integers::Wrapped => {
-            let size = 2f64.powi(i32::from(bits));
+            let size = power_of_two(i32::from(bits));
             let v = v.trunc() % size;
             let v = if v < 0.0 { v + size } else { v };
             if signed && v >= size / 2.0 {
@@ -295,6 +338,7 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
             Type::Is(home) => platform::implements(store, mem, r, home),
             Type::Window => platform::implements(store, mem, r, renderer_idl::Home::Window),
             Type::Object => true,
+            Type::Buffer(name) => is_buffer(mem, v, name),
             Type::Callback | Type::Handler => mem.get(r).is_callable(),
             _ => false,
         };
@@ -412,6 +456,10 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN + 2;
     const ITERATOR: usize = OWN + 3;
     const NEXT: usize = OWN + 4;
+    /// Whether a key of a record became another as a text, which may be one that is there.
+    const REMADE: usize = OWN + 5;
+    /// The stage behind the read of a sequence's method.
+    const METHOD: i32 = 20;
     let to = s.number(B) as TypeId;
     let stage = s.stage();
     if stage == 0 {
@@ -452,7 +500,10 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     .expect("read just now");
                 let v = s.at(NOW);
                 let failed = |s: &mut Step<'_, '_>, why: &str| {
-                    let of = of.name;
+                    // Chrome names the dictionary that has the member itself.
+                    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
+                    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
+                    let of = of.expect("one of them has it").name;
                     wrong(
                         s,
                         &format!("Failed to read the '{name}' property from '{of}': {why}"),
@@ -493,7 +544,20 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             1 => {
                 let out = Row::value(Row::of(s.mem, List::default()));
                 s.set(OUT, out);
-                s.run(Machine::GetIterator, [s.at(A), Value::FALSE], ITERATOR, 2)
+                if as_unknown(s.at(A)).is_some() {
+                    return s.run(Machine::GetIterator, [s.at(A), Value::FALSE], ITERATOR, 2);
+                }
+                s.get_name(s.at(A), Name::ITERATOR, ITERATOR, METHOD)
+            }
+            METHOD => {
+                let (from, method) = (s.at(A), s.at(ITERATOR));
+                if !operate::is_callable(s.mem, method) {
+                    return wrong(s, "The object must have a callable @@iterator property.");
+                }
+                s.call(method, from, &[], ITERATOR, 2)
+            }
+            2 if s.at(ITERATOR).as_object().is_none() => {
+                s.type_error("Result of the Symbol.iterator method is not an object")
             }
             2 => s.get_name(s.at(ITERATOR), Name::NEXT, NEXT, 3),
             3 => s.run(Machine::StepIterator, [s.at(ITERATOR), s.at(NEXT)], NOW, 4),
@@ -501,6 +565,16 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 let v = s.at(NOW);
                 if v == Value::HOLE {
                     return Next::Return(s.at(OUT));
+                }
+                if let Now::Wrong(why) = now(s.interpreter, s.mem, inner, v) {
+                    // It is no argument, which a message would count.
+                    return match why.strip_prefix("is not of type ") {
+                        Some(which) => wrong(s, &format!("Failed to convert value to {which}")),
+                        None => match why.starts_with(char::is_lowercase) {
+                            true => wrong(s, &format!("The provided value {why}")),
+                            false => wrong(s, &why),
+                        },
+                    };
                 }
                 let machine = web(s.interpreter.store).convert;
                 s.run(machine, [v, Value::int(inner.into()), s.at(C)], NOW, 5)
@@ -513,12 +587,12 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             }
         },
         // §3.2.23 Records: a `Row` of the keys and the values by turns.
-        Type::Record(_, inner) => match stage {
+        Type::Record(names, inner) => match stage {
             1 => {
                 let out = Row::value(Row::of(s.mem, List::default()));
                 s.set(OUT, out);
                 s.set_number(AT, 0.0);
-                let flags = keys::TEXTS | keys::VISIBLE;
+                let flags = keys::ALL | keys::VISIBLE;
                 s.run(
                     Machine::Keys,
                     [s.at(A), Value::int(flags.into())],
@@ -531,8 +605,19 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 let Some(key) = keys.get(s.mem, s.number(AT) as u32) else {
                     return Next::Return(s.at(OUT));
                 };
-                s.set(NEXT, key);
-                s.get(s.at(A), Key::from_kept(key), NOW, 3)
+                let (from, key) = (s.at(A), Key::from_kept(key));
+                let name = key.value(s.mem);
+                match now(s.interpreter, s.mem, names, name) {
+                    Now::Is(made) => {
+                        s.set(NEXT, made);
+                        if made != name {
+                            s.set(REMADE, Value::TRUE);
+                        }
+                    }
+                    Now::Wrong(why) => return wrong(s, &why),
+                    Now::Runs | Now::Gap(_) => unreachable!("a key is a text or a symbol"),
+                }
+                s.get(from, key, NOW, 3)
             }
             3 => {
                 let machine = web(s.interpreter.store).convert;
@@ -545,9 +630,24 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             }
             _ => {
                 let (out, key, v) = (s.row(OUT), s.frame[NEXT], s.frame[NOW]);
-                let key = Key::from_kept(key).value(s.mem);
-                Row::push(s.mem, out, key);
-                Row::push(s.mem, out, v);
+                // Residual: once a key was remade each looks at all before it. The diff that finds names by a map ends that; until
+                // then a record of thousands of texts, one with a lone surrogate, is converted in steps that grow.
+                let cells = s.mem.get(out).cells;
+                let store = s.interpreter.store;
+                let is_same = |i: &u32| {
+                    let of = cells.get(s.mem, *i).expect("inside of the list");
+                    operate::strictly_equal(store, s.mem, of, key)
+                };
+                let may_be_there = s.at(REMADE) == Value::TRUE;
+                let mut places = (0..cells.len()).step_by(2).filter(|_| may_be_there);
+                let same = places.find(is_same);
+                match same {
+                    Some(at) => cells.set(s.mem, at + 1, v),
+                    None => {
+                        Row::push(s.mem, out, key);
+                        Row::push(s.mem, out, v);
+                    }
+                }
                 s.set_number(AT, s.number(AT) + 1.0);
                 s.to(2)
             }
@@ -562,7 +662,11 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 }
             }
             _ => {
-                let iterates = renderer_js::need!(s.method(NOW)).is_some();
+                let method = s.at(NOW);
+                let iterates = !matches!(method, Value::UNDEFINED | Value::NULL);
+                if iterates && !operate::is_callable(s.mem, method) {
+                    return wrong(s, "@@iterator must be a callable.");
+                }
                 let fits = |of: &&TypeId| match TYPES[**of as usize] {
                     Type::Sequence(_) | Type::Frozen(_) => iterates,
                     Type::Fields(_) | Type::Record(..) | Type::Text(_) => !iterates,

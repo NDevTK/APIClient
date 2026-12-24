@@ -156,6 +156,7 @@ known! {
     STAR_DEFAULT = "*default*",
     LENGTH = "length",
     NAME = "name",
+    ID = "id",
     PROTOTYPE = "prototype",
     CONSTRUCTOR = "constructor",
     MESSAGE = "message",
@@ -605,16 +606,8 @@ impl Store {
         indexes.codes = first_code.checked_add(count).expect("2^32 functions");
         indexes.first_codes.push(first_code);
         indexes.digests.entry(digest).or_default().push(number);
-        self.sources.put(
-            number,
-            Source {
-                text,
-                entry,
-                tree,
-                plan,
-                first_code,
-            },
-        );
+        let source = Source::new(text, entry, tree, plan, first_code);
+        self.sources.put(number, source);
         number
     }
 

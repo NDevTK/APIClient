@@ -1,0 +1,747 @@
+//! CSS 2 §9.4.1 Block formatting contexts and §10 Visual formatting model details: the fragment of a box in a space. A box that is laid
+//! out within another is a frame of `Layouter::stack`, so no page decides how deep this program goes, and it rests between two frames.
+//!
+//! Residual. Not covered: floats, sticky and out-of-flow boxes, which stand where they would without; flex, grid and tables, whose
+//! children are blocks; vertical writing; scroll bars across; and form controls. The next diffs build: flex; then the floats that reach
+//! a box, as a part of its space, and each of the others. Absence shows as: a page whose columns stand one below the other.
+
+use crate::fragment::{Fragment, FragmentId, Parts, Point, Shows, Strut};
+use crate::lines::{Boxed, Breaker, Faces, Measured, intrinsic};
+use crate::store::{BoxId, Contents};
+use crate::style::{
+    BOTTOM, BoxStyle, Inner, LEFT, Length, Overflow, Position, RIGHT, Sides, Size, TOP,
+};
+use crate::tree::{Content, Item, Natural};
+use crate::unit::LayoutUnit;
+use renderer_base::Work;
+use renderer_base::hash::Seeded;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::task::Poll;
+
+/// What a box is laid out in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Space {
+    /// How wide it is, for the box with its margins.
+    pub width: LayoutUnit,
+    /// How high it is, where that is known before its content is: percentages of heights are of it.
+    pub height: Option<LayoutUnit>,
+    /// CSS 2 §10.3.5 Shrink-to-fit: the box is as wide as what is in it, where that is less.
+    pub fits: bool,
+    /// It is the root's: margins of what is in it stay there.
+    pub is_first: bool,
+}
+
+/// Lays boxes out. What it found holds for any box that is the same one, in any tree.
+#[derive(Default)]
+pub struct Layouter {
+    fragments: Vec<Arc<Fragment>>,
+    numbers: HashMap<(BoxId, Space), FragmentId, Seeded>,
+    /// css-sizing-3 §4: how wide the content is with every line cut where it may be, and with none.
+    widths: HashMap<BoxId, Point, Seeded>,
+    stack: Vec<Frame>,
+    /// The fragment that was finished last.
+    done: Option<FragmentId>,
+    window: Window,
+    root: Option<BoxId>,
+    /// The width of the window's scroll bar, which stays once it is there.
+    pub bar: LayoutUnit,
+}
+
+/// What the page is seen through.
+#[derive(Clone, Copy, Debug)]
+pub struct Window {
+    pub size: Point,
+    pub overflow: [Overflow; 2],
+    pub bar: LayoutUnit,
+}
+
+impl Default for Window {
+    fn default() -> Window {
+        Window {
+            size: [LayoutUnit::ZERO; 2],
+            overflow: [Overflow::Visible; 2],
+            bar: LayoutUnit::whole(15),
+        }
+    }
+}
+
+enum Frame {
+    Layout(Box<Layout>),
+    Measure(Measure),
+}
+
+struct Layout {
+    id: BoxId,
+    space: Space,
+    /// Its content went over its edge, so it has a scroll bar: css-overflow-3 §3.2.
+    is_over: bool,
+    state: Option<State>,
+}
+
+/// A box whose width is known.
+struct State {
+    /// That of its border box.
+    width: LayoutUnit,
+    /// Its borders and paddings.
+    edges: Sides<LayoutUnit>,
+    /// What its children are laid out in.
+    inner: Space,
+    /// How many children or items are done.
+    at: usize,
+    /// How far down the children go, the margins of the last one that are still open, and those that go out above.
+    down: LayoutUnit,
+    open: Strut,
+    before: Strut,
+    /// Nothing of the box stands above its children's margins that they do not collapse with.
+    is_through: bool,
+    kids: Vec<(Point, FragmentId)>,
+    /// How far right and down they go.
+    reach: Point,
+    /// Those of items of lines.
+    boxes: Vec<Option<Boxed>>,
+    baselines: [Option<LayoutUnit>; 2],
+    /// The width of its scroll bar.
+    bar: LayoutUnit,
+}
+
+struct Measure {
+    id: BoxId,
+    at: usize,
+    found: Point,
+    boxes: Vec<Option<Point>>,
+}
+
+fn margin(style: &BoxStyle, side: usize, whole: LayoutUnit) -> LayoutUnit {
+    let margin = style.margin[side].as_ref();
+    margin.map_or(LayoutUnit::ZERO, |margin| margin.get(whole))
+}
+
+/// Borders and paddings, whose percentages are of the width around.
+fn edges(style: &BoxStyle, whole: LayoutUnit) -> Sides<LayoutUnit> {
+    [TOP, RIGHT, BOTTOM, LEFT]
+        .map(|side| style.border[side] + style.padding[side].get(whole).or_zero())
+}
+
+/// Whether the box begins a formatting context of its own, which no margin goes out of: CSS 2 §9.4.1.
+fn is_context(style: &BoxStyle) -> bool {
+    style.inner != Inner::Flow
+        || style.scrolls()
+        || style.is_floating()
+        || style.is_out_of_flow()
+        || style.outer == crate::style::Outer::Inline
+}
+
+/// A width or a height that is said, as that of the border box: `box-sizing` decides whether it holds the edges.
+fn bordered(style: &BoxStyle, length: LayoutUnit, edges: LayoutUnit) -> LayoutUnit {
+    match style.by_border {
+        true => length.max(edges),
+        false => length.or_zero() + edges,
+    }
+}
+
+impl Layouter {
+    /// Begins with the root's box in the window: css-position-3 §2.1 "initial containing block".
+    pub fn begin(&mut self, root: BoxId, window: Window) {
+        self.stack.clear();
+        self.done = None;
+        self.window = window;
+        self.root = Some(root);
+        let bar = match window.overflow[1] {
+            Overflow::Scroll => window.bar,
+            _ => LayoutUnit::ZERO,
+        };
+        self.lay_root(bar);
+    }
+
+    fn lay_root(&mut self, bar: LayoutUnit) {
+        self.bar = bar;
+        let space = Space {
+            width: self.window.size[0] - bar,
+            height: Some(self.window.size[1]),
+            fits: false,
+            is_first: true,
+        };
+        let root = self.root.expect("it began with a box");
+        self.lay(root, space);
+    }
+
+    /// Goes on. Ready with the fragment of the box that it began with.
+    pub fn step(
+        &mut self,
+        contents: &Contents,
+        faces: &mut dyn Faces,
+        work: &mut Work,
+    ) -> Poll<FragmentId> {
+        loop {
+            let Some(frame) = self.stack.pop() else {
+                let id = self.done.expect("it began with a box");
+                let done = self.get(id);
+                let height = done.before.sum() + done.size[1].max(done.reach[1]);
+                let whole = height.max(done.before.sum() + done.size[1] + done.behind.sum());
+                let hides = self.window.overflow[1] == Overflow::Hidden;
+                if hides || !self.bar.is_zero() || whole <= self.window.size[1] {
+                    return Poll::Ready(id);
+                }
+                self.lay_root(self.window.bar);
+                if self.stack.is_empty() {
+                    return Poll::Ready(self.done.expect("it was laid out before"));
+                }
+                continue;
+            };
+            if work.is_done() {
+                self.stack.push(frame);
+                return Poll::Pending;
+            }
+            work.charge(1);
+            match frame {
+                Frame::Layout(layout) => self.layout(contents, layout, faces),
+                Frame::Measure(measure) => self.measure(contents, measure, faces),
+            }
+        }
+    }
+
+    pub fn get(&self, id: FragmentId) -> &Arc<Fragment> {
+        &self.fragments[id.0 as usize]
+    }
+
+    fn lay(&mut self, id: BoxId, space: Space) {
+        self.done = self.numbers.get(&(id, space)).copied();
+        if self.done.is_none() {
+            self.stack.push(Frame::Layout(Box::new(Layout {
+                id,
+                space,
+                is_over: false,
+                state: None,
+            })));
+        }
+    }
+
+    /// The widths of what is in the box, or none and a frame that finds them.
+    fn widths(&mut self, id: BoxId) -> Option<Point> {
+        let kept = self.widths.get(&id).copied();
+        if kept.is_none() {
+            self.stack.push(Frame::Measure(Measure {
+                id,
+                at: 0,
+                found: [LayoutUnit::ZERO; 2],
+                boxes: Vec::new(),
+            }));
+        }
+        kept
+    }
+
+    /// One step of a box: it is finished, or a child is begun and the box waits below it.
+    fn layout(&mut self, contents: &Contents, mut layout: Box<Layout>, faces: &mut dyn Faces) {
+        let node = contents.get(layout.id);
+        let Some(state) = &mut layout.state else {
+            let place = self.stack.len();
+            match self.begun(contents, layout.id, layout.space, layout.is_over) {
+                Some(state) => {
+                    layout.state = Some(state);
+                    self.stack.push(Frame::Layout(layout));
+                }
+                // The frame that finds the widths runs first.
+                None => self.stack.insert(place, Frame::Layout(layout)),
+            }
+            return;
+        };
+        let mut fragment = match &node.content {
+            Content::Replaced(natural) => replaced(&node.style, *natural, layout.space, state),
+            Content::Blocks(kids) => {
+                if state.kids.len() < state.at
+                    && let Some(done) = self.done.take()
+                {
+                    let style = &contents.get(kids[state.at - 1]).style;
+                    state.place(style, done, &self.fragments[done.0 as usize]);
+                }
+                if let Some(kid) = kids.get(state.at) {
+                    let style = &contents.get(*kid).style;
+                    state.at += 1;
+                    let space = Space {
+                        fits: style.is_floating() || style.is_out_of_flow(),
+                        ..state.inner
+                    };
+                    self.stack.push(Frame::Layout(layout));
+                    self.done = None;
+                    self.lay(*kid, space);
+                    return;
+                }
+                let content = state.down;
+                state.finish(&node.style, layout.space, content, None)
+            }
+            Content::Lines(inline) => {
+                if state.boxes.len() < state.at
+                    && let Some(id) = self.done.take()
+                {
+                    let (Item::Atomic(kid) | Item::Aside(kid) | Item::Block(kid)) =
+                        &inline.items[state.at - 1]
+                    else {
+                        unreachable!("only a box is laid out");
+                    };
+                    state.boxes.push(Some(Boxed {
+                        style: contents.get(*kid).style.clone(),
+                        id,
+                        fragment: self.get(id).clone(),
+                    }));
+                }
+                while let Some(item) = inline.items.get(state.at) {
+                    state.at += 1;
+                    let (kid, fits) = match item {
+                        Item::Atomic(kid) | Item::Aside(kid) => (kid, true),
+                        Item::Block(kid) => (kid, false),
+                        _ => {
+                            state.boxes.push(None);
+                            continue;
+                        }
+                    };
+                    let space = Space {
+                        fits,
+                        ..state.inner
+                    };
+                    self.stack.push(Frame::Layout(layout));
+                    self.done = None;
+                    self.lay(*kid, space);
+                    return;
+                }
+                let measured = Measured::new(inline, faces);
+                let breaker = Breaker {
+                    inline,
+                    measured: &measured,
+                    style: &node.text,
+                    width: state.inner.width,
+                    boxes: &state.boxes,
+                };
+                let mut broken = breaker.lines(faces);
+                let corner = [state.edges[LEFT], state.edges[TOP]];
+                for line in &mut broken.lines {
+                    line.top += corner[1];
+                    line.baseline += corner[1];
+                    for piece in &mut line.pieces {
+                        piece.at[0] += corner[0];
+                        piece.at[1] += corner[1];
+                    }
+                }
+                for piece in broken.lines.iter().flat_map(|line| &line.pieces) {
+                    let kid = state.boxes[piece.item as usize].as_ref();
+                    let kid = kid.filter(|_| matches!(piece.shows, Shows::Box(_)));
+                    let further = kid.map_or([LayoutUnit::ZERO; 2], |kid| kid.fragment.reach);
+                    state.reach = reach(state.reach, piece.at, piece.size, further);
+                }
+                let filled = broken.lines.iter().filter(|line| !line.height.is_zero());
+                let baselines: Vec<LayoutUnit> = filled.map(|line| line.baseline).collect();
+                state.baselines = [baselines.first().copied(), baselines.last().copied()];
+                if !broken.height.is_zero() {
+                    state.is_through = false;
+                }
+                state.finish(&node.style, layout.space, broken.height, Some(broken.lines))
+            }
+        };
+        let height = fragment.size[1] - node.style.border[BOTTOM];
+        if node.style.overflow[1] == Overflow::Auto && !layout.is_over && fragment.reach[1] > height
+        {
+            (layout.is_over, layout.state) = (true, None);
+            self.stack.push(Frame::Layout(layout));
+            return;
+        }
+        // What a box scrolls or cuts off goes no further for those around it.
+        if node.style.scrolls() {
+            fragment.reach = [LayoutUnit::ZERO; 2];
+        }
+        let id = FragmentId(self.fragments.len() as u32);
+        self.fragments.push(Arc::new(fragment));
+        self.numbers.insert((layout.id, layout.space), id);
+        self.done = Some(id);
+    }
+
+    /// The state of a box before its first child, or none where its width goes by its content's, which is found first.
+    fn begun(
+        &mut self,
+        contents: &Contents,
+        id: BoxId,
+        space: Space,
+        is_over: bool,
+    ) -> Option<State> {
+        let node = contents.get(id);
+        let style = &node.style;
+        let edges = edges(style, space.width);
+        let across = edges[LEFT] + edges[RIGHT];
+        let margins = margin(style, LEFT, space.width) + margin(style, RIGHT, space.width);
+        let rest = (space.width - margins).max(across);
+        let is_content =
+            |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
+        let is_replaced = matches!(node.content, Content::Replaced(_));
+        let asks = space.fits && style.size[0] == Size::Auto
+            || [&style.size[0], &style.least[0], &style.most[0]]
+                .into_iter()
+                .any(is_content);
+        let content = match asks && !is_replaced {
+            true => self.widths(id)?,
+            false => [LayoutUnit::ZERO; 2],
+        };
+        let content = content.map(|width| width + across);
+        let fitting = content[1].min(content[0].max(rest));
+        let of = |size: &Size| match size {
+            Size::Auto => None,
+            Size::MinContent => Some(content[0]),
+            Size::MaxContent => Some(content[1]),
+            Size::FitContent => Some(fitting),
+            Size::Stretch => Some(rest),
+            Size::Of(length) => Some(bordered(style, length.get(space.width), across)),
+        };
+        let own = of(&style.size[0]).unwrap_or(if space.fits { fitting } else { rest });
+        let most = of(&style.most[0]).unwrap_or(LayoutUnit::MAX);
+        let least = of(&style.least[0]).unwrap_or(across);
+        let width = own.min(most).max(least);
+        let is_shut = is_context(style) || space.is_first;
+        let own = margin(style, TOP, space.width);
+        let bar = match style.overflow[1] {
+            Overflow::Scroll => style.bar,
+            Overflow::Auto if is_over => style.bar,
+            _ => LayoutUnit::ZERO,
+        };
+        Some(State {
+            width,
+            edges,
+            inner: Space {
+                width: (width - across - bar).or_zero(),
+                height: height_of(style, space, &edges)
+                    .map(|height| (height - edges[TOP] - edges[BOTTOM]).or_zero()),
+                fits: false,
+                is_first: false,
+            },
+            at: 0,
+            down: edges[TOP],
+            open: Strut::default(),
+            before: Strut::of(own),
+            is_through: !is_shut && edges[TOP].is_zero(),
+            kids: Vec::new(),
+            reach: [LayoutUnit::ZERO; 2],
+            boxes: Vec::new(),
+            baselines: [None; 2],
+            bar,
+        })
+    }
+
+    /// One step of finding the widths of what is in a box.
+    fn measure(&mut self, contents: &Contents, mut measure: Measure, faces: &mut dyn Faces) {
+        let node = contents.get(measure.id);
+        match &node.content {
+            Content::Replaced(natural) => {
+                let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
+                measure.found = [width; 2];
+            }
+            Content::Blocks(kids) => {
+                while let Some(kid) = kids.get(measure.at) {
+                    if !contents.get(*kid).style.is_out_of_flow() {
+                        let place = self.stack.len();
+                        let Some(widths) = self.contribution(contents, *kid) else {
+                            self.stack.insert(place, Frame::Measure(measure));
+                            return;
+                        };
+                        for (found, width) in measure.found.iter_mut().zip(widths) {
+                            *found = (*found).max(width);
+                        }
+                    }
+                    measure.at += 1;
+                }
+            }
+            Content::Lines(inline) => {
+                while let Some(item) = inline.items.get(measure.at) {
+                    let kid = match item {
+                        Item::Atomic(kid) | Item::Block(kid) => Some(*kid),
+                        _ => None,
+                    };
+                    let place = self.stack.len();
+                    let widths = match kid {
+                        Some(kid) => match self.contribution(contents, kid) {
+                            Some(widths) => Some(widths),
+                            None => {
+                                self.stack.insert(place, Frame::Measure(measure));
+                                return;
+                            }
+                        },
+                        None => None,
+                    };
+                    measure.boxes.push(widths);
+                    measure.at += 1;
+                }
+                let measured = Measured::new(inline, faces);
+                measure.found = intrinsic(inline, &measured, &node.text, &measure.boxes);
+            }
+        }
+        self.widths.insert(measure.id, measure.found);
+    }
+
+    /// css-sizing-3 §5.2: how wide a box is with its margins to one that measures what is in it, or none where that is found first.
+    fn contribution(&mut self, contents: &Contents, id: BoxId) -> Option<Point> {
+        let node = contents.get(id);
+        let style = &node.style;
+        let zero = LayoutUnit::ZERO;
+        let edges = edges(style, zero);
+        let across = edges[LEFT] + edges[RIGHT];
+        let margins = margin(style, LEFT, zero) + margin(style, RIGHT, zero);
+        let fixed = |size: &Size| match size {
+            Size::Of(length) if !length.asks() => Some(bordered(style, length.get(zero), across)),
+            _ => None,
+        };
+        let own = match (fixed(&style.size[0]), &node.content) {
+            (Some(width), _) => [width; 2],
+            (None, Content::Replaced(natural)) => {
+                let space = Space {
+                    width: zero,
+                    height: None,
+                    fits: true,
+                    is_first: false,
+                };
+                let [width, _] = replaced_size(style, *natural, space, &edges);
+                // A share of a width that is asked for is none.
+                let least = if matches!(&style.size[0], Size::Of(_)) {
+                    zero
+                } else {
+                    width
+                };
+                [least, width]
+            }
+            _ => self.widths(id)?.map(|width| width + across),
+        };
+        let most = fixed(&style.most[0]).unwrap_or(LayoutUnit::MAX);
+        let least = fixed(&style.least[0]).unwrap_or(zero);
+        Some(own.map(|width| width.min(most).max(least) + margins))
+    }
+}
+
+/// CSS 2 §10.5: the height of the border box that the style says, if what it is a share of is known.
+fn height_of(style: &BoxStyle, space: Space, edges: &Sides<LayoutUnit>) -> Option<LayoutUnit> {
+    let of = |size: &Size| said_height(style, size, space, edges);
+    let own = of(&style.size[1])?;
+    let own = own.min(of(&style.most[1]).unwrap_or(LayoutUnit::MAX));
+    Some(own.max(of(&style.least[1]).unwrap_or(LayoutUnit::ZERO)))
+}
+
+fn said_height(
+    style: &BoxStyle,
+    size: &Size,
+    space: Space,
+    edges: &Sides<LayoutUnit>,
+) -> Option<LayoutUnit> {
+    let length = match size {
+        Size::Of(length @ Length::Of(_)) => length.get(LayoutUnit::ZERO),
+        Size::Of(length) => length.get(space.height?),
+        Size::Stretch => {
+            let around = margin(style, TOP, space.width) + margin(style, BOTTOM, space.width);
+            return Some(space.height? - around);
+        }
+        _ => return None,
+    };
+    Some(bordered(style, length, edges[TOP] + edges[BOTTOM]))
+}
+
+/// CSS 2 §10.3.2 and §10.6.2, and §10.4 for the least and the greatest: the border box of what shows something of its own.
+fn replaced_size(
+    style: &BoxStyle,
+    natural: Natural,
+    space: Space,
+    edges: &Sides<LayoutUnit>,
+) -> Point {
+    let around = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
+    let inner = |size: LayoutUnit, axis: usize| (size - around[axis]).or_zero();
+    let across = |size: &Size| match size {
+        Size::Of(length) => Some(inner(
+            bordered(style, length.get(space.width), around[0]),
+            0,
+        )),
+        Size::Stretch => Some(inner(space.width, 0)),
+        _ => None,
+    };
+    let down = |size: &Size| said_height(style, size, space, edges).map(|height| inner(height, 1));
+    let ratio = match (style.ratio, natural.size) {
+        (Some((ratio, false)), _) => Some(ratio.get()),
+        (_, [Some(width), Some(height)]) if !width.is_zero() && !height.is_zero() => {
+            Some(width.float() / height.float())
+        }
+        (ratio, _) => ratio.map(|(ratio, _)| ratio.get()),
+    };
+    let by_height = |height: LayoutUnit| ratio.map(|ratio| LayoutUnit::of(height.float() * ratio));
+    let by_width = |width: LayoutUnit| ratio.map(|ratio| LayoutUnit::of(width.float() / ratio));
+    let most = [across(&style.most[0]), down(&style.most[1])].map(|m| m.unwrap_or(LayoutUnit::MAX));
+    let least = [across(&style.least[0]), down(&style.least[1])].map(Option::unwrap_or_default);
+    let within = |size: LayoutUnit, axis: usize| size.min(most[axis]).max(least[axis]);
+    let said = [across(&style.size[0]), down(&style.size[1])];
+    let size = match said {
+        [Some(width), Some(height)] => [within(width, 0), within(height, 1)],
+        [Some(width), None] => {
+            let width = within(width, 0);
+            let height = by_width(width).or(natural.size[1]);
+            [width, within(height.unwrap_or(LayoutUnit::whole(150)), 1)]
+        }
+        [None, Some(height)] => {
+            let height = within(height, 1);
+            let width = by_height(height).or(natural.size[0]);
+            [within(width.unwrap_or(LayoutUnit::whole(300)), 0), height]
+        }
+        [None, None] => {
+            let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
+            let height = natural.size[1].or(by_width(width));
+            let height = height.unwrap_or(LayoutUnit::whole(150));
+            // The size that keeps its form as far as both ends let it.
+            let mut size = [within(width, 0), height];
+            if size[0] != width {
+                size[1] = by_width(size[0]).unwrap_or(height);
+            }
+            let down = within(size[1], 1);
+            if down != size[1] {
+                size = [within(by_height(down).unwrap_or(size[0]), 0), down];
+            }
+            size
+        }
+    };
+    [size[0] + around[0], size[1] + around[1]]
+}
+
+fn replaced(style: &BoxStyle, natural: Natural, space: Space, state: &State) -> Fragment {
+    Fragment {
+        size: replaced_size(style, natural, space, &state.edges),
+        parts: Parts::Blocks(Vec::new()),
+        bars: [LayoutUnit::ZERO; 2],
+        reach: [LayoutUnit::ZERO; 2],
+        before: state.before,
+        behind: Strut::of(margin(style, BOTTOM, space.width)),
+        is_through: false,
+        baselines: [None; 2],
+    }
+}
+
+impl State {
+    /// Puts a child below those before it: CSS 2 §8.3.1 Collapsing margins.
+    fn place(&mut self, style: &BoxStyle, id: FragmentId, kid: &Fragment) {
+        let whole = self.inner.width;
+        if style.is_out_of_flow() || style.is_floating() {
+            let left = self.edges[LEFT] + margin(style, LEFT, whole);
+            let top = self.down + self.open.sum() + margin(style, TOP, whole);
+            self.reach = reach(self.reach, [left, top], kid.size, kid.reach);
+            self.kids.push(([left, top], id));
+            return;
+        }
+        let top;
+        if self.is_through {
+            // Nothing stands between the box's own margin and the child's.
+            self.before = self.before.with(kid.before);
+            top = self.down;
+            if kid.is_through {
+                self.before = self.before.with(kid.behind);
+            } else {
+                self.is_through = false;
+                self.down += kid.size[1];
+                self.open = kid.behind;
+            }
+        } else {
+            self.open = self.open.with(kid.before);
+            top = self.down + self.open.sum();
+            if kid.is_through {
+                self.open = self.open.with(kid.behind);
+            } else {
+                self.down = top + kid.size[1];
+                self.open = kid.behind;
+            }
+        }
+        // CSS 2 §10.3.3: margins that are `auto` share what is left over.
+        let rest = (whole - kid.size[0]).or_zero();
+        let left = match (&style.margin[LEFT], &style.margin[RIGHT]) {
+            (None, None) => rest.half(),
+            (None, Some(right)) => (rest - right.get(whole)).or_zero(),
+            (Some(left), _) => left.get(whole),
+        };
+        let at = shifted(style, [self.edges[LEFT] + left, top], self.inner);
+        let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
+        self.baselines = [self.baselines[0].or(first), last.or(self.baselines[1])];
+        self.reach = reach(self.reach, at, kid.size, kid.reach);
+        self.kids.push((at, id));
+    }
+
+    /// The fragment, whose content ends so far down, or is so high where it is of lines.
+    fn finish(
+        &mut self,
+        style: &BoxStyle,
+        space: Space,
+        content: LayoutUnit,
+        lines: Option<Vec<crate::fragment::Line>>,
+    ) -> Fragment {
+        let own = Strut::of(margin(style, BOTTOM, space.width));
+        let mut end = match lines {
+            Some(_) => self.edges[TOP] + content,
+            None => content,
+        };
+        let mut open = self.open;
+        let is_context = is_context(style) || space.is_first;
+        let is_shut = is_context || !self.edges[BOTTOM].is_zero();
+        if is_shut && !self.is_through {
+            end += open.sum();
+            open = Strut::default();
+        }
+        let content = end + self.edges[BOTTOM];
+        let said = height_of(style, space, &self.edges);
+        let of = |size: &Size| said_height(style, size, space, &self.edges);
+        let by_ratio = style
+            .ratio
+            .filter(|_| said.is_none())
+            .map(|(ratio, _)| LayoutUnit::of(self.width.float() / ratio.get()));
+        let height = said.or(by_ratio).unwrap_or(content);
+        let height = height
+            .min(of(&style.most[1]).unwrap_or(LayoutUnit::MAX))
+            .max(of(&style.least[1]).unwrap_or(LayoutUnit::ZERO));
+        // The margins of the last child go out below only where the box ends with it.
+        if height != content || said.is_some() {
+            open = Strut::default();
+        }
+        let is_through = self.is_through && !is_shut && height.is_zero();
+        let mut before = self.before;
+        let mut behind = own.with(open);
+        if self.is_through && !is_through && !is_shut {
+            behind = own;
+        }
+        if is_context {
+            before = Strut::of(margin(style, TOP, space.width));
+            behind = own;
+        }
+        let parts = match lines {
+            Some(lines) => Parts::Lines(lines),
+            None => Parts::Blocks(std::mem::take(&mut self.kids)),
+        };
+        // The padding stands behind the content that a box scrolls.
+        let content = content - self.edges[BOTTOM] + style.padding[BOTTOM].get(space.width);
+        Fragment {
+            size: [self.width, height],
+            reach: [self.reach[0], self.reach[1].max(content)],
+            bars: [self.bar, LayoutUnit::ZERO],
+            parts,
+            before,
+            behind,
+            is_through,
+            baselines: self.baselines,
+        }
+    }
+}
+
+/// css-overflow-3 §2.2 Scrollable Overflow: how far a box goes with one more in it, at a place, of a size and with what goes further.
+fn reach(was: Point, at: Point, size: Point, further: Point) -> Point {
+    [0, 1].map(|axis: usize| was[axis].max(at[axis] + size[axis].max(further[axis])))
+}
+
+/// CSS 2 §9.4.3 Relative positioning.
+pub fn shifted(style: &BoxStyle, at: Point, inner: Space) -> Point {
+    if style.position != Position::Relative {
+        return at;
+    }
+    let of = |side: usize, whole: Option<LayoutUnit>| match &style.inset[side] {
+        Some(length @ Length::Of(_)) => Some(length.get(LayoutUnit::ZERO)),
+        Some(length) => Some(length.get(whole?)),
+        None => None,
+    };
+    let across = of(LEFT, Some(inner.width)).or(of(RIGHT, Some(inner.width)).map(|right| -right));
+    let down = of(TOP, inner.height).or(of(BOTTOM, inner.height).map(|bottom| -bottom));
+    [
+        at[0] + across.unwrap_or_default(),
+        at[1] + down.unwrap_or_default(),
+    ]
+}

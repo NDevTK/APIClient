@@ -98,7 +98,7 @@ fn json_inner(s: &str) -> String {
 
 /// `s` as application/x-www-form-urlencoded writes a name or a value.
 fn form_encoded(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+    url::form::encoded(s)
 }
 
 fn as_it_is(s: &str) -> String {

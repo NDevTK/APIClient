@@ -1,22 +1,25 @@
-//! The zone's side of the font process: it opens a font file, hands it over and takes back the record of what is in it. The record
-//! is input, since the file decides it: one that is not of the form, one that is too large, and a process that ends or leaves the
-//! zone waiting are that file's failure. The process is then ended, and the next file is read by another one.
+//! The zone's side of the font process: it opens a font file, serves the ranges of it that the process asks for, and takes back the
+//! record of what is in it. What the process says is input, since the file decides it: a message that is not of the form, a record that
+//! is too large, a range of another file, and a process that ends or leaves the zone waiting are that file's failure. The process is
+//! then ended, and the next file is read by another one.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
-use std::io::Read;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use apiclient_messages::fonts::{File, ToFontProcess, ToZone};
+use apiclient_messages::{Bytes, Reader, frame};
+use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
 use apiclient_sandbox::{
-    Channel, END_GRACE, Priority, Role, Sandboxed, Spec, channel, ended_record, process_record,
+    END_GRACE, Priority, Role, Sandboxed, Spec, channel, ended_record, process_record,
 };
 
 use crate::face::{self, FontFace};
-use crate::font_process::{FILE, SWITCH};
+use crate::font_file::FontFile;
+use crate::font_process::SWITCH;
 
-/// How long a file may take. Its record is made of a few tables, the largest of a few megabytes.
-const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// How long a file may take, all its ranges together.
+const WITHIN: Duration = Duration::from_secs(10);
 /// The largest record taken: over what a collection of every system's largest fonts states.
 const RECORD_MAX: usize = 64 << 20;
 /// How long a process that broke its conversation has to have ended by itself, which its record then says.
@@ -26,11 +29,19 @@ const BROKEN_GRACE: Duration = Duration::from_millis(100);
 pub struct Scanner {
     program: PathBuf,
     args: Vec<OsString>,
-    process: Option<(Sandboxed, Channel)>,
+    pump: Pump,
+    process: Option<Process>,
     /// How many it has started.
     pub started: u32,
-    /// Whether the running one's @PROCESS record was written.
-    stated: bool,
+}
+
+struct Process {
+    peer: Peer,
+    reader: Reader<ToZone>,
+    /// The number of the file that it was given last.
+    file: u32,
+    /// Whether its @PROCESS record was written.
+    is_stated: bool,
 }
 
 impl Scanner {
@@ -45,92 +56,133 @@ impl Scanner {
         Scanner {
             program,
             args,
+            pump: Pump::new(),
             process: None,
             started: 0,
-            stated: false,
         }
     }
 
-    fn start(&mut self) -> Result<(), String> {
-        if self.process.is_some() {
-            return Ok(());
+    fn start(&mut self) -> Result<&mut Process, String> {
+        if self.process.is_none() {
+            let args: Vec<&OsStr> = self.args.iter().map(OsString::as_os_str).collect();
+            let (chan, child) = channel();
+            let process = Sandboxed::spawn(Spec {
+                role: Role::Fonts,
+                program: &self.program,
+                args: &args,
+                env: &[],
+                read: &[],
+                channel: child,
+                priority: Priority::UserBlocking,
+            })
+            .map_err(|refused| refused.0)?;
+            self.started += 1;
+            self.process = Some(Process {
+                peer: self.pump.add(process, chan),
+                reader: Reader::default(),
+                file: 0,
+                is_stated: false,
+            });
         }
-        let args: Vec<&OsStr> = self.args.iter().map(OsString::as_os_str).collect();
-        let (chan, child) = channel();
-        let process = Sandboxed::spawn(Spec {
-            role: Role::Fonts,
-            program: &self.program,
-            args: &args,
-            env: &[],
-            read: &[],
-            code: None,
-            channel: child,
-            priority: Priority::UserBlocking,
-        })
-        .map_err(|refused| refused.0)?;
-        chan.answers_within(ANSWER_WITHIN);
-        self.started += 1;
-        self.stated = false;
-        self.process = Some((process, chan));
-        Ok(())
+        Ok(self.process.as_mut().expect("it was started"))
     }
 
-    /// The fonts in `file`, and the record they came in; none where it is no font file this reads. An error is of the process.
-    pub fn read(&mut self, file: File) -> Result<(Vec<FontFace>, Vec<u8>), String> {
-        self.start()?;
-        let (_, chan) = self.process.as_ref().expect("a started process");
-        let answered = record(chan, file);
-        if !self.stated {
-            // The program has run by now, so its pid is in its sandbox's list.
-            self.stated = true;
-            let (process, _) = self.process.as_ref().expect("a started process");
-            apiclient_check::emit(&process_record(Role::Fonts, &process.pids()));
-        }
-        answered.map_err(|why| {
-            let (process, chan) = self.process.take().expect("a started process");
-            chan.close();
-            let pids = process.pids();
-            let exit = process.end(BROKEN_GRACE);
-            apiclient_check::emit(&ended_record(Role::Fonts, &pids, exit));
-            format!("the font process {why} ({exit:?})")
+    /// The fonts in `file`, and the record they came in; none where it is no font file this reads. An error is of the process, or of a
+    /// file that was changed meanwhile.
+    pub fn read(&mut self, file: &FontFile) -> Result<(Vec<FontFace>, Vec<u8>), String> {
+        let pump = self.pump.clone();
+        let read = self.start()?.read(&pump, file);
+        read.map_err(|why| {
+            let exit = self.end(BROKEN_GRACE);
+            format!("the font process {why} ({exit})")
         })
+        .and_then(|read| match file.is_as_it_was() {
+            true => Ok(read),
+            false => Err("it was changed while it was read".to_owned()),
+        })
+    }
+
+    /// Ends the process, with the record of that.
+    fn end(&mut self, grace: Duration) -> String {
+        let process = self.process.take().expect("a started process");
+        let pids = process.peer.pids();
+        let exit = process.peer.end_and_reap(grace);
+        apiclient_check::emit(&ended_record(Role::Fonts, &pids, exit));
+        format!("{exit:?}")
     }
 }
 
 impl Drop for Scanner {
     fn drop(&mut self) {
-        if let Some((process, chan)) = self.process.take() {
+        if self.process.is_some() {
             // The end of the channel is the process's end.
-            chan.close();
-            let pids = process.pids();
-            let exit = process.end(END_GRACE);
-            apiclient_check::emit(&ended_record(Role::Fonts, &pids, exit));
+            self.end(END_GRACE);
         }
     }
 }
 
-/// Reads all of `b`.
-fn read_all(mut chan: &Channel, b: &mut [u8]) -> Result<(), String> {
-    chan.read_exact(b).map_err(|e| match e.kind() {
-        std::io::ErrorKind::WouldBlock => "left the zone waiting".to_owned(),
-        std::io::ErrorKind::UnexpectedEof => "ended".to_owned(),
-        _ => format!("broke its channel: {e}"),
-    })
-}
-
-fn record(chan: &Channel, file: File) -> Result<(Vec<FontFace>, Vec<u8>), String> {
-    chan.write_handing_file(vec![FILE], file)
-        .map_err(|e| format!("took no file: {e}"))?;
-    let mut len = [0; 4];
-    read_all(chan, &mut len)?;
-    let len = u32::from_le_bytes(len) as usize;
-    if len > RECORD_MAX {
-        return Err(format!("answered with a record of {len} bytes"));
+impl Process {
+    fn read(&mut self, pump: &Pump, file: &FontFile) -> Result<(Vec<FontFace>, Vec<u8>), String> {
+        self.file += 1;
+        let given = File(self.file);
+        let size = file.stamp.size();
+        let give = ToFontProcess::File { file: given, size };
+        self.peer.send(frame(&give));
+        let until = Instant::now() + WITHIN;
+        let mut record = Vec::new();
+        loop {
+            match self.hear(pump, until)? {
+                ToZone::Ask {
+                    file: of,
+                    at,
+                    length,
+                } if of == given && length as usize <= ToFontProcess::RANGE => {
+                    let mut bytes = vec![0; length as usize];
+                    let bytes = file.read(at, &mut bytes).then_some(bytes);
+                    let bytes = bytes.map(|bytes| Bytes::new(bytes).expect("at most RANGE"));
+                    self.peer
+                        .send(frame(&ToFontProcess::Range { file: of, bytes }));
+                }
+                ToZone::Record {
+                    file: of,
+                    bytes,
+                    last,
+                } if of == given => {
+                    record.extend_from_slice(&bytes);
+                    if record.len() > RECORD_MAX {
+                        return Err(format!("answered with more than {RECORD_MAX} bytes"));
+                    }
+                    if last {
+                        let faces = face::read(&record);
+                        let faces = faces.ok_or("answered with what is no record")?;
+                        return Ok((faces, record));
+                    }
+                }
+                _ => return Err("spoke of what it was not given".to_owned()),
+            }
+        }
     }
-    let mut record = vec![0; len];
-    read_all(chan, &mut record)?;
-    match face::read(&record) {
-        Some(faces) => Ok((faces, record)),
-        None => Err("answered with what is no record".to_owned()),
+
+    /// Its next message, no later than `until`.
+    fn hear(&mut self, pump: &Pump, until: Instant) -> Result<ToZone, String> {
+        loop {
+            match self.reader.take() {
+                Ok(Some(message)) => return Ok(message),
+                Ok(None) => {}
+                Err(wrong) => return Err(format!("said what is no message: {wrong:?}")),
+            }
+            match pump.next_any(Some(until)) {
+                Some(Next::Peer(_, PeerEvent::Bytes(bytes))) => self.reader.push(&bytes),
+                Some(Next::Peer(..)) | None => return Err("ended".to_owned()),
+                Some(Next::Due) => return Err("left the zone waiting".to_owned()),
+                // The person's stop is the session's to act on.
+                Some(Next::Stop | Next::Woken) => {}
+            }
+            if !self.is_stated {
+                // The program has run by now, so its pid is in its sandbox's list.
+                self.is_stated = true;
+                apiclient_check::emit(&process_record(Role::Fonts, &self.peer.pids()));
+            }
+        }
     }
 }

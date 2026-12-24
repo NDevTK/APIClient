@@ -1,4 +1,4 @@
-# engine/host/check.h's regimes for the host's crates.
+# CHECK and DCHECK for the host's crates.
 [package]
 name = "apiclient-check"
 version.workspace = true

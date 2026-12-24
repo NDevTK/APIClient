@@ -7,8 +7,9 @@ use url::Url;
 
 use crate::egress_url::EgressUrl;
 
-/// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3, and its default is
+/// the "default referrer policy".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ReferrerPolicy {
     NoReferrer,
     NoReferrerWhenDowngrade,
@@ -16,6 +17,7 @@ pub enum ReferrerPolicy {
     Origin,
     StrictOrigin,
     OriginWhenCrossOrigin,
+    #[default]
     StrictOriginWhenCrossOrigin,
     UnsafeUrl,
 }
@@ -50,21 +52,21 @@ impl ReferrerPolicy {
 /// §8.4: a local scheme (about, blob, data) has no referrer; otherwise URL §4.5's serialization without
 /// credentials and fragment, and with `origin_only` also without path and query.
 fn strip_for_referrer(href: &str, origin_only: bool) -> Option<String> {
-    let u = Url::parse(href).unwrap_or_else(|e| {
-        panic!("a referrer source is not a URL ({e}); the zone's document record holds parsed URLs")
+    let u = Url::parse(href, None).unwrap_or_else(|| {
+        panic!("a referrer source is not a URL; the zone's document record holds parsed URLs")
     });
     if matches!(u.scheme(), "about" | "blob" | "data") {
         return None;
     }
     let mut s = format!("{}:", u.scheme());
-    if u.has_authority() {
+    if let Some(host) = u.host_str() {
         s.push_str("//");
-        s.push_str(u.host_str().unwrap_or(""));
+        s.push_str(host);
         if let Some(port) = u.port() {
             s.push_str(&format!(":{port}"));
         }
     }
-    if origin_only && !u.cannot_be_a_base() {
+    if origin_only && !u.has_opaque_path() {
         s.push('/');
     } else {
         s.push_str(u.path());

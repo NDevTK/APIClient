@@ -1,0 +1,280 @@
+//! css-cascade-5 §4.4 Computed Values of all longhands of an element: rows of values that elements share. Two rows that say the same are
+//! one, so two styles are the same where their rows are.
+
+use crate::cascade::Flow;
+use crate::grammar::Grammar;
+use crate::keywords::{Keyword, kw};
+use crate::properties::{LONGHANDS, longhand};
+use crate::value::{Item, Values};
+use crate::variables::Variables;
+use renderer_base::hash::Seeded;
+use renderer_content::store::Name;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, OnceLock};
+
+/// A computed value.
+#[derive(Clone, Debug)]
+pub enum Computed {
+    /// One item that names nothing.
+    One(Item),
+    /// All items that there are.
+    Row(Arc<Values>),
+}
+
+impl Computed {
+    /// All items of the values.
+    pub fn of(values: Values) -> Computed {
+        match values.items[..] {
+            [Item::Wide(..) | Item::String(_) | Item::Url(_) | Item::Tokens(_)] => {}
+            [item] => return Computed::One(item),
+            _ => {}
+        }
+        Computed::Row(Arc::new(values))
+    }
+
+    pub fn items(&self) -> &[Item] {
+        match self {
+            Computed::One(item) => std::slice::from_ref(item),
+            Computed::Row(values) => &values.items,
+        }
+    }
+
+    /// What its items name.
+    pub fn values(&self) -> &Values {
+        static NONE: OnceLock<Values> = OnceLock::new();
+        match self {
+            Computed::One(_) => NONE.get_or_init(Values::default),
+            Computed::Row(values) => values,
+        }
+    }
+
+    pub fn is(&self, keyword: crate::keywords::Keyword) -> bool {
+        matches!(self, Computed::One(Item::Keyword(own)) if *own == keyword)
+    }
+
+    /// The number that it is alone.
+    pub fn number(&self) -> Option<(f64, crate::numeric::Unit)> {
+        match self.items() {
+            [item] => self.values().number(*item),
+            _ => None,
+        }
+    }
+}
+
+impl PartialEq for Computed {
+    fn eq(&self, other: &Computed) -> bool {
+        match (self, other) {
+            (Computed::One(a), Computed::One(b)) => a == b,
+            (Computed::Row(a), Computed::Row(b)) => {
+                let bits = |values: &Values| values.wide.iter().map(|n| n.to_bits()).collect();
+                let same = |a: Vec<u64>, b: Vec<u64>| a == b;
+                Arc::ptr_eq(a, b)
+                    || a.items == b.items && a.texts == b.texts && same(bits(a), bits(b))
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Computed {}
+
+impl Hash for Computed {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.items().hash(state);
+        if let Computed::Row(values) = self {
+            values.wide.iter().for_each(|n| n.to_bits().hash(state));
+            values.texts.hash(state);
+        }
+    }
+}
+
+/// The rows, so that what a page sets often together lies together: the inherited ones first.
+const ROWS: &[&[&str]] = &[
+    &[
+        "font-*",
+        "line-height",
+        "-webkit-font-smoothing",
+        "text-rendering",
+        "text-size-adjust",
+    ],
+    &[
+        "color",
+        "direction",
+        "text-*",
+        "white-space-*",
+        "letter-spacing",
+        "word-*",
+        "cursor",
+        "visibility",
+        "list-style-*",
+    ],
+    &["*"],
+    &[
+        "display",
+        "position",
+        "float",
+        "clear",
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "width",
+        "height",
+        "min-*",
+        "max-*",
+        "margin-*",
+        "padding-*",
+        "box-sizing",
+        "overflow-*",
+        "z-index",
+        "vertical-align",
+        "opacity",
+    ],
+    &["border-*", "background-*", "box-shadow", "outline-*"],
+    &[
+        "align-*",
+        "justify-*",
+        "flex-*",
+        "grid-*",
+        "order",
+        "row-*",
+        "column-*",
+        "text-*",
+    ],
+    &[
+        "transition-*",
+        "animation-*",
+        "transform*",
+        "translate",
+        "scale",
+        "rotate",
+        "filter",
+        "will-change",
+    ],
+    &["*"],
+];
+
+const INHERITED: usize = 3;
+pub const COUNT: usize = ROWS.len();
+
+/// Where a longhand's value stands: its row and its place there.
+pub fn places() -> &'static [(u8, u16)] {
+    static PLACES: OnceLock<Vec<(u8, u16)>> = OnceLock::new();
+    PLACES.get_or_init(|| {
+        let mut sizes = [0; COUNT];
+        let place = |one: &crate::properties::Longhand| {
+            let has = |pattern: &&str| match pattern.strip_suffix('*') {
+                Some(start) => one.name.starts_with(start),
+                None => one.name == *pattern,
+            };
+            let first = if one.inherited { 0 } else { INHERITED };
+            let row = first
+                + ROWS[first..]
+                    .iter()
+                    .position(|row| row.iter().any(has))
+                    .expect("the last takes all");
+            sizes[row] += 1;
+            (row as u8, sizes[row] - 1)
+        };
+        LONGHANDS.iter().map(place).collect()
+    })
+}
+
+pub fn is_inherited(row: usize) -> bool {
+    row < INHERITED
+}
+
+pub type Row = Vec<Computed>;
+
+/// The computed values of an element.
+#[derive(Clone, Debug)]
+pub struct Style {
+    pub rows: [Arc<Row>; COUNT],
+    pub variables: Arc<Variables>,
+    /// Those that are registered as not inherited.
+    pub alone: Arc<Variables>,
+    /// css-fonts-4 §2.5: the keyword that the size comes from, from 1 on, or 0: another generic family makes another size of it.
+    pub size_keyword: u8,
+    /// The size comes from a length and not from a keyword alone, so that no family makes another of it.
+    pub is_sized: bool,
+    /// css-display-3 §2.7: boxes in its own are block-level: it is a flex or a grid container, or `contents` in such a one.
+    pub blockifies: bool,
+}
+
+fn word(name: &str) -> Keyword {
+    let word = Grammar::get().keywords.find(name);
+    word.expect("it is in a syntax")
+}
+
+impl Style {
+    pub fn get(&self, longhand: u16) -> &Computed {
+        let (row, place) = places()[usize::from(longhand)];
+        &self.rows[usize::from(row)][usize::from(place)]
+    }
+
+    pub fn named(&self, name: &str) -> &Computed {
+        self.get(longhand(name))
+    }
+
+    /// Whether the two are of the same rows.
+    pub fn is(&self, other: &Style) -> bool {
+        let mut rows = self.rows.iter().zip(&other.rows);
+        rows.all(|(a, b)| Arc::ptr_eq(a, b))
+            && Arc::ptr_eq(&self.variables, &other.variables)
+            && Arc::ptr_eq(&self.alone, &other.alone)
+            && self.size_keyword == other.size_keyword
+            && self.is_sized == other.is_sized
+            && self.blockifies == other.blockifies
+    }
+
+    /// The names of the custom properties that it has a value for, each once.
+    pub fn custom(&self) -> Vec<Name> {
+        let mut names = self.variables.names();
+        let alone = self.alone.names().into_iter();
+        names.extend(alone.filter(|name| self.variables.get(*name).is_none()));
+        names
+    }
+
+    /// css-display-3 §2.5: whether the element has a box where those around it have.
+    pub fn makes_box(&self) -> bool {
+        let contents = Item::Keyword(word("contents"));
+        !self.hides() && !self.named("display").items().contains(&contents)
+    }
+
+    /// Whether neither the element nor anything in it has a box.
+    pub fn hides(&self) -> bool {
+        self.named("display").is(kw::NONE)
+    }
+
+    /// css-writing-modes-4 §3.1: how its box is written.
+    pub fn flow(&self) -> Flow {
+        let word = |name| match self.named(name).items() {
+            [Item::Keyword(word)] => Grammar::get().keywords.name(*word),
+            _ => "",
+        };
+        let mode = word("writing-mode");
+        Flow {
+            vertical: mode != "horizontal-tb",
+            leftward: matches!(mode, "vertical-rl" | "sideways-rl"),
+            backward: (word("direction") == "rtl") != (mode == "sideways-lr"),
+        }
+    }
+}
+
+/// The rows that there are.
+#[derive(Default, Debug)]
+pub struct Rows {
+    found: [HashSet<Arc<Row>, Seeded>; COUNT],
+}
+
+impl Rows {
+    pub fn put(&mut self, row: usize, values: Row) -> Arc<Row> {
+        let values = Arc::new(values);
+        if let Some(found) = self.found[row].get(&values) {
+            return found.clone();
+        }
+        self.found[row].insert(values.clone());
+        values
+    }
+}

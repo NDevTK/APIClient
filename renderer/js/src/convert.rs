@@ -1,6 +1,8 @@
 //! ECMAScript §7.1 Type Conversion and the operators that convert: as steps where an object's own conversion runs the
 //! page's code, and at once where nothing does.
 
+use crate::assumed::Assumed;
+use crate::builtins::array::truth;
 use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
 use crate::interpret::Interpreter;
@@ -300,10 +302,8 @@ pub fn compare(s: &mut Step<'_, '_>) -> Next {
         0 => primitive(s, A, hint, 1).unwrap_or_else(|| s.to(1)),
         1 => primitive(s, B, hint, 2).unwrap_or_else(|| s.to(2)),
         2 => {
+            need!(s.take_examples(&[A, B], Assumed::Compared));
             let (a, b) = (s.at(A), s.at(B));
-            if as_unknown(a).is_some() || as_unknown(b).is_some() {
-                return Next::Gap("an object's primitive value compared with an unknown");
-            }
             if operate::are_long_texts(s.interpreter.store, s.mem, compare, a, b) {
                 return s.run(Machine::CompareTexts, [a, b, s.at(C)], OWN - 1, 3);
             }
@@ -328,7 +328,15 @@ pub fn unary(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let v = s.at(A);
-    match at_once(s.interpreter.store, s.mem, how, v) {
+    let made = match as_unknown(v) {
+        Some(_) if s.at(C) == Value::TRUE => s.text_of_unknown(v),
+        Some(_) => {
+            let example = need!(s.assume(v, Assumed::Conversion));
+            at_once(s.interpreter.store, s.mem, how, example)
+        }
+        None => at_once(s.interpreter.store, s.mem, how, v),
+    };
+    match made {
         Ok(v) => Next::Return(v),
         Err(fault) => s.fault(fault),
     }
@@ -405,9 +413,7 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
                 let error = s.interpreter.nothing_read_at(s.mem, from, s.frame[B]);
                 return Next::Throw(error);
             }
-            if as_unknown(s.at(B)).is_some() {
-                return Next::Gap("a property of an object whose key is unknown");
-            }
+            need!(s.take_examples(&[B], Assumed::Property));
             s.convert(Unary::Key, B, 1)
         }
         1 => {
@@ -448,14 +454,13 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A, B], Assumed::Write));
+            let into = s.at(A);
             if into == Value::UNDEFINED || into == Value::NULL {
                 let (into, key) = (s.show(into), s.show(s.at(B)));
                 return s.type_error(&format!(
                     "Cannot set properties of {into} (setting '{key}')"
                 ));
-            }
-            if as_unknown(into).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("a write to a property where the object or the key is unknown");
             }
             s.convert(Unary::Key, B, 1)
         }
@@ -485,8 +490,8 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                 }
                 Put::Setter(setter) => s.call(setter, receiver, &[s.frame[C]], OWN, 9),
                 Put::Proxy(proxy) if Value::object(proxy) == receiver && on != proxy => {
-                    // The property is defined on a receiver that is a proxy: §10.1.9.2, steps 2.c to 2.e.
-                    s.run(Machine::ProxyGetOwn, [receiver, key.kept()], OWN, 6)
+                    // The property is defined on a receiver that has its own ways: §10.1.9.2, steps 2.c to 2.e.
+                    crate::proxy::own_of(s, receiver, key.kept(), OWN, 6)
                 }
                 Put::Proxy(proxy) => {
                     let given = [Value::object(proxy), key.kept(), s.at(C), receiver];
@@ -539,7 +544,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             s.interpreter
                 .refusal(s.mem, Refusal::ByProxy, key, receiver, strict)
         }
-        // The own property of the receiver that is a proxy.
+        // The own property of the receiver that is a proxy or a namespace.
         6 => {
             let to = match s.at(OWN) {
                 Value::UNDEFINED => Descriptor::data(s.at(C), crate::store::PLAIN),
@@ -557,7 +562,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             };
             let to = descriptor_row(s.mem, &to);
             let key = s.key(B).kept();
-            s.run(Machine::ProxyDefine, [receiver, key, to], OWN, 8)
+            s.run(Machine::Define, [receiver, key, to, Value::TRUE], OWN, 8)
         }
         _ => Next::Return(Value::TRUE),
     }
@@ -575,12 +580,10 @@ fn own_of_text(s: &Step<'_, '_>, text: Value, key: Key) -> bool {
 pub fn delete(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A, B], Assumed::Delete));
             let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {
                 return s.type_error("Cannot convert undefined or null to object");
-            }
-            if as_unknown(from).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("`delete` where the object or the key is unknown");
             }
             s.convert(Unary::Key, B, 1)
         }
@@ -608,9 +611,7 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
 pub fn is_in(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            if as_unknown(s.at(A)).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("`in` where the object or the key is unknown");
-            }
+            need!(s.take_examples(&[A, B], Assumed::In));
             let Some(_) = s.at(B).as_object() else {
                 let (key, of) = (s.show(s.at(A)), s.show(s.at(B)));
                 return s.type_error(&format!(
@@ -647,9 +648,8 @@ pub fn instance_of(s: &mut Step<'_, '_>) -> Next {
     let (v, target) = (s.at(A), s.at(B));
     match s.stage() {
         0 => {
-            if as_unknown(target).is_some() || as_unknown(v).is_some() {
-                return Next::Gap("`instanceof` where a side is unknown");
-            }
+            need!(s.take_examples(&[A, B], Assumed::InstanceOf));
+            let target = s.at(B);
             if target.as_object().is_none() {
                 return s.type_error("Right-hand side of 'instanceof' is not an object");
             }
@@ -903,10 +903,7 @@ pub fn to_descriptor(s: &mut Step<'_, '_>) -> Next {
                     return s.type_error(&format!("{what} must be a function: {v}"));
                 }
             } else if cell > 2 {
-                if as_unknown(v).is_some() {
-                    return Next::Gap("a property descriptor with an unknown attribute");
-                }
-                v = Value::boolean(operate::truthy(s.interpreter.store, s.mem, v));
+                v = Value::boolean(need!(truth(s, v)));
             }
             let row = s.row(ROW);
             let cells = s.mem.get(row).cells;
@@ -985,7 +982,12 @@ impl Interpreter<'_> {
     /// The operator, on values of which some may be unknown but none is an object.
     pub fn math(&mut self, mem: &mut Mem, math: Math, a: Value, b: Value) -> Result<Value, Fault> {
         let store = self.store;
-        let v = unknown::operate(mem, [a, b], |mem, [a, b]| {
+        let of = [a, b];
+        let v = unknown::operate(mem, of, |mem, [a, b]| {
+            if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
+                let [a, b] = [(of[0], a), (of[1], b)].map(|(of, is)| said_of(store, mem, of, is));
+                return text::join(store, mem, a?, b?);
+            }
             operate::math(store, mem, math, a, b)
         })?;
         if as_unknown(v).is_none() {
@@ -1032,11 +1034,16 @@ impl Interpreter<'_> {
                 format!("Cannot set property {key} of {of} which has only a getter")
             }
             Refusal::Fixed => format!("Cannot add property {key}, object is not extensible"),
+            Refusal::Closed => format!("Cannot define property {key}, object is not extensible"),
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
+            Refusal::OfModule => format!("Cannot assign to property '{key}' of {of}"),
             Refusal::NoIndex => "Invalid typed array index".to_owned(),
-            Refusal::Named => format!(
-                "Failed to set a named property '{key}': Accessor properties are not allowed."
-            ),
+            Refusal::Named => {
+                let of = of.trim_start_matches("#<").trim_end_matches('>');
+                format!(
+                    "Failed to set a named property '{key}' on '{of}': Accessor properties are not allowed."
+                )
+            }
             Refusal::ByProxy => {
                 format!("'set' on proxy: trap returned falsish for property '{key}'")
             }
@@ -1095,7 +1102,8 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     let (frozen, tests) = (s.at(B) == Value::int(2), s.at(C) == Value::TRUE);
     let proxy = s.mem.get(r).is(Class::Proxy);
-    if !proxy && !tests {
+    let ordinary = !proxy && !s.mem.get(r).is(Class::Namespace);
+    if ordinary && !tests {
         if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
             return Next::Return(Value::FALSE);
         }
@@ -1133,12 +1141,7 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(AT, f64::from(at + 1));
                 return s.define(r, key, to, 2);
             }
-            if proxy {
-                return s.run(Machine::ProxyGetOwn, [s.at(A), key], NOW, 3);
-            }
-            let own = s.interpreter.own_descriptor(s.mem, r, Key::from_kept(key));
-            let own = own.map_or(Value::UNDEFINED, |own| descriptor_row(s.mem, &own));
-            s.give(NOW, own, 3)
+            crate::proxy::own_of(s, s.at(A), key, NOW, 3)
         }
         _ => {
             let at = s.number(AT) as u32;
@@ -1172,5 +1175,16 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
             };
             s.define(r, Key::from_kept(key), to, 2)
         }
+    }
+}
+
+/// The text of the value `is` that `of` has, whose units say that they came from an unknown if it is one.
+fn said_of(store: &Store, mem: &mut Mem, of: Value, is: Value) -> Result<Value, Fault> {
+    let text = operate::text_of(mem, is)?;
+    match as_unknown(of).filter(|_| unknown::known(mem, of).is_none()) {
+        Some(of) if !text::has_parts(store, mem, text) => {
+            Ok(text::in_place_of(store, mem, of, text))
+        }
+        _ => Ok(text),
     }
 }

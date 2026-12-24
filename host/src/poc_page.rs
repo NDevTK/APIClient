@@ -15,10 +15,6 @@ use crate::poc_steps::{self, Actor, Part};
 /// (qjs_set_attacker_site): RFC 2606's name, which no victim lists.
 pub const ATTACKER_SITE: &str = "attacker.test";
 
-/// The bytes a request's verifying run delivers in the attacker's place (solver/witness_verify.h's
-/// WITNESS_VERIFY_MARKER).
-pub const WITNESS_BYTES: &str = "apiclientverify";
-
 /// What the page is generated from.
 pub struct AttackPage<'a> {
     /// The acts and the attack, as `poc_steps::steps` reads them.
@@ -28,23 +24,17 @@ pub struct AttackPage<'a> {
     pub page: &'a str,
     /// The origin of the page the steps are performed in, serialized: the target of its messages.
     pub origin: &'a str,
-    /// The referrer policy the attacker's page is served under, for a payload in its address.
-    pub policy: Option<&'a str>,
-    /// Why nothing has fired, or None where the solver ran these steps and they worked.
-    pub unfired: Option<String>,
     /// What no run asked the server of the address the steps open.
     pub not_asked: Option<String>,
-    pub look: Look<'a>,
+    pub look: Look,
 }
 
 /// What tells that it worked.
-pub enum Look<'a> {
-    /// The payload posts this number to the window that opened its page, or to the one that frames it.
-    Marker(&'a str),
+pub enum Look {
     /// The target's page sends a request, said in words.
     Request(String),
-    /// Nothing tells it.
-    Unseen,
+    /// The payload shows an alert on the target's page, which nothing tells this one.
+    Alert,
 }
 
 /// `s` as text of the document: no byte of it begins markup or a character reference.
@@ -225,16 +215,13 @@ impl AttackPage<'_> {
         });
         let referrer = text(open, "referrer");
         let mut top = Vec::new();
-        match &self.unfired {
-            Some(why) => top.push(format!("Nothing has fired: {why}.")),
-            None => top.push(format!(
-                "The solver ran these steps in its browser and {}.",
-                match self.look {
-                    Look::Request(_) => "the page made the request",
-                    _ => "they worked there",
-                }
-            )),
-        }
+        top.push(format!(
+            "The solver ran these steps in its browser and {}.",
+            match self.look {
+                Look::Request(_) => "the page made the request",
+                _ => "they worked there",
+            }
+        ));
         if let Some(what) = &self.not_asked {
             top.push(format!("Not asked: {what}."));
         }
@@ -253,12 +240,8 @@ impl AttackPage<'_> {
             place = format!("Host this page on {o}. The target reads who sent the message.");
         }
         let look = match &self.look {
-            Look::Marker(m) => {
-                block_of["look"] = json!({"marker": m});
-                "When it works, the proof tells this page and a line appears here."
-            }
             Look::Request(said) => said,
-            Look::Unseen => "Nothing tells this page when it works.",
+            Look::Alert => "When it works, the target's page shows an alert.",
         };
         let paragraphs = |lines: &[String]| -> String {
             lines
@@ -270,10 +253,9 @@ impl AttackPage<'_> {
             place = format!("<p class=\"note\" id=\"place\">{}</p>\n", html(&place));
         }
         // A run that states no referrer had none, which the page's own navigation repeats only under this policy.
-        let policy = match (self.policy, referrer) {
-            (Some(p), _) => p,
-            (None, Some(_)) => "unsafe-url",
-            (None, None) => "no-referrer",
+        let policy = match referrer {
+            Some(_) => "unsafe-url",
+            None => "no-referrer",
         };
         let policy = format!("<meta name=\"referrer\" content=\"{}\">\n", html(policy));
         Some(format!(
@@ -301,10 +283,8 @@ mod tests {
             attack,
             page: "https://v.test/p",
             origin: "https://v.test",
-            policy: None,
-            unfired: None,
             not_asked: None,
-            look: Look::Marker("123456789012345"),
+            look: Look::Alert,
         }
     }
 
@@ -346,7 +326,6 @@ mod tests {
             json!({"k": [1, null, "x"], "__proto__": 2, "in": {"$": "object", "value": [["$", "y"]]}})
         );
         assert_eq!(poc["target"], "https://v.test");
-        assert_eq!(poc["look"]["marker"], "123456789012345");
         assert!(poc.get("host").is_none() && !page.contains("Host this page"));
     }
 
@@ -365,8 +344,6 @@ mod tests {
         let mut p = proof(Some(&acts), Some(&attack));
         p.origin = evil;
         p.page = evil;
-        p.policy = Some(evil);
-        p.unfired = Some(evil.to_owned());
         p.not_asked = Some(evil.to_owned());
         p.look = Look::Request(evil.to_owned());
         let page = p.page().unwrap();
@@ -379,8 +356,7 @@ mod tests {
         assert!(!shown.contains('\u{202e}') && !shown.contains('\u{2028}'));
     }
 
-    /// What nothing proved says so first and opens the page its acts are performed in; what no run asked is said next;
-    /// and a payload in the attacker's own address, a sender the page checks and a target reached framed are arranged.
+    /// What no run asked is said after what ran; and a payload in the attacker's own address, a sender the page checks and a target reached framed are arranged.
     #[test]
     fn what_the_attacker_must_arrange() {
         let mut p = proof(
@@ -389,12 +365,11 @@ mod tests {
             ),
             None,
         );
-        p.unfired = Some("no run did".to_owned());
         p.not_asked = Some("whether it is sent".to_owned());
         let page = p.page().unwrap();
         let first = page.split_once("</h1>\n").unwrap().1;
         assert!(first.starts_with(
-            "<p class=\"note\">Nothing has fired: no run did.</p>\n<p class=\"note\">Not asked: whether it is sent.\
+            "<p class=\"note\">The solver ran these steps in its browser and they worked there.</p>\n<p class=\"note\">Not asked: whether it is sent.\
              </p>\n<p class=\"note\" id=\"place\">Host this page on https://v.test.a.example."
         ));
         let poc = steps(&page);
@@ -405,8 +380,7 @@ mod tests {
         let named = r#"[{"step":"open","address":"https://v.test/p","referrer":"https://attacker.test/?x"}]"#;
         let again =
             r#"[{"kind":"open","target":"address","type":"open","activation":"attacker-page"}]"#;
-        let mut p = proof(Some(again), Some(named));
-        p.policy = Some("unsafe-url");
+        let p = proof(Some(again), Some(named));
         let page = p.page().unwrap();
         let poc = steps(&page);
         assert!(page.contains("<meta name=\"referrer\" content=\"unsafe-url\">"));

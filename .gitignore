@@ -6,8 +6,10 @@ node_modules
 /renderer_process/target/
 /messages/target/
 /cookies/target/
-/engine/host/out
-/engine/.work
+/raster/target/
+/unicode/target/
+/url/target/
+/out/
 
 # What test runs write.
 /testing/profile*/

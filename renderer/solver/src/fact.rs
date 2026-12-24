@@ -18,8 +18,8 @@ pub(crate) enum Step {
     Known(Text),
     /// What the source holds.
     Of(Name),
-    /// Units made of a source's, which none of them is.
-    Made,
+    /// Units made of a source's, which another text of it would not have.
+    Made(Text),
     Join,
     Cut(Cutting),
     /// The text that it spells with escapes, where a `+` is a space if so.
@@ -38,6 +38,10 @@ pub(crate) struct Fact {
     /// `ForEvery` only where [`unknown::made`] found it of the text, and the value it is compared with is known.
     pub holds: Holds,
     pub steps: Vec<Step>,
+    /// The number of its question on the path, or `None` for what holds before any. `Way::with` says so.
+    pub number: Option<u32>,
+    /// The number of the pattern that the question is about.
+    pub pattern: Option<u32>,
 }
 
 impl Fact {
@@ -158,12 +162,15 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
     let yes = yes != negated;
     // The text asked about, if the value is a text that some unknown has a part in.
     let of_outside = |v: Value| {
+        if unknown::known(mem, v).is_some() {
+            return None;
+        }
         let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
         let holds = unknown::holds(mem, v);
         let steps: Vec<_> = steps(store, mem, example);
         let outside = steps
             .iter()
-            .any(|step| matches!(step, Step::Of(_) | Step::Made));
+            .any(|step| matches!(step, Step::Of(_) | Step::Made(_)));
         outside.then_some((steps, holds))
     };
     let about = |v, test| {
@@ -174,6 +181,8 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
                 given: false,
                 holds,
                 steps,
+                number: None,
+                pattern: None,
             })
         })
     };
@@ -210,6 +219,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         }
         Question::Nullish(_) => return Said::Nothing,
         Question::Match(_, _, 1..) => return Said::Untold,
+        Question::Json(v) => return about(v, Test::Json),
         // A text that has a decoding: the stage that decodes holds that by itself, whatever the decoding is.
         Question::Match(pattern, v, 0) if yes && pattern == reads::spells(store) => {
             let any = Test::Length {
@@ -219,6 +229,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             return match about(v, any) {
                 Said::Fact(mut fact) => {
                     fact.steps.push(Step::Decode { plus: false });
+                    fact.pattern = Some(pattern);
                     Said::Fact(fact)
                 }
                 other => other,
@@ -229,7 +240,13 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             let Some(Ok(program)) = made else {
                 unreachable!("a match is asked of a pattern that has a program")
             };
-            return about(v, Test::Pattern(program.clone()));
+            return match about(v, Test::Pattern(program.clone())) {
+                Said::Fact(fact) => Said::Fact(Fact {
+                    pattern: Some(pattern),
+                    ..fact
+                }),
+                other => other,
+            };
         }
         Question::Compare(compare, a, b) => match (of_outside(a), of_outside(b)) {
             (Some(of), None) => (compare, of, b),
@@ -259,6 +276,8 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             given: false,
             holds,
             steps,
+            number: None,
+            pattern: None,
         });
     }
     let strict = matches!(compare, Compare::StrictEqual | Compare::StrictNotEqual);
@@ -276,6 +295,8 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         given: false,
         holds,
         steps,
+        number: None,
+        pattern: None,
     })
 }
 
@@ -284,8 +305,8 @@ pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
     steps
         .map(|step| match step {
             origin::Step::Known(text) => Step::Known(text),
-            origin::Step::Of(unknown) => mem.get(unknown).source().map_or(Step::Made, Step::Of),
-            origin::Step::Made(_) => Step::Made,
+            origin::Step::Of(source) => Step::Of(source),
+            origin::Step::Made(text) => Step::Made(text),
             origin::Step::Join => Step::Join,
             origin::Step::Cut(places) => Step::Cut(places),
             origin::Step::Decode { plus } => Step::Decode { plus },

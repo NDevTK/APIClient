@@ -1,0 +1,215 @@
+//! What the paths of a page ask for, and when the answers come: a page is driven with a server that is a function, whose answers
+//! take a time that it says, and what each path printed is compared.
+
+use renderer_solver::{Answer, Ask, Came, Did, Explorer, Happened, Left, Reply, Visit, Waits};
+
+const ADDRESS: &str = "https://a.test/p/";
+
+/// What a test's server says to a request.
+type Server = fn(&Ask) -> Came;
+
+fn reply(status: u16, body: &str, took: f64) -> Came {
+    let answer = Answer::Reply(Reply {
+        status,
+        body: body.as_bytes().to_vec(),
+        ..Reply::default()
+    });
+    Came::Answer { answer, took }
+}
+
+/// Only what a visit asks leaves. The answer is the file's name, behind the milliseconds that this ends in.
+fn echo(ask: &Ask) -> Came {
+    if ask.marks.forced || ask.marks.pinned {
+        return Came::Unsent;
+    }
+    let path = ask.sent.address.trim_start_matches(ADDRESS);
+    let took = path.split('.').next_back().and_then(|t| t.parse().ok());
+    reply(200, path, took.unwrap_or(5.0))
+}
+
+struct Run {
+    /// Of each path that ended, or rests for good, in the order of their texts.
+    printed: Vec<Vec<String>>,
+    asked: Vec<String>,
+    lost: usize,
+    turns: u32,
+}
+
+/// `late`: requests are answered the last first, and only once nothing else is to be done.
+fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{source}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
+    let (mut open, mut asked) = (Vec::new(), Vec::new());
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        assert!(turns < 100_000, "it does not end: {source}");
+        let waits = explorer.turn(5000);
+        for ask in explorer.asks() {
+            asked.push(ask.sent.address.trim_start_matches(ADDRESS).to_owned());
+            open.push(ask);
+        }
+        if waits == Waits::New && late {
+            continue;
+        }
+        while let Some(ask) = open.pop() {
+            explorer.came(ask.number, server(&ask));
+            if late {
+                break;
+            }
+        }
+        if open.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+    }
+    let ended = explorer.ended.iter();
+    let mut printed: Vec<_> = ended.map(|end| end.printed.clone()).collect();
+    assert_eq!(explorer.threw(), [""; 0]);
+    let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+    assert_eq!(gaps, [""; 0]);
+    printed.sort();
+    asked.sort();
+    Run {
+        printed,
+        asked,
+        lost: explorer.ended.iter().filter(|end| end.waits).count(),
+        turns,
+    }
+}
+
+/// The same whatever comes first.
+fn check(source: &str, server: Server, printed: &[&[&str]], asked: &[&str]) -> usize {
+    let mut lost = 0;
+    for late in [false, true] {
+        let run = run(source, server, late, 1 << 32);
+        assert_eq!(run.printed, printed, "{late}: {source}");
+        assert_eq!(run.asked, asked, "{late}: {source}");
+        lost = run.lost;
+    }
+    lost
+}
+
+#[test]
+fn an_answer_comes_when_it_took_its_time() {
+    let source = "function get(a) { fetch(a).then(r => r.text()).then(print); }
+        get('b.30'); get('a.10'); setTimeout(print, 20, 'timer'); setTimeout(print, 40, 'last');";
+    let printed: &[&[&str]] = &[&["a.10", "timer", "b.30", "last"]];
+    check(source, echo, printed, &["a.10", "b.30"]);
+}
+
+/// The path of the visit asks, and the other, which may not, has its answers.
+#[test]
+fn an_answer_is_every_path_s_that_asked_the_same() {
+    let source = "if (name === 'a') print('true'); else print('false');
+        fetch('one').then(r => { print(r.status); return fetch('one'); }).then(r => print(r.ok));";
+    let run = run(source, echo, false, 1 << 32);
+    for first in ["false", "true"] {
+        let printed = vec![first.to_owned(), "200".to_owned(), "true".to_owned()];
+        assert!(run.printed.contains(&printed), "{:?}", run.printed);
+    }
+}
+
+#[test]
+fn a_path_whose_request_does_not_leave_goes_on_with_its_timers() {
+    let source = "if (name === 'a') { fetch('admin').then(r => print('never')); setTimeout(print, 9, 'timer'); }";
+    let lost = check(source, echo, &[&[], &["timer"]], &["admin"]);
+    assert_eq!(lost, 1);
+}
+
+#[test]
+fn a_failure_is_an_answer() {
+    let fails = |_: &Ask| Came::Answer {
+        answer: Answer::Failed,
+        took: 1.0,
+    };
+    let source =
+        "fetch('x').catch(e => print(e.name)); fetch('about:x').catch(e => print('none'));";
+    check(source, fails, &[&["none", "TypeError"]], &["x"]);
+}
+
+/// Paths that hold more than there is memory for run again to where they stood, and have each answer at the moment they had it.
+#[test]
+fn worlds_that_are_made_again_have_their_answers() {
+    let source = "var s = '', kept = [];
+        function fill() { for (var i = 0; i < 30000; i++) kept.push({ i: i, s: s }); }
+        function step(i) {
+            if (name.includes('f' + i)) s += i;
+            fill();
+            fetch('a' + i + '.' + (30 - 9 * i)).then(r => r.text()).then(t => { s += t; if (i < 2) step(i + 1); });
+            fetch('b' + i + '.12').then(r => r.text()).then(t => { s += t; });
+            setTimeout(() => { s += 't' + i; fill(); }, 11);
+        }
+        step(0); setTimeout(() => print(s, kept.length), 500);";
+    let all = |ask: &Ask| {
+        let marks = Default::default();
+        echo(&Ask {
+            marks,
+            ..ask.clone()
+        })
+    };
+    let (free, short) = (
+        run(source, all, false, 1 << 32),
+        run(source, all, true, 1 << 26),
+    );
+    assert!(free.printed.len() >= 8, "{:?}", free.printed);
+    assert_eq!(free.printed, short.printed);
+    println!("{} turns, and {} with less memory", free.turns, short.turns);
+    assert!(short.turns > free.turns, "no path ran again");
+}
+
+/// Each name as its first header was written.
+#[test]
+fn header_names_are_sent_as_they_were_written() {
+    let source = "var a = new Request('a', { method: 'POST', body: 'b', headers: { 'X-One': '1' } });
+        a.headers.append('x-ONE', '2'); a.headers.set('x-Two', '3'); fetch(a); fetch('b', { headers: { ACCEPT: 'c' } });";
+    let says = |ask: &Ask| {
+        let headers: Vec<String> = ask.sent.headers.iter().map(|of| of.0.clone()).collect();
+        let expected: &[&str] = match ask.sent.body {
+            Some(_) => &["X-One", "Content-Type", "X-One", "x-Two"],
+            None => &["ACCEPT"],
+        };
+        assert_eq!(headers, expected);
+        echo(ask)
+    };
+    check(source, says, &[&[]], &["a", "b"]);
+}
+
+/// What a page does on the visit's own path is said once, and nothing of what it does on the others.
+#[test]
+fn the_visit_alone_says_what_it_does() {
+    let store = renderer_page::store();
+    let markup = "<title>t</title><script>if (name === 'admin') { localStorage.admin = 1; document.cookie = 'admin=1'; location = 'admin'; }
+        for (var i = 0; i < 300; i++) { localStorage.i = i; } if (name.length > 3) { localStorage.long = 1; } location = 'next';</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    let mut turns = 0;
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+        turns += 1;
+        assert!(turns < 10_000, "it ends");
+    }
+    let stored =
+        |of: &&Happened| matches!(of, Happened::Stored { key: Some(key), .. } if key == "i");
+    let (mut happened, mut left) = (Vec::new(), Vec::new());
+    for (_, did) in &explorer.did {
+        match did {
+            Did::Here(of) => happened.push(of),
+            Did::Left(Left::To { sent, .. }) => {
+                left.push(sent.address.trim_start_matches(ADDRESS));
+            }
+            Did::Left(left) => panic!("{left:?}"),
+        }
+    }
+    let others = happened.iter().copied().filter(|of| !stored(of));
+    let others: Vec<&Happened> = others.collect();
+    let title = Happened::Title("t".to_owned());
+    assert_eq!(
+        others,
+        [&title, &Happened::ContentLoaded, &Happened::Loaded]
+    );
+    assert_eq!(happened.iter().copied().filter(stored).count(), 300);
+    assert_eq!(left, ["next"]);
+    // The others are records, which say how their paths came to be.
+    assert_eq!(explorer.records.len(), 2);
+}

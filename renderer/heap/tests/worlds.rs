@@ -290,9 +290,26 @@ fn run(seed: u64, steps: usize, most: usize) {
     let mut random = Random(seed);
     let mut world = World::new(&heap);
     let mut model = begin(&mut world);
+    for _ in 0..random.below(sized(300, 20)) {
+        step(&mut world, &mut model, &mut random);
+    }
+    // The baseline of the parks, which every other world leaves here.
+    let next = world.fork();
+    let mut baseline = world.switch(next);
     let mut others: Vec<(Root, Model)> = Vec::new();
     for _ in 0..steps {
         match random.below(60) {
+            12..=13 if !others.is_empty() => {
+                let i = random.below(others.len());
+                let (root, other) = others.swap_remove(i);
+                let parked = root.park(&baseline);
+                drop(root);
+                let was = world.switch(baseline);
+                let root = world.resume(&parked);
+                baseline = world.switch(was);
+                assert!(root.park(&baseline) == parked, "a park resumed is the same");
+                others.push((root, other));
+            }
             0..=1 if others.len() < most => others.push((world.fork(), model.clone())),
             2..=7 if !others.is_empty() => {
                 let i = random.below(others.len());
@@ -322,7 +339,7 @@ fn run(seed: u64, steps: usize, most: usize) {
         model = other;
         check(&mut world, &mut model);
     }
-    drop(world);
+    drop((world, baseline));
     assert_eq!(heap.held(), empty, "units left after every world is gone");
 }
 

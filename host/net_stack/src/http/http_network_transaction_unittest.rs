@@ -29,7 +29,7 @@ use crate::socket::socket_test_util::*;
 use crate::socket::stream_socket::StreamSocket;
 use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use crate::ssl::ssl_config::NextProto;
-use crate::url::gurl::Gurl;
+use url::Url;
 
 use IoMode::{Async, Synchronous};
 
@@ -147,7 +147,7 @@ impl Session {
             }),
         );
         let is_for_get_to_http_proxy =
-            self.proxy_chain.is_get_to_proxy_allowed() && request.url.scheme_is("http");
+            self.proxy_chain.is_get_to_proxy_allowed() && request.url.scheme() == "http";
         let stream = HttpBasicStream::new(handle, is_for_get_to_http_proxy, Box::new(FixedClock));
         entry.stream.replace(Rc::downgrade(&stream));
         stream
@@ -264,9 +264,8 @@ impl TestCompletionCallback {
 
 fn request(method: &str, url: &str) -> HttpRequestInfo {
     HttpRequestInfo {
-        url: Gurl::new(url),
         method: method.as_bytes().to_vec(),
-        ..HttpRequestInfo::default()
+        ..HttpRequestInfo::new(Url::parse(url, None).expect("an address"))
     }
 }
 

@@ -7,20 +7,23 @@
 //! Residual: a signal that is aborted once the request is on its way changes nothing. It comes with `Cancel`.
 
 use crate::abort;
+use crate::address::{self, Resolved};
 use crate::body::{self, extracted};
 use crate::given::Given;
 use crate::headers::{self, Guard, Headers, is_token};
 use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
-use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, resolved};
+use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request};
+use crate::window;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Machine, Next, Step};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
+use url::Url;
 
 /// The members of a RequestInit by their places in what one is converted to.
 #[derive(Clone, Copy)]
@@ -66,17 +69,21 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         Some(from) => (call.mem.get(from).address, call.mem.get(from).how()),
         None => {
             let said = text::whole(store, call.mem, input);
-            let Some(url) = resolved(call.interpreter, call.mem, &said) else {
+            let document = window::document(call.interpreter, call.mem);
+            let found = address::resolve(call.interpreter, call.mem, document, input);
+            let Resolved::Is(address) = found else {
                 return Err(type_error(
                     call,
                     &format!("Failed to parse URL from {said}"),
                 ));
             };
+            let url = Url::parse(&text::whole(store, call.mem, address).to_string(), None);
+            let url = url.expect("an address that was resolved");
             if !url.username().is_empty() || !url.password().is_empty() {
                 let why = "Request cannot be constructed from a URL that includes credentials: ";
                 return Err(type_error(call, &format!("{why}{said}")));
             }
-            (text::of_str(call.mem, &url.href()), How::FETCH)
+            (address, How::FETCH)
         }
     };
     if let Some(mode) = of(call.mem, Init::Mode) {
@@ -169,10 +176,10 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         ));
     }
     if let Some(given) = given {
-        let (bytes, kind) = extracted(store, call.mem, given)?;
+        let (bytes, kind) = extracted(call.interpreter, call.mem, given)?;
         call.mem.edit(r).body = bytes;
         if let Some(kind) = kind {
-            body::typed(store, call.mem, headers, kind);
+            body::typed(store, call.mem, headers, &kind);
         }
     } else if let Some(from) = from.filter(|_| old != Value::NULL) {
         if call.mem.get(from).is_used != 0 {
@@ -250,8 +257,14 @@ pub const REQUEST: &[Built] = &[
     }),
 ];
 
-pub const WINDOW: &[Built] = &[steps("fetch", 0, |s| {
+pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     let given = [s.given(0), s.given(1)];
+    let fields = s.mem.get(Row::at(given[1])).cells;
+    if s.stage() == 0 {
+        let given = fields.get(s.mem, Init::Body as u32).unwrap_or(Value::HOLE);
+        return body::prepare(s, given, OWN, 1);
+    }
+    fields.set(s.mem, Init::Body as u32, s.at(OWN));
     let (this, callee) = (s.at(B), s.object(A));
     let mut call = Call {
         interpreter: s.interpreter,

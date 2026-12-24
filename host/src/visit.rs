@@ -1,0 +1,146 @@
+//! The person's visit of an address: the request that asks for its document, and what came of it.
+
+use std::time::Instant;
+
+use apiclient_zone::chrome_request::CacheMode;
+use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
+use apiclient_zone::request_referrer::ReferrerPolicy;
+use fetch_metadata::Mode;
+use url::Url;
+
+use crate::fetch::{
+    DocumentRecord, FetchRequest, Outcome, UNASKED_REDIRECT, is_attachment, origin_of_url,
+    stated_policy,
+};
+
+/// The name of the document at the root of the person's page.
+const ROOT: &str = "p1";
+
+/// What a navigation asks for.
+pub struct To<'a> {
+    pub address: &'a str,
+    /// Under a reload's.
+    pub cache_mode: CacheMode,
+    /// The document that asked, now or when the entry was made: HTML §7.4.1.2 "initiator origin" and "request referrer". None for
+    /// an address that the person named.
+    pub by: Option<&'a DocumentRecord>,
+    /// Whether the person does it now, and no page by itself.
+    pub is_person: bool,
+    pub form: Option<Form>,
+}
+
+/// What a form that a page submits sends with the address.
+pub struct Form {
+    pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+}
+
+/// A navigation: destination `document`, mode `navigate`, credentials `include`. In Chrome 159.0.8154.112 a reload and a traversal
+/// speak as the document that asked for the entry's first (`Sec-Fetch-Site`, `Referer`, a cookie's `SameSite`) and state the
+/// person's act, a page's `history.back()` too; `location.reload()` speaks as the page itself.
+pub fn request(to: To<'_>) -> FetchRequest {
+    let form = to.form.unwrap_or(Form {
+        method: "GET".to_owned(),
+        headers: Vec::new(),
+        body: None,
+    });
+    let headers = form.headers.into_iter();
+    FetchRequest {
+        // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
+        cache_mode: match form.method.as_str() {
+            "POST" => CacheMode::NoCache,
+            _ => to.cache_mode,
+        },
+        method: form.method,
+        url: to.address.to_owned(),
+        destination: "document".to_owned(),
+        mode: Mode::Navigate,
+        credentials: "include".to_owned(),
+        referrer: to.by.map_or("no-referrer".to_owned(), |by| by.url.clone()),
+        referrer_policy: to
+            .by
+            .map_or(ReferrerPolicy::UnsafeUrl, |by| by.referrer_policy),
+        page_headers: headers
+            .map(|(name, value)| (name.into_bytes(), value.into_bytes(), Bytes::Concrete))
+            .collect(),
+        body_class: match form.body {
+            Some(_) => Body::Concrete,
+            None => Body::None,
+        },
+        body: form.body,
+        provenance: match to.is_person {
+            true => Reach::Observed,
+            false => Reach::Derived,
+        },
+        pinned: Pinned::Unpinned,
+        driven: Driven::Undriven,
+        address: Bytes::Concrete,
+        actor: match to.is_person {
+            true => Actor::Tool,
+            false => Actor::Page,
+        },
+        unsafe_request: false,
+        use_cors_preflight: false,
+        integrity: String::new(),
+        not_before: Instant::now(),
+        client: to.by.cloned(),
+        user_activation: to.is_person,
+        asker: Role::Person.into(),
+        asks_redirects: false,
+        keepalive: false,
+    }
+}
+
+/// The document that a visit came to: the zone's record of it, at the address of its response, the MIME type of that response
+/// and its bytes.
+pub struct Document {
+    pub record: DocumentRecord,
+    /// `document.referrer`: that of the request, whose redirects may have cut it.
+    pub referrer: String,
+    pub computed_type: String,
+    pub body: Vec<u8>,
+}
+
+/// The document of a visit of `address`, or why there is none. None within where the page stays that is there: HTML §7.4.5
+/// Populating a session history entry makes none of a 204 or a 205, nor of an attachment, which is to be downloaded.
+///
+/// Residual. Not covered: the download, whose bytes are let go. The next diff keeps them as a file for the person. Absence shows as
+/// a link to a file after which nothing happens.
+pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, String> {
+    let response = match outcome {
+        Outcome::Response(response) => response,
+        Outcome::Declined(why) => return Err(format!("the zone refused {address}: {why}")),
+        Outcome::NetworkError { why, .. } => {
+            return Err(format!("{address} is a network error: {why}"));
+        }
+        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
+    };
+    let url = response.url_list.last();
+    let url = url.expect("a response's URL list is never empty").clone();
+    let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
+    eprintln!(
+        "[host] @SEED {}",
+        serde_json::json!({"seed": address, "url": url, "status": response.status,
+                           "computedType": response.computed_type, "bytes": response.body.len()})
+    );
+    if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
+        return Ok(None);
+    }
+    Ok(Some(Document {
+        referrer: response.referrer.unwrap_or_default(),
+        record: DocumentRecord {
+            name: ROOT.to_owned(),
+            url,
+            origin,
+            referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
+            record: DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+        },
+        computed_type: response.computed_type,
+        body: response.body,
+    }))
+}

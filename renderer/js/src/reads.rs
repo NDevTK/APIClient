@@ -1,12 +1,16 @@
 //! What a page asks of a text from outside with the native functions of a text: each is a cut of it, a place in it, or a
 //! question about one of the two, so that every text answers it by what it holds.
 
+use crate::assumed::Assumed;
 use crate::convert::integer;
-use crate::machine::{A, B, C, D, Machine, Next, Operands, Step, operands};
+use crate::keys::TEXTS;
+use crate::machine::{A, B, C, D, E, Early, Machine, Next, Operands, Step, operands};
 use crate::measure::{self, Negative};
-use crate::object::ObjectValue;
+use crate::need;
+use crate::object::{Class, ObjectValue, Row};
 use crate::operate;
 use crate::pattern;
+use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{Name, Store};
 use crate::text;
@@ -238,47 +242,159 @@ pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// What stands before the first `separator`, a text of one unit, in `left`, and what behind it; `None` if the path has none there.
+/// It is asked of the path, and `cell`, a hole at first, holds the place meanwhile.
+pub fn parted(
+    step: &mut Step<'_, '_>,
+    left: Value,
+    separator: Value,
+    cell: usize,
+) -> Early<Option<[Value; 2]>> {
+    let Some((before, place)) = up_to(step, left, separator, cell)? else {
+        return Ok(None);
+    };
+    let at = example(step.mem, place).and_then(Value::as_number);
+    let mut behind = Value::number(at.expect("a place has its number") + 1.0);
+    if known(step.mem, place).is_none() {
+        behind = unknown::derived(step.mem, &[place], behind);
+        measure::added(step.mem, behind, place, 1);
+    }
+    Ok(Some([before, from(step, left, behind)]))
+}
+
+/// The same, where the separator goes with what is behind it.
+pub fn parted_before(
+    step: &mut Step<'_, '_>,
+    left: Value,
+    separator: Value,
+    cell: usize,
+) -> Early<Option<[Value; 2]>> {
+    let parts = up_to(step, left, separator, cell)?;
+    Ok(parts.map(|(before, place)| [before, from(step, left, place)]))
+}
+
+/// What a text holds from a place on.
+fn from(step: &mut Step<'_, '_>, left: Value, place: Value) -> Value {
+    let places = [place, Value::double(f64::INFINITY)];
+    let store = step.interpreter.store;
+    measure::cut(store, step.mem, left, places, Negative::FromEnd)
+}
+
+/// What stands before the first `separator`, and its place.
+fn up_to(
+    step: &mut Step<'_, '_>,
+    left: Value,
+    separator: Value,
+    cell: usize,
+) -> Early<Option<(Value, Value)>> {
+    let store = step.interpreter.store;
+    if step.at(cell) == Value::HOLE {
+        let place = first(store, step.mem, left, separator);
+        step.set(cell, place);
+        step.work.charge(1);
+    }
+    let place = step.at(cell);
+    let there = Question::Compare(Compare::GreaterEqual, place, Value::int(0));
+    let asks = measure::before_cut(store, step.mem, left, place);
+    if let Some(question) = asks {
+        return Err(Next::Ask(question));
+    }
+    step.set(cell, Value::HOLE);
+    if unknown::fixed(store, step.mem, there) != Some(true) {
+        return Ok(None);
+    }
+    let places = [Value::int(0), place];
+    let before = measure::cut(store, step.mem, left, places, Negative::FromEnd);
+    Ok(Some((before, place)))
+}
+
 /// `split` of an unknown's text at one unit: whether another one stands in what is left is asked of the path before each
 /// piece. The operands are what is left, the unit, and its place there once that is known, and the array.
 ///
 /// A text may hold any number of pieces, so the paths have no end: the scheduler ranks them.
 pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
-    let store = step.interpreter.store;
-    let [left, separator, mut place] = [step.at(A), step.at(B), step.at(C)];
-    if place == Value::HOLE {
-        if step.at(D) == Value::HOLE {
-            let array = step.array(List::default());
-            step.set(D, array);
-        }
-        place = first(store, step.mem, left, separator);
-        step.set(C, place);
-        step.work.charge(1);
+    if step.at(D) == Value::HOLE {
+        let array = step.array(List::default());
+        step.set(D, array);
     }
     let array = step.object(D);
-    if let Some(question) = measure::before_cut(store, step.mem, left, place) {
-        return Next::Ask(question);
-    }
-    let there = Question::Compare(Compare::GreaterEqual, place, Value::int(0));
-    if unknown::fixed(store, step.mem, there) == Some(true) {
-        let places = [Value::int(0), place];
-        let piece = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-        step.interpreter.push(step.mem, array, piece);
-        let at = example(step.mem, place)
-            .and_then(Value::as_number)
-            .expect("a place has its number");
-        let mut behind = Value::number(at + 1.0);
-        if known(step.mem, place).is_none() {
-            behind = unknown::derived(step.mem, &[place], behind);
-            measure::added(step.mem, behind, place, 1);
+    let [left, separator] = [step.at(A), step.at(B)];
+    match need!(parted(step, left, separator, C)) {
+        Some([piece, left]) => {
+            step.interpreter.push(step.mem, array, piece);
+            step.set(A, left);
+            Next::More
         }
-        let places = [behind, Value::double(f64::INFINITY)];
-        let left = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-        step.set(A, left);
-        step.set(C, Value::HOLE);
-        return Next::More;
+        None => {
+            step.interpreter.push(step.mem, array, left);
+            Next::Return(Value::object(array))
+        }
     }
-    step.interpreter.push(step.mem, array, left);
-    Next::Return(Value::object(array))
+}
+
+/// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has
+/// such a property is asked of the path, and only then which one it is. The object, the key, a `Row` of the names so far, the
+/// object that is looked at, and its own names.
+pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
+    let store = step.interpreter.store;
+    let (from, key) = (step.at(A), step.at(B));
+    if step.stage() == 0 {
+        let names = Row::of(step.mem, List::default());
+        step.set(C, Row::value(names));
+        step.set(D, from);
+        step.enter(1);
+    }
+    if step.stage() == 1 {
+        if step.at(E) != Value::HOLE {
+            let own = step.mem.get(step.row(E)).cells;
+            for i in 0..own.len() {
+                let name = Key::from_kept(own.get(step.mem, i).expect("a key"));
+                let (names, name) = (step.row(C), name.value(step.mem));
+                Row::push(step.mem, names, name);
+            }
+            let above = step.mem.get(step.object(D)).prototype;
+            step.set(D, above.some().map_or(Value::HOLE, Value::object));
+            step.set(E, Value::HOLE);
+        }
+        if step.at(D) != Value::HOLE {
+            if step.mem.get(step.object(D)).is(Class::Proxy) {
+                Assumed::Property.mark(step.mem, step.interpreter.path);
+                return Next::Return(step.interpreter.item_by_example(step.mem, from, key));
+            }
+            let which = Value::int(i32::from(TEXTS));
+            return step.run(Machine::Keys, [step.at(D), which], E, 1);
+        }
+        step.enter(2);
+    }
+    let names = step.mem.get(step.row(C)).cells;
+    let names: Vec<Value> = (0..names.len())
+        .map(|i| names.get(step.mem, i).expect("a name"))
+        .collect();
+    // Half of what is left at a time, whatever the text at hand is: a path that another text leads here is asked the same.
+    let mut left = &names[..];
+    let mut asked = left;
+    while !asked.is_empty() {
+        let question = match asked {
+            [name] => Question::Compare(Compare::StrictEqual, key, *name),
+            names => {
+                let spelled = names.iter().map(|name| text::whole(store, step.mem, *name));
+                let spelled: Vec<String> = spelled.map(|name| pattern::literal(&name)).collect();
+                let pattern = format!("^(?:{})$", spelled.join("|"));
+                step.work.charge(pattern.len() as u64);
+                Question::Match(pattern::ready(store, &pattern, ""), key, 0)
+            }
+        };
+        match unknown::fixed(store, step.mem, question) {
+            None => return Next::Ask(question),
+            Some(true) => left = asked,
+            Some(false) => left = &left[asked.len()..],
+        }
+        if known(step.mem, key).is_some() {
+            return Next::Become(Machine::GetValue, operands([from, key]));
+        }
+        asked = &left[..left.len().div_ceil(2)];
+    }
+    Next::Return(Value::UNDEFINED)
 }
 
 /// The texts that spell one with escapes: `%XX` alone or in Unicode §3.9 UTF-8's well-formed sequences, and anything else.
@@ -322,6 +438,30 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
     let v = unknown::derived(step.mem, &[of], decoded);
     unknown::made(store, step.mem, v, Made::Decoded(of));
     Next::Return(v)
+}
+
+/// The units of a text from one place to another: of an unknown's, an unknown that
+/// knows them as they lie in the text at hand.
+pub(crate) fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
+    let whole = unknown::example(mem, of).expect("a text that was matched");
+    let v = text::cut(store, mem, whole, from, to - from);
+    if unknown::known(mem, of).is_some() {
+        return v;
+    }
+    unknown::derived(mem, &[of], v)
+}
+
+/// URL §5.1 application/x-www-form-urlencoded parsing of a name or a value, which every text has. An unknown's says that it was
+/// decoded, so that whoever compares it seeks a text with its escapes.
+pub fn form(store: &Store, mem: &mut Mem, of: Value) -> Value {
+    let text = example(mem, of).filter(|v| text::is_text(*v));
+    let decoded = text.and_then(|text| text::decode(store, mem, text, true));
+    if known(mem, of).is_some() {
+        return decoded.expect("a name or a value of a form is a text");
+    }
+    let v = unknown::derived(mem, &[of], decoded.unwrap_or(Value::HOLE));
+    unknown::made(store, mem, v, Made::Decoded(of));
+    v
 }
 
 /// ECMAScript §19.2.6.5 Decode ( string, preserveEscapeSet ), of a text that spells none.

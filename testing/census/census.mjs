@@ -1,12 +1,12 @@
 /* The standing real-site census (CLAUDE.md, Build and testing): the shipped host's run of each seed at one SHA,
  * one seed at a time under `nice -n 19`, and the crashes and DFAIL sites those runs reached, by construct.
  *   census.mjs build <sha> <artifacts-root> [--lane <name>]  freeze and build native-host, copy its artifacts out
- *                                              (or reuse); the lane picks the build slot (frozen_snapshot.sh)
+ *                                              (or reuse); the lane names the worktree it is built in
  *   census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m]
  *              [--chrome-loads n]                each seed's Chrome loads, its engine run, then the oracle
  *   census.mjs table <out-dir>                   the crash table again, from the per-seed summaries
- * Per seed `run` writes <id>.engine.json (the summary), <id>.result.json.gz (the surface: the host's whole
- * `@RESULT`, or where it printed none, its `@RESULTDELTA` partials folded) and
+ * Per seed `run` writes <id>.engine.json (the summary), <id>.result.json.gz (what the solver said of the seed's pages,
+ * testing/solver_result.mjs) and
  * <id>.records.jsonl.gz (the stderr records); census.{md,json} is the table and chrome/ holds the oracle's
  * loads. A crash identity is the construct's file and message, never its line (terminalOf, crashKey); a DFAIL a
  * release build crossed is `_instanceGaps`'s siteFile and message. One run of a live site is not a
@@ -19,8 +19,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 
-import { resultFold } from './result_delta.mjs';
-import { trustAnchorArgs } from '../../engine/native_host.mjs';
+import { solverResult } from '../solver_result.mjs';
+import { trustAnchorArgs } from '../../tools/host_build.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /* The cgroup v1 memory controller's directory of this process, from /proc/self/cgroup's `memory` line; null where
@@ -30,7 +30,6 @@ function ownMemoryCgroup() {
   return line ? join('/sys/fs/cgroup/memory', line.split(':')[2]) : null;
 }
 const CGROUP = process.env.CENSUS_CGROUP || ownMemoryCgroup();
-const STORE = process.env.APICLIENT_OBJ_STORE || '/tmp/apiclient-frozen/objstore';
 const GRACE_S = 300;
 
 const die = (msg) => { console.error('[census] ' + msg); process.exit(2); };
@@ -59,8 +58,7 @@ export const fold = (s) => String(s).replace(/0x[0-9a-f]+/gi, '0x#').replace(/[0
 const fileOf = (at) => String(at).replace(/:\d+(:\d+)?$/, '');
 
 /* A child stream's lines, each handed to `onLine(head, buf, bytes)` with its first 16 bytes, its bytes when it
-   fits in `cap` (else null) and its length, so a line is never held past `cap`: a host's `@RESULT` and `@PARK`
-   lines can outgrow the longest string V8 holds. `cap` is a number or a function of the line's first 16 bytes. */
+   fits in `cap` (else null) and its length, so a line is never held past `cap`. `cap` is a number or a function of the line's first 16 bytes. */
 function splitLines(stream, capOf, onLine) {
   let parts = [], bytes = 0, head = Buffer.alloc(0), over = false;
   const end = () => {
@@ -83,8 +81,8 @@ function splitLines(stream, capOf, onLine) {
   stream.on('end', () => { if (bytes > 0) end(); });
 }
 const RESULT_CAP = 128 * 1048576, STDERR_LINE_CAP = 4 * 1048576;
-/* The zone prints each instance of the person's world's result document on stderr (session.rs's finish), which is
-   as long as a `@RESULT`. */
+/* The zone prints each instance of the person's world's result document on stderr (session.rs's finish), which can
+   outgrow the longest string V8 holds. */
 const OBSERVED_HEAD = '[host] @OBSERVED';
 const stderrCap = (head) => head === OBSERVED_HEAD ? RESULT_CAP : STDERR_LINE_CAP;
 
@@ -102,53 +100,44 @@ function observedResultOf(line) {
   return null;
 }
 
-/* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed).
-   engine/qjs's DCHECK and DFAIL share one plain record, `@WHY <reason> (<file>:<line>)` (quickjs-check.h),
-   which is read with no `cond`, since the line does not say which of the two it was. */
+/* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed). */
 function recordOf(line) {
-  const q = /^@WHY (.*) \(([^()\s]+:\d+)\)$/.exec(line);
-  if (q) return { name: '@WHY', body: { phase: 'assert', cond: null, at: q[2], reason: q[1] } };
   const m = /^(?:\[host\] )?(@[A-Z][A-Z0-9_]*) (\{.*)$/.exec(line);
   if (!m) return null;
   try { return { name: m[1], body: JSON.parse(m[2]) }; } catch { return { name: m[1], body: null, raw: m[2].slice(0, 2000) }; }
 }
 
 /* ── build ── */
+/* The commit the programs of a directory are of, and null for a directory that `build` did not make. */
 function stampOf(dir) {
-  const f = join(dir, 'qjs.mjs.build.json');
-  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+  const f = join(dir, 'COMMIT');
+  return existsSync(f) ? readFileSync(f, 'utf8').trim() : null;
 }
 
+const PROGRAMS = ['apiclient-host', 'apiclient-net-process', 'apiclient-renderer-process'];
+
+/* A release build of a commit, from a worktree of its own. */
 function build(sha, artifactsRoot, lane) {
   const full = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', sha + '^{commit}'], { encoding: 'utf8' });
   if (full.status !== 0) die(`${sha} is not a commit here: ${full.stderr}`);
   const head = full.stdout.trim();
   const out = join(artifactsRoot, 'census-' + head.slice(0, 8));
-  /* A census is a release build: a dev build aborts each seed at the first unbuilt construct its page reaches
-     (a stylesheet declaring a property Chrome ships and this engine has not built is most pages), while a release
-     run records every crossed DFAIL site in the seed's gap list and continues, which is what the census reports. */
-  const have = stampOf(out);
-  if (have && have.head === head && have.assertRegime !== 'release')
-    die(`${out} holds a ${have.assertRegime} build of ${head}; a census reads a release build — remove it or name another root`);
-  if (have && have.head === head && ['apiclient-host', 'apiclient-net-process', 'qjs.cwasm', 'qjs.wasm'].every((f) => existsSync(join(out, f)))) {
-    console.log(`[census] reusing ${out} (${have.assertRegime})`);
+  if (stampOf(out) === head && PROGRAMS.every((f) => existsSync(join(out, f)))) {
+    console.log(`[census] reusing ${out}`);
     return out;
   }
-  const r = spawnSync(join(ROOT, 'engine', 'frozen_snapshot.sh'),
-                      [head, lane, 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host', 'release'],
-                      { cwd: ROOT, stdio: 'inherit',
-                        env: { ...process.env, APICLIENT_OBJ_STORE: STORE } });
-  const snap = join(process.env.FROZEN_SNAPSHOT_ROOT || '/tmp/apiclient-frozen', `snap-${lane}-${head.slice(0, 8)}`);
-  const files = { 'apiclient-host': 'engine/host/out/apiclient-host', 'apiclient-net-process': 'engine/host/out/apiclient-net-process',
-                  'qjs.cwasm': 'engine/host/out/abi/qjs.cwasm', 'qjs.wasm': 'engine/host/out/abi/qjs.wasm', 'qjs.mjs.build.json': 'engine/host/out/abi/qjs.mjs.build.json' };
-  const missing = Object.values(files).filter((f) => !existsSync(join(snap, f)));
-  if (missing.length) die(`the build of ${head} (exit ${r.status}) left no ${missing.join(', ')} in ${snap}`);
+  const tree = join(os.tmpdir(), `census-${lane}-${head.slice(0, 8)}`);
+  const git = (...args) => spawnSync('git', ['-C', ROOT, 'worktree', ...args], { stdio: 'inherit' });
+  if (git('add', '--detach', tree, head).status !== 0) die(`no worktree of ${head} at ${tree}`);
+  const r = spawnSync('node', ['tools/host_build.mjs'], { cwd: tree, stdio: 'inherit' });
   mkdirSync(out, { recursive: true });
-  for (const [to, from] of Object.entries(files)) copyFileSync(join(snap, from), join(out, to));
-  const stamp = stampOf(out);
-  if (stamp.head !== head) die(`${out}'s stamp names ${stamp.head}, not ${head}`);
-  if (stamp.assertRegime !== 'release') die(`the build of ${head} stamped ${stamp.assertRegime}, not release`);
-  console.log(`[census] built ${head} (${stamp.assertRegime}, build exit ${r.status}) -> ${out}`);
+  if (r.status === 0) {
+    for (const f of PROGRAMS) copyFileSync(join(tree, 'out', f), join(out, f));
+    writeFileSync(join(out, 'COMMIT'), head + '\n');
+  }
+  git('remove', '--force', tree);
+  if (r.status !== 0) die(`the build of ${head} ended with ${r.status}`);
+  console.log(`[census] built ${head} -> ${out}`);
   return out;
 }
 
@@ -163,59 +152,27 @@ async function waitForRoom(needMiB, id) {
   }
 }
 
-/* What a partial's surface held, by the engine work retired when it was read, so two runs compare at equal work and not at
-   the stop, which depends on the box: the addresses loaded as scripts (and those a drive asked for), and the calls. */
-const SCRIPT_DOORS = new Set(['document-script', 'injected-script', 'module-import', 'script-element']);
-function growthOf(doc, atS) {
-  const rows = doc.fetchCallSites ?? [];
-  const count = (p) => new Set(rows.filter(p).map((c) => `${c.method} ${c.url}`)).size;
-  return { atS, work: doc._workRetired ?? null, scripts: count((c) => SCRIPT_DOORS.has(c.door)),
-           drivenScripts: count((c) => SCRIPT_DOORS.has(c.door) && c.driven), calls: count((c) => c.kind === 'call') };
-}
-
 /* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
-   `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own park-and-print
-   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
-   counts from the seed's document (`@SEED`): the host's first run of an engine compiles its module, tens of seconds of
-   CPU before any engine runs, so a clock from the spawn would measure the compiler (`seedS` states what came before).
-   A host that states no seed within SEED_S is stopped by that. */
+   `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own way to an
+   end) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
+   counts from the seed's document (`@SEED`), and `seedS` states what came before. A host that states no seed within SEED_S
+   is stopped by that. */
 const SEED_S = 600;
-/* The compiled module the host was built with, or, beside a host built alone, the engine module it compiles itself. */
-function engineArgs(art) {
-  const compiled = join(art, 'qjs.cwasm');
-  return existsSync(compiled) ? ['--engine', compiled] : ['--engine', join(art, 'qjs.wasm'), '--store', STORE];
-}
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
   /* The host's profile, fresh for each seed, so no seed's run starts from another's product. */
   const userData = mkdtempSync(join(os.tmpdir(), `census-${seed.id}-`));
   const args = ['-n', '19', 'prlimit', `--data=${capMiB * 1048576}:`, join(art, 'apiclient-host'),
-                ...engineArgs(art), '--user-data-dir', userData,
-                '--net-process', join(art, 'apiclient-net-process'), ...trustAnchorArgs(), '--seed', seed.url];
+                '--user-data-dir', userData, ...trustAnchorArgs(), '--seed', seed.url];
   const t0 = Date.now();
   let seedS = null;
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;
-  const fold = resultFold();
-  let foldLost = null;
-  const records = [], counts = {}, loose = [], growth = [];
+  let otherStdout = 0;
+  const solver = solverResult();
+  const records = [], counts = {}, loose = [];
   const sends = [], paid = [], declined = [], logs = [], observedResults = [];
   let why = null, err = null, panic = null;
-  let resultBytes = 0, resultsOverCap = 0, lastPrintedKept = false;
-  splitLines(child.stdout, RESULT_CAP, (head, buf, bytes) => {
-    if (head.startsWith('@RESULTDELTA ')) {
-      partials++; deltaBytes += bytes;
-      if (foldLost !== null) return;
-      if (!buf) { foldLost = `a delta of ${bytes} bytes, over the ${RESULT_CAP}-byte cap`; return; }
-      try { fold.apply(buf.subarray(13).toString('utf8')); } catch (e) { foldLost = String(e.message); return; }
-      growth.push(growthOf(fold.document(), Math.round((Date.now() - t0) / 100) / 10));
-    } else if (head.startsWith('@RESULT ')) {
-      resultBytes = bytes;
-      lastPrintedKept = buf !== null;
-      if (buf) lastResult = buf.subarray(8).toString('utf8'); else resultsOverCap++;
-    } else if (head.startsWith('@PARK ')) parkBytes += bytes;
-    else otherStdout++;
-  });
+  splitLines(child.stdout, STDERR_LINE_CAP, () => { otherStdout++; });
   let panicNext = false, stderrOverCap = 0;
   splitLines(child.stderr, stderrCap, (head, buf) => {
     if (!buf) { stderrOverCap++; return; }
@@ -239,6 +196,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     counts[r.name] = (counts[r.name] || 0) + 1;
     records.push(r);
     const b = r.body || {};
+    if (r.body) solver.take(r.name, r.body);
     if (r.name === '@SEED' && seedS === null) seedS = (Date.now() - t0) / 1000;
     if (r.name === '@SEND') {
       const dest = (b.headers || []).find((h) => /^sec-fetch-dest:/i.test(h));
@@ -272,53 +230,30 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   clearInterval(timer);
   const wallS = Math.round((Date.now() - t0) / 1000);
 
-  /* No whole document (the root went, or the host was killed): the surface its partials stated. */
-  const resultFrom = lastResult !== null ? 'whole' : partials && foldLost === null ? 'deltas' : null;
-  if (resultFrom === 'deltas') lastResult = JSON.stringify(fold.document());
-  /* What the run printed is kept before anything reads it, so a reader that fails loses no visit to the site. */
-  if (lastResult !== null) writeFileSync(join(outDir, seed.id + '.result.json.gz'), gzipSync(lastResult));
+  /* What the run said is kept before anything reads it, so a reader that fails loses no visit to the site. */
+  const result = solver.document();
+  writeFileSync(join(outDir, seed.id + '.result.json.gz'), gzipSync(JSON.stringify(result)));
   writeFileSync(join(outDir, seed.id + '.records.jsonl.gz'),
                 gzipSync(records.map((r) => JSON.stringify(r)).join('\n') + '\n' + loose.map((l) => JSON.stringify({ loose: l })).join('\n')));
-  let result = null;
-  if (lastResult !== null) { try { result = JSON.parse(lastResult); } catch (e) { result = { unparsable: String(e.message) }; } }
   const terminal = stoppedByCensus ? { kind: 'census-stopped', at: `asked to stop at ${stopAskedS}s` }
-                 : terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result,
-                                parks: records.filter((r) => r.name === '@PARKING' || r.name === '@PARKED') });
-  const gaps = result && Array.isArray(result._instanceGaps) ? result._instanceGaps : null;
-  const fcs = result && Array.isArray(result.fetchCallSites) ? result.fetchCallSites : null;
+                 : terminalOf({ code, signal, why, err, panic, stopAskedS, killedS });
+  const gaps = observedResults.flatMap((o) => o.gaps);
   const byProv = {}, byKind = {};
   /* What the person's page itself sent, each shape of a request once (host/src/session.rs's fold_passive). A page that
      loaded states its own document at least, so none at all is a run or a build that stated nothing, never no API. */
   const observedRequests = records.filter((r) => r.name === '@OBSERVED').map((r) => r.body);
-  if (fcs) for (const f of fcs) {
-    byProv[f.provenance] = (byProv[f.provenance] || 0) + 1;
-    byKind[f.kind ?? 'unstated'] = (byKind[f.kind ?? 'unstated'] || 0) + 1;
+  for (const r of result.records) {
+    byProv[r.provenance] = (byProv[r.provenance] || 0) + 1;
+    byKind[r.kind] = (byKind[r.kind] || 0) + 1;
   }
   const summary = {
-    id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
-    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
+    id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art), started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
     roomAtStartMiB: room, waitedForRoomS: waitedS, load1AtStart: os.loadavg()[0],
     exit: { code, signal }, stop: { askedS: stopAskedS, killedS, byCensus: stoppedByCensus }, terminal,
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,
-    /* Absent (null) when no `@RESULT` was printed, which is a different fact from an empty surface. */
-    surface: result && !result.unparsable ? {
-      fetchCallSites: fcs ? fcs.length : null, fetchCallSitesByProvenance: byProv, fetchCallSitesByKind: byKind,
-      securitySinks: Array.isArray(result.securitySinks) ? result.securitySinks.length : null,
-      securityRefires: Array.isArray(result.securityRefires) ? result.securityRefires.length : null,
-      routedPosts: Array.isArray(result.routedPosts) ? result.routedPosts.length : null,
-      flows: result._flows ?? null, unitsDone: result._unitsDone ?? null,
-    } : null,
-    /* The surface above is the whole `@RESULT` when it fit RESULT_CAP (`resultFrom` 'whole'), else the folded
-       `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
-    resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
-    parkBytes, stderrOverCap, growth,
-    /* Each instance whose frontier was written down: what it rested on, and what was written once it was. */
-    parks: records.filter((r) => r.name === '@PARKING').map((r) => ({ ...r.body,
-      ...records.find((q) => q.name === '@PARKED' && q.body.instance === r.body.instance)?.body })),
-    /* The widest step of each kind (engine.h's engine_step_widest_json); null where no whole result was printed. */
-    stepWidest: result && result._cold ? result._cold.stepWidest ?? null : null,
-    pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
-    pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.map((m) => String(m).slice(0, 400)) : null,
+    solver: { found: result.found.length, records: result.records.length, recordsByProvenance: byProv, recordsByKind: byKind,
+              gaps: result.gaps, threw: result.threw, gone: result.gone, pages: result.solving, solved: result.solved },
+    stderrOverCap,
     instanceGaps: gaps,
     /* The person's world (the observed world the oracle compares): the first instance of it whose result states
        its top-level document's facts, null when none did; `observedResults` counts every instance's. */
@@ -335,9 +270,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
    (solver/observed_world.h), which is null in an instance whose root is no top-level traversable's and absent
    (undefined, kept as null with `worldAbsent`) in a build that predates it. */
 function observedOf({ head, doc, unparsable }) {
-  if (!doc) return { head, unparsable: unparsable ?? null, pageErrors: null, world: null, worldAbsent: true };
+  if (!doc) return { head, unparsable: unparsable ?? null, pageErrors: null, gaps: [], world: null, worldAbsent: true };
   return { head, pageErrors: Array.isArray(doc.pageErrors) ? doc.pageErrors.map((m) => String(m).slice(0, 400)) : null,
-           world: doc.observedWorld ?? null, worldAbsent: !('observedWorld' in doc) };
+           gaps: doc._instanceGaps ?? [], world: doc.observedWorld ?? null, worldAbsent: !('observedWorld' in doc) };
 }
 
 /* The endpoints of the page's own API calls (an address a redirect chose is the server's), with how many addresses its
@@ -351,22 +286,17 @@ function pageApiOf(requests) {
 
 /* The run's terminal event. A stop the census asked for is the backstop whatever the host printed after it,
    and an engine record names the construct that ended the run. */
-function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result, parks = [] }) {
-  /* A park's `@PARKING` with no `@PARKED` after it: the write its engine was inside. */
-  const written = new Set(parks.filter((p) => p.name === '@PARKED').map((p) => p.body.instance));
-  const open = parks.filter((p) => p.name === '@PARKING' && !written.has(p.body.instance));
-  const unended = open.length ? `, inside the park of ${open.map((p) =>
-    `${p.body.person ? 'the person\'s' : 'solving'} instance ${p.body.instance}`).join(', ')}` : '';
-  if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s${unended}` };
+function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS }) {
+  if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s` };
   if (why) return { kind: why.cond === null ? 'DCHECK/DFAIL' : why.cond === 'unreachable' ? 'DFAIL'
                          : why.phase === 'assert' ? 'DCHECK' : 'WHY:' + why.phase,
                     file: fileOf(why.at), cond: why.cond, message: String(why.reason || ''), at: why.at };
   if (panic) return { kind: 'panic', file: panic.file, message: panic.message };
   if (err) return { kind: '@E', file: fileOf(err.at), cond: err.cond, message: String(err.reason || ''), at: err.at };
-  if (stopAskedS !== null) return { kind: result ? 'backstop' : 'backstop-no-result', at: `asked to stop at ${stopAskedS}s` };
+  if (stopAskedS !== null) return { kind: 'backstop', at: `asked to stop at ${stopAskedS}s` };
   if (signal) return { kind: 'signal', message: signal };
-  if (code === 0 && result) return { kind: 'DONE' };
-  return { kind: 'exit', message: `status ${code}${result ? '' : ', no @RESULT'}` };
+  if (code === 0) return { kind: 'DONE' };
+  return { kind: 'exit', message: `status ${code}` };
 }
 
 /* ── table ── */
@@ -385,7 +315,6 @@ function rederive(outDir, s) {
                            byCensus: s.terminal.kind === 'census-stopped' };
   if (!existsSync(f) || stop.byCensus) return s;
   let why = null, err = null, panic = null, panicNext = false;
-  const parks = [];
   for (const line of gunzipSync(readFileSync(f)).toString('utf8').split('\n').filter(Boolean)) {
     const o = JSON.parse(line);
     const r = o.loose !== undefined ? recordOf(o.loose) : o;
@@ -397,11 +326,9 @@ function rederive(outDir, s) {
     }
     if (r.name === '@WHY' && !why) why = r.body;
     else if (r.name === '@E' && !err) err = r.body;
-    else if (r.name === '@PARKING' || r.name === '@PARKED') parks.push(r);
   }
-  const result = existsSync(join(outDir, s.id + '.result.json.gz'));
   return { ...s, terminal: terminalOf({ code: s.exit.code, signal: s.exit.signal, why, err, panic,
-                                        stopAskedS: stop.askedS, killedS: stop.killedS, result, parks }) };
+                                        stopAskedS: stop.askedS, killedS: stop.killedS }) };
 }
 
 export function table(outDir) {
@@ -417,7 +344,18 @@ export function table(outDir) {
                                             message: s.terminal.message, seeds: [] });
       crashes.get(k).seeds.push(s.id);
     }
-    for (const g of s.instanceGaps || []) {
+    /* A renderer that ended is a crash beside the run's own end: the person's page goes on without it. */
+    for (const why of new Set(s.solver.gone)) {
+      const what = `solver | ${fold(why)}`;
+      if (!crashes.has(what)) crashes.set(what, { kind: 'solver', file: 'renderer', cond: null, message: why, seeds: [] });
+      crashes.get(what).seeds.push(s.id);
+    }
+    for (const what of s.solver.gaps) {
+      const at = 'renderer | ' + what;
+      if (!gaps.has(at)) gaps.set(at, { siteFile: 'renderer', message: what, seeds: [], reached: 0 });
+      gaps.get(at).seeds.push(s.id); gaps.get(at).reached++;
+    }
+    for (const g of s.instanceGaps) {
       const gk = g.siteFile + ' | ' + (g.composed ? fold(g.message) : g.message);
       if (!gaps.has(gk)) gaps.set(gk, { siteFile: g.siteFile, message: g.message, seeds: [], reached: 0 });
       const row = gaps.get(gk);
@@ -437,21 +375,21 @@ export function table(outDir) {
   }
   const bySeeds = (a, b) => b.seeds.length - a.seeds.length || a.file?.localeCompare?.(b.file) || 0;
   const doc = {
-    revisions, regimes: [...new Set(seeds.map((s) => s.regime))], seeds: seeds.length, terminals,
+    revisions, seeds: seeds.length, terminals,
     crashes: [...crashes.values()].sort(bySeeds),
     gaps: [...gaps.values()].sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached)
       .map((g) => g.details ? { ...g, details: [...g.details.values()]
         .sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached || a.detail.localeCompare(b.detail)) } : g),
     perSeed: seeds.map((s) => ({ id: s.id, terminal: s.terminal.kind, crash: crashKey(s.terminal), wallS: s.wallS,
                                  seedStatus: s.seed ? s.seed.status : null, sends: s.sends.length,
-                                 declined: s.declined.length, surface: s.surface, pageApi: s.pageApi ?? null,
-                                 pageErrors: s.pageErrors ? s.pageErrors.length : null,
-                                 gaps: s.instanceGaps ? s.instanceGaps.length : null,
+                                 declined: s.declined.length, solver: s.solver, pageApi: s.pageApi ?? null,
+                                 pageErrors: s.observed?.pageErrors ? s.observed.pageErrors.length : null,
+                                 gaps: s.instanceGaps.length + s.solver.gaps.length,
                                  load1AtStart: s.load1AtStart })),
   };
   writeFileSync(join(outDir, 'census.json'), JSON.stringify(doc, null, 1));
   const L = [];
-  L.push(`# Real-site census at ${revisions.join(', ')} (${doc.regimes.join(', ')})`, '');
+  L.push(`# Real-site census at ${revisions.join(', ')}`, '');
   L.push(`${seeds.length} seeds; terminal events: ${Object.entries(terminals).map(([k, n]) => `${k} ${n}`).join(', ')}.`, '');
   L.push('## Crash table (construct identity: kind | file | cond | message, digits folded)', '');
   L.push('| seeds | kind | file | cond | message | reached by |', '|---|---|---|---|---|---|');
@@ -467,8 +405,8 @@ export function table(outDir) {
   L.push('', '### The same rows by file (a coarser question than identity)', '', '| seeds | rows | file |', '|---|---|---|');
   for (const [f, v] of [...byFile].sort((a, b) => b[1].seeds.size - a[1].seeds.size))
     L.push(`| ${v.seeds.size} | ${v.rows} | ${f} |`);
-  L.push('', '## DFAIL sites crossed (`_instanceGaps`, release builds only)', '');
-  if (!doc.gaps.length) L.push(doc.regimes.includes('release') ? 'None.' : 'Not stated: a dev build aborts at its first DFAIL, so its documents carry an empty list.');
+  L.push('', '## What the runs came to that is not built: gaps of the solver, and DFAIL sites of the engine that runs the pages (release builds only)', '');
+  if (!doc.gaps.length) L.push('None.');
   else {
     L.push('| seeds | reached | siteFile | message | reached by |', '|---|---|---|---|---|');
     for (const g of doc.gaps) L.push(`| ${g.seeds.length} | ${g.reached} | ${g.siteFile} | ${g.message.slice(0, 200)} | ${g.seeds.join(' ')} |`);
@@ -479,11 +417,11 @@ export function table(outDir) {
       for (const d of g.details) L.push(`| ${d.seeds.length} | ${d.reached} | ${d.detail.replace(/\|/g, '\\|')} | ${d.seeds.join(' ')} |`);
     }
   }
-  L.push('', '## Per seed', '', '| seed | terminal | wall s | seed status | sends | declined | page API endpoints | fetch call sites | sinks | page errors | load1 |',
+  L.push('', '## Per seed', '', '| seed | terminal | wall s | seed status | sends | declined | page API endpoints | records | found | page errors | load1 |',
          '|---|---|---|---|---|---|---|---|---|---|---|');
   for (const p of doc.perSeed)
     L.push(`| ${p.id} | ${p.terminal} | ${p.wallS} | ${p.seedStatus ?? '-'} | ${p.sends} | ${p.declined} | ` +
-           `${p.pageApi ? p.pageApi.endpoints : '-'} | ${p.surface ? p.surface.fetchCallSites : '-'} | ${p.surface ? p.surface.securitySinks : '-'} | ${p.pageErrors ?? '-'} | ${p.load1AtStart.toFixed(1)} |`);
+           `${p.pageApi ? p.pageApi.endpoints : '-'} | ${p.solver.records} | ${p.solver.found} | ${p.pageErrors ?? '-'} | ${p.load1AtStart.toFixed(1)} |`);
   writeFileSync(join(outDir, 'census.md'), L.join('\n') + '\n');
   return doc;
 }
@@ -503,7 +441,7 @@ if (cmd === 'build') {
   const chromeLoads = Number(flag('--chrome-loads', '2'));
   const [art, outDir] = rest;
   if (!art || !outDir) die('usage: census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m] [--chrome-loads n]');
-  if (!stampOf(art)) die(`${art} holds no qjs.mjs.build.json`);
+  if (!stampOf(art)) die(`${art} holds no COMMIT, which build writes`);
   const list = JSON.parse(readFileSync(seedsFile, 'utf8')).seeds
     .filter((s) => only === null || only.split(',').includes(s.id));
   mkdirSync(outDir, { recursive: true });
@@ -520,7 +458,7 @@ if (cmd === 'build') {
     if (censusStop) break;
     const s = await runSeed(art, seed, outDir, backstopS, capMiB);
     console.log(`[census] ${s.id}: ${s.terminal.kind}${s.terminal.file ? ' ' + s.terminal.file + ': ' + s.terminal.message.slice(0, 160) : ''}` +
-                ` (${s.wallS}s, ${s.sends.length} sends, ${s.pageApi ? s.pageApi.endpoints : '-'} page API endpoints, ${s.surface ? s.surface.fetchCallSites : '-'} call sites)`);
+                ` (${s.wallS}s, ${s.sends.length} sends, ${s.pageApi ? s.pageApi.endpoints : '-'} page API endpoints, ${s.solver.records} records, ${s.solver.found} found)`);
     table(outDir);
   }
   if (chromeLoads > 0) {

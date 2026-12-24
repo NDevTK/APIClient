@@ -8,6 +8,7 @@
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
+//!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   close                                as the window's close button asks
 //! The window stands after the last line until the host closes it. Each cursor the pointer takes is written on stderr as
 //! a platform's window would show it: `[window] @CURSOR <css name>`, `hidden`, or `image <width>x<height> at <x>,<y>`; and
@@ -27,6 +28,7 @@ pub enum Act {
     Resize(f64, f64),
     Input(Input),
     Look(Look),
+    Picture(String),
     Close,
 }
 
@@ -93,6 +95,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 }
                 acts.push(Act::Look(Look(at, Vec::new())));
             }
+            ("picture", 2) => acts.push(Act::Picture(f[1].to_owned())),
             ("close", 1) => acts.push(Act::Close),
             _ => return Err(line.to_owned()),
         }
@@ -178,6 +181,10 @@ pub fn run_scripted<S: Shell>(
                         look = at;
                         true
                     }
+                    Act::Picture(file) => {
+                        keep(&painted(&mut shell, size), size, &file);
+                        false
+                    }
                     Act::Close => {
                         shell.closed();
                         false
@@ -217,11 +224,28 @@ fn described(cursor: &Cursor) -> String {
     }
 }
 
-/// The shell painted as for a redraw, its pixels shown to nobody, and what changed where the script looks.
-fn paint<S: Shell>(shell: &mut S, (width, height): (f64, f64), Look(at, held): &mut Look) {
-    let (w, h) = (width as usize, height as usize);
-    let mut all = vec![0; w * h];
-    shell.paint(&mut all, w as u32, h as u32);
+/// The shell's pixels, painted as for a redraw.
+fn painted<S: Shell>(shell: &mut S, (width, height): (f64, f64)) -> Vec<u32> {
+    let mut all = vec![0; width as usize * height as usize];
+    shell.paint(&mut all, width as u32, height as u32);
+    all
+}
+
+/// A picture as a file of the PPM format that is not text.
+fn keep(pixels: &[u32], (width, height): (f64, f64), file: &str) {
+    let mut bytes = format!("P6 {width} {height} 255\n").into_bytes();
+    bytes.extend(
+        pixels
+            .iter()
+            .flat_map(|p| [p >> 16, p >> 8, *p].map(|c| c as u8)),
+    );
+    std::fs::write(file, bytes).unwrap_or_else(|e| panic!("the picture {file} is not kept: {e}"));
+}
+
+/// The shell painted, its pixels shown to nobody, and what changed where the script looks.
+fn paint<S: Shell>(shell: &mut S, size: (f64, f64), Look(at, held): &mut Look) {
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    let all = painted(shell, size);
     let [x, y, over, down] = *at;
     let rows = (y..(y + down).min(h)).map(|row| row * w);
     let seen: Vec<u32> = rows

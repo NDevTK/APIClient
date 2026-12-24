@@ -11,6 +11,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_js::machine::{B, C, Next, OWN, Step};
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::operate;
+use renderer_js::text;
 
 /// §4.2.6 Mixin ParentNode.
 pub const PARENT: &[Built] = &[
@@ -98,6 +99,11 @@ pub const CHILD: &[Built] = &[
 pub const BY_ID: &[Built] = &[steps("getElementById", 1, |s| {
     let (this, id) = (s.object(B), s.given(0));
     if s.stage() == 0 {
+        let (store, document) = (s.interpreter.store, s.mem.get(this).owner());
+        let id = store.intern(text::whole(store, s.mem, id));
+        if !node::has_name(store, s.mem, document, id) {
+            return Next::Return(Value::NULL);
+        }
         return s.give(OWN, Value::object(this), 1);
     }
     let (store, mut at) = (s.interpreter.store, s.object(OWN));

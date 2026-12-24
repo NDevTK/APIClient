@@ -714,6 +714,25 @@ fn every_answer_is_the_operations_own() {
     );
 }
 
+/// `decodeURIComponent('%' + h)` and `decodeURIComponent(h + '61')`: an escape whose other part is known is not proposed, and that
+/// none was found is no proof.
+#[test]
+fn an_escape_that_is_known_in_part_proves_nothing() {
+    for (before, after) in [("%", ""), ("%6", ""), ("", "61")] {
+        let question = Question {
+            test: Test::Equal("a".into()),
+            yes: true,
+            stages: vec![
+                Stage::Around(before.into(), after.into()),
+                Stage::Decode { plus: false },
+            ],
+        };
+        let mut search = Search::new(Alphabet::any(), [question]);
+        let answer = search.step(&mut Work::new(1 << 24));
+        assert_eq!(answer, Answer::Unproven, "{before:?} {after:?}");
+    }
+}
+
 /// Applies the stages as a page does; `None` where a text spells none.
 fn staged(text: &str, stages: &[Stage]) -> Option<Vec<u16>> {
     let mut text: Vec<u16> = text.encode_utf16().collect();
@@ -760,6 +779,12 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
 #[test]
 fn a_question_about_a_decoded_text_is_answered_as_every_text_answers_it() {
     ask_by_chance(&["a", "b", "%61", "%63", "%C3%A9", "+"], 3, true, 1000);
+}
+
+/// Every text has a decoding as a form, one with a broken escape too, and only spelled ones are proposed.
+#[test]
+fn a_question_about_a_form_is_answered_as_every_text_answers_it() {
+    ask_by_chance(&["a", "%", "6", "1", "+"], 4, true, 1000);
 }
 
 /// Questions by chance about cuts of texts and what was joined around them, against every text of up to `most` of the letters.
@@ -845,8 +870,9 @@ fn ask_by_chance(letters: &[&str], most: usize, decodes: bool, count: usize) {
                 let text = text.to_string();
                 assert!(has(&text), "{text:?} to {questions:?}");
                 let least = shortest.map_or(usize::MAX, |text| text.len());
+                // An escape is one character to the search, and three units.
                 assert!(
-                    text.chars().count() <= least,
+                    letters.contains(&"%") || text.chars().count() <= least,
                     "{text:?}, not {shortest:?}, to {questions:?}"
                 );
                 found += 1;

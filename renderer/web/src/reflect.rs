@@ -1,8 +1,9 @@
 //! HTML §2.6.1 Reflecting content attributes in IDL attributes, by what the tables of `renderer_idl` say of each.
 
+use crate::address::{self, Resolved};
 use crate::element::change;
 use crate::tokens;
-use renderer_dom::{QName, attributes};
+use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::Value;
 use renderer_idl::{How, Known, Positive, Reflect};
 use renderer_js::builtins::{Call, Stop};
@@ -16,32 +17,6 @@ use renderer_js::text;
 /// Residual: the elements that an attribute names wait for the diff that keeps them. Until then a page finds no such member.
 pub fn is_built(of: &Reflect) -> bool {
     !matches!(of.how, How::Element | How::Elements)
-}
-
-/// Whether URL §4.4 "URL parser" and §4.5 "URL serializing" give this text back as it is, whatever the base.
-///
-/// Residual: only the texts for which that is plain. The crate of the parser gives the answer for all; until then a path that reads
-/// another one ends by the name of the parser.
-fn is_serialized(url: &str) -> bool {
-    let rest = url.strip_prefix("https://").or(url.strip_prefix("http://"));
-    let Some((host, path)) = rest.and_then(|rest| rest.split_once('/')) else {
-        return false;
-    };
-    let last = host.rsplit('.').next().expect("a text has a last part");
-    let is_host = last.starts_with(|c: char| c.is_ascii_lowercase())
-        && !host.contains("--")
-        && !host.contains("..")
-        && !host.starts_with('.')
-        && host
-            .bytes()
-            .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'));
-    let (path, behind) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
-    let plain = |c: u8| c.is_ascii_alphanumeric() || b"-._~!$&()*+,;=:@/".contains(&c);
-    let has_dots = path.split('/').any(|part| part == "." || part == "..");
-    is_host
-        && !has_dots
-        && path.bytes().all(plain)
-        && behind.bytes().all(|c| plain(c) || c == b'?' || c == b'%')
 }
 
 fn content(call: &Call<'_, '_>, of: &Reflect) -> Option<Value> {
@@ -103,11 +78,12 @@ pub fn get(call: &mut Call<'_, '_>, of: &Reflect) -> Result<Value, Stop> {
         How::Url => match value {
             None => empty,
             Some(value) => {
-                let url = text::whole(call.store(), call.mem, value).to_string();
-                if !is_serialized(&url) {
-                    return Err(Stop::Gap("the parser of URLs"));
+                let element = call.this.as_object().expect("checked by who calls");
+                let document = call.mem.get(element).owner();
+                match address::resolve(call.interpreter, call.mem, document, value) {
+                    Resolved::Is(url) => url,
+                    Resolved::Bad => value,
                 }
-                value
             }
         },
         How::Tokens => return tokens::of_attribute(call, of.content),

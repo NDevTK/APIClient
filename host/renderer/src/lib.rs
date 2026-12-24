@@ -3,10 +3,15 @@
 #![forbid(unsafe_code)]
 
 mod conversation;
+mod requests;
 
-pub use conversation::{Broken, Conversation};
+pub use conversation::{Broken, Conversation, Heard};
+pub use requests::{Answer, Asked, Reply};
 
-use apiclient_messages::{Document, ToHost, ToRenderer, frame};
+use apiclient_messages::fonts::File;
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::Opens;
+use apiclient_messages::{Bytes, Document, Request, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 use std::ffi::OsStr;
@@ -18,6 +23,9 @@ use std::time::Duration;
 pub enum Event {
     /// Each names a document that this renderer was given and that was not at rest.
     Said(ToHost),
+    /// A page asks for something: [`Renderer::answer`] is owed.
+    Asked(Box<Asked>),
+    Long(Document, Box<Long>),
     /// It said what it must not. It is being ended, and nothing more that it says is read.
     Broke(Broken),
     Ended(Exit),
@@ -48,7 +56,6 @@ impl Renderer {
             args: &args,
             env: &[],
             read: &[],
-            code: None,
             channel: theirs,
             priority,
         })?;
@@ -69,20 +76,51 @@ impl Renderer {
         self.peer.send(frame(message));
     }
 
-    /// Gives a document's bytes, all at once.
-    pub fn body(&mut self, document: Document, bytes: &[u8]) {
+    /// Gives it a document whole, with what that finds, to solve for as much work.
+    pub fn open(&mut self, document: Document, work: u32, opens: &Opens, body: &[u8]) {
+        self.say(&ToRenderer::Commit { document, work });
+        self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
+            document,
+            bytes,
+            last,
+        });
+        self.pieces(body, |bytes, last| ToRenderer::Body {
+            document,
+            bytes,
+            last,
+        });
+    }
+
+    /// Gives the bytes of a font file that it asked for, none of one that is there no more.
+    pub fn font(&mut self, file: File, bytes: &[u8]) {
+        self.pieces(bytes, |bytes, last| ToRenderer::FontBytes {
+            file,
+            bytes,
+            last,
+        });
+    }
+
+    /// Says bytes in as many messages as they take, one where there are none.
+    fn pieces(
+        &mut self,
+        bytes: &[u8],
+        message: impl Fn(Bytes<{ ToRenderer::BODY }>, bool) -> ToRenderer,
+    ) {
         let mut pieces = bytes.chunks(ToRenderer::BODY).peekable();
         loop {
-            let bytes = pieces.next().unwrap_or_default();
+            let bytes = Bytes::new(pieces.next().unwrap_or_default());
             let last = pieces.peek().is_none();
-            self.say(&ToRenderer::Body {
-                document,
-                bytes: apiclient_messages::Bytes::new(bytes).expect("a chunk is no longer"),
-                last,
-            });
+            self.say(&message(bytes.expect("a chunk is no longer"), last));
             if last {
                 return;
             }
+        }
+    }
+
+    /// Answers a request of this renderer, which took so many milliseconds.
+    pub fn answer(&mut self, request: Request, answer: Answer, took: u32) {
+        for message in requests::messages(request, answer, took) {
+            self.say(&message);
         }
     }
 
@@ -95,7 +133,12 @@ impl Renderer {
             PeerEvent::Closed => (Vec::new(), self.conversation.closed()),
         };
         let (said, broken) = heard;
-        let mut events: Vec<_> = said.into_iter().map(Event::Said).collect();
+        let said = said.into_iter().map(|heard| match heard {
+            Heard::Said(message) => Event::Said(message),
+            Heard::Asked(asked) => Event::Asked(asked),
+            Heard::Long(document, long) => Event::Long(document, long),
+        });
+        let mut events: Vec<_> = said.collect();
         if let Err(broken) = broken {
             self.is_broken = true;
             self.peer.end(Duration::ZERO);

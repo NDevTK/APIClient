@@ -13,8 +13,10 @@ name = "apiclient-renderer-process"
 path = "src/main.rs"
 
 [dependencies]
+apiclient-images = { path = "../host/images" }
 apiclient-messages = { path = "../messages" }
 apiclient-sandbox = { path = "../host/sandbox" }
+renderer-faces = { path = "../renderer/faces" }
 renderer-html = { path = "../renderer/html" }
 renderer-js = { path = "../renderer/js" }
 renderer-page = { path = "../renderer/page" }
@@ -29,6 +31,11 @@ serde_json = "1.0.145"
 name = "renderer_process"
 path = "../testing/native/renderer_process.rs"
 harness = false
+
+# What solves nothing, for testing/solving_sends_native.mjs.
+[[example]]
+name = "idle_renderer"
+path = "../testing/native/idle_renderer.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

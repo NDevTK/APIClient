@@ -16,9 +16,9 @@ use crate::quiche::http2::core::spdy_protocol::{
     HTTP2_SCHEME_HEADER, HTTP2_STATUS_HEADER, SpdyErrorCode, SpdySerializedFrame,
 };
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
-use crate::url::gurl::Gurl;
 use std::cell::RefCell;
 use std::rc::Rc;
+use url::Url;
 
 const LOWEST: RequestPriority = RequestPriority::Lowest;
 
@@ -77,7 +77,7 @@ fn create_stream(
     detect_broken_connection: bool,
     heartbeat_interval: TimeDelta,
 ) -> WeakPtr<SpdyStream> {
-    let url = Gurl::new(DEFAULT_URL);
+    let url = Url::parse(DEFAULT_URL, None).expect("an address");
     let stream = create_stream_synchronously_detecting(
         stream_type,
         &env.session(),
@@ -87,7 +87,7 @@ fn create_stream(
         heartbeat_interval,
     );
     assert!(stream.get().is_some());
-    assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+    assert_eq!(DEFAULT_URL, stream.get().unwrap().url().as_str());
     stream
 }
 

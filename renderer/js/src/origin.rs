@@ -1,9 +1,8 @@
 //! How a text was put together from an unknown's: what stands beside its units, and between which places they were cut out. It
 //! says where units stand, whatever text the unknown has, and nothing of what was done to them.
 
-use crate::store::Store;
+use crate::store::{Name, Store};
 use crate::text;
-use crate::unknown::Unknown;
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value, record};
 
@@ -195,10 +194,10 @@ impl Window {
 pub enum Step {
     /// Units that no unknown gave.
     Known(Text),
-    /// The text of an unknown.
-    Of(Ref<Unknown>),
-    /// So many units made of an unknown's text, which none of them is.
-    Made(u32),
+    /// The text of a source.
+    Of(Name),
+    /// Units that were made of an unknown on the path as it stands, and that say no more of it.
+    Made(Text),
     /// The last text behind the one before.
     Join,
     /// The units between these places.
@@ -229,8 +228,12 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
         };
         match text::pieces(store, mem, v) {
             text::Made::Known => steps.push(Step::Known(text::whole(store, mem, v))),
-            text::Made::Of(unknown) => steps.push(Step::Of(unknown)),
-            text::Made::Other => steps.push(Step::Made(text::len(store, mem, v))),
+            text::Made::Of(unknown) if let Some(source) = mem.get(unknown).source() => {
+                steps.push(Step::Of(source));
+            }
+            text::Made::Of(_) | text::Made::Other(_) => {
+                steps.push(Step::Made(text::whole(store, mem, v)));
+            }
             text::Made::Join(left, right) => {
                 next.extend([Next::Step(Step::Join), Next::Text(right), Next::Text(left)]);
             }

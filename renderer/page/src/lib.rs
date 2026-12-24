@@ -6,8 +6,8 @@
 
 pub mod source;
 
-use renderer_base::Work;
-use renderer_dom::Node;
+use renderer_base::{Text, Work};
+use renderer_dom::{Changes, Node};
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
@@ -18,10 +18,12 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
 use renderer_web::request::{self, Request};
-pub use renderer_web::request::{Filter, Reply, Sent, Use};
+pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
+pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{body, markup, window};
+pub use renderer_web::visit::{Entry, Happened, How, Visit};
+use renderer_web::{body, document, element, exchange, history, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -40,10 +42,16 @@ record! {
         parser: Ref<Parser>,
         /// HTML §4.12.1.1 "pending parsing-blocking script", a `Request`.
         blocks: Ref<Request>,
+                /// The request that the script on top of the stack stands still for.
+        pauses: Ref<Request>,
         /// The request that the machine at the bottom of the stack ends.
         running: Ref<Request>,
         /// How many of the scripts for the end of the document had their turn.
         deferred: f64,
+                /// The title that who runs the page was told, and the number of the document's change that was the last by then.
+        title: Value,
+                titled_at: u32,
+        gap: u32,
         /// The text a script writes, while the driver that asked for it looks, or a hole.
         written: Value,
     }
@@ -58,6 +66,8 @@ enum Runs {
     Jobs,
     /// A script that the parser met, whose jobs are its own work.
     Script,
+    /// A task of `javascript::evaluate`, which gives the text of the next document or undefined.
+    Address,
 }
 
 /// HTML §13.2.7 The end, its steps.
@@ -118,6 +128,16 @@ pub enum Rest {
         parser: Ref<Parser>,
         text: Value,
     },
+    /// A script or a click takes the page to another document. It goes on until who runs it ends it, and hears nothing of what came
+    /// of that.
+    Leaves(Leaves),
+    /// A script or a click takes the page to an address that holds something unknown, for a driver that asked with
+    /// [`Pages::asks_writes`]: the text as the page gave it, before it is parsed, and the member that did: `location` for that and
+    /// what a Location has, whose setters of a part give the whole address, and `href` for a link.
+    Goes {
+        member: Name,
+        text: Value,
+    },
     /// The program that an attack brings called `fired` with this.
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
@@ -132,7 +152,19 @@ pub enum Rest {
 pub struct Asked {
     pub id: u32,
     pub purpose: Use,
-    request: Ref<Request>,
+    /// Its record, whose texts say what of them is unknown.
+    pub request: Ref<Request>,
+}
+
+/// Where a page goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leaves {
+    /// To what this request brings ([`Pages::sent`], [`Pages::parts`]), as [`Pages::aim`] says.
+    To(Asked),
+    /// To its own address once more.
+    Reload,
+    /// To the entry of the session history that is so many on, and of another document.
+    Go(i32),
 }
 
 /// What came of a request.
@@ -150,10 +182,12 @@ pub enum Answer {
 pub struct Pages<'s> {
     pub store: &'s Store,
     pub interpreter: Interpreter<'s>,
-    /// Whether a page rests at each write.
+    /// Whether a page rests at each write, and at each navigation to an address that holds something unknown.
     pub asks_writes: bool,
     /// Whether the text of an exception that nobody caught or canceled is printed.
     pub prints_errors: bool,
+    /// Whether what a page does is noted for [`Pages::happened`].
+    pub notes: bool,
 }
 
 /// What the clock of a page shows first, in milliseconds since 1970: the 24th of December 2026.
@@ -171,13 +205,39 @@ impl<'s> Pages<'s> {
             interpreter,
             asks_writes: false,
             prints_errors: false,
+            notes: false,
         }
     }
 
-    /// Opens a page in an empty world. `sources`: what `window.name` and the parts of `location` hold, by these names.
-    pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
+    /// Opens a page in an empty world.
+    pub fn open(&mut self, world: &mut World, visit: &Visit<'_>) {
         let path = self.interpreter.path(&mut world.mem);
-        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, sources);
+        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, visit);
+        self.load(world, path, document);
+    }
+
+    /// The document that a javascript: address came to takes the place of the page's.
+    fn renew(&mut self, world: &mut World, text: Value) {
+        let path = Self::path(world);
+        let document = javascript::renew(&mut self.interpreter, &mut world.mem);
+        self.load(world, path, document);
+        // Half of a pair is no character of the bytes that the text goes by.
+        let whole = text::whole(self.store, &world.mem, text);
+        let sent = Text::from(&whole.to_string()[..]);
+        let text = if sent == whole {
+            text
+        } else {
+            Value::name(self.store.intern(sent).0)
+        };
+        let parser = Self::parser(world);
+        Parser::feed(&mut world.mem, parser, text);
+        Parser::close(&mut world.mem, parser);
+        let restore = web(self.store).restore;
+        self.begin(world, Runs::Jobs, restore, &operands([]));
+    }
+
+    /// Begins to load a document.
+    fn load(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
         let parser = Parser::new(
             &mut world.mem,
             Start {
@@ -189,6 +249,7 @@ impl<'s> Pages<'s> {
         );
         let (page, new) = world.mem.make::<Page>(0);
         (new.path, new.document, new.parser) = (path, document, parser);
+        new.title = Value::name(Name::EMPTY.0);
         world.set_anchor(page);
     }
 
@@ -198,9 +259,54 @@ impl<'s> Pages<'s> {
         world.mem.edit(path).time += time;
     }
 
+    /// Has a page that rests with [`Rest::Waits`] rest there once more when it goes on, instead of letting time pass.
+    pub fn waits_again(&self, world: &mut World) {
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).waited = 0;
+    }
+
     /// What the page asks for, as who sends it reads it.
     pub fn sent(&self, world: &World, asked: Asked) -> Sent {
         Sent::of(&self.interpreter, &world.mem, asked.request)
+    }
+
+    /// What a navigation says beside its request.
+    pub fn aim(&self, world: &World, asked: Asked) -> Aim {
+        Aim::of(self.store, &world.mem, asked.request)
+    }
+
+    /// What the page did since this was asked last, in its order: asked behind each run of a world with [`Pages::notes`], since it is
+    /// kept outside of worlds.
+    pub fn happened(&mut self, world: &mut World) -> Vec<Happened> {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let mut all = std::mem::take(&mut thread(&mut self.interpreter).happened);
+        let page = world.anchor::<Page>();
+        let of = world.mem.get(page);
+        let (document, before) = (of.document, of.title);
+        let changes = Changes::count(&world.mem, document);
+        if self.notes && of.titled_at != changes {
+            world.mem.edit(page).titled_at = changes;
+            let now = document::title_of(self.store, &mut world.mem, document);
+            let [is, was] = [now, before].map(|v| text::whole(self.store, &world.mem, v));
+            if is != was {
+                world.mem.edit(page).title = now;
+                all.push(Happened::Title(is.to_string()));
+            }
+        }
+        all
+    }
+
+    /// Goes so many entries on in the session history, as who runs the page asks for it: a [`Rest::Leaves`] follows where that is
+    /// the entry of another document, and nothing where there is none.
+    pub fn go(&mut self, world: &mut World, delta: i32) {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        history::go_on(&self.interpreter, &mut world.mem, delta.into());
+        self.waits_again(world);
+    }
+
+    /// The texts of what the page asks for, which say where their units came from.
+    pub fn parts(&self, world: &World, asked: Asked) -> Parts {
+        Parts::of(&world.mem, asked.request)
     }
 
     /// Answers the request of this number. One that nobody waits for any more is left as it is.
@@ -258,20 +364,43 @@ impl<'s> Pages<'s> {
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
         self.interpreter.stand(&world.mem, Self::path(world));
-        thread(&mut self.interpreter).prints_errors = self.prints_errors;
+        let of = thread(&mut self.interpreter);
+        (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {
                 return Rest::Missed(missed);
             }
             if let Some(asked) = tasks::untold(&self.interpreter, &mut world.mem) {
                 let of = world.mem.get(asked);
-                return Rest::Ask(Asked {
+                let purpose = of.purpose();
+                let asked = Asked {
                     id: of.id,
-                    purpose: of.purpose(),
+                    purpose,
                     request: asked,
+                };
+                return match purpose {
+                    Use::Navigation => Rest::Leaves(Leaves::To(asked)),
+                    _ => Rest::Ask(asked),
+                };
+            }
+            if let Some(delta) = tasks::left(&self.interpreter, &mut world.mem) {
+                return Rest::Leaves(match delta {
+                    0 => Leaves::Reload,
+                    delta => Leaves::Go(delta),
                 });
             }
             let page = world.anchor::<Page>();
+            if let Some(pauses) = world.mem.get(page).pauses.some() {
+                if world.mem.get(pauses).answer == Value::HOLE {
+                    let requests = world.mem.get(tasks::of(&self.interpreter, &world.mem)).open;
+                    return Rest::Waits {
+                        requests,
+                        time: None,
+                    };
+                }
+                world.mem.edit(page).pauses = Ref::NONE;
+                machine::answer(&mut world.stack, Value::UNDEFINED);
+            }
             if world.mem.get(page).written != Value::HOLE {
                 let page = world.mem.edit(page);
                 let (parser, text) = (page.parser, std::mem::take(&mut page.written));
@@ -311,7 +440,7 @@ impl<'s> Pages<'s> {
             _ => Value::HOLE,
         };
         let running = match running {
-            Value::HOLE => Ref::NONE,
+            Value::HOLE | Value::NULL => Ref::NONE,
             running => request::request(running),
         };
         let of = world.mem.edit(page);
@@ -330,7 +459,7 @@ impl<'s> Pages<'s> {
         let page = world.anchor::<Page>();
         let of = world.mem.edit(page);
         let (parser, running) = (of.parser, of.running);
-        (of.parses, of.running) = (0, Ref::NONE);
+        (of.parses, of.running, of.pauses) = (0, Ref::NONE, Ref::NONE);
         while Parser::has_insertion_point(&world.mem, parser) {
             Parser::script_ran(&mut world.mem, parser);
         }
@@ -348,7 +477,7 @@ impl<'s> Pages<'s> {
             if blocks.is_none() {
                 return self.parse(world, work);
             }
-            if world.mem.get(blocks).answer != Value::HOLE {
+            if world.mem.get(blocks).answer != Value::HOLE && world.mem.get(all).blocking == 0 {
                 world.mem.edit(page).blocks = Ref::NONE;
                 Parser::script_runs(&mut world.mem, parser);
                 self.execute(world, blocks, Runs::Script);
@@ -358,7 +487,8 @@ impl<'s> Pages<'s> {
             match world.mem.get(all).deferred.get(&world.mem, deferred as u32) {
                 Some(next) => {
                     let next = request::request(next);
-                    if world.mem.get(next).answer != Value::HOLE {
+                    let is_free = world.mem.get(all).blocking == 0;
+                    if world.mem.get(next).answer != Value::HOLE && is_free {
                         world.mem.edit(page).deferred = deferred + 1.0;
                         self.execute(world, next, Runs::Task);
                         return None;
@@ -371,7 +501,7 @@ impl<'s> Pages<'s> {
             }
         }
         let of = world.mem.get(all);
-        let is_free = of.scripts == 0 && of.images == 0;
+        let is_free = of.scripts == 0 && of.images == 0 && of.sheets == 0;
         if world.mem.get(page).phase == Phase::Loads as u16 && is_free {
             let complete = Value::int(Ready::Complete as i32);
             tasks::queue(&self.interpreter, &mut world.mem, web.becomes, [complete]);
@@ -399,7 +529,13 @@ impl<'s> Pages<'s> {
         }
         let next = tasks::next(&self.interpreter, &mut world.mem);
         let (machine, given) = next.expect("a task is due");
-        self.begin(world, Runs::Task, machine, &given);
+        let is_address = machine == web(self.store).javascript;
+        let runs = if is_address {
+            Runs::Address
+        } else {
+            Runs::Task
+        };
+        self.begin(world, runs, machine, &given);
         None
     }
 
@@ -408,7 +544,11 @@ impl<'s> Pages<'s> {
         let given = [
             Value::object(of.element),
             of.answer,
-            request::value(r),
+            // One without an address is an inline one that waited for a style sheet.
+            match of.address {
+                Value::HOLE => Value::HOLE,
+                _ => request::value(r),
+            },
             Value::TRUE,
         ];
         self.begin(world, runs, web(self.store).execute, &operands(given));
@@ -419,8 +559,8 @@ impl<'s> Pages<'s> {
         let parser = Self::parser(world);
         let html = markup::html(&mut self.interpreter);
         let rest = html.parse(self.store, &mut world.mem, parser, work);
-        for image in Parser::take_images(&mut world.mem, parser) {
-            script::update_image(&mut self.interpreter, &mut world.mem, image);
+        for new in Parser::take_made(&mut world.mem, parser) {
+            element::made(&mut self.interpreter, &mut world.mem, new);
         }
         match rest {
             renderer_html::Rest::Quantum => Some(Rest::Quantum),
@@ -462,13 +602,16 @@ impl<'s> Pages<'s> {
         let is_nested = world.stack.size() > 0;
         match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
             Prepared::Nothing => Parser::script_ran(&mut world.mem, parser),
-            Prepared::Runs(source) => {
-                let given = operands([
-                    Value::object(node),
-                    source,
-                    Value::HOLE,
-                    Value::boolean(!is_nested),
-                ]);
+            // HTML §4.12.1.1: a script of the page's own markup waits for the style sheets before it.
+            Prepared::Runs(source, of)
+                if !is_nested && of != Value::NULL && self.waits_for_style(world) =>
+            {
+                Parser::script_ran(&mut world.mem, parser);
+                world.mem.edit(page).blocks =
+                    script::waiting(&self.interpreter, &mut world.mem, node, source);
+            }
+            Prepared::Runs(source, of) => {
+                let given = operands([Value::object(node), source, of, Value::boolean(!is_nested)]);
                 let execute = web(self.store).execute;
                 world.mem.edit(page).parses = 0;
                 if is_nested {
@@ -490,6 +633,11 @@ impl<'s> Pages<'s> {
         None
     }
 
+    fn waits_for_style(&self, world: &World) -> bool {
+        let all = tasks::of(&self.interpreter, &world.mem);
+        world.mem.get(all).blocking != 0
+    }
+
     fn script(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let path = Self::path(world);
         let rest = self
@@ -497,11 +645,17 @@ impl<'s> Pages<'s> {
             .run(&mut world.mem, &mut world.stack, path, work);
         let page = world.anchor::<Page>();
         match rest {
+            interpret::Rest::Done(text)
+                if world.mem.get(page).runs == Runs::Address as u16 && text != Value::UNDEFINED =>
+            {
+                self.renew(world, text);
+                None
+            }
             interpret::Rest::Done(_) => {
                 // HTML §8.1.7.3: the jobs run behind each task.
                 let runs = world.mem.get(page).runs;
                 let checkpoint = web(self.store).checkpoint;
-                if runs == Runs::Task as u16 {
+                if runs == Runs::Task as u16 || runs == Runs::Address as u16 {
                     self.begin(world, Runs::Jobs, checkpoint, &operands([]));
                 } else if runs == Runs::Script as u16 {
                     let parser = Self::parser(world);
@@ -548,7 +702,15 @@ impl<'s> Pages<'s> {
                 })
             }
             interpret::Rest::Host { call, value, .. } => {
+                if let Some(request) = exchange::paused(self.store, call, value) {
+                    world.mem.edit(page).pauses = request;
+                    return None;
+                }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some(text) = history::asked(&world.mem, value) {
+                    let member = call;
+                    return self.asks_writes.then_some(Rest::Goes { member, text });
+                }
                 if let Some((parser, text)) = markup::asked(&world.mem, value) {
                     let sink = call;
                     return self

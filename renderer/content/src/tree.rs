@@ -616,6 +616,17 @@ impl Tree {
         at
     }
 
+    /// The binding that a declaration's name is.
+    pub fn declared(&self, at: At) -> Option<u32> {
+        match self.node(at) {
+            Node::Identifier {
+                meaning: Meaning::Binding(binding),
+                ..
+            } => Some(binding),
+            _ => None,
+        }
+    }
+
     /// The node inside of any parentheses.
     pub fn bare(&self, mut at: At) -> At {
         while let Node::Group(inner) = self.node(at) {

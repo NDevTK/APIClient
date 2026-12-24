@@ -1,9 +1,11 @@
 //! DOM §4.9.1 Interface NamedNodeMap: an element's attribute list, as one record of names and values.
 
 use crate::name::QName;
-use crate::node::{self, Node};
+use crate::node::{self, Node, Tree};
+use crate::observe;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::object::Row;
+use renderer_js::store::Store;
 
 /// Attributes a record holds itself: more are in the list its one cell names.
 const DIRECT: usize = 15;
@@ -142,8 +144,11 @@ impl Attributes {
 }
 
 /// DOM §4.9 "set an attribute value" of an element, by a name whose prefix follows from its namespace.
-pub fn set(mem: &mut Mem, element: Ref<Node>, name: QName, value: Value) {
+pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value: Value) {
+    node::note_name(store, mem, mem.get(element).owner(), name, value);
     let old = node::attributes(mem, element);
+    let was = Attributes::find(mem, old, name).unwrap_or(Value::HOLE);
+    observe::changes(mem, element, Some(name), was);
     let new = match Attributes::place(mem, old, name) {
         Some(at) => Attributes::changed(mem, old, at, value),
         None => Attributes::with(mem, old, name, value),
@@ -156,6 +161,7 @@ pub fn remove(mem: &mut Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     let old = node::attributes(mem, element);
     let at = Attributes::place(mem, old, name)?;
     let value = Attributes::get(mem, old, at).map(|attribute| attribute.1);
+    observe::changes(mem, element, Some(name), value.unwrap_or(Value::HOLE));
     let new = Attributes::without(mem, old, at);
     node::set_attributes(mem, element, new);
     value

@@ -5,62 +5,16 @@
 //! HEADER, the hash of the rest, and for each file its path, its stamp and its record, each with its length.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File, Metadata, OpenOptions};
-use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use crate::face::{self, FORM, FontFace};
+use crate::font_file::{FontFile, Stamp};
 use crate::languages::ORTHOGRAPHIES;
 use crate::scanner::Scanner;
 use crate::settings::Settings;
-
-/// What tells one writing of a file from the next: its size, and its times of change to its bytes and to itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stamp {
-    pub len: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl Stamp {
-    fn of(m: &Metadata) -> Stamp {
-        Stamp {
-            len: m.len(),
-            modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
-        }
-    }
-
-    fn numbers(&self) -> [u64; 5] {
-        let (m, c) = (self.modified, self.changed);
-        [self.len, m.0 as u64, m.1 as u64, c.0 as u64, c.1 as u64]
-    }
-
-    fn of_numbers(n: [u64; 5]) -> Stamp {
-        Stamp {
-            len: n[0],
-            modified: (n[1] as i64, n[2] as i64),
-            changed: (n[3] as i64, n[4] as i64),
-        }
-    }
-}
-
-/// Opens the file at `path`, where it is a regular one: another kind could leave the zone waiting for it.
-pub fn open(path: &Path) -> io::Result<(File, Stamp)> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)?;
-    let m = file.metadata()?;
-    if !m.is_file() {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
-    }
-    Ok((file, Stamp::of(&m)))
-}
 
 /// The files under the settings' directories, in the order fontconfig lists them, on which a tie between two fonts is decided: the
 /// directories in the settings' order and those in one another after them, each one's files by the bytes of their names.
@@ -75,7 +29,7 @@ pub fn files(settings: &Settings) -> Vec<(PathBuf, Stamp)> {
             continue;
         };
         let mut names: Vec<_> = listed.flatten().map(|e| e.file_name()).collect();
-        names.retain(|n| !n.as_bytes().starts_with(b"."));
+        names.retain(|n| !n.as_encoded_bytes().starts_with(b"."));
         names.sort();
         for name in names {
             let path = dir.join(name);
@@ -121,7 +75,7 @@ fn read_kept(b: &[u8]) -> Option<Kept> {
     }
     let mut kept = Kept::new();
     while !b.is_empty() {
-        let path = PathBuf::from(std::ffi::OsString::from_vec(part(&mut b)?.to_vec()));
+        let path = PathBuf::from(str::from_utf8(part(&mut b)?).ok()?);
         let mut numbers = [0; 5];
         for n in &mut numbers {
             let (first, rest) = b.split_first_chunk()?;
@@ -129,20 +83,24 @@ fn read_kept(b: &[u8]) -> Option<Kept> {
             b = rest;
         }
         let record = part(&mut b)?.to_vec();
-        kept.insert(path, (Stamp::of_numbers(numbers), record));
+        kept.insert(path, (Stamp(numbers), record));
     }
     Some(kept)
 }
 
-fn kept_bytes(files: &[FontFile]) -> Vec<u8> {
+/// A file whose path is no text is read again each time: no question is answered with it.
+fn kept_bytes(files: &[Listed]) -> Vec<u8> {
     let mut b = Vec::new();
     let part = |b: &mut Vec<u8>, bytes: &[u8]| {
         b.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         b.extend_from_slice(bytes);
     };
     for f in files.iter().filter(|f| !f.failed) {
-        part(&mut b, f.path.as_os_str().as_bytes());
-        for n in f.stamp.numbers() {
+        let Some(path) = f.path.to_str() else {
+            continue;
+        };
+        part(&mut b, path.as_bytes());
+        for n in f.stamp.0 {
             b.extend_from_slice(&n.to_le_bytes());
         }
         part(&mut b, &f.record);
@@ -152,7 +110,7 @@ fn kept_bytes(files: &[FontFile]) -> Vec<u8> {
 }
 
 /// A file under a font directory. One with no fonts is a file that holds none this reads.
-pub struct FontFile {
+pub struct Listed {
     pub path: PathBuf,
     pub stamp: Stamp,
     pub fonts: Vec<FontFace>,
@@ -161,23 +119,9 @@ pub struct FontFile {
     pub failed: bool,
 }
 
-impl FontFile {
-    /// What a table with this file in it is a function of.
-    pub fn state(&self, hash: &mut Sha256) {
-        let (seconds, nanos) = self.stamp.modified;
-        for part in [self.path.as_os_str().as_bytes(), &self.record] {
-            hash.update((part.len() as u64).to_le_bytes());
-            hash.update(part);
-        }
-        for n in [self.stamp.len, seconds as u64, nanos as u64] {
-            hash.update(n.to_le_bytes());
-        }
-    }
-}
-
 /// The files, and how many of them were read now.
 pub struct FontList {
-    pub files: Vec<FontFile>,
+    pub files: Vec<Listed>,
     pub read: usize,
     /// Why a file failed, or the list could not be kept.
     pub trouble: Vec<String>,
@@ -205,9 +149,9 @@ pub fn list(settings: &Settings, kept: Option<&Path>, scanner: &mut Scanner) -> 
             Some(read) => Ok(read),
             None => {
                 out.read += 1;
-                open(&path)
+                FontFile::open(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|(file, _)| scanner.read(file))
+                    .and_then(|file| scanner.read(&file))
             }
         };
         let failed = read.is_err();
@@ -215,7 +159,7 @@ pub fn list(settings: &Settings, kept: Option<&Path>, scanner: &mut Scanner) -> 
             out.trouble.push(format!("{}: {why}", path.display()));
             Default::default()
         });
-        out.files.push(FontFile {
+        out.files.push(Listed {
             path,
             stamp,
             fonts,
@@ -243,9 +187,9 @@ mod tests {
     #[test]
     fn a_kept_list_is_read_as_it_was_written_or_not_at_all() {
         let fonts = vec![face(&["A"], "Bold", (32, 126))];
-        let file = |path: &str, failed| FontFile {
+        let file = |path: &str, failed| Listed {
             path: path.into(),
-            stamp: Stamp::of_numbers([1, 2, 3, 4, 5]),
+            stamp: Stamp([1, 2, 3, 4, 5]),
             record: face::write(&fonts),
             fonts: fonts.clone(),
             failed,
@@ -254,7 +198,7 @@ mod tests {
         let kept = read_kept(&b).expect("a list");
         assert_eq!(kept.len(), 1, "a file that failed is not kept");
         let (stamp, record) = &kept[Path::new("/a")];
-        assert_eq!(stamp.numbers(), [1, 2, 3, 4, 5]);
+        assert_eq!(stamp.0, [1, 2, 3, 4, 5]);
         assert_eq!(face::read(record), Some(fonts));
         for at in 0..b.len() {
             let mut other = b.clone();

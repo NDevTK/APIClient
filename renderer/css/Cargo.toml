@@ -9,11 +9,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+math.workspace = true
 renderer-base.workspace = true
 renderer-content.workspace = true
 renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-js.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 renderer-html.workspace = true

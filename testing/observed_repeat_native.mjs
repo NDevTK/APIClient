@@ -7,7 +7,7 @@
 // each act and not a zone that never answers locally. With `--chrome`, real Chrome loads the same page from a
 // fresh profile instead, the oracle the rows are read against.
 //
-//   node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.cwasm>
+//   node testing/observed_repeat_native.mjs --host <apiclient-host>
 //   node testing/observed_repeat_native.mjs --chrome <binary>
 "use strict";
 import { createServer } from 'node:http';

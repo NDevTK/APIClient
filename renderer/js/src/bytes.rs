@@ -3,6 +3,7 @@
 
 use crate::bigint;
 use crate::object::{Class, Object, ObjectValue, tag};
+use math::power_of_two;
 use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
@@ -264,10 +265,10 @@ pub fn half_to_double(bits: u16) -> f64 {
     let sign = if bits >> 15 == 1 { -1.0 } else { 1.0 };
     let (exponent, part) = (i32::from(bits >> 10 & 31), f64::from(bits & 1023));
     sign * match exponent {
-        0 => part * 2f64.powi(-24),
+        0 => part * power_of_two(-24),
         31 if part == 0.0 => f64::INFINITY,
         31 => return f64::NAN,
-        _ => (1024.0 + part) * 2f64.powi(exponent - 25),
+        _ => (1024.0 + part) * power_of_two(exponent - 25),
     }
 }
 
@@ -282,12 +283,12 @@ pub fn double_to_half(v: f64) -> u16 {
     if v >= 65520.0 {
         return sign | 0x7C00;
     }
-    if v < 2f64.powi(-14) {
+    if v < power_of_two(-14) {
         // A product with a power of two is exact, so there is one rounding.
-        return sign | (v * 2f64.powi(24)).round_ties_even() as u16;
+        return sign | (v * power_of_two(24)).round_ties_even() as u16;
     }
     let exponent = (v.to_bits() >> 52) as i32 - 1023;
-    let part = (v * 2f64.powi(10 - exponent)).round_ties_even() as u16;
+    let part = (v * power_of_two(10 - exponent)).round_ties_even() as u16;
     sign | ((exponent + 15) as u16 * 1024 + (part - 1024))
 }
 
@@ -384,6 +385,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::{double_to_half, half_to_double};
+    use math::power_of_two;
 
     #[test]
     fn halves_come_back_and_the_even_one_is_taken() {
@@ -403,6 +405,6 @@ mod tests {
         assert_eq!(double_to_half(65519.99), 0x7BFF);
         assert_eq!(double_to_half(65520.0), 0x7C00);
         assert_eq!(double_to_half(-1e300), 0xFC00);
-        assert_eq!(double_to_half(2f64.powi(-25)), 0);
+        assert_eq!(double_to_half(power_of_two(-25)), 0);
     }
 }

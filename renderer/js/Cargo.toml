@@ -9,10 +9,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+math.workspace = true
 renderer-base.workspace = true
 renderer-compile.workspace = true
 renderer-content.workspace = true
 renderer-heap.workspace = true
 renderer-regexp.workspace = true
-renderer-unicode.workspace = true
+unicode.workspace = true
 

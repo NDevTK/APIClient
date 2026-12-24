@@ -63,7 +63,14 @@ pub fn own_of(s: &mut Step<'_, '_>, of: Value, kept: Value, into: usize, then: i
     if s.mem.get(r).is(Class::Proxy) {
         return s.run(Machine::ProxyGetOwn, [of, kept], into, then);
     }
-    let own = s.interpreter.own_descriptor(s.mem, r, Key::from_kept(kept));
+    let key = Key::from_kept(kept);
+    if s.interpreter.is_early(s.mem, r, key) {
+        let name = key.value(s.mem);
+        let text = format!("{} is not defined", s.interpreter.show(s.mem, name));
+        let of = crate::realm::Intrinsic::ReferenceErrorPrototype;
+        return Next::Throw(s.interpreter.error(s.mem, of, &text));
+    }
+    let own = s.interpreter.own_descriptor(s.mem, r, key);
     let own = own.map_or(Value::UNDEFINED, |own| descriptor_row(s.mem, &own));
     s.give(into, own, then)
 }

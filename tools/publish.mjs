@@ -16,8 +16,7 @@
  * It does not know which lane has reported. The publishable prefix ends at the oldest unreported commit, which
  * no artifact records, so an --expect that matches is allowed by the pair rule and the count alone. */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 
 const NET = /could not read from remote|connection (reset|timed out)|early eof|rpc failed|unexpected disconnect|failed to connect|temporary failure in name resolution|operation timed out/i;
@@ -51,7 +50,7 @@ if (rev === null || expect === null)
          "  --expect <n> is how many commits you believe that publishes. It is REQUIRED, and it is required",
          "  here for the same reason tools/pubgate.mjs requires it: the count is the part a redirection hides,",
          "  so it is an input. Run the gate with no --cut first to read the chain and every allowed cut.",
-         "  --prose <a.c,b.mjs> states that those paths' diffs across this range emit NO code. It is checked by",
+         "  --prose <a.rs,b.mjs> states that those paths' diffs across this range emit NO code. It is checked by",
          "  tools/prosediff.mjs before anything is pushed, and a nonzero verdict pushes nothing.");
 
 /* The sha is resolved once and every later command names the resolved value, never the ref: `HEAD` moves in a
@@ -171,31 +170,9 @@ if (prose.length) {
   const pd = spawnSync(process.execPath,
                        [new URL("prosediff.mjs", import.meta.url).pathname, ...prose, "--base", old, "--head", sha],
                        { stdio: "inherit" });
-  /* The message is chosen by which of prosediff's bands decided: a declined path was not judged and a void
-     one had no armed control, and neither is a failed claim. Every band refuses the push. */
-  if (pd.status !== 0) {
-    const bar = "──────────────────────────────────────────────────────────────────────────────────────────────────────";
-    if (pd.status === 6)
-      die(6, bar,
-          "the --prose claim was not judged in full and NOTHING was pushed. At least one path you named was",
-          "DECLINED: this instrument answers about a `.c` by what the C preprocessor emits and about a `.js` or",
-          "`.mjs` by its token stream, and about nothing else. A header has no translation unit, a `.md` has",
-          "neither, and a JavaScript file the parser reports errors on has no comparable token stream.",
-          "That is a BLIND SPOT and not a finding about your diff, so there is no statement to go looking for.",
-          "Name a `.c` that includes the header, or take the declined path out of --prose: for a file this check",
-          "cannot read, the claim is not one it can hold, and the push needs no claim it cannot verify.");
-    if (pd.status === 5)
-      die(5, bar,
-          "the --prose claim is VOID and NOTHING was pushed. A path's CONTROL DID NOT SPEAK — an injected",
-          "statement produced no masked difference — so a clean answer for it would mean `my input never reached",
-          "this check`, which is indistinguishable from `this check cannot see this`. Nothing is published off an",
-          "unarmed control. Read which path above; the include roots or the base revision are where to look.");
-    die(pd.status === null ? 3 : pd.status, bar,
-        `the prose-only claim FAILED (prosediff exited ${pd.status}) and NOTHING was pushed. Read its verdict`,
-        "above: a NON-NUMERIC difference is a statement, an expression or a datum your diff emits; an",
-        "UNEXPLAINED numeric delta is one no hunk boundary accounts for. Either the claim is wrong, or drop",
-        "--prose and say in the message what the diff emits.");
-  }
+  if (pd.status !== 0)
+    die(pd.status ?? 3, "the --prose claim did not hold, or was not judged, and NOTHING was pushed. Its verdict is above: say in the",
+        "message what the diff changes and drop --prose, or take out a path that the check cannot read.");
   say("the prose-only claim HELD ─────────────────────────────────────────────────────────────────────────────");
 }
 
@@ -207,19 +184,6 @@ if (prose.length) {
   if (cg.status !== 0)
     die(1, `REFUSED by tools/commentgate.mjs (exit ${cg.status}) and NOTHING was pushed. Shorten the comment`,
            "blocks it names; history belongs in the commit message.");
-}
-
-/* Every supported CSS property's row names code that applies it, read at the published revision with its own gate. */
-{
-  const at = mkdtempSync(join(tmpdir(), "publish-props-"));
-  const tar = join(at, "t.tar");
-  git(["archive", "-o", tar, sha, "engine/propconsumergate.mjs", "engine/host/browser/core"]);
-  const x = spawnSync("tar", ["-xf", tar, "-C", at], { stdio: "inherit" });
-  const pg = x.status === 0 ? spawnSync(process.execPath, [join(at, "engine/propconsumergate.mjs")], { stdio: "inherit" }) : x;
-  rmSync(at, { recursive: true });
-  if (pg.status !== 0)
-    die(1, `REFUSED by engine/propconsumergate.mjs (exit ${pg.status}) and NOTHING was pushed. Correct the rows it`,
-           "names in core/css/css_property_consumer.c, or the consumer's sources in the gate.");
 }
 
 /* Each push is its own spawn and carries nothing else. A retry is only for a network failure; a refusal is a
@@ -259,8 +223,3 @@ say(`tree at ${sha.slice(0, 7)} holds ${files} file(s) -- the pointer check abov
     "there is a tree under it");
 if (bad) die(1, `${bad} destination(s) do not hold ${sha.slice(0, 7)}. The publication is INCOMPLETE.`);
 say(`published ${n} commit(s) to ${dests.length} ref(s), verified by content.`);
-
-/* The results site shows what main holds, so it is rebuilt here (.github/workflows/pages.yml) and not after each run. */
-const site = spawnSync("gh", ["api", "-X", "POST", "repos/{owner}/{repo}/actions/workflows/pages.yml/dispatches", "-f", "ref=main"],
-                       { encoding: "utf8" });
-say(site.status === 0 ? "the results site is being rebuilt." : `the results site was not rebuilt: ${(site.stderr || String(site.error)).trim()}`);

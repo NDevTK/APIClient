@@ -90,27 +90,48 @@ impl Step<'_, '_> {
         read(self, text, Entry::Script, into, then)
     }
 
-    /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none.
-    pub fn script_read(&mut self, from: usize) -> Result<Ref<Object>, Value> {
-        let Some(code) = self.at(from).as_int() else {
-            let why = self.show(self.at(from));
-            let prototype = Intrinsic::SyntaxErrorPrototype;
-            return Err(self.interpreter.error(self.mem, prototype, &why));
-        };
-        let (code, form) = (code as u32, Form::Plain);
-        Ok(self.interpreter.closure(self.mem, code, Ref::NONE, form))
+    /// The same of a script that is run for its value, which the call of its function returns.
+    pub fn read_valued(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Valued, into, then)
+    }
+
+    /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `script`:
+    /// where it was loaded from, which its `import()`s are looked for from.
+    pub fn script_read(&mut self, from: usize, script: Value) -> Result<Ref<Object>, Value> {
+        let (code, form) = (self.code_read(from)?, Form::Plain);
+        let root = self.interpreter.root(self.mem, script, Value::HOLE);
+        Ok(self.interpreter.closure(self.mem, code, root, form))
+    }
+
+    /// Has the store read the text of a module: `module_read` has it at the stage `then`.
+    pub fn read_module(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Module, into, then)
+    }
+
+    /// The code of the module, or the SyntaxError of a text that is none.
+    pub fn module_read(&mut self, from: usize) -> Result<u32, Value> {
+        self.code_read(from)
+    }
+
+    fn code_read(&mut self, from: usize) -> Result<u32, Value> {
+        match self.at(from).as_int() {
+            Some(code) => Ok(code as u32),
+            None => {
+                let why = self.show(self.at(from));
+                let prototype = Intrinsic::SyntaxErrorPrototype;
+                Err(self.interpreter.error(self.mem, prototype, &why))
+            }
+        }
     }
 
     /// The function that was read, or the SyntaxError of a text that is none.
     pub fn read_code(&mut self, from: usize) -> Result<Ref<Object>, Value> {
-        let Some(code) = self.at(from).as_int() else {
-            let why = self.show(self.at(from));
-            let prototype = Intrinsic::SyntaxErrorPrototype;
-            return Err(self.interpreter.error(self.mem, prototype, &why));
-        };
         // The function is the only one of the text's top level.
-        let (code, form) = (code as u32 + 1, Form::Normal);
-        Ok(self.interpreter.closure(self.mem, code, Ref::NONE, form))
+        let (code, form) = (self.code_read(from)? + 1, Form::Normal);
+        let root = self
+            .interpreter
+            .root(self.mem, Value::UNDEFINED, Value::HOLE);
+        Ok(self.interpreter.closure(self.mem, code, root, form))
     }
 }
 
@@ -123,9 +144,10 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
                 let why = s.show(s.at(OWN));
                 return s.error(Intrinsic::SyntaxErrorPrototype, &why);
             };
-            let function = s
-                .interpreter
-                .closure(s.mem, code as u32, Ref::NONE, Form::Plain);
+            // Residual: what an evaluated text imports is looked for from the document, and not from the script that evaluates
+            // it. The diff that captures the calls of an error's stack knows that script.
+            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
@@ -207,7 +229,8 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
         _ => {
             // The function is the only one of the text's top level.
             let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
-            let r = s.interpreter.closure(s.mem, code, Ref::NONE, form);
+            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let r = s.interpreter.closure(s.mem, code, root, form);
             if let Some(above) = s.at(NOW).as_object() {
                 s.mem.edit(r).prototype = above;
             }

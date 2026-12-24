@@ -1,0 +1,27 @@
+# Google Chrome for Testing 159.0.8154.112
+[object PerformanceMark] true a mark 0 null number true
+5 1 true
+a negative time throws TypeError Failed to execute 'mark' on 'Performance': 'c' cannot have a negative start time.
+a name of the timing throws SyntaxError Failed to execute 'mark' on 'Performance': 'loadEventEnd' is part of the PerformanceTiming interface, and cannot be used as a mark name.
+no name throws TypeError Failed to execute 'mark' on 'Performance': 1 argument required, but only 0 present.
+a detail that is no copy throws DataCloneError Failed to execute 'mark' on 'Performance': function () {} could not be cloned.
+b,b,a 2 0 0 true
+[object PerformanceMeasure] measure 7 number null
+7 0
+10 -6 d
+7 3
+7 2
+0 0 7 0 0
+no such mark throws SyntaxError Failed to execute 'measure' on 'Performance': The mark 'none' does not exist.
+neither start nor end throws TypeError Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, at least one of its 'start' or 'end' properties must be present.
+all three throws TypeError Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, it must not have all of its 'start', 'duration', and 'end' properties defined
+an end twice throws TypeError Failed to execute 'measure' on 'Performance': If a non-empty PerformanceMeasureOptions object was passed, |end_mark| must not be passed.
+a negative mark throws TypeError Failed to execute 'measure' on 'Performance': 'm' cannot have a negative time stamp.
+10 undefined 10
+0 3
+1
+0
+own 1 0
+a measure by hand throws TypeError Failed to construct 'PerformanceMeasure': Illegal constructor
+{"name":"j","entryType":"mark","startTime":1,"duration":0} 21 connectEnd,connectStart,domComplete
+[object PerformanceTiming] true true 0 0 true 22

@@ -28,25 +28,6 @@ pub(crate) fn fill_random(out: &mut [u8]) {
     }
 }
 
-/// engine/obj_store.mjs's token for a system without /proc: `<pid>@pid`.
-pub(crate) fn owner_token() -> String {
-    format!("{}@pid", std::process::id())
-}
-
-/// utimensat(2) with a null time: both times now, on a file or a directory.
-pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    // SAFETY: a NUL-terminated path; a null times pointer means now.
-    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), std::ptr::null(), 0) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
 /// sysctlbyname(3) of a fixed-size integer `name`.
 fn sysctl<T: Copy + Default>(name: &std::ffi::CStr) -> T {
     let mut v = T::default();
@@ -116,66 +97,4 @@ pub(crate) fn raise_close_request() {
     // SAFETY: integer arguments only.
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
-}
-
-/// statvfs(3): the blocks available to an unprivileged process, in bytes.
-pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path holds no NUL");
-    // SAFETY: an all-zero statvfs is a valid value of the C struct, and statvfs writes only it.
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: a NUL-terminated path and a writable statvfs.
-    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
-    assert!(
-        rc == 0,
-        "statvfs of {} failed: {}",
-        path.display(),
-        std::io::Error::last_os_error()
-    );
-    (st.f_bavail as u64).saturating_mul(st.f_frsize as u64)
-}
-
-/// XNU has no O_TMPFILE: a file made under a fresh random name and unlinked at once, so its name lives only from
-/// the open to the unlink.
-pub(crate) fn anonymous_file(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut r = [0u8; 16];
-    fill_random(&mut r);
-    let name = dir.join(format!(".apiclient-spill-{}", hex(&r)));
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&name)?;
-    std::fs::remove_file(&name)?;
-    Ok(f)
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-/// fcntl(2)'s F_PUNCHHOLE, which APFS answers in whole blocks.
-pub(crate) fn release_range(file: &std::fs::File, off: u64, len: u64) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let arg = libc::fpunchhole_t {
-        fp_flags: 0,
-        reserved: 0,
-        fp_offset: libc::off_t::try_from(off).expect("a spill offset fits off_t"),
-        fp_length: libc::off_t::try_from(len).expect("a spill length fits off_t"),
-    };
-    // SAFETY: a descriptor `file` owns and a live fpunchhole_t the call only reads.
-    let rc = unsafe {
-        libc::fcntl(
-            file.as_raw_fd(),
-            libc::F_PUNCHHOLE,
-            std::ptr::from_ref(&arg),
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
 }

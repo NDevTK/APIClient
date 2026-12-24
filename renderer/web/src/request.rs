@@ -1,19 +1,27 @@
 //! What a page asks of outside: Fetch §2.2.5 Requests, for scripts, images and `fetch()` alike. A request goes to who runs the
 //! page (`tasks::untold`) and waits for its answer, and what it was for goes on then.
 
+use crate::address::{self, Resolved};
+use crate::base64;
+use crate::blob;
 use crate::body;
+use crate::exchange;
 use crate::headers::{Guard, Headers};
 use crate::member::web;
+use crate::mime::Mime;
+use crate::module;
 use crate::script;
+use crate::sheets;
 use crate::tasks;
-use crate::window;
-use renderer_base::Text;
+use renderer_dom::Tree;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
+use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_url::Url;
+use url::percent;
 
 record! {
     pub struct Request = 49 {
@@ -23,22 +31,29 @@ record! {
         pub id: u32,
         /// The element that asked, or none.
         pub element: Ref<Node>,
-        /// The promise of `fetch()`, or a hole.
+        /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
+        /// The module script that waits for it, or a hole.
+        pub module: Value,
         pub method: Value,
-        /// The serialized URL, or what the page wrote where it has no address to resolve that against.
+        /// The serialized URL.
         pub address: Value,
         pub headers: Ref<Headers>,
         /// The object that stands for the headers, once a script asked for it.
         pub headers_object: Value,
         /// Null, or the bytes: see `body`.
         pub body: Value,
+                /// 1 for one that the browser answers itself: `here`.
+        is_here: u32,
+        gap: u32,
         /// `How`, packed.
         how: u32,
         /// 1 once its body was read.
         pub is_used: u32,
-        pub integrity: Value,
+                pub integrity: Value,
         pub signal: Value,
+        /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
+        aim: Value,
         /// The answer: a hole before it, null for a failure, else a `Row` of an image's width and height or a `Reply`. False: nobody
         /// waits for it any more.
         pub answer: Value,
@@ -61,18 +76,38 @@ pub enum Use {
     Image,
     /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
     LazyImage,
+    /// HTML §4.6.7.21 Link type "stylesheet", and one of a link that the parser made: scripts behind that wait for it.
+    Style,
+    BlockingStyle,
+    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
+    Module,
+    JsonModule,
+    TextModule,
+    /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
+    Navigation,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
+    /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
+    Exchange,
+    Pauses,
 }
 
-const USES: [Use; 7] = [
+const USES: [Use; 15] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
     Use::Ordered,
     Use::Image,
     Use::LazyImage,
+    Use::Style,
+    Use::BlockingStyle,
+    Use::Module,
+    Use::JsonModule,
+    Use::TextModule,
+    Use::Navigation,
     Use::Fetch,
+    Use::Exchange,
+    Use::Pauses,
 ];
 
 /// What a request says beside its address, headers and body, each as the place of its word in a list.
@@ -143,6 +178,10 @@ impl Request {
         }
     }
 
+    pub fn set_purpose(&mut self, purpose: Use) {
+        self.purpose = purpose as u16;
+    }
+
     /// A request that is not sent yet, by GET and with nothing else.
     pub fn new(
         interpreter: &Interpreter<'_>,
@@ -156,6 +195,7 @@ impl Request {
         (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
+        (new.module, new.aim) = (Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
         r
@@ -163,6 +203,50 @@ impl Request {
 
     pub fn set_how(mem: &mut Mem, r: Ref<Request>, how: How) {
         mem.edit(r).how = how.packed();
+    }
+}
+
+/// What of a navigation its request does not say: HTML §7.4.2.2 "navigate" and §7.3.1.7 "choose a navigable".
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Aim {
+    /// "History handling behavior" is "replace".
+    pub replaces: bool,
+    /// The name of the navigable that gets the document, `_blank` for a new one, or nothing for the page's own.
+    pub window: String,
+    /// HTML §4.6.5 `noopener`: the new window does not know of this one.
+    pub is_alone: bool,
+    /// The referrer policy that the element states, or nothing.
+    pub policy: String,
+    /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
+    pub download: Option<String>,
+}
+
+impl Aim {
+    pub(crate) fn give(&self, store: &Store, mem: &mut Mem, r: Ref<Request>) {
+        let text = |of: &str| Value::name(store.name(of).0);
+        let cells = [
+            Value::boolean(self.replaces),
+            text(&self.window),
+            Value::boolean(self.is_alone),
+            text(&self.policy),
+            self.download.as_deref().map_or(Value::NULL, text),
+        ];
+        let cells = List::default().extend(mem, cells);
+        let aim = Row::value(Row::of(mem, cells));
+        mem.edit(r).aim = aim;
+    }
+
+    pub fn of(store: &Store, mem: &Mem, r: Ref<Request>) -> Aim {
+        let cells = mem.get(Row::at(mem.get(r).aim)).cells;
+        let at = |i| cells.get(mem, i).expect("each part of an aim");
+        let text = |v| text::whole(store, mem, v).to_string();
+        Aim {
+            replaces: at(0) == Value::TRUE,
+            window: text(at(1)),
+            is_alone: at(2) == Value::TRUE,
+            policy: text(at(3)),
+            download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
+        }
     }
 }
 
@@ -194,38 +278,18 @@ pub enum Filter {
     OpaqueRedirect,
 }
 
-/// "Resolve" an address against that of the document, or none where it is no address.
-///
-/// Residual: the attribute `href` of a `base` element is not looked at. It comes with HTML §4.2.3 The base element; until then a page
-/// with one asks for the wrong addresses.
-/// Residual: the URL's text says nothing of where its units came from. It comes with a parser that says which units it took from
-/// where; until then what an address was made of is not learned from the request.
-pub fn resolved(interpreter: &Interpreter<'_>, mem: &Mem, address: &Text) -> Option<Url> {
-    Url::parse(address, base(interpreter, mem).as_ref())
-}
-
-fn base(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Url> {
-    let base = window::visited(interpreter, mem, "location.href");
-    Url::parse(&Text::from(&base[..]), None).filter(|base| base.scheme() != "about")
-}
-
 /// Asks for an element's address, or none where it is none.
 pub fn ask_for(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     element: Ref<Node>,
     address: Value,
     how: How,
 ) -> Option<Ref<Request>> {
-    let units = text::whole(interpreter.store, mem, address);
-    // A document of no address: who runs it knows what its addresses mean.
-    let address = match base(interpreter, mem) {
-        None => address,
-        Some(base) => {
-            let url = Url::parse(&units, Some(&base))?;
-            text::of_str(mem, &url.href())
-        }
+    let document = mem.get(element).owner();
+    let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
+        return None;
     };
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
@@ -238,12 +302,94 @@ pub fn ask_for(
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = tasks::of(interpreter, mem);
     let requests = mem.get(all).requests;
+    let is_heard = mem.get(r).purpose() != Use::Navigation;
     let id = requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
+    if let Some(answer) = here(interpreter, mem, r) {
+        mem.edit(r).is_here = 1;
+        let machine = web(interpreter.store).answers;
+        tasks::queue(
+            interpreter,
+            mem,
+            machine,
+            [Value::number(id.into()), answer],
+        );
+    }
     let of = mem.edit(all);
-    (of.requests, of.open) = (requests, of.open + 1);
+    // Nothing of the page hears of what a navigation brings.
+    let waits = u32::from(is_heard);
+    (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether who runs the page is told of it.
+pub fn is_told(mem: &Mem, r: Ref<Request>) -> bool {
+    mem.get(r).is_here == 0
+}
+
+/// Fetch §4.3 "scheme fetch" of what the browser has itself: the answer to a request for a `blob:` or a `data:` address, null for a
+/// network error, or none for another scheme.
+///
+/// Residual: an image, whose size a decoder outside of the renderer says, is asked of who runs the page by its `data:` address, and
+/// one of a `blob:` address fails. The message that takes the bytes of an image to the decoder brings both.
+fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Value> {
+    let of = mem.get(r);
+    let (purpose, method) = (of.purpose(), of.method);
+    let address = text::whole(interpreter.store, mem, of.address).to_string();
+    let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
+    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
+    if !(is_blob || is_data) || purpose == Use::Navigation || is_image && is_data {
+        return None;
+    }
+    let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
+    let reply = match is_blob {
+        true => blob::reply(interpreter, mem, &address).filter(|_| is_get && !is_image),
+        false => of_data(&address),
+    };
+    Some(match reply {
+        Some(reply) => body::reply(interpreter, mem, &reply),
+        None => Value::NULL,
+    })
+}
+
+/// Fetch §6 "data: URL processor" and what "scheme fetch" makes of it.
+fn of_data(address: &str) -> Option<Reply> {
+    let bare = address.split('#').next().expect("a first part");
+    let (kind, body) = bare.strip_prefix("data:")?.split_once(',')?;
+    let mut kind = kind.trim_matches(' ');
+    let mut body = percent::decode(body.as_bytes(), false);
+    let word = kind.len().checked_sub("base64".len());
+    if let Some(at) = word.filter(|at| kind.is_char_boundary(*at))
+        && kind[at..].eq_ignore_ascii_case("base64")
+        && let Some(before) = kind[..at].trim_end_matches(' ').strip_suffix(';')
+    {
+        body = base64::decoded(body.into_iter().map(u16::from))?;
+        kind = before;
+    }
+    let whole = match kind.starts_with(';') {
+        true => format!("text/plain{kind}"),
+        false => kind.to_owned(),
+    };
+    let kind = match Mime::parse(&whole) {
+        Some(_) => whole,
+        None => "text/plain;charset=US-ASCII".to_owned(),
+    };
+    Some(Reply {
+        url: address.to_owned(),
+        status: 200,
+        status_text: "OK".to_owned(),
+        headers: vec![("content-type".to_owned(), kind)],
+        body,
+        ..Reply::default()
+    })
+}
+
+/// The task that answers such a request: its number and the answer.
+pub fn answers(s: &mut Step<'_, '_>) -> Next {
+    let (id, given) = (s.number(A) as u32, s.at(B));
+    answer(s.interpreter, s.mem, id, given);
+    Next::Return(Value::UNDEFINED)
 }
 
 pub fn request(v: Value) -> Ref<Request> {
@@ -254,6 +400,20 @@ pub fn value(r: Ref<Request>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
 }
 
+/// Nobody waits for the answer of the request any more.
+///
+/// Residual: who sends it is not told, so its answer still comes and is let go. It comes with `Cancel` of the messages.
+pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let of = mem.edit(r);
+    if of.answer == Value::HOLE {
+        of.answer = Value::FALSE;
+        if of.id != 0 {
+            let all = tasks::of(interpreter, mem);
+            mem.edit(all).open -= 1;
+        }
+    }
+}
+
 /// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
 /// null.
 pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
@@ -261,7 +421,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     let found = mem.get(all).requests.get(mem, id - 1);
     let me = found.expect("an answer names a request that was made");
     let r = request(me);
-    if mem.get(r).answer != Value::HOLE {
+    if mem.get(r).answer != Value::HOLE || mem.get(r).purpose() == Use::Navigation {
         return;
     }
     mem.edit(all).open -= 1;
@@ -271,8 +431,22 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
+        Use::Navigation => unreachable!("nothing waits for a navigation"),
+        Use::Pauses => mem.edit(r).answer = answer,
+        Use::Exchange => {
+            mem.edit(r).answer = answer;
+            exchange::answered(interpreter, mem, r);
+        }
+        Use::Module | Use::JsonModule | Use::TextModule => {
+            mem.edit(r).answer = answer;
+            module::answered(interpreter, mem, r, answer);
+        }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
+            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+        }
+        Use::Style | Use::BlockingStyle => {
+            sheets::answered(interpreter, mem, r, answer);
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
         }
         _ => {
@@ -283,6 +457,19 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             script::answered(interpreter, mem, me);
         }
     }
+}
+
+/// §2.2.5 "destination", of the requests that a page makes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Destination {
+    /// The empty one, of `fetch()`.
+    None,
+    Script,
+    Image,
+    Style,
+    Json,
+    Text,
+    Document,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -297,8 +484,7 @@ pub struct Sent {
     pub cache: &'static str,
     pub redirect: &'static str,
     pub integrity: String,
-    /// §2.2.5 "destination".
-    pub destination: &'static str,
+    pub destination: Destination,
 }
 
 impl Sent {
@@ -317,10 +503,36 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             destination: match of.purpose() {
-                Use::Fetch => "",
-                Use::Image | Use::LazyImage => "image",
-                _ => "script",
+                Use::Fetch | Use::Exchange | Use::Pauses => Destination::None,
+                Use::Image | Use::LazyImage => Destination::Image,
+                Use::Style | Use::BlockingStyle => Destination::Style,
+                Use::JsonModule => Destination::Json,
+                Use::TextModule => Destination::Text,
+                Use::Navigation => Destination::Document,
+                _ => Destination::Script,
             },
+        }
+    }
+}
+
+/// The same as the texts of the page.
+pub struct Parts {
+    pub method: Value,
+    pub address: Value,
+    /// Names and values.
+    pub headers: Vec<(Value, Value)>,
+    /// The bytes, as units.
+    pub body: Option<Value>,
+}
+
+impl Parts {
+    pub fn of(mem: &Mem, r: Ref<Request>) -> Parts {
+        let of = mem.get(r);
+        Parts {
+            method: of.method,
+            address: of.address,
+            headers: Headers::pairs(mem, of.headers).collect(),
+            body: Some(of.body).filter(|body| *body != Value::NULL),
         }
     }
 }

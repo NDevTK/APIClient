@@ -5,14 +5,18 @@ use renderer_heap::{Value, World};
 use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
-use renderer_page::{Answer, Pages, Rest};
+use renderer_js::text;
+use renderer_page::{Answer, Leaves, Pages, Rest, Visit};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &[("location.hash", "#b"), ("window.name", "w")]);
+    pages.open(
+        &mut world,
+        &Visit::of(&[("location.hash", "#b"), ("window.name", "w")]),
+    );
     let mut texts = markup.split('|');
     let mut fired = 0;
     loop {
@@ -105,7 +109,7 @@ fn a_member_that_parses_says_where_its_text_goes() {
     let mut pages = Pages::new(&store);
     pages.asks_writes = true;
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &[]);
+    pages.open(&mut world, &Visit::of(&[]));
     let markup = r#"<p id=p></p><script>var p = document.getElementById("p");
         p.innerHTML = "<script>fired(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
         document.body.insertAdjacentHTML("beforeend", "<!--"); print(document.body.outerHTML);</script>"#;
@@ -160,16 +164,121 @@ fn a_member_that_parses_says_where_its_text_goes() {
 
 /// HTML §4.12.1.1 Processing model: what the attributes of a script element say of its text.
 #[test]
-fn only_classic_scripts_run() {
+fn the_type_of_a_script_says_whether_it_runs() {
     check(
         "<script type='application/json'>{\"a\": 1}</script><script type=''>print(1)</script>
         <script type=' Text/JavaScript '>print(2)</script><script type='text/javascript;charset=utf-8'>print('no')</script>
         <script language=JavaScript>print(3)</script><script language=vbscript>print('no')</script>
-        <script type=module>print('no')</script><script nomodule>print('no')</script>
+        <script type=module>print(5)</script><script nomodule>print('no')</script>
         <script src=a.js>print('no')</script><script for=window event=onload()>print(4)</script>
         <script for=a event=onclick>print('no')</script>",
-        &["1", "2", "3", "4"],
+        &["1", "2", "3", "4", "5"],
         0,
         0,
+    );
+}
+
+/// What a request is made of stays known: the part of its address that came from outside, behind the base that was put before it.
+#[test]
+fn a_request_says_what_of_its_address_is_unknown() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let sources = [
+        ("location.href", "http://a.example/p/q#b%20c"),
+        ("location.hash", "#b%20c"),
+    ];
+    pages.open(&mut world, &Visit::of(&sources));
+    let markup = r#"<img src="../r?known"><script>var i = document.createElement("img"); i.src = "r?" + location.hash; i = document.createElement("img"); i.src = "./r?" + location.hash; print(i.src);</script>"#;
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let (mut asked, mut missed) = (Vec::new(), Vec::new());
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Ask(of) => {
+                let address = world.mem.get(of.request).address;
+                let text = text::whole(&store, &world.mem, address).to_string();
+                asked.push((text, text::has_parts(&store, &world.mem, address)));
+                pages.answer(&mut world, of.id, Answer::Failed);
+            }
+            Rest::Missed(what) => missed.push(what),
+            Rest::Done => break,
+            Rest::Waits { .. } => {}
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    let known = ("http://a.example/r?known".to_owned(), false);
+    let part = ("http://a.example/p/r?#b%20c".to_owned(), true);
+    let changed = ("http://a.example/p/r?#b%20c".to_owned(), false);
+    assert_eq!(asked, [known, part, changed]);
+    assert_eq!(pages.interpreter.printed, ["http://a.example/p/r?#b%20c"]);
+    assert_eq!(
+        missed,
+        ["an address that an unknown changes the form of"; 2]
+    );
+}
+
+/// An address that holds something unknown is shown to a driver that asks, as the page gave it, and a javascript: address runs.
+#[test]
+fn a_navigation_says_what_of_its_address_is_unknown() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.asks_writes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let sources = [
+        ("location.href", "http://a.example/p"),
+        ("window.name", "print(1)"),
+    ];
+    pages.open(&mut world, &Visit::of(&sources));
+    let markup = r#"<body><script>var a = document.createElement("a"); a.setAttribute("href", "javascript:" + name); a.click(); print("goes on");
+        location = "known"; location = " javascript:" + name; location.replace("/r?" + name); location.search = name; location.pathname = "known";</script>"#;
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut told = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Goes { member, text } => {
+                assert!(text::has_parts(&store, &world.mem, text));
+                let text = text::whole(&store, &world.mem, text);
+                told.push(format!("{} {text}", store.text(member)));
+            }
+            Rest::Leaves(Leaves::To(of)) => {
+                let address = world.mem.get(of.request).address;
+                told.push(format!("asks {}", text::whole(&store, &world.mem, address)));
+            }
+            Rest::Missed(_) | Rest::Waits { .. } => {}
+            Rest::Done => break,
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    assert_eq!(pages.interpreter.printed, ["goes on", "1", "1"]);
+    assert_eq!(
+        told,
+        [
+            "href javascript:print(1)",
+            "location  javascript:print(1)",
+            "asks http://a.example/known",
+            "location /r?print(1)",
+            "location http://a.example/p?print(1)",
+            "asks http://a.example/r?print(1)",
+            "asks http://a.example/p?print(1)",
+            "asks http://a.example/known",
+        ]
     );
 }

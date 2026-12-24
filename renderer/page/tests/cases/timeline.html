@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+function tries(what, act) { try { print(what, "gives", String(act())); } catch (error) { print(what, "throws", error.name, error.message); } }
+function told(name) { return new PerformanceObserver(function (list, observer, options) { print(name, list, list.getEntries().map(function (entry) { return entry.entryType + " " + entry.name; }), this === observer, JSON.stringify(options), list.getEntriesByName("a").length, list.getEntriesByType("mark").length); if (name === "throws") { throw "from a callback"; } }); }
+addEventListener("error", function (event) { print("reported", event.message); });
+function later(act) { setTimeout(act, 50); }
+var known = PerformanceObserver.supportedEntryTypes; print(Object.isFrozen(known), known === PerformanceObserver.supportedEntryTypes, known.includes("mark"), known.includes("measure"), known.includes("none"), Object.getOwnPropertyNames(PerformanceObserver.prototype).sort(), Object.getOwnPropertyNames(PerformanceObserverEntryList.prototype).sort(), PerformanceObserver.prototype.observe.length); tries("no list by hand", function () { new PerformanceObserverEntryList(); }); tries("no callback", function () { new PerformanceObserver({}); });
+var many = told("many"); tries("nothing", function () { many.observe(); }); tries("no type", function () { many.observe({ buffered: true }); }); tries("both", function () { many.observe({ entryTypes: ["mark"], type: "mark" }); }); tries("an unknown one", function () { many.observe({ entryTypes: ["none"] }); }); tries("then one", function () { many.observe({ type: "mark" }); }); tries("a type that is none", function () { told("never").observe({ type: "none" }); });
+performance.mark("a", { startTime: 1 }); performance.mark("b", { startTime: 0 });
+var one = told("one"); one.observe({ type: "mark", buffered: true }); tries("then many", function () { one.observe({ entryTypes: ["mark"] }); }); one.observe({ type: "measure" }); performance.measure("m"); performance.mark("c", { startTime: 0 }); print("taken", one.takeRecords().map(function (entry) { return entry.name; }), one.takeRecords().length); performance.mark("d", { startTime: 3 }); Promise.resolve().then(function () { print("a job"); });
+later(function () {
+  one.disconnect(); many.observe({ entryTypes: ["mark", "measure", "none"] }); performance.mark("e", { startTime: 4 }); performance.measure("n"); performance.mark("early", { startTime: 0 });
+  later(function () {
+    performance.mark("gone", { startTime: 5 }); many.disconnect();
+    later(function () {
+      many.observe({ entryTypes: ["mark"] }); many.observe({ entryTypes: ["measure"] }); performance.mark("f", { startTime: 6 }); performance.measure("o");
+      later(function () {
+        many.disconnect(); performance.clearMarks("a"); var again = told("again"); again.observe({ type: "mark" }); again.observe({ type: "mark", buffered: true });
+        later(function () { var first = told("throws"), second = told("behind it"); second.observe({ type: "mark" }); first.observe({ type: "mark" }); told("a third").observe({ type: "mark" }); performance.mark("z"); });
+      });
+    });
+  });
+});
+</script>

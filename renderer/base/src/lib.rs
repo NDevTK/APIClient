@@ -4,7 +4,7 @@
 pub mod check;
 pub mod decode;
 pub mod hash;
-pub mod math;
+pub mod json;
 pub mod number;
 pub mod shelf;
 pub mod text;

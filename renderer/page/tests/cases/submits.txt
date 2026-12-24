@@ -1,0 +1,112 @@
+# Google Chrome for Testing 159.0.8154.112
+- 27
+formdata a,b
+behind
+sent GET /echo?a=1+%26%C3%A9&b=xy  ""
+- 26
+formdata a,b,c
+sent POST /echo?1 application/x-www-form-urlencoded "a=1+%26%C3%A9&b=x%0D%0Ay&c="
+- 25
+formdata a,b,c
+sent POST /echo?1 multipart/form-data; boundary=MARK "--MARK\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1 &é\r\n--MARK\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nx\r\ny\r\n--MARK\r\nContent-Disposition: form-data; name=\"c\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--MARK--\r\n"
+- 24
+formdata a,b,c
+sent POST /echo?1 text/plain "a=1 &é\r\nb=x\r\ny\r\nc=\r\n"
+- 23
+formdata a
+sent GET /echo?a=1  ""
+- 22
+formdata a
+sent GET /echo?a=2  ""
+- 21
+formdata a
+sent POST /echo?1&old=1 application/x-www-form-urlencoded "a=1"
+- 20
+submit SubmitEvent true true true true b
+formdata a,b
+behind
+sent GET /echo?a=1&b=2  ""
+- 19
+submit SubmitEvent true true true true b
+formdata a,b
+sent POST /echo?1&own text/plain "a=1\r\nb=2\r\n"
+- 18
+submit SubmitEvent true true true true b
+formdata a,b.x,b.y
+sent GET /echo?a=1&b.x=0&b.y=0  ""
+- 17
+submit SubmitEvent true true true true b
+canceled
+formdata a
+submit() asks nobody
+sent GET /echo?a=1  ""
+- 16
+submit SubmitEvent true true true false null
+formdata a
+submit SubmitEvent true true true true b
+formdata a,b
+no submit button throws TypeError Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.
+another's throws NotFoundError Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.
+submit SubmitEvent true true true false null
+formdata a
+null undefined
+sent GET /echo?a=1  ""
+- 15
+invalid a false true
+held
+invalid a false true
+submit SubmitEvent true true true false null
+formdata a
+sent GET /echo?a=  ""
+- 14
+submit SubmitEvent true true true true b
+formdata a
+sent GET /echo?a=  ""
+- 13
+formdata a
+sent GET /echo?a=  ""
+- 12
+out of the tree
+none
+- 11
+nested
+formdata a
+submit SubmitEvent true true true true b
+formdata a,b
+sent GET /echo?a=1&b=2  ""
+- 10
+submit SubmitEvent true true true true b
+formdata a
+sent GET /echo?a=changed  ""
+- 9
+formdata a
+formdata a
+formdata a
+sent GET /echo?a=2  ""
+- 8
+submit SubmitEvent true true true true b
+formdata 
+sent GET /echo?  ""
+- 7
+submit SubmitEvent true true true true b
+formdata a
+sent GET /echo?a=1  ""
+- 6
+not clicked
+- 5
+removed
+- 4
+another type
+- 3
+formdata a
+asked
+a script true
+- 2
+post submits.html#frag
+true 
+true
+- 1
+no dialog dialog
+- 0
+formdata a,a,b[],s
+sent GET /echo?a=1&a=2&b%5B%5D=*-._%7E%21%28%29&s=x+y  ""

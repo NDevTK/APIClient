@@ -15,6 +15,7 @@ apiclient-check.workspace = true
 # The state types that cross the protocol: net::RequestPriority.
 apiclient-net-stack.workspace = true
 apiclient-sandbox.workspace = true
+url.workspace = true
 
 # getaddrinfo(3) and its hints (host_resolver_system_task.rs); the interface table's ioctl and uname
 # (dns_config_service_linux.rs).

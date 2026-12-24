@@ -1,0 +1,310 @@
+//! What a renderer says of the requests that a page's paths make, as facts: the texts with the sources of their parts, and what
+//! the path was asked. What a record is worth, and whether an attacker has a part in it, the host computes. No text spells an
+//! unknown: a part that has none says so.
+
+use crate::field::{choice, record};
+use crate::{Field, List, Piece, Str, Wrong, visit};
+
+/// The most bytes of a record. One that has more is not said but as a gap.
+pub const LONGEST: usize = 2 * 1024 * 1024;
+
+/// A text of a record, whole.
+pub type Text = Str<LONGEST>;
+/// The parts of a text, in their order.
+pub type Runs = List<Run, { LONGEST / 5 }>;
+
+choice! {
+    /// What is longer than a message and is said in parts of it.
+    // One is alive at a time, so its size is nobody's room.
+    #[allow(clippy::large_enum_variant)]
+    pub enum Long {
+        Record { record: Record, } = 1,
+        Sighting { sighting: Sighting, } = 2,
+        /// What the page did on the visit, and when, in milliseconds since it began, by its own clock.
+        Did { at: u32, did: visit::Did, } = 3,
+    }
+}
+
+record! {
+    /// A request that some path made, stated once for all that are the same but for the examples in it.
+    pub struct Record {
+        pub number: u32,
+        /// The number of its `Ask`, for one that was asked for.
+        pub asked: Option<u32>,
+        pub sources: List<SourceOf, 1024>,
+        pub method: Runs,
+        pub address: Runs,
+        pub headers: List<HeaderOf, 4096>,
+        pub body: Option<Content>,
+        pub at: Option<CodePlace>,
+        pub needs: List<Need, 4096>,
+        /// How many of the needs came before these and are left out.
+        pub cut: u32,
+        /// Answers the path was given to questions that are not among the needs.
+        pub unexplained: u32,
+        /// What the path did with an unknown as if it were the text at hand, unasked: other texts may never come here.
+        pub assumed: List<Str<256>, 256>,
+    }
+}
+
+record! {
+    /// A record again, with other texts, one of which a comparison of the page asked for.
+    pub struct Sighting {
+        pub record: u32,
+        pub held: List<Held, 1024>,
+    }
+}
+
+record! {
+    /// Which source of the record, and what it held.
+    pub struct Held {
+        pub source: u32,
+        pub text: Text,
+    }
+}
+
+record! {
+    /// What a page read from outside of itself.
+    pub struct SourceOf {
+        pub name: Text,
+        pub class: Class,
+        /// What it held on the visit, and on this path.
+        pub visit: Text,
+        pub held: Text,
+    }
+}
+
+choice! {
+    /// Whether another origin's page sets a source.
+    pub enum Class {
+        /// It holds what that page chose.
+        Attacker = 1,
+        /// The same, by an address that the server was not asked for.
+        Address = 2,
+        Other = 3,
+    }
+}
+
+record! {
+    /// A part of a text, with the units that the path had there.
+    pub struct Run {
+        /// None where nothing known stands for it: a request with such a part is never sent.
+        pub text: Option<Text>,
+        /// Empty for the page's own units.
+        pub from: List<Place, 256>,
+    }
+}
+
+record! {
+    /// A stretch of what a source held.
+    pub struct Place {
+        /// Which of the record's sources.
+        pub source: u32,
+        /// In units of what it held.
+        pub from: u32,
+        pub to: u32,
+        pub kept: Kept,
+        /// Where the source is JSON, the place of the value in it as a JSON pointer (RFC 6901).
+        pub path: Option<Text>,
+    }
+}
+
+choice! {
+    /// What a part has of the units it was made of.
+    pub enum Kept {
+        /// These units themselves.
+        Same = 1,
+        /// The text that they spell with escapes.
+        Decoded = 2,
+        /// Something made of them that is none of them.
+        Made = 3,
+    }
+}
+
+record! {
+    pub struct HeaderOf {
+        pub name: Text,
+        pub value: Runs,
+    }
+}
+
+choice! {
+    pub enum Content {
+        Text { kind: Text, runs: Runs, } = 1,
+        Parts { parts: List<PartOf, 4096>, } = 2,
+        /// So many bytes that are no text.
+        Bytes { length: u32, } = 3,
+    }
+}
+
+record! {
+    /// An entry of a FormData.
+    pub struct PartOf {
+        pub name: Runs,
+        pub file: Option<Runs>,
+        pub value: Runs,
+    }
+}
+
+record! {
+    /// Where in the page's code something stands: the script's address, or the document's, and the unit of its text.
+    pub struct CodePlace {
+        pub script: Text,
+        pub offset: u32,
+    }
+}
+
+record! {
+    /// What the path was asked, in the order of the questions.
+    pub struct Need {
+        /// The text that the question was about.
+        pub of: Runs,
+        pub what: What,
+        pub yes: bool,
+        /// The path was told the answer, which the text it held does not have.
+        pub given: bool,
+    }
+}
+
+choice! {
+    pub enum What {
+        Equals { text: Text, } = 1,
+        Has { text: Text, at: At, } = 2,
+        /// So many units, both ends included.
+        Length { least: u32, most: u32, } = 3,
+        /// The number it converts to, and whether each end is one of them.
+        Number { least: Real, most: Real, with_least: bool, with_most: bool, } = 4,
+        Matches { pattern: Text, flags: Str<16>, } = 5,
+        Json = 6,
+        /// A question in words.
+        Other { text: Text, } = 7,
+    }
+}
+
+choice! {
+    pub enum At {
+        Somewhere = 1,
+        Start = 2,
+        End = 3,
+    }
+}
+
+/// A number, by its bits, so that a message equals itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Real(u64);
+
+impl From<f64> for Real {
+    fn from(is: f64) -> Real {
+        Real(is.to_bits())
+    }
+}
+
+impl From<Real> for f64 {
+    fn from(is: Real) -> f64 {
+        f64::from_bits(is.0)
+    }
+}
+
+impl Field for Real {
+    const MOST: usize = u64::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Real, Wrong> {
+        u64::read(from).map(Real)
+    }
+}
+
+impl Long {
+    /// The bytes that its parts carry, or none where they are more than there may be.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        (bytes.len() <= Long::most(bytes[0])).then_some(bytes)
+    }
+
+    /// The most bytes of one that begins with this byte. A record is made of many small values, which take more room as values than
+    /// as bytes, and what a page did of a few texts.
+    pub fn most(kind: u8) -> usize {
+        match kind {
+            3 => visit::LONGEST,
+            _ => LONGEST,
+        }
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Long, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_comes_back() {
+        let text = |text: &str| Text::new(text).unwrap();
+        let place = Place {
+            source: 0,
+            from: 1,
+            to: 3,
+            kept: Kept::Decoded,
+            path: Some(text("/user/id")),
+        };
+        let run = |is: Option<&str>, from: Vec<Place>| Run {
+            text: is.map(text),
+            from: List::new(from).unwrap(),
+        };
+        let runs = |runs: Vec<Run>| Runs::new(runs).unwrap();
+        let record = Record {
+            number: 3,
+            asked: Some(9),
+            sources: List::new(vec![SourceOf {
+                name: text("reply GET https://a.test/api/me"),
+                class: Class::Other,
+                visit: text("{}"),
+                held: text("{\"user\":{\"id\":7}}"),
+            }])
+            .unwrap(),
+            method: runs(vec![run(Some("PUT"), Vec::new())]),
+            address: runs(vec![
+                run(Some("https://a.test/user/"), Vec::new()),
+                run(Some("7"), vec![place.clone()]),
+                run(None, vec![place.clone(), place.clone()]),
+            ]),
+            headers: List::new(vec![HeaderOf {
+                name: text("x-a"),
+                value: runs(Vec::new()),
+            }])
+            .unwrap(),
+            body: Some(Content::Text {
+                kind: text("application/json"),
+                runs: runs(vec![run(Some("{}"), Vec::new())]),
+            }),
+            at: None,
+            needs: List::new(vec![Need {
+                of: runs(vec![run(Some("7"), vec![place])]),
+                what: What::Number {
+                    least: (-0.0).into(),
+                    most: f64::INFINITY.into(),
+                    with_least: false,
+                    with_most: true,
+                },
+                yes: true,
+                given: false,
+            }])
+            .unwrap(),
+            cut: 0,
+            unexplained: 1,
+            assumed: List::new(vec![Str::new("a key of a Map").unwrap()]).unwrap(),
+        };
+        let long = Long::Record { record };
+        let bytes = long.bytes().unwrap();
+        assert_eq!(Long::of(&bytes), Ok(long));
+        for cut in 0..bytes.len() {
+            assert!(Long::of(&bytes[..cut]).is_err(), "{cut}");
+        }
+    }
+}

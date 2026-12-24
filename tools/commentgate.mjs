@@ -20,7 +20,7 @@ import { parse as babelParse } from "@babel/parser";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LIMIT = 15;
 const SOURCE = /\.(c|h|rs|js|mjs)$/;
-const EXCLUDED = [/^engine\/qjs\/test262\//, /(^|\/)node_modules\//, /^engine\/\.work\//];
+const EXCLUDED = [/^testing\/test262\//, /(^|\/)node_modules\//];
 
 function die(code, ...lines) { for (const l of lines) console.error(`[commentgate] ${l}`); process.exit(code); }
 function git(args) {

@@ -23,7 +23,7 @@ const REPOS = {
   boringssl: { url: "https://boringssl.googlesource.com/boringssl/+/", pin: "boringssl_revision" },
 };
 /* Tracked files that name upstream sources without following them: vendored text, spec indexes and history. */
-const NOT_OURS = /^(engine\/qjs\/|engine\/specindex\/|docs\/claude-record\.md|testing\/(corpus|tree_construction)\/)/;
+const NOT_OURS = /^(tools\/specindex\/|testing\/test262\/|docs\/claude-record\.md|testing\/(corpus|tree_construction)\/)/;
 /* Whose ports sit in which directory, for a name two repositories both hold. */
 const BORINGSSL_PORTS = /^host\/net_stack\/src\/(crypto|pki|ssl|third_party\/fiat)\//;
 
@@ -112,15 +112,14 @@ function place(token, ours, trees, byName, ourNames) {
   const name = token.slice(token.lastIndexOf("/") + 1), base = token.replace(/^(\.\.?\/)+/, "");
   const bare = !base.includes("/");
   if (bare && (ourNames.has(name) || !/\.(cc|h|mm|inc|gperf|dat|sb|json5)$/.test(name))) return [];
-  if (existsSync(join(ROOT, base)) || existsSync(join(ROOT, "engine/host/browser", base)) ||
-      existsSync(join(ROOT, "engine/host", base))) return [];
+  if (existsSync(join(ROOT, base))) return [];
   const all = byName.get(name) ?? [];
   const order = BORINGSSL_PORTS.test(ours) ? ["boringssl", "chromium", "quiche"] : ["chromium", "quiche", "boringssl"];
   for (const repo of order) if (!bare && trees[repo].from.has(base)) return [{ repo, path: base }];
   let found = bare ? all : all.filter((f) => f.path.endsWith("/" + base));
   if (found.length > 1 && BORINGSSL_PORTS.test(ours) && found.some((f) => f.repo === "boringssl"))
     found = found.filter((f) => f.repo === "boringssl");
-  if (found.length > 1 && !ours.startsWith("engine/")) {
+  if (found.length > 1 && !ours.startsWith("renderer/")) {
     const near = found.filter((f) => /^(net|base|url|crypto|sandbox|services\/network|components|quiche)\//.test(f.path));
     if (near.length) found = near;
   }
@@ -243,7 +242,7 @@ function writeDiffs(dir, differing, revs, trees) {
 function moveCitations(files, revs, trees, byName, names, reviewed) {
   const moved = [], left = [], short = (rev) => (VERSION.test(rev) ? rev : rev.slice(0, 8));
   for (const ours of files) {
-    if (!/^(host|testing\/native|engine\/host)\//.test(ours.path)) continue;
+    if (!/^(host|testing\/native|renderer|raster|fonts|url|unicode|cookies)\//.test(ours.path)) continue;
     let out = "", at = 0;
     for (const [repo, { from, to }] of Object.entries(revs)) {
       const rev = "(" + from + "|" + short(from) + ")\\b";

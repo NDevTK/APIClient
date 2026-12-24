@@ -6,15 +6,18 @@
 
 use crate::event;
 use crate::given::Given;
+use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
-use crate::request::Request;
+use crate::request::{self, Request};
+use crate::visit::{self, Happened};
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
+use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
@@ -43,7 +46,9 @@ record! {
         nesting: u16,
         /// The number of the last callback for a frame.
         frame: u32,
-        order: f64,
+                order: f64,
+        /// When the window's time began, in milliseconds since 1970.
+        start: f64,
         /// `Task`s as a heap: none is before the one at half its place.
         waiting: List<Value>,
         /// The timers by their numbers, from 1 on.
@@ -52,8 +57,16 @@ record! {
         frames: List<Value>,
         /// The tasks of requestIdleCallback() by their numbers, from 1 on.
         idles: List<Value>,
+        /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
+        times: List<Value>,
         /// All `Request`s that were made, by their numbers from 1 on.
         pub requests: List<Value>,
+        /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one.
+        pub modules: Ref<Map>,
+        /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
+        pub import_map: Ref<ImportMap>,
+                /// Where scripts go that ask for no address, as `leave` has them, and nobody was told yet.
+        leaves: List<Value>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
         pub deferred: List<Value>,
         pub ordered: List<Value>,
@@ -65,6 +78,9 @@ record! {
         /// How many scripts will run as soon as they can, and how many images wait: what delays the load event.
         pub scripts: u32,
         pub images: u32,
+        /// How many style sheets wait, which delays the load event, and for how many of them a script of the parser waits.
+        pub sheets: u32,
+        pub blocking: u32,
         /// HTML §8.4.3 "ignore-destructive-writes counter".
         pub keeps: u32,
         /// HTML §3.1.3 "document readiness", a `Ready`.
@@ -90,11 +106,104 @@ impl Ready {
     }
 }
 
-/// The loop of a new window.
-pub fn new(mem: &mut Mem) -> Ref<Loop> {
+/// The steps of a load whose times a page may ask for: the readiness, and before and behind an event.
+const STEPS: [&str; 6] = [
+    "domInteractive",
+    "domContentLoadedEventStart",
+    "domContentLoadedEventEnd",
+    "domComplete",
+    "loadEventStart",
+    "loadEventEnd",
+];
+const LOADED: u32 = 1;
+const LOAD: u32 = 4;
+
+/// The times of a load, in milliseconds since the page's time began.
+pub struct Times([Option<f64>; STEPS.len()]);
+
+impl Times {
+    /// The names of PerformanceTiming for what was before the document: it had its answer when its time began.
+    const BEFORE: [&str; 10] = [
+        "navigationStart",
+        "fetchStart",
+        "domainLookupStart",
+        "domainLookupEnd",
+        "connectStart",
+        "connectEnd",
+        "requestStart",
+        "responseStart",
+        "responseEnd",
+        "domLoading",
+    ];
+    /// And for what did not come in this load.
+    const NEVER: [&str; 5] = [
+        "unloadEventStart",
+        "unloadEventEnd",
+        "redirectStart",
+        "redirectEnd",
+        "secureConnectionStart",
+    ];
+
+    /// The place of a name of PerformanceTiming, if it is one.
+    pub fn of(name: &str) -> Option<usize> {
+        let mut names = STEPS.iter().chain(&Times::BEFORE).chain(&Times::NEVER);
+        names.position(|of| *of == name)
+    }
+
+    pub fn at(&self, place: usize) -> Option<f64> {
+        match self.0.get(place) {
+            Some(time) => *time,
+            None => (place < STEPS.len() + Times::BEFORE.len()).then_some(0.0),
+        }
+    }
+}
+
+pub fn times(interpreter: &Interpreter<'_>, mem: &Mem) -> Times {
+    let times = mem.get(of(interpreter, mem)).times;
+    let at = |i| times.get(mem, i as u32).and_then(Value::as_number);
+    Times(std::array::from_fn(at))
+}
+
+/// The step of the load is now.
+fn came(s: &mut Step<'_, '_>, step: u32) {
+    let now = Value::number(now(s.interpreter, s.mem));
+    let times = s.mem.get(of(s.interpreter, s.mem)).times;
+    times.set(s.mem, step, now);
+}
+
+/// The loop of a new window, whose time begins now.
+pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
+    let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
+    let start = time(interpreter, mem);
     let (r, new) = mem.make::<Loop>(0);
-    new.script = Value::NULL;
+    (new.script, new.times, new.start) = (Value::NULL, times, start);
     r
+}
+
+/// The loop of a window that takes the place of another: nothing that waited in `old` comes any more, and the numbers of its
+/// requests stay theirs.
+pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, old: Ref<Loop>) -> Ref<Loop> {
+    let requests = mem.get(old).requests;
+    for i in 0..requests.len() {
+        let r = request::request(requests.get(mem, i).expect("inside the list"));
+        if mem.get(r).answer == Value::HOLE {
+            mem.edit(r).answer = Value::FALSE;
+        }
+    }
+    let r = new(interpreter, mem);
+    let of = mem.edit(r);
+    (of.requests, of.told) = (requests, requests.len());
+    r
+}
+
+/// Milliseconds since the window's time began.
+pub fn now(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    time(interpreter, mem) - origin(interpreter, mem)
+}
+
+/// High Resolution Time §4 "time origin", in milliseconds since 1970.
+pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    mem.get(of(interpreter, mem)).start
 }
 
 fn task(v: Value) -> Ref<Task> {
@@ -178,14 +287,21 @@ fn wait_at(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f6
     push(mem, all, Value::handle::<{ tag::STATE }, _>(r));
 }
 
-/// "Queue a global task", which runs the machine on these operands.
+/// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.
 pub fn queue<const N: usize>(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     machine: Machine,
     given: [Value; N],
-) {
-    queue_later(interpreter, mem, machine, given, 0.0);
+) -> Value {
+    queue_later(interpreter, mem, machine, given, 0.0)
+}
+
+/// Takes a task back that did not run yet, and says which operand it had at this place. `None` for a hole, which is no task.
+pub fn cancel(mem: &mut Mem, task: Value, place: u32) -> Option<Value> {
+    let r = task.as_handle::<{ tag::STATE }, Task>()?;
+    mem.edit(r).machine = Value::HOLE;
+    mem.get(mem.get(r).given).cells.get(mem, place)
 }
 
 /// The same after so many milliseconds.
@@ -195,9 +311,10 @@ pub fn queue_later<const N: usize>(
     machine: Machine,
     given: [Value; N],
     delay: f64,
-) {
+) -> Value {
     let r = make(mem, machine, given);
     wait(interpreter, mem, r, delay);
+    Value::handle::<{ tag::STATE }, _>(r)
 }
 
 fn make<const N: usize>(mem: &mut Mem, machine: Machine, given: [Value; N]) -> Ref<Task> {
@@ -264,7 +381,7 @@ pub const TIMERS: &[Built] = &[
         if is_first {
             let machine = web(call.interpreter.store).frame;
             let new = make(call.mem, machine, []);
-            let shown = time(call.interpreter, call.mem) - call.interpreter.start;
+            let shown = now(call.interpreter, call.mem);
             let delay = ((shown / FRAME).floor() + 1.0) * FRAME - shown;
             wait(call.interpreter, call.mem, new, delay);
         }
@@ -302,17 +419,6 @@ pub const TIMERS: &[Built] = &[
             frames.set(call.mem, found + 1, Value::HOLE);
         }
         Ok(Value::UNDEFINED)
-    }),
-];
-
-/// High Resolution Time §8 The Performance interface.
-pub const PERFORMANCE: &[Built] = &[
-    does("now", |call| {
-        let now = call.interpreter.now(call.mem) - call.interpreter.start;
-        Ok(Value::number(now))
-    }),
-    does("timeOrigin", |call| {
-        Ok(Value::number(call.interpreter.start))
     }),
 ];
 
@@ -471,7 +577,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let all = Row::value(Row::of(s.mem, frames));
             s.set(ALL, all);
             s.set_number(DONE, 0.0);
-            let now = time(s.interpreter, s.mem) - s.interpreter.start;
+            let now = now(s.interpreter, s.mem);
             s.set_number(NOW, now);
             s.to(TURN)
         }
@@ -514,13 +620,42 @@ pub fn fire(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
 
+/// HTML §7.4.6 "completely loaded": the load event was fired.
+pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    times(interpreter, mem).at(LOAD as usize + 1).is_some()
+}
+
+/// The page goes so many entries on in the session history, to one of another document, or loads its own again where it is none.
+pub fn leave(interpreter: &Interpreter<'_>, mem: &mut Mem, delta: i32) {
+    let r = of(interpreter, mem);
+    let leaves = mem.get(r).leaves.push(mem, Value::int(delta));
+    mem.edit(r).leaves = leaves;
+}
+
+/// The first of those that nobody was told of, which now is.
+pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<i32> {
+    let r = of(interpreter, mem);
+    let leaves = mem.get(r).leaves;
+    let first = leaves.get(mem, 0)?;
+    let rest: Vec<Value> = (1..leaves.len())
+        .filter_map(|i| leaves.get(mem, i))
+        .collect();
+    let rest = List::default().extend(mem, rest);
+    mem.edit(r).leaves = rest;
+    first.as_int()
+}
+
 /// The next request that nobody was told of, which now is.
 pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Request>> {
     let r = of(interpreter, mem);
-    let told = mem.get(r).told;
-    let next = mem.get(r).requests.get(mem, told)?;
-    mem.edit(r).told = told + 1;
-    next.as_handle::<{ tag::STATE }, _>()
+    loop {
+        let told = mem.get(r).told;
+        let next = request::request(mem.get(r).requests.get(mem, told)?);
+        mem.edit(r).told = told + 1;
+        if request::is_told(mem, next) {
+            return Some(next);
+        }
+    }
 }
 
 /// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events.
@@ -543,14 +678,18 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             s.mem.edit(all).ready = ready;
+            came(s, if is_complete { LOAD - 1 } else { 0 });
             let target = Value::object(document);
             send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
         }
         1 if is_complete => {
+            came(s, LOAD);
             let overrides = crate::target::OVERRIDES;
             send(s, Home::Event, "load", 0, &[], global, overrides, 2)
         }
         2 => {
+            came(s, LOAD + 1);
+            visit::happened(s.interpreter, || Happened::Loaded);
             let given = [("persisted", Value::FALSE)];
             let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
             let home = Home::PageTransitionEvent;
@@ -563,19 +702,17 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
 
 /// The task that fires DOMContentLoaded.
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 1 {
+        came(s, LOADED + 1);
+        visit::happened(s.interpreter, || Happened::ContentLoaded);
+        return Next::Return(Value::UNDEFINED);
+    }
+    came(s, LOADED);
     let document = Value::object(window::document(s.interpreter, s.mem));
-    let bubbles = event::flag::BUBBLES;
-    let new = event::create(
-        s.interpreter,
-        s.mem,
-        Home::Event,
-        "DOMContentLoaded",
-        bubbles,
-        &[],
-    );
+    let (home, bubbles) = (Home::Event, event::flag::BUBBLES);
+    let kind = "DOMContentLoaded";
+    let new = event::create(s.interpreter, s.mem, home, kind, bubbles, &[]);
     let outside = Value::int(crate::target::OUTSIDE);
-    s.run_last(
-        web(s.interpreter.store).dispatch,
-        [Value::object(new), document, outside],
-    )
+    let dispatch = web(s.interpreter.store).dispatch;
+    s.run(dispatch, [Value::object(new), document, outside], OWN, 1)
 }

@@ -180,6 +180,9 @@ classes! {
     /// DOM §4.9 Interface Element: the parent, the previous and the next sibling and the document, as every node has them;
     /// then the first and the last child, the name and the attributes.
     Element = 8,
+    /// An element that has properties beside its own as `Class::Platform` has, the options of a select and the controls of a form:
+    /// Web IDL §3.9 Legacy platform objects.
+    NamedElement = 8,
     /// DOM §4.10 Interface CharacterData: the links of a node, then the data and for an instruction the target.
     TextNode = 5,
     CDataSection = 5,
@@ -197,6 +200,11 @@ classes! {
 }
 
 impl Class {
+    /// Whether `Exotic` has something to say of its objects.
+    pub const fn is_exotic(self) -> bool {
+        matches!(self, Class::Platform | Class::NamedElement)
+    }
+
     pub const COUNT: usize = CLASSES.len();
 
     /// Cells the class keeps for itself.

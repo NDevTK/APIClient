@@ -29,7 +29,6 @@ const FINISHING: &str = "finishing";
 const MESSAGE_MAX: u64 = 2 << 20;
 
 const OPENED: &str = "opened";
-const WAIT: &str = "wait";
 const REFUSED: &str = "refused ";
 
 /// What a start asks for, which the holder does in its place.
@@ -126,8 +125,7 @@ enum Answer {
     Silent,
 }
 
-/// `start` handed to the holder at `s`, and its answer. A holder that says to wait has the start and does it once
-/// its person decided what they are asked.
+/// `start` handed to the holder at `s`, and its answer.
 fn hand(mut s: Stream, start: &Start) -> Answer {
     let (tx, rx) = channel();
     let message = start.message();
@@ -143,11 +141,7 @@ fn hand(mut s: Stream, start: &Start) -> Answer {
             }
         }
     });
-    let mut said = rx.recv_timeout(ANSWER_TIMEOUT);
-    while said.as_deref() == Ok(WAIT) {
-        said = rx.recv().map_err(|_| RecvTimeoutError::Disconnected);
-    }
-    match said {
+    match rx.recv_timeout(ANSWER_TIMEOUT) {
         Ok(l) if l == OPENED => Answer::Opened,
         Ok(l) => Answer::Refused(l.strip_prefix(REFUSED).unwrap_or(&l).to_owned()),
         Err(RecvTimeoutError::Disconnected) => Answer::Ended,
@@ -166,11 +160,6 @@ impl SecondStart {
     // A start whose process ended meanwhile reads no answer.
     fn say(&mut self, line: &str) {
         let _ = self.stream.write_all(format!("{line}\n").as_bytes());
-    }
-
-    /// It waits on something the person was asked, for as long as they take.
-    pub fn wait(&mut self) {
-        self.say(WAIT);
     }
 
     pub fn opened(mut self) {
@@ -322,33 +311,6 @@ fn try_lock(f: &File) -> bool {
     }
 }
 
-/// The lock on a store that a finishing host still writes after it let go of the user data directory. Held until it
-/// is dropped, or its process ends.
-pub struct StoreLock(#[allow(dead_code, reason = "held, never read")] File);
-
-impl StoreLock {
-    /// The lock at `path`, held by this process now, or once its holder let go of it: then a thread that waits
-    /// hands it on and wakes `waker`.
-    pub fn take(path: &Path, waker: Waker) -> Result<StoreLock, Receiver<StoreLock>> {
-        let f = open_lock(path);
-        if try_lock(&f) {
-            return Ok(StoreLock(f));
-        }
-        let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name("store lock".to_owned())
-            .spawn(move || {
-                f.lock()
-                    .unwrap_or_else(|e| panic!("the store's lock cannot be waited for: {e}"));
-                if tx.send(StoreLock(f)).is_ok() {
-                    waker.wake();
-                }
-            })
-            .expect("the OS refused the lock's thread");
-        Err(rx)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,8 +367,7 @@ mod tests {
         assert!(matches!(second.join().expect("the start"), Asked::Handed));
         let dir = d.0.clone();
         let second = std::thread::spawn(move || ask(&dir, &start("b")));
-        let mut s = next(&p);
-        s.wait();
+        let s = next(&p);
         s.refused("no window\nhere");
         let Asked::Refused(why) = second.join().expect("the start") else {
             panic!("a refused start states why")
@@ -439,22 +400,5 @@ mod tests {
         std::fs::write(d.0.join("SingletonLock"), "").expect("a lock nobody holds");
         std::fs::write(d.0.join("SingletonSocket"), "/nowhere/at/all\n1\n").expect("its socket");
         held(ask(&d.0, &start("a")));
-    }
-
-    #[test]
-    fn a_store_lock_is_waited_for() {
-        let d = Dir::new("store");
-        std::fs::create_dir_all(&d.0).expect("the directory");
-        let path = d.0.join("Park Documents Lock");
-        let pump = apiclient_sandbox::pump::Pump::new();
-        let Ok(first) = StoreLock::take(&path, pump.waker()) else {
-            panic!("a free lock is taken at once")
-        };
-        let Err(rx) = StoreLock::take(&path, pump.waker()) else {
-            panic!("a held lock is waited for")
-        };
-        assert!(rx.try_recv().is_err());
-        drop(first);
-        rx.recv().expect("the lock, once it is free");
     }
 }

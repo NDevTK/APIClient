@@ -1,5 +1,5 @@
 # The trusted zone's decisions over a request: the egress decision and the Origin and Referer it speaks with. It
-# parses attacker-supplied URLs outside any sandbox, with rust-url, a memory-safe WHATWG URL parser.
+# parses attacker-supplied URLs outside any sandbox, with url/, which the renderer and the host read them with too.
 [package]
 name = "apiclient-zone"
 version.workspace = true
@@ -19,10 +19,6 @@ mime_sniff = { path = "../modules/mime_sniff" }
 
 [dev-dependencies]
 url.workspace = true
-
-[[example]]
-name = "zone_url_rows"
-path = "../../testing/native/zone_url_rows.rs"
 
 [lints]
 workspace = true

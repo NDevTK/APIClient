@@ -18,6 +18,7 @@ use renderer_js::machine::{A, B, C, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
+use url::Url;
 
 record! {
     /// What a MessagePort keeps.
@@ -247,21 +248,20 @@ fn is_dictionary(s: &Step<'_, '_>, i: usize) -> bool {
 }
 
 /// Whether a message for this target origin goes to the window: HTML §9.3.3, the "window post message steps".
-///
-/// Residual: an address is taken for its origin as it is written. The parser of URLs gives the origin; until then one with a port
-/// that its scheme has anyway, or in capitals, is another.
 fn goes(s: &mut Step<'_, '_>, target: Value) -> Result<bool, Next> {
     let target = s.show(target);
     if target == "*" || target == "/" {
         return Ok(true);
     }
-    let Some((scheme, rest)) = target.split_once("://") else {
+    let Some(url) = Url::parse(&target, None) else {
         let why = format!("Invalid target origin '{target}' in a call to 'postMessage'.");
         return Err(exception::next(s, "SyntaxError", &why));
     };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let own = window::origin(s.interpreter, s.mem);
-    Ok(s.show(own) == format!("{scheme}://{host}"))
+    let (own, origin) = (
+        window::origin(s.interpreter, s.mem),
+        url.origin().to_string(),
+    );
+    Ok(origin != "null" && s.show(own) == origin)
 }
 
 pub const WINDOW: &[Built] = &[

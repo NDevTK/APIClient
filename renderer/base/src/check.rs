@@ -1,4 +1,4 @@
-//! engine/host/check.h's regimes. `debug_assert!` is DCHECK, `assert!` and `panic!` are CHECK, and `dfail!` is DFAIL:
+//! Chromium's CHECK and DCHECK (base/check.h) in Rust. `debug_assert!` is DCHECK, `assert!` and `panic!` are CHECK, and `dfail!` is DFAIL:
 //! fatal in dev, and in release a record that its site was reached, after which the code beneath it goes on.
 
 use std::sync::OnceLock;

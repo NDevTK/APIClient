@@ -208,7 +208,7 @@ record! {
         context: Ref<Node>,
         root: Ref<Node>,
         table_text: Value,
-        images: List<Value>,
+        made: List<Value>,
         template_modes: List<u8>,
         open: List<Value>,
         formatting: List<Value>,
@@ -295,16 +295,17 @@ impl Parser {
         !mem.get(r).marks.is_empty()
     }
 
-    /// The img elements with attributes that were made since this was asked last, whose creation makes them ask for an image.
-    pub fn take_images(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
+    /// The img, link and details elements with attributes that were made since this was asked last: `made` of the web's element.rs is
+    /// for each.
+    pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
-        let images = mem.get(tree).images;
-        if images.is_empty() {
+        let made = mem.get(tree).made;
+        if made.is_empty() {
             return Vec::new();
         }
-        mem.edit(tree).images = List::default();
-        let get = |i| images.get(mem, i).and_then(ObjectValue::as_object);
-        (0..images.len()).filter_map(get).collect()
+        mem.edit(tree).made = List::default();
+        let get = |i| made.get(mem, i).and_then(ObjectValue::as_object);
+        (0..made.len()).filter_map(get).collect()
     }
 
     /// The node whose children the parser makes: the document, or HTML §13.4's root of a fragment.
@@ -372,8 +373,8 @@ pub(crate) struct Step<'a> {
     pub ahead: List<Value>,
     /// Texts from the decoder, of which the first `next` were taken.
     pub coming: List<Value>,
-    /// The img elements made with attributes that nobody was told of.
-    pub images: List<Value>,
+    /// The img, link and details elements made with attributes that nobody was told of.
+    pub made: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.
     pub marks: List<u32>,
@@ -458,7 +459,7 @@ impl<'a> Step<'a> {
             laying: parser.laying,
             ahead: parser.ahead,
             coming: parser.coming,
-            images: tree.images,
+            made: tree.made,
             next: tree.next,
             marks: parser.marks,
             mode: Mode::of(parser.mode),
@@ -529,7 +530,7 @@ impl<'a> Step<'a> {
         tree.head_element = self.head;
         tree.form = self.form;
         tree.context = self.context;
-        tree.images = self.images;
+        tree.made = self.made;
         tree.root = self.root;
         tree.table_text = self.table_text;
         tree.template_modes = self.template_modes;

@@ -1,0 +1,7 @@
+# Google Chrome for Testing 159.0.8154.112
+HTMLDocument t CSS1Compat null complete html 4 <i>x</i> <html><head><title>t</title></head><body><p id="p">one<script>print('never')</script><noscript><i>x</i></noscript><img src="never"></p></body></html>
+BackCompat <html><head></head><body>text</body></html> true false 0
+<html><head></head><body></body></html> [object DOMParser] 0 2
+false
+TypeError Failed to execute 'parseFromString' on 'DOMParser': 2 arguments required, but only 1 present.
+TypeError Failed to construct 'DOMParser': Please use the 'new' operator, this DOM object constructor cannot be called as a function.

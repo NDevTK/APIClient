@@ -11,9 +11,9 @@ use super::http_auth_handler_factory::*;
 use super::http_auth_preferences::HttpAuthPreferences;
 use crate::base::net_errors::{ERR_UNSUPPORTED_AUTH_SCHEME, NetError, OK};
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 /// A factory that makes no handler and answers a fixed code.
 struct MockHttpAuthHandlerFactory {
@@ -56,7 +56,7 @@ impl HttpAuthHandlerFactory for MockHttpAuthHandlerFactory {
 }
 
 fn origin(url: &str) -> SchemeHostPort {
-    SchemeHostPort::from_url(&Gurl::new(url))
+    SchemeHostPort::from_url(&Url::parse(url, None).expect("an address"))
 }
 
 fn create(

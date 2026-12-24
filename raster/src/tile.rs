@@ -1,0 +1,265 @@
+//! The pixels of a tile and what is blended into them, as Skia does it on the processor: a colour by `SkBlitter_ARGB32.cpp`, a
+//! gradient by `SkRasterPipelineBlitter.cpp`. Measured in Chrome 159, whose canvas drew in software.
+
+use crate::gradient::Shades;
+use crate::lanes::{Lanes, Once, lanes};
+use crate::path::Area;
+use crate::rows::Sink;
+
+/// Red, green, blue and alpha of eight bits, the first three multiplied by the last.
+pub type Pixel = [u8; 4];
+
+/// A part of a picture.
+pub struct Tile {
+    pub area: Area,
+    /// Its rows, one behind the other.
+    pub pixels: Vec<Pixel>,
+}
+
+impl Tile {
+    pub fn new(area: Area) -> Tile {
+        let count = area.width().max(0) as usize * area.height().max(0) as usize;
+        Tile {
+            area,
+            pixels: vec![[0; 4]; count],
+        }
+    }
+
+    /// The pixels of a row between two places, which lie inside.
+    fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [Pixel] {
+        let start = (y - self.area.top) as usize * self.area.width() as usize;
+        let of = |x: i32| start + (x - self.area.left) as usize;
+        &mut self.pixels[of(left)..of(right)]
+    }
+}
+
+/// What a shape is filled with.
+pub enum Ink<'s> {
+    Flat(Pixel),
+    /// With what is left of its alpha.
+    Shades(&'s Shades, f32),
+}
+
+/// The product of two numbers of 255 parts, rounded.
+pub fn product(a: u8, b: u8) -> u8 {
+    let v = u32::from(a) * u32::from(b) + 128;
+    ((v + (v >> 8)) >> 8) as u8
+}
+
+/// A colour of 255 parts, multiplied by its alpha.
+pub fn premultiplied([r, g, b, a]: [u8; 4]) -> Pixel {
+    [product(r, a), product(g, a), product(b, a), a]
+}
+
+/// A share of 256 parts.
+fn share(v: u8, of: u32) -> u8 {
+    ((u32::from(v) * of) >> 8) as u8
+}
+
+/// Lays a colour over pixels, all with the same coverage.
+fn cover_with(color: Pixel, cover: u8, pixels: &mut [Pixel]) {
+    let color = match cover {
+        255 => color,
+        cover => color.map(|v| share(v, u32::from(cover) + 1)),
+    };
+    match color[3] {
+        0 => {}
+        255 => pixels.fill(color),
+        alpha => {
+            // Several pixels at a time, which a processor does in one step.
+            let left = 256 - u16::from(alpha);
+            let lay =
+                |byte: &mut u8, color: u8| *byte = color + ((u16::from(*byte) * left) >> 8) as u8;
+            let colors: [u8; 32] = std::array::from_fn(|i| color[i % 4]);
+            let (many, rest) = pixels.as_flattened_mut().as_chunks_mut::<32>();
+            for bytes in many {
+                for (byte, color) in bytes.iter_mut().zip(colors) {
+                    lay(byte, color);
+                }
+            }
+            for (byte, color) in rest.iter_mut().zip(colors) {
+                lay(byte, color);
+            }
+        }
+    }
+}
+
+/// The formula that Skia has for two pixels beside each other.
+fn cover_one(color: Pixel, cover: u8, pixel: &mut Pixel) {
+    let cover = u32::from(cover);
+    let (own, other) = match color {
+        [0, 0, 0, 255] => return cover_with(color, cover as u8, std::slice::from_mut(pixel)),
+        [.., 255] => {
+            let own = cover + (cover >> 7);
+            (own, 256 - own)
+        }
+        [.., alpha] => {
+            let own = cover + 1;
+            let left = 0xFFFF - u32::from(alpha) * own;
+            (own, (left + (left >> 8)) >> 8)
+        }
+    };
+    let mix = |i: usize| (u32::from(color[i]) * own + u32::from(pixel[i]) * other) >> 8;
+    *pixel = std::array::from_fn(|i| mix(i) as u8);
+}
+
+const PART: f32 = 1.0 / 255.0;
+
+/// How much is added to a colour, half a step at most, by where the pixel is, so that a slow gradient has no bands: an ordered
+/// dither of 8 by 8.
+#[inline(always)]
+fn dither(x: i32, y: i32) -> f32 {
+    let (x, y) = (x as u32, (x ^ y) as u32);
+    let place =
+        (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
+    // Nothing of it is lost, so it is not rounded.
+    place as f32 * (2.0 / 128.0) - 63.0 / 128.0
+}
+
+/// Lays a gradient over pixels that have the same coverage.
+#[derive(Clone, Copy)]
+struct Shading<'s> {
+    shades: &'s Shades,
+    alpha: f32,
+    cover: f32,
+}
+
+impl Shading<'_> {
+    #[inline(always)]
+    fn lay<const N: usize>(
+        &self,
+        x: i32,
+        y: i32,
+        pixels: &[Pixel; N],
+        once: &mut Once,
+    ) -> [Pixel; N] {
+        let mut color = self.shades.colors::<N>(x, y, once);
+        if self.alpha != 1.0 {
+            color = color.map(|channel| lanes(|i| channel[i] * self.alpha));
+        }
+        let by = lanes(|i| dither(x + i as i32, y));
+        let alpha = color[3];
+        for channel in &mut color[..3] {
+            let of = once.fused(&by, &[PART; N], channel);
+            *channel = lanes(|i| of[i].min(alpha[i]).max(0.0));
+        }
+        let color = color.map(|channel| lanes(|i| channel[i].clamp(0.0, 1.0)));
+        let replaces = self.shades.is_opaque && self.alpha == 1.0;
+        let left = lanes(|i| 1.0 - color[3][i] * self.cover);
+        let mixed: [Lanes<N>; 4] = std::array::from_fn(|of| {
+            let color = &color[of];
+            let below = lanes(|i| f32::from(pixels[i][of]) * PART);
+            match replaces {
+                true if self.cover == 1.0 => *color,
+                true => once.fused(&lanes(|i| color[i] - below[i]), &[self.cover; N], &below),
+                false => once.fused(&below, &left, &lanes(|i| color[i] * self.cover)),
+            }
+        });
+        let mut laid = *pixels;
+        for (of, channel) in mixed.iter().enumerate() {
+            // The numbers are below 2^23, so what is added leaves them rounded to a whole one, to an even one from the middle.
+            const WHOLE: f32 = (1 << 23) as f32;
+            for (pixel, v) in laid.iter_mut().zip(channel) {
+                pixel[of] = ((v * 255.0).clamp(0.0, 255.0) + WHOLE).to_bits() as u8;
+            }
+        }
+        laid
+    }
+
+    fn row(&self, mut x: i32, y: i32, pixels: &mut [Pixel]) {
+        const MANY: usize = 16;
+        let (many, rest) = pixels.as_chunks_mut::<MANY>();
+        for pixels in many {
+            let mut once = Once::default();
+            let laid = self.lay(x, y, pixels, &mut once);
+            if once.is_unsure {
+                self.each(x, y, pixels);
+            } else {
+                *pixels = laid;
+            }
+            x += MANY as i32;
+        }
+        self.each(x, y, rest);
+    }
+
+    #[inline(never)]
+    fn each(&self, x: i32, y: i32, pixels: &mut [Pixel]) {
+        for (x, pixel) in (x..).zip(pixels) {
+            [*pixel] = self.lay(x, y, &[*pixel], &mut Once::default());
+        }
+    }
+}
+
+/// Fills what a shape covers of a tile.
+pub struct Painter<'t> {
+    pub tile: &'t mut Tile,
+    pub ink: Ink<'t>,
+    /// Where the origin of the shape's coordinates is.
+    pub origin: [i32; 2],
+}
+
+impl Painter<'_> {
+    fn span(&mut self, y: i32, left: i32, right: i32, cover: u8) {
+        let pixels = self.tile.row(y, left, right);
+        match self.ink {
+            Ink::Flat(color) => cover_with(color, cover, pixels),
+            Ink::Shades(shades, alpha) => {
+                let shading = Shading {
+                    shades,
+                    alpha,
+                    cover: f32::from(cover) * PART,
+                };
+                shading.row(left - self.origin[0], y - self.origin[1], pixels);
+            }
+        }
+    }
+
+    /// The part of a row from x on that lies in the tile.
+    fn part<'c>(&self, x: i32, y: i32, cover: &'c [u8]) -> Option<(i32, i32, &'c [u8])> {
+        let (x, y) = (x + self.origin[0], y + self.origin[1]);
+        let area = self.tile.area;
+        let from = x.max(area.left);
+        let to = (x + cover.len() as i32).min(area.right);
+        if y < area.top || y >= area.bottom || from >= to {
+            return None;
+        }
+        Some((from, y, &cover[(from - x) as usize..(to - x) as usize]))
+    }
+}
+
+impl Sink for Painter<'_> {
+    fn row(&mut self, x: i32, y: i32, cover: &[u8]) {
+        let Some((mut x, y, cover)) = self.part(x, y, cover) else {
+            return;
+        };
+        for same in cover.chunk_by(|a, b| a == b) {
+            let end = x + same.len() as i32;
+            if same[0] > 0 {
+                self.span(y, x, end, same[0]);
+            }
+            x = end;
+        }
+    }
+
+    fn block(&mut self, area: Area, cover: u8) {
+        let [x, y] = self.origin;
+        let area = area.shifted(x, y).meet(self.tile.area);
+        if area.left < area.right {
+            for y in area.top..area.bottom {
+                self.span(y, area.left, area.right, cover);
+            }
+        }
+    }
+
+    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]) {
+        let Ink::Flat(color) = self.ink else {
+            return self.row(x, y, &cover);
+        };
+        if let Some((x, y, cover)) = self.part(x, y, &cover) {
+            let pixels = self.tile.row(y, x, x + cover.len() as i32);
+            for (pixel, cover) in pixels.iter_mut().zip(cover) {
+                cover_one(color, *cover, pixel);
+            }
+        }
+    }
+}

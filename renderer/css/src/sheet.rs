@@ -1,20 +1,27 @@
 //! A style sheet as a content: what its text says, and nothing of the document that uses it. Its rules stand in one row in the order of
 //! the text, each before what it holds.
 //!
-//! Residual. Not covered: what the prelude of a conditional rule asks, and the values of declarations and descriptors, which stand here
-//! as places in the text. The next diffs build: media queries, supports and container conditions; the property table. Absence shows
-//! as: no rule is refused for its values, and none of a condition that does not hold is left out.
+//! Residual. Not covered: container conditions, what `@import` says behind its address, and the descriptors but for those of
+//! `@property`, which stand here as places in the text. The next diffs build: conditions over a container, with layout, which knows its
+//! size; the fonts' descriptors with the fonts. Absence shows as: a rule in `@container` never holds, and a `@font-face` without a
+//! `src` is kept.
 
+use crate::block::{Declaration, Of, ValueReader};
+use crate::compute::{Context, Environment};
+use crate::media::Media;
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
-use crate::property_names::is_property;
+use crate::registered::{Registered, Syntax};
 use crate::selector::{ListId, Namespaces, Selectors, Simple};
 use crate::selector_parser::{Reading, Relative, SelectorParser};
+use crate::supports;
 use crate::token::{Kind, Source, Token, flag};
 use crate::tokenizer::Tokens;
 use crate::unit::Unit;
+use crate::value::Values;
 use renderer_base::Work;
 use renderer_content::store::{Name, Store};
 use std::ops::Range;
+use std::sync::Arc;
 use std::task::Poll;
 
 /// Places in the sheet's text.
@@ -23,7 +30,12 @@ pub type Place = Range<u32>;
 #[derive(Debug, Default)]
 pub struct Sheet {
     pub rules: Vec<Rule>,
+    /// Those of properties, a longhand each but for `all`, with their values in `values`.
     pub declarations: Vec<Declaration>,
+    pub values: Values,
+    pub descriptors: Vec<Descriptor>,
+    pub media: Vec<Media>,
+    pub registered: Vec<Registered>,
     pub selectors: Selectors,
     /// The names of layers, a part each (css-cascade-5 §6.4.2 Declaring Cascade Layers).
     pub layers: Vec<Box<[Name]>>,
@@ -38,20 +50,25 @@ pub struct Rule {
     pub around: u32,
     /// The index behind the last rule in it.
     pub behind: u32,
-    /// Its own, by their indexes in `declarations`.
+    /// Its own, by their indexes in `declarations` and in `descriptors`.
     pub declarations: Place,
+    pub descriptors: Place,
+    /// One of its declarations is important.
+    pub important: bool,
 }
 
 /// The rules that Chrome 159 has. What it does not know is left out of the row.
 #[derive(Clone, PartialEq, Debug)]
 pub enum RuleKind {
-    /// A style rule, or a nested declarations rule (css-nesting-1 §4.1), which has the list of the rule around.
+    /// A style rule, or a nested declarations rule (css-nesting-1 §5), which has the list of the rule around.
     Style(ListId),
     NestedDeclarations(ListId),
     Import(Place),
     Namespace,
-    Media(Place),
-    Supports(Place),
+    /// By its index in `media`.
+    Media(u32),
+    /// The text of its condition, and whether that holds, which it does for every document.
+    Supports(Place, bool),
     Container(Place),
     /// Its name, or none.
     Layer(Option<u32>),
@@ -70,7 +87,8 @@ pub enum RuleKind {
     FontFeatures(Name),
     FontPaletteValues(Name),
     CounterStyle(Name),
-    Property(Name),
+    /// Its name, and by its index in `registered` what it says; none where it says too little, for which there is no rule.
+    Property(Name, Option<u32>),
     PositionTry(Name),
     ViewTransition,
     /// Its page selectors.
@@ -84,10 +102,10 @@ pub enum RuleKind {
     FunctionDeclarations,
 }
 
+/// What a rule says that has no style, and where its value stands in the text.
 #[derive(Clone, Debug)]
-pub struct Declaration {
+pub struct Descriptor {
     pub name: Name,
-    pub important: bool,
     pub value: Place,
 }
 
@@ -164,7 +182,62 @@ impl Reader {
         if !self.parser.step(text, &mut making, work) {
             return Poll::Pending;
         }
+        register(store, text, &mut self.maker.sheet);
         Poll::Ready(std::mem::take(&mut self.maker.sheet))
+    }
+}
+
+/// css-properties-values-api-1 §3 The @property Rule: reads what each says. One without a syntax or without `inherits` says nothing, and
+/// so does one whose initial value is not of its syntax or needs an element.
+fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
+    let Sheet {
+        rules,
+        registered,
+        descriptors,
+        ..
+    } = sheet;
+    for rule in rules {
+        let RuleKind::Property(name, says) = &mut rule.kind else {
+            continue;
+        };
+        let own = rule.descriptors.start as usize..rule.descriptors.end as usize;
+        let descriptor = |name: &str| {
+            let name = store.name(name);
+            let of = descriptors[own.clone()]
+                .iter()
+                .rev()
+                .find(|d| d.name == name)?;
+            let units = &text.source.units[of.value.start as usize..of.value.end as usize];
+            Some(U::text(units))
+        };
+        let read = || {
+            let syntax = descriptor("syntax")?.to_string();
+            let quoted = syntax
+                .strip_prefix(['"', '\''])?
+                .strip_suffix(['"', '\''])?;
+            let syntax = Syntax::read(quoted)?;
+            let inherits = match descriptor("inherits")?.to_string().as_str() {
+                "true" => true,
+                "false" => false,
+                _ => return None,
+            };
+            let mut initial = descriptor("initial-value");
+            if !syntax.is_any() {
+                let environment = Environment::default();
+                let context = Context::outside(&environment);
+                initial = Some(syntax.computed(store, &context, &initial?)?);
+            }
+            Some(Registered {
+                name: *name,
+                syntax,
+                inherits,
+                initial: initial.map(Arc::new),
+            })
+        };
+        if let Some(read) = read() {
+            registered.push(read);
+            *says = Some(registered.len() as u32 - 1);
+        }
     }
 }
 
@@ -178,6 +251,8 @@ struct Maker {
     selectors: Option<SelectorParser>,
     /// The start of a scope that is being read, once it is.
     scope: Option<ListId>,
+    /// The value that a declaration is being read as.
+    value: Option<ValueReader>,
 }
 
 struct Making<'a> {
@@ -195,11 +270,14 @@ impl Maker {
         let sheet = &mut self.sheet;
         let rule = sheet.rules.len() as u32;
         let next = sheet.declarations.len() as u32;
+        let described = sheet.descriptors.len() as u32;
         sheet.rules.push(Rule {
             kind,
             around: context.rule,
             behind: rule + 1,
             declarations: next..next,
+            descriptors: described..described,
+            important: false,
         });
         self.scope = None;
         In { rule, style, holds }
@@ -428,22 +506,36 @@ impl<U: Unit> Grammar<U> for Making<'_> {
         context: In,
         declared: Declared,
         behind_rule: bool,
-        _: &mut Work,
+        work: &mut Work,
     ) -> Poll<bool> {
-        let token = text.tokens[declared.name as usize];
-        let custom = text.is_custom(token);
         let styles = matches!(context.holds, Holds::Rules);
         if styles && context.style.is_none() && !self.is_scope(context) {
             return Poll::Ready(false);
         }
-        let mut name = text.source.name(token);
-        if !custom {
-            name.iter_mut()
-                .for_each(|unit| *unit = crate::unit::lower(*unit));
-        }
-        let name = renderer_base::Text::from_units(&name);
-        if styles && !custom && !is_property(&name.to_string()) {
+        let named = text.source.name(text.tokens[declared.name as usize]);
+        let of = Of::named(self.store, &named).filter(|_| self.has_properties(context));
+        if styles && of.is_none() {
             return Poll::Ready(false);
+        }
+        let mut sets = Vec::new();
+        if let Some(of) = of {
+            // css-animations-1 §3: one in a keyframe is not important.
+            if declared.important && self.is_keyframe(context) {
+                return Poll::Ready(false);
+            }
+            let quirks = self.maker.quirks;
+            let Maker { sheet, value, .. } = &mut *self.maker;
+            let new = || ValueReader::new(of, declared.value.clone());
+            let reader = value.get_or_insert_with(new);
+            let read = reader.step(text, self.store, quirks, &mut sheet.values, work);
+            let Poll::Ready(read) = read else {
+                return Poll::Pending;
+            };
+            *value = None;
+            let Some(read) = read else {
+                return Poll::Ready(false);
+            };
+            sets = read;
         }
         // Of what holds rules only a style rule and a page have declarations of their own, and those behind a rule are a rule.
         let rules = &self.maker.sheet.rules;
@@ -463,20 +555,34 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 self.maker.begin(kind, context, Holds::Declarations);
             }
         }
-        let place = place(text, &declared.value);
         let sheet = &mut self.maker.sheet;
-        sheet.declarations.push(Declaration {
-            name: self.store.intern(name),
-            important: declared.important,
-            value: place,
-        });
-        let own = &mut sheet.rules.last_mut().expect("a rule").declarations;
+        let rule = sheet.rules.last_mut().expect("a rule");
         debug_assert_eq!(
-            own.end as usize + 1,
-            sheet.declarations.len(),
-            "a rule's declarations stand in a row"
+            (rule.declarations.end, rule.descriptors.end),
+            (
+                sheet.declarations.len() as u32,
+                sheet.descriptors.len() as u32
+            ),
+            "what a rule declares stands in a row"
         );
-        own.end += 1;
+        if of.is_none() {
+            let lower = named.iter().map(|unit| crate::unit::lower(*unit));
+            let name = renderer_base::Text::from_units(&lower.collect::<Vec<_>>());
+            sheet.descriptors.push(Descriptor {
+                name: self.store.intern(name),
+                value: place(text, &declared.value),
+            });
+        }
+        let important = declared.important;
+        let declarations = sets.into_iter().map(|(of, value)| Declaration {
+            of,
+            value,
+            important,
+        });
+        sheet.declarations.extend(declarations);
+        rule.important |= important;
+        rule.declarations.end = sheet.declarations.len() as u32;
+        rule.descriptors.end = sheet.descriptors.len() as u32;
         Poll::Ready(true)
     }
 
@@ -583,8 +689,14 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 })
             }
             _ if !block => None,
-            "media" if groups => Some((RuleKind::Media(at), rules)),
-            "supports" if groups && !prelude.is_empty() => Some((RuleKind::Supports(at), rules)),
+            "media" if groups => {
+                let media = Media::read(self.store, text, prelude.clone());
+                self.maker.sheet.media.push(media);
+                let last = self.maker.sheet.media.len() as u32 - 1;
+                Some((RuleKind::Media(last), rules))
+            }
+            "supports" if groups => supports::condition(self.store, text, prelude.clone())
+                .map(|holds| (RuleKind::Supports(at, holds), rules)),
             "container" if groups && !prelude.is_empty() => Some((RuleKind::Container(at), rules)),
             "layer" if groups && context.holds != Holds::Function => {
                 if prelude.is_empty() {
@@ -605,7 +717,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 match self.scope(text, &prelude, context.style, work) {
                     Poll::Pending => return Poll::Pending,
                     Poll::Ready(kind) => {
-                        // §3.5.2: in a scope `&` is its root, whatever style rule is around.
+                        // css-cascade-6 §3.5.2: in a scope `&` is its root, whatever style rule is around.
                         let begun = kind.map(|kind| {
                             let context = In {
                                 style: None,
@@ -644,7 +756,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 name.map(|name| (RuleKind::CounterStyle(name), Holds::Declarations))
             }
             "property" if global => {
-                dashed().map(|name| (RuleKind::Property(name), Holds::Declarations))
+                dashed().map(|name| (RuleKind::Property(name, None), Holds::Declarations))
             }
             "position-try" if global => {
                 dashed().map(|name| (RuleKind::PositionTry(name), Holds::Declarations))
@@ -701,6 +813,23 @@ impl<U: Unit> Grammar<U> for Making<'_> {
 }
 
 impl Making<'_> {
+    /// Whether what the block declares are properties.
+    fn has_properties(&self, context: In) -> bool {
+        let rule = self.maker.sheet.rules.get(context.rule as usize);
+        context.holds == Holds::Rules
+            || rule.is_some_and(|rule| {
+                matches!(
+                    rule.kind,
+                    RuleKind::Keyframe(_) | RuleKind::PositionTry(_) | RuleKind::Margin(_)
+                )
+            })
+    }
+
+    fn is_keyframe(&self, context: In) -> bool {
+        let rule = self.maker.sheet.rules.get(context.rule as usize);
+        rule.is_some_and(|rule| matches!(rule.kind, RuleKind::Keyframe(_)))
+    }
+
     /// Whether the block is a scope's. As in Chrome 159 a group in one is read as one in a sheet is, and holds no declarations.
     fn is_scope(&self, context: In) -> bool {
         let rule = self.maker.sheet.rules.get(context.rule as usize);
@@ -772,7 +901,7 @@ fn is_function<U: Unit>(text: Text<'_, U>, prelude: &Span) -> bool {
     true
 }
 
-/// css-page-3 §4.2 Page-Margin Boxes.
+/// css-page-3 §5 Page-Margin Boxes.
 const MARGINS: [&str; 16] = [
     "top-left-corner",
     "top-left",

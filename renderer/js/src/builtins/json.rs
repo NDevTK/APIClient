@@ -1,20 +1,24 @@
 //! ECMAScript §25.5 The JSON Object, with JSON.parse source text access. A text is read and written a piece at a time: what
 //! is open lies in rows of the world.
 
+use crate::assumed::Assumed;
 use crate::builtins::{ConstantOf, Native, now, steps, tag};
 use crate::convert::Unary;
 use crate::keys::{TEXTS, VISIBLE};
 use crate::machine::native::{A, B, C, OWN};
 use crate::machine::{self, Machine, Next, Step, flatten};
 use crate::map::Map;
+use crate::need;
 use crate::number;
 use crate::object::{Class, Object, ObjectValue, Row, tag as tags};
 use crate::operate::{self, Kind};
+use crate::pattern;
 use crate::property::{Descriptor, Key};
+use crate::reads::piece;
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN};
 use crate::text::{self, Flat, View};
-use crate::unknown::as_unknown;
+use crate::unknown::{self, Question, as_unknown};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -73,13 +77,31 @@ fn parse(s: &mut Step<'_, '_>) -> Next {
     const READ: usize = OWN;
     let revives = operate::is_callable(s.mem, s.at(B));
     match s.stage() {
-        0 => s.convert(Unary::Text, A, 1),
-        1 => s.run(
-            Machine::ReadJson,
-            [s.at(A), Value::boolean(revives)],
-            READ,
-            2,
-        ),
+        0 => s.text_of(A, 1),
+        1 => {
+            let (store, v) = (s.interpreter.store, s.at(A));
+            let mut text = v;
+            if unknown::known(s.mem, v).is_none() {
+                let asks = Question::Json(v);
+                let answer = unknown::fixed(store, s.mem, asks);
+                let Some(answer) = answer else {
+                    return Next::Ask(asks);
+                };
+                let likely = asks.likely(store, s.mem);
+                if likely != Some(answer) {
+                    // The path was given an answer that the text at hand does not have.
+                    return match answer {
+                        true => Next::Return(unknown::derived(s.mem, &[v], Value::HOLE)),
+                        false => s.error(SyntaxErrorPrototype, "Unexpected token in JSON"),
+                    };
+                }
+                if !answer {
+                    text = unknown::example(s.mem, v).expect("a text that has the answer");
+                }
+            }
+            let given = [text, Value::boolean(revives)];
+            s.run(Machine::ReadJson, given, READ, 2)
+        }
         _ if !revives => Next::Return(s.at(READ)),
         _ => {
             let read = s.mem.get(s.row(READ)).cells;
@@ -108,8 +130,17 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
     const OPEN: usize = E;
     /// Whether each is an array, by its class.
     const DONE: usize = OWN;
+    /// The unknown whose example is read, or a hole.
+    const OF: usize = OWN + 1;
     match s.stage() {
         0 => {
+            let v = s.at(A);
+            if as_unknown(v).is_some() {
+                Assumed::Json.mark(s.mem, s.interpreter.path);
+                let example = unknown::example(s.mem, v);
+                s.set(OF, v);
+                s.set(A, example.expect("a text that was asked about"));
+            }
             s.expect(DONE, 1);
             flatten(s, A).unwrap_or(Next::More)
         }
@@ -131,6 +162,7 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
                 whole: v,
                 open: s.row(OPEN),
                 beside: s.at(B) == Value::TRUE,
+                of: Some(s.at(OF)).filter(|of| *of != Value::HOLE),
             };
             loop {
                 match reader.token(s) {
@@ -158,6 +190,8 @@ struct Reader<'t> {
     whole: Value,
     open: Ref<Row>,
     beside: bool,
+    /// The unknown whose example this text is, if it is one's.
+    of: Option<Value>,
 }
 
 impl Reader<'_> {
@@ -279,6 +313,7 @@ impl Reader<'_> {
                 value
             }
         };
+        let value = self.leaf(s, value, from);
         let beside = if self.beside {
             let text = text::cut(s.interpreter.store, s.mem, self.whole, from, self.at - from);
             let cells = [Value::int(OF_PRIMITIVE), text, value];
@@ -288,6 +323,28 @@ impl Reader<'_> {
             Value::HOLE
         };
         self.finish(s, value, beside)
+    }
+
+    /// A value that is whole, as it is known where the text is an unknown's example: a string is a part of that text, unless it
+    /// has escapes, and any other follows from the part that spells it.
+    ///
+    /// Residual: the objects, the keys and the kinds of the values are the example's. The diff that asks which keys a text has
+    /// gives worlds where a reply lacks one or has another; until then a page shows no path that a member's absence would take.
+    fn leaf(&self, s: &mut Step<'_, '_>, value: Value, from: u32) -> Value {
+        let Some(of) = self.of else {
+            return value;
+        };
+        let store = s.interpreter.store;
+        if text::is_text(value) {
+            let part = piece(store, s.mem, of, from + 1, self.at - 1);
+            let plain = text::len(store, s.mem, value) + 2 == self.at - from;
+            return match plain {
+                true => part,
+                false => unknown::derived(s.mem, &[part], value),
+            };
+        }
+        let part = piece(store, s.mem, of, from, self.at);
+        unknown::derived(s.mem, &[part], value)
     }
 
     fn is_array(&self, mem: &Mem) -> bool {
@@ -673,6 +730,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
     /// Whether the innermost has a member already.
     const ANY: usize = OWN + 9;
     const SEEN: usize = OWN + 10;
+    /// The text up to the last unknown, which the one in `OUT` goes on.
+    const BEFORE: usize = OWN + 11;
     let store = s.interpreter.store;
     match s.stage() {
         0 => {
@@ -768,9 +827,6 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         // §25.5.2.2 SerializeJSONProperty ( state, key, holder ).
         10 => {
             let v = s.at(VALUE);
-            if as_unknown(v).is_some() {
-                return Next::Gap("JSON.stringify of an unknown: its text in the text it makes");
-            }
             match operate::kind(v) {
                 Kind::Object(_) | Kind::BigInt(_) => s.get_name(v, Name::TO_JSON, NOW, 11),
                 _ => s.to(12),
@@ -801,6 +857,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let raw = |mem: &Mem| v.as_object().filter(|r| mem.get(*r).is(Class::RawJson));
             let mut units: Vec<u16> = Vec::new();
             let mut opens = false;
+            // What an unknown is written as, behind the units.
+            let mut piece = None;
             let mut say = |text: &str| units.extend(text.bytes().map(u16::from));
             let written;
             let nothing = match operate::kind(v) {
@@ -818,15 +876,18 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                     say(if v.is_finite() { &written } else { "null" });
                     false
                 }
+                Kind::Text(v) if text::has_parts(store, s.mem, v) => {
+                    piece = Some(need!(quoted(s, v, v)));
+                    false
+                }
                 Kind::Text(v) => {
                     quote(&text::units(store, s.mem, v), &mut units);
                     false
                 }
                 Kind::BigInt(_) => return s.type_error("Do not know how to serialize a BigInt"),
                 Kind::Unknown(_) => {
-                    return Next::Gap(
-                        "JSON.stringify of an unknown: its text in the text it makes",
-                    );
+                    piece = need!(of_unknown(s, v));
+                    piece.is_none()
                 }
                 Kind::Object(r) => match raw(s.mem) {
                     Some(r) => {
@@ -872,6 +933,13 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 units = before;
             }
             write(s, OUT, &units);
+            if let Some(piece) = piece {
+                let before = need!(so_far(s, OUT, BEFORE));
+                let before = need!(s.join(before, piece));
+                s.set(BEFORE, before);
+                let out = Flat::begin(s.mem);
+                s.set(OUT, Value::handle::<{ tags::STATE }, _>(out));
+            }
             if !opens {
                 return s.to(20);
             }
@@ -919,11 +987,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let open = s.mem.get(row).cells;
             let depth = open.len() / 4;
             if depth == 0 {
-                let out = s
-                    .at(OUT)
-                    .as_handle::<{ tags::STATE }, Flat>()
-                    .expect("the text");
-                return Next::Return(Flat::end(s.mem, out));
+                return Next::Return(need!(so_far(s, OUT, BEFORE)));
             }
             let part = |i| open.get(s.mem, (depth - 1) * 4 + i).expect("four for each");
             let (of, keys, count, at) = (part(0), part(1), part(2), part(3));
@@ -959,6 +1023,72 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             s.to(20)
         }
     }
+}
+
+/// The text up to here: what stands in the cell `before`, if anything does, and the units in `out`.
+fn so_far(s: &mut Step<'_, '_>, out: usize, before: usize) -> Result<Value, Next> {
+    let out = s.at(out).as_handle::<{ tags::STATE }, Flat>();
+    let text = Flat::end(s.mem, out.expect("the text"));
+    match s.at(before) {
+        Value::HOLE => Ok(text),
+        before => s.join(before, text),
+    }
+}
+
+/// The texts whose quoted form is themselves between two quotes.
+const UNESCAPED: &str = r#"^[^"\\\x00-\x1f\ud800-\udfff]*$"#;
+
+/// §25.5.2.2 SerializeJSONProperty of an unknown primitive, `None` where nothing is written for it.
+///
+/// A text is written as its units where none has to be escaped, which is asked of the path: whatever text it is, it stands
+/// between the quotes then. Of another text, and of a value that is none, the quoted form is the example's.
+fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
+    let store = s.interpreter.store;
+    let Some(example) = unknown::example(s.mem, v) else {
+        let text = unknown::derived(s.mem, &[v], Value::HOLE);
+        return Ok(Some(text));
+    };
+    if unknown::known(s.mem, v).is_none() && text::is_text(example) {
+        let plain = Question::Match(pattern::ready(store, UNESCAPED, ""), v, 0);
+        match unknown::fixed(store, s.mem, plain) {
+            None => return Err(Next::Ask(plain)),
+            Some(_) => return quoted(s, v, example).map(Some),
+        }
+    }
+    let mut units: Vec<u16> = Vec::new();
+    match operate::kind(example) {
+        Kind::Undefined | Kind::Symbol(_) => return Ok(None),
+        Kind::Text(v) => quote(&text::units(store, s.mem, v), &mut units),
+        Kind::Object(_) | Kind::Unknown(_) | Kind::BigInt(_) => {
+            return Err(Next::Gap("JSON.stringify of an unknown object"));
+        }
+        kind => {
+            let finite = !matches!(kind, Kind::Number(v) if !v.is_finite());
+            let text = operate::text_of(s.mem, example).ok().filter(|_| finite);
+            match text {
+                Some(text) => units = text::units(store, s.mem, text),
+                None => units.extend("null".bytes().map(u16::from)),
+            }
+        }
+    }
+    let text = text::of_units(s.mem, &units);
+    Ok(Some(unknown::derived(s.mem, &[v], text)))
+}
+
+/// The quoted form of `v`, whose units are those of `text`: `v` itself between the quotes where none of them has to be escaped.
+fn quoted(s: &mut Step<'_, '_>, v: Value, text: Value) -> Result<Value, Next> {
+    let store = s.interpreter.store;
+    let mut units = Vec::new();
+    quote(&text::units(store, s.mem, text), &mut units);
+    let mark = text::of_str(s.mem, "\"");
+    let inside = if units.len() as u32 == text::len(store, s.mem, text) + 2 {
+        v
+    } else {
+        let escaped = text::of_units(s.mem, &units[1..units.len() - 1]);
+        unknown::derived(s.mem, &[v], escaped)
+    };
+    let text = s.join(mark, inside)?;
+    s.join(text, mark)
 }
 
 /// The primitive value of a Number, String, Boolean or BigInt object, or the value itself where it is no object.

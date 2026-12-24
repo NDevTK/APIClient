@@ -1,21 +1,13 @@
-//! The trusted zone's fetch: one request the engine is owed, or the seed a person named, judged by the egress
-//! decision at every hop, sent through the network process and answered with the reply record the engine reads
-//! (core/fetch/fetch.c's fetch_reply_new). Fetch §4.1 Main fetch's tainting, §4.4 HTTP fetch's CORS check,
-//! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch over host/modules/http_cache, §4.7's storing of
-//! `Set-Cookie`, and §4.8 CORS-preflight fetch with §4.9's cache, over HTTP(S) only. Who answers an act is the
-//! egress decision's answerer: the person's instance's acts (the observed world's) are fetched; a solving
-//! instance's re-execution of one is answered from the person's record of it, and the tool's act identical to
-//! one already sent from that send's record; a replay never reaches the zone (solver/engine.c's
-//! reply_trail_recorded).
-
+//! The trusted zone's fetch: one request of a page, or the document of an address the person named, judged by the egress decision
+//! at every hop, sent through the network process, and answered with what the asker may have of the reply. The zone's own records
+//! (the document's origin and URL, the cookie store, the HTTP cache) compose the request; the asker states what the page asked.
+//! Who answers is the egress decision's answerer: the visit's own acts are fetched, and the tool's act that is identical to one
+//! already sent is answered from that one's record.
 //!
-//! Named residual. Not covered: §4.3 Scheme fetch for non-HTTP(S) schemes, §2.10's opaque-response blocking
-//! beyond the MIME-type and nosniff checks, the cache mode and a `fetch()`'s use-CORS-preflight flag (the
-//! pending line carries neither; an XMLHttpRequest's record carries the flag), the use-URL-credentials flag
-//! (§4.6's authorization value from the URL), and an HTTP/1.x status message (net::Reply carries none). Next
-//! diff: the cache mode and the flag on the pending line. Their absence shows as this file's dfail! site in a
-//! run's record, a `fetch(u, {cache: "no-store"})` answered from the HTTP cache, a `fetch()` with a
-//! ReadableStream body sent unpreflighted, and `statusText` empty on an HTTP/1.1 reply.
+//! Residual. Not covered: Fetch §4.3 Scheme fetch for other schemes than HTTP(S), §2.10's opaque-response blocking beyond the
+//! MIME-type and nosniff checks, the page's cache mode, a `fetch()`'s use-CORS-preflight flag, the use-URL-credentials flag, and
+//! an HTTP/1.x status message, which net::Reply does not carry. The next diff takes the cache mode and the flag from `Ask`.
+//! Absence shows as a `fetch(u, {cache: "no-store"})` answered from the HTTP cache and an empty `statusText` over HTTP/1.1.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -37,16 +29,15 @@ use apiclient_zone::cors::{
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Role, Signal, Vector, Zone, method_is_safe, signal_name, signal_usable,
+    Facts, Pinned, Reach, Signal, Vector, Zone, method_is_safe, signal_name, signal_usable,
     signal_value_name,
 };
-use apiclient_zone::egress_url::widenable;
+use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
-use crate::registry::serialized_origin;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Mode, Origin};
@@ -58,7 +49,20 @@ pub struct DocumentRecord {
     pub name: String,
     pub url: String,
     pub origin: Origin,
+    /// Its policy container's.
+    pub referrer_policy: ReferrerPolicy,
     pub record: DocRecord,
+}
+
+/// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
+pub fn serialized_origin(origin: &Origin) -> String {
+    match origin {
+        Origin::Tuple { scheme, host, port } => match port {
+            Some(p) => format!("{scheme}://{host}:{p}"),
+            None => format!("{scheme}://{host}"),
+        },
+        Origin::Opaque(id) => format!("opaque:{id}"),
+    }
 }
 
 /// Fetch §2.2.5 Requests' response tainting.
@@ -80,8 +84,7 @@ impl Tainting {
 }
 
 /// One request, every fact the zone judges and composes it from. `client` is the zone's record of the
-/// document it is made from, None for a navigation a person typed: a history entry's request asked for again (`again`) has
-/// the one that first led to it.
+/// document it is made from, None for a navigation a person typed.
 #[derive(Clone)]
 pub struct FetchRequest {
     pub method: String,
@@ -109,41 +112,20 @@ pub struct FetchRequest {
     pub integrity: String,
     /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
     pub cache_mode: CacheMode,
-    /// When real time reaches the moment its asking world's clock stood at (session.rs's Instance::asked_at): it
-    /// leaves no sooner.
+    /// When real time reaches the moment that the page's clock stood at as it asked: it leaves no sooner.
     pub not_before: Instant,
     pub client: Option<DocumentRecord>,
-    pub again: bool,
-    /// Who asks: the asking instance, by the role the zone's registry stamps (Registry::role), or the person's send. A
-    /// navigation the person typed is their instance's.
+    /// Fetch §2.2.5's "user-activation" of a navigation.
+    pub user_activation: bool,
+    /// Who asks: the person, whose visit a page's own act and a typed navigation are, the tool, or the person's send.
     pub asker: Asker,
-    /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is
-    /// requested: an instance's navigation, whose policies the instance holds.
+    /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is requested.
     pub asks_redirects: bool,
     /// Fetch §2.2.5's keepalive: the person's world's request goes on after its fetch group ended.
     pub keepalive: bool,
 }
 
-/// The newest load of a top-level document by GET that was not an attack's own open of the address.
-#[derive(Clone)]
-pub struct Navigation {
-    /// The request, where the person's world made it.
-    pub person: Option<FetchRequest>,
-    pub outside: Vec<OutsideHeader>,
-}
-
-/// A request header field by which the server was seen to tell the load from an attack's: one the reply's `Vary` names (RFC
-/// 9110 §12.5.5 Vary), or `Cookie`, as the names of the cookies. `opened` and `framed` are what the attacker's page sends when
-/// it opens the address and when it frames it; None for a field not sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutsideHeader {
-    pub name: String,
-    pub sent: Option<String>,
-    pub opened: Option<String>,
-    pub framed: Option<String>,
-}
-
-/// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
+/// A reply: the final response, its URL list, its filtered type and computed MIME type.
 #[derive(Clone)]
 pub struct Response {
     pub status: u16,
@@ -152,23 +134,15 @@ pub struct Response {
     pub body: Vec<u8>,
     pub tainting: &'static str,
     pub computed_type: String,
-    /// solver/reply_record.h's word for how the zone produced it: `sent`, or `answered-locally` from a record.
-    pub how: &'static str,
-    /// The grants its sends relied on (`Fetch::grants_text`).
-    pub grants: String,
-    /// The last request's referrer (Referrer Policy §8.3), empty for none.
-    pub referrer: String,
+    /// The `Referer` of the last request of its URL list.
+    pub referrer: Option<String>,
 }
 
-/// How a fetch ended. `Declined` is the zone's own refusal, its token in solver/pending_index.h's
-/// PEND_DECLINE_RULES vocabulary; `NetworkError` is Fetch's network error, with whether the request left and the
-/// grants the sends it made relied on.
+/// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error.
 pub enum Outcome {
     Declined(String),
     NetworkError {
-        how: &'static str,
         why: String,
-        grants: String,
     },
     Response(Response),
     /// A redirect whose target has not been requested, for a request that asks its redirects.
@@ -178,8 +152,7 @@ pub enum Outcome {
 /// The invariant of a consumer that never asks for redirects.
 pub const UNASKED_REDIRECT: &str = "a fetch that does not ask its redirects ended at one";
 
-/// A fetch at a redirect: `ZoneFetch::resume` requests its target. Each arm of an instance that shares the answer resumes
-/// it for itself, as a fetch of its own.
+/// A fetch at a redirect: `ZoneFetch::resume` requests its target.
 #[derive(Clone)]
 pub struct Paused {
     f: Fetch,
@@ -187,28 +160,8 @@ pub struct Paused {
     /// and cannot be resumed.
     pub target: String,
     pub resumable: bool,
-    /// Fetch §2.2.5's redirect count, this redirect included.
-    pub count: usize,
     /// The redirect's own response, whose body is not kept.
     pub response: Response,
-}
-
-impl Paused {
-    /// The rest of the fetch, asked by a path with these marks at the moment `not_before`: the egress decision and the
-    /// moment the request leaves read what asks now, never what asked first. The page has the redirect when it asks to
-    /// go on, so that moment is no earlier than the first one.
-    pub fn asked_by(
-        &self,
-        (provenance, driven, pinned): (Reach, Driven, Pinned),
-        not_before: Instant,
-    ) -> Paused {
-        let mut p = self.clone();
-        p.f.r.provenance = provenance;
-        p.f.r.driven = driven;
-        p.f.r.pinned = pinned;
-        p.f.r.not_before = not_before;
-        p
-    }
 }
 
 /// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
@@ -216,32 +169,16 @@ impl Paused {
 #[derive(Clone, Debug)]
 pub enum Stop {
     Declined(String),
-    NetworkError { how: &'static str, why: String },
+    NetworkError { why: String },
 }
 
 impl Stop {
-    /// The outcome the stop ends its fetch with, a network error stating `grants`, the grants the fetch's sends
-    /// relied on.
-    fn outcome(self, grants: String) -> Outcome {
+    fn outcome(self) -> Outcome {
         match self {
             Stop::Declined(t) => Outcome::Declined(t),
-            Stop::NetworkError { how, why } => Outcome::NetworkError { how, why, grants },
+            Stop::NetworkError { why } => Outcome::NetworkError { why },
         }
     }
-}
-
-/// A response's header list as the `name: value` lines qjs_init takes.
-pub fn header_block(headers: &[Header]) -> Vec<u8> {
-    let mut block = Vec::new();
-    for (i, h) in headers.iter().enumerate() {
-        if i > 0 {
-            block.push(b'\n');
-        }
-        block.extend_from_slice(&h.name);
-        block.extend_from_slice(b": ");
-        block.extend_from_slice(&h.value);
-    }
-    block
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -265,6 +202,22 @@ fn get(headers: &[Header], name: &str) -> Option<Vec<u8>> {
         }
     }
     out
+}
+
+/// Referrer Policy §8.1 Parse a referrer policy from a Referrer-Policy header: the last token that names one.
+pub fn stated_policy(headers: &[Header]) -> Option<ReferrerPolicy> {
+    let value = isomorphic(&get(headers, "Referrer-Policy")?);
+    let mut tokens = value.split(',').rev();
+    tokens.find_map(|token| ReferrerPolicy::named(token.trim()))
+}
+
+/// RFC 6266 §4.2 Disposition Type: any but `inline` is an attachment, as RFC 2183 §2.8 has it of one that is not known.
+pub fn is_attachment(headers: &[Header]) -> bool {
+    get(headers, "Content-Disposition").is_some_and(|value| {
+        let kind = value.split(|&b| b == b';').next().unwrap_or_default();
+        let kind = kind.trim_ascii();
+        !kind.is_empty() && !kind.contains(&b'=') && !kind.eq_ignore_ascii_case(b"inline")
+    })
 }
 
 /// Fetch §3.6 determine nosniff: the first value of `X-Content-Type-Options` (get, decode, and split) is
@@ -296,9 +249,13 @@ pub fn site_of_url(u: &Url) -> String {
 
 /// That site's host, whatever the scheme; None for a URL that has none.
 pub fn site_host(u: &Url) -> Option<&str> {
+    let host = u.host_str()?;
     match u.host()? {
-        url::Host::Domain(d) => Some(public_suffix::registrable_domain(d).unwrap_or(d)),
-        _ => u.host_str(),
+        url::Host::Domain(_) | url::Host::Opaque(_) => {
+            Some(public_suffix::registrable_domain(host).unwrap_or(host))
+        }
+        url::Host::V4(_) | url::Host::V6(_) => Some(host),
+        url::Host::Empty => None,
     }
 }
 
@@ -307,8 +264,8 @@ pub fn site_host(u: &Url) -> Option<&str> {
 pub fn site_of_origin(o: &Origin) -> String {
     match o {
         Origin::Tuple { scheme, host, .. } => site_of_url(
-            &Url::parse(&format!("{scheme}://{host}/"))
-                .unwrap_or_else(|e| panic!("the tuple origin {o:?} is not a URL's: {e}")),
+            &Url::parse(&format!("{scheme}://{host}/"), None)
+                .unwrap_or_else(|| panic!("the tuple origin {o:?} is not a URL's")),
         ),
         Origin::Opaque(_) => "null".to_owned(),
     }
@@ -316,20 +273,8 @@ pub fn site_of_origin(o: &Origin) -> String {
 
 pub fn origin_of_url(u: &Url) -> Origin {
     match u.origin() {
-        url::Origin::Tuple(scheme, host, port) => Origin::Tuple {
-            scheme,
-            host: host.to_string(),
-            port: (Some(port) != default_port(u.scheme())).then_some(port),
-        },
-        url::Origin::Opaque(_) => Origin::Opaque(0),
-    }
-}
-
-fn default_port(scheme: &str) -> Option<u16> {
-    match scheme {
-        "http" | "ws" => Some(80),
-        "https" | "wss" => Some(443),
-        _ => None,
+        url::Origin::Tuple { scheme, host, port } => Origin::Tuple { scheme, host, port },
+        url::Origin::File | url::Origin::Opaque => Origin::Opaque(0),
     }
 }
 
@@ -343,7 +288,7 @@ fn now() -> i64 {
 
 fn jar_uri(u: &Url) -> Uri<'_> {
     let host = match u.host() {
-        Some(url::Host::Domain(d)) => Host::Domain(d),
+        Some(url::Host::Domain(_)) => Host::Domain(u.host_str().unwrap_or("")),
         _ => Host::Ip(u.host_str().unwrap_or("")),
     };
     Uri {
@@ -450,7 +395,6 @@ struct Exchange {
     act: Act,
     answerer: Answerer,
     refusal: Option<Refusal>,
-    grant: Option<String>,
     key: Option<Key>,
     partition: String,
     hop: usize,
@@ -479,8 +423,8 @@ fn cache_key(
     }
     let mut u = wire.clone();
     // HttpUtil::SpecForRequest: no credentials in the key's URL.
-    let _ = u.set_username("");
-    let _ = u.set_password(None);
+    u.set_username("");
+    u.set_password("");
     let subframe = matches!(r.destination.as_str(), "iframe" | "frame");
     // The client's site is its origin's: an initial about:blank document has the creator's origin and no host.
     let client_site = r.client.as_ref().map(|c| site_of_origin(&c.origin));
@@ -597,7 +541,7 @@ pub enum Grant {
 }
 
 impl Refusal {
-    /// The refusal in solver/pending_index.h's PEND_DECLINE_RULES vocabulary, as the engine is answered.
+    /// The refusal in words: the signal and its value.
     fn token(&self) -> String {
         format!(
             "blocked-signal{}:{}={}",
@@ -724,7 +668,6 @@ struct Hop {
     answerer: Answerer,
     refusal: Option<Refusal>,
     /// The grant the egress decision admitted the actual request by, where a widening admitted it.
-    grant: Option<String>,
     key: Option<Key>,
     /// The preflight's answerer, where §4.4 asks one.
     preflight_answerer: Option<Answerer>,
@@ -759,10 +702,8 @@ struct Fetch {
     tainting: Tainting,
     /// `sent` once a hop of it left for another party, `answered-locally` while every hop was answered from
     /// the HTTP cache or an observed answer's record.
-    how: &'static str,
     /// The grant lines (Decision::relied_grant) of every send it issued and of the send that produced every
     /// record it was answered from.
-    grants: BTreeSet<String>,
     hop: Option<Hop>,
 }
 
@@ -812,8 +753,6 @@ impl Fetch {
             page: r.page_headers.clone(),
             policy: r.referrer_policy,
             tainting: Tainting::Basic,
-            how: "answered-locally",
-            grants: BTreeSet::new(),
             hop: None,
             r,
         }
@@ -838,11 +777,6 @@ impl Fetch {
             },
             credentialed: h.include_credentials,
         }
-    }
-
-    /// solver/recipe.h's grants text: its grant lines in byte order, joined by `\n`; empty for none.
-    fn grants_text(&self) -> String {
-        self.grants.iter().cloned().collect::<Vec<_>>().join("\n")
     }
 
     fn hop(&self) -> &Hop {
@@ -940,7 +874,7 @@ enum Next {
 
 /// The zone's state one top-level session holds: the egress table, the cookie store, the HTTP cache, the
 /// CORS-preflight cache, and every fetch being made, each a machine its sends' answers advance, so no reply
-/// holds another fetch, an engine instance or the person's world.
+/// holds another fetch, a page or the person.
 pub struct ZoneFetch {
     pub policy: Zone,
     /// Where the policy's table persists in the profile.
@@ -949,8 +883,7 @@ pub struct ZoneFetch {
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
-    /// Every act that was sent, or answered from the observed world's HTTP cache, and every operation the
-    /// person's instance asked, with its answer.
+    /// Every act that was sent, or answered from the HTTP cache, with its answer.
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
@@ -964,16 +897,12 @@ pub struct ZoneFetch {
     refused_revision: u64,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
-    /// Top-level documents by the response's address, without its fragment.
-    navigations: HashMap<String, Navigation>,
     /// The sends out, by the network process's id.
     sends: HashMap<u64, Out>,
     /// Exchanges waiting on a key another observed send is writing.
     by_key: HashMap<Key, Vec<Parked>>,
     /// The tool's exchanges waiting on an identical act that is ahead (`identical_ahead`).
     behind_send: Vec<Parked>,
-    /// Re-executions of observed-world acts the person's instance has not performed yet.
-    awaiting_observed: Vec<Parked>,
     /// Exchanges whose request real time has not reached the asking moment of, by when it does and the order they came.
     early: BTreeMap<(Instant, u64), Parked>,
     early_next: u64,
@@ -1001,96 +930,14 @@ impl ZoneFetch {
             refused_revision: 0,
             next: 1,
             fetches: BTreeMap::new(),
-            navigations: HashMap::new(),
             sends: HashMap::new(),
             by_key: HashMap::new(),
             behind_send: Vec::new(),
-            awaiting_observed: Vec::new(),
             early: BTreeMap::new(),
             early_next: 0,
             leaves: Leaves::Every,
             finished: Vec::new(),
         }
-    }
-
-    /// The newest load of the document at `address`, a parsed URL, that was not an attack's open, or None for none.
-    pub fn navigation(&self, address: &str) -> Option<&Navigation> {
-        self.navigations.get(&without_fragment(address))
-    }
-
-    /// The header fields of `f`'s hop as it leaves now, its cookies by their names.
-    fn fields_sent(&mut self, f: &Fetch) -> BTreeMap<String, String> {
-        let mut sent: BTreeMap<String, String> = f
-            .composed(None, &[])
-            .headers
-            .iter()
-            .map(|(n, v)| (isomorphic(n), isomorphic(v)))
-            .collect();
-        let cookies: Vec<String> = f
-            .cookie_names(&mut self.jar)
-            .iter()
-            .map(|n| isomorphic(n))
-            .collect();
-        if !cookies.is_empty() {
-            sent.insert("Cookie".to_owned(), cookies.join("; "));
-        }
-        sent
-    }
-
-    /// The header fields in which the request of `f`'s hop `h`, whose reply has stored no cookie yet, differs from the ones the
-    /// attacker's page makes for the address. Whether a click made the navigation (`Sec-Fetch-User`) is the attack's to choose.
-    fn differs_outside(&mut self, f: &Fetch, h: &Hop) -> Vec<OutsideHeader> {
-        let mut own = f.clone();
-        own.hop = Some(h.clone());
-        let sent = self.fields_sent(&own);
-        let mut outside = |destination: &str| {
-            let r = crate::pay::outside_request(h.current.as_str(), destination);
-            let top =
-                (destination != "document").then(|| crate::poc_page::ATTACKER_SITE.to_owned());
-            let mut f = Fetch::new(r, top, h.current.clone());
-            let Ok((hop, _)) = self.hop_facts(&mut f) else {
-                return BTreeMap::new();
-            };
-            f.hop = Some(hop);
-            self.fields_sent(&f)
-        };
-        let (opened, framed) = (outside("document"), outside("iframe"));
-        let names: BTreeSet<&String> = sent
-            .keys()
-            .chain(opened.keys())
-            .chain(framed.keys())
-            .filter(|n| *n != "Sec-Fetch-User")
-            .collect();
-        let of = |m: &BTreeMap<String, String>, n: &str| m.get(n).cloned();
-        names
-            .into_iter()
-            .map(|n| OutsideHeader {
-                name: n.clone(),
-                sent: of(&sent, n),
-                opened: of(&opened, n),
-                framed: of(&framed, n),
-            })
-            .filter(|d| d.sent != d.opened || d.sent != d.framed)
-            .collect()
-    }
-
-    /// The [URL, set-cookie-string] pairs (JSON) of what a document at `url` may see of the store (cookie_jar's
-    /// document_view), which main.c's qjs_receive_cookies takes; `same_site` when the document is same-site with
-    /// its top-level traversable's (RFC 6265bis-22 §5.2's "site for cookies").
-    ///
-    /// Named residual. Not covered: cookies a reply stores after the document was seated, and a document's own
-    /// `document.cookie` writes reaching this store. Next diff: the engine's jar replaced by this store, the
-    /// engine handed the view at each read and a forced world's writes kept in its delta (cookie_jar.h's
-    /// cookie_jar_receive_http_pairs). Its absence shows as a cookie a `fetch()` reply set missing from the
-    /// page's `document.cookie`.
-    pub fn document_view_pairs(&mut self, url: &str, same_site: bool) -> String {
-        let u = Url::parse(url).expect("the zone's record holds a parsed URL");
-        let view = self.jar.document_view(jar_uri(&u), same_site, now());
-        let pairs: Vec<serde_json::Value> = view
-            .iter()
-            .map(|c| serde_json::json!([url, isomorphic(c)]))
-            .collect();
-        serde_json::Value::Array(pairs).to_string()
     }
 
     /// Fetch §4 Fetching: begins fetching `r` in the network partition of the top-level site `top_level` (None
@@ -1105,16 +952,9 @@ impl ZoneFetch {
     ) -> FetchId {
         let id = FetchId(self.next);
         self.next += 1;
-        let Ok(first) = Url::parse(&r.url) else {
+        let Some(first) = Url::parse(&r.url, None) else {
             let why = format!("the request URL {:?} does not parse", r.url);
-            self.finished.push((
-                id,
-                Outcome::NetworkError {
-                    how: "answered-locally",
-                    why,
-                    grants: String::new(),
-                },
-            ));
+            self.finished.push((id, Outcome::NetworkError { why }));
             return id;
         };
         if !matches!(first.scheme(), "http" | "https") {
@@ -1124,14 +964,7 @@ impl ZoneFetch {
                 first.scheme()
             ));
             let why = format!("no scheme fetch for {}:", first.scheme());
-            self.finished.push((
-                id,
-                Outcome::NetworkError {
-                    how: "answered-locally",
-                    why,
-                    grants: String::new(),
-                },
-            ));
+            self.finished.push((id, Outcome::NetworkError { why }));
             return id;
         }
         let f = Fetch::new(r, top_level, first);
@@ -1146,7 +979,7 @@ impl ZoneFetch {
             r.asker == Asker::PersonSend,
             "a request nobody is shown was previewed"
         );
-        let first = Url::parse(&r.url).map_err(|e| format!("{} is no address: {e}", r.url))?;
+        let first = Url::parse(&r.url, None).ok_or_else(|| format!("{} is no address", r.url))?;
         if !matches!(first.scheme(), "http" | "https") {
             return Err(format!("nothing is sent to a {}: address", first.scheme()));
         }
@@ -1195,14 +1028,6 @@ impl ZoneFetch {
     }
 
     /// The fetches that ended since the last call, each with its outcome, in the order they ended.
-    /// Whether fetch `id` has its request on the wire: an actual request of it is out, every byte of which the
-    /// network process stated written.
-    pub fn written(&self, net: &NetProcess, id: FetchId) -> bool {
-        self.sends
-            .iter()
-            .any(|(&send, o)| o.fetch == id && matches!(o.leg, Leg::Actual) && net.written(send))
-    }
-
     pub fn take_finished(&mut self) -> Vec<(FetchId, Outcome)> {
         std::mem::take(&mut self.finished)
     }
@@ -1374,10 +1199,9 @@ impl ZoneFetch {
             }
             None => {
                 let i = self.refused.len();
-                let origin = Url::parse(&act.request.url)
-                    .expect("the egress decision parsed the URL it refused")
-                    .origin()
-                    .ascii_serialization();
+                let origin = Url::parse(&act.request.url, None)
+                    .expect("the egress decision parsed the URL it refused");
+                let origin = origin_serialization(&origin);
                 self.refused.push(RefusedRequest {
                     method: act.request.method.clone(),
                     url: act.request.url.clone(),
@@ -1401,7 +1225,7 @@ impl ZoneFetch {
     fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: ObservedOutcome) {
         debug_assert!(
             x.answerer == Answerer::Person,
-            "a passive record of an exchange the person's instance did not make"
+            "a passive record of an exchange the visit did not make"
         );
         let f = self
             .fetches
@@ -1477,7 +1301,7 @@ impl ZoneFetch {
     }
 
     /// A send that produced no reply: its cache transaction abandoned, the exchanges waiting on it started
-    /// again, and its fetch ended with Fetch's network error, with whether the request left.
+    /// again, and its fetch ended with Fetch's network error.
     fn failed(
         &mut self,
         net: &mut NetProcess,
@@ -1499,18 +1323,9 @@ impl ZoneFetch {
             self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
         }
         let stop = match e {
-            SendError::Refused(why) => Stop::NetworkError {
-                how: "answered-locally",
-                why,
-            },
-            SendError::Network(why) => Stop::NetworkError {
-                how: "unknown",
-                why,
-            },
+            SendError::Refused(why) => Stop::NetworkError { why },
+            SendError::Network(why) => Stop::NetworkError { why },
         };
-        if x.answerer == Answerer::Person {
-            self.record.keep_stop(&x.act, stop.clone());
-        }
         self.release_behind(net, &x.act);
         self.answered(net, id, leg, Err(stop));
     }
@@ -1525,72 +1340,21 @@ impl ZoneFetch {
         }
     }
 
-    /// `a`, the answer to exchange `x`, kept as `x`'s act's record with the grant its send relied on.
+    /// `a`, the answer to exchange `x`, kept as `x`'s act's record
     fn keep_answer(&mut self, x: &Exchange, a: &Answer) {
-        self.record
-            .keep_reply(&x.act, x.answerer, a, x.grant.clone());
+        self.record.keep_reply(&x.act, x.answerer, a);
     }
 
-    /// The record that answers exchange `x`, the tool's or a re-execution, if one does, with the grant the send
-    /// that produced it relied on.
-    #[allow(clippy::type_complexity)]
-    fn recorded_for(&self, x: &Exchange) -> Option<(Result<Answer, Stop>, Option<String>)> {
-        self.record.reply_for(&x.act, x.answerer)
-    }
-
-    /// Fetch `id` relied on `grant`, where a grant admitted the send of one of its exchanges.
-    fn relied(&mut self, id: FetchId, grant: Option<&String>) {
-        if let Some(g) = grant {
-            self.fetches
-                .get_mut(&id)
-                .expect("an exchange of a fetch being made relied on a grant")
-                .grants
-                .insert(g.clone());
-        }
-    }
-
-    /// The exchanges of `act`, started again now its send was answered or failed: the tool's behind that act,
-    /// and re-executions that waited for the person's instance to perform it, which wait again until it has.
+    /// The tool's exchanges of `act`, started again now its send was answered or failed.
     fn release_behind(&mut self, net: &mut NetProcess, act: &Act) {
-        let mut now = Vec::new();
-        for list in [&mut self.behind_send, &mut self.awaiting_observed] {
-            let (these, later): (Vec<Parked>, Vec<Parked>) = std::mem::take(list)
-                .into_iter()
-                .partition(|p| p.x.act == *act);
-            *list = later;
-            now.extend(these);
-        }
-        for p in now {
+        let (these, later) = std::mem::take(&mut self.behind_send)
+            .into_iter()
+            .partition(|p| p.x.act == *act);
+        self.behind_send = later;
+        let these: Vec<Parked> = these;
+        for p in these {
             self.start(net, p.fetch, p.leg, p.x);
         }
-    }
-
-    /// Every re-execution still waiting, declined with `replay-unobserved` (solver/pending_index.h): the
-    /// person's world has ended, so the act it waits for is one the observed world never performed. Asked
-    /// when no instance of the person's world runs.
-    pub fn decline_unobserved_replays(&mut self, net: &mut NetProcess) {
-        for p in std::mem::take(&mut self.awaiting_observed) {
-            self.answered(
-                net,
-                p.fetch,
-                p.leg,
-                Err(Stop::Declined("replay-unobserved".to_owned())),
-            );
-        }
-    }
-
-    /// The first re-execution still waiting, as its method and URL.
-    pub fn first_awaited_observed(&self) -> String {
-        let p = self
-            .awaiting_observed
-            .first()
-            .expect("asked while a re-execution waits");
-        format!("{} {}", p.x.act.request.method, p.x.act.request.url)
-    }
-
-    /// Whether a re-execution waits for the person's instance.
-    pub fn awaits_observed(&self) -> bool {
-        !self.awaiting_observed.is_empty()
     }
 
     /// Starts each exchange whose asking moment real time reached by `now`, the earliest first, and answers when the
@@ -1605,6 +1369,37 @@ impl ZoneFetch {
             self.start(net, p.fetch, p.leg, p.x);
         }
         None
+    }
+
+    /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. The person's top
+    /// document is same-site with itself.
+    pub fn document_cookies(&mut self, document: &DocumentRecord) -> Vec<String> {
+        let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+        let view = self.jar.document_view(jar_uri(&url), true, now());
+        view.iter()
+            .map(|cookie| String::from_utf8_lossy(cookie).into_owned())
+            .collect()
+    }
+
+    /// The document sets a cookie by this set-cookie-string.
+    pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
+        let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+        let source = Source::NonHttp { same_site: true };
+        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
+        let _ignored = self
+            .jar
+            .receive(jar_uri(&url), cookie.as_bytes(), source, now());
+    }
+
+    /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them.
+    pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &BTreeSet<FetchId>) {
+        let is_gone = |p: &Parked| p.x.answerer == Answerer::Person && fetches.contains(&p.fetch);
+        let gone: Vec<_> = self.early.extract_if(.., |_, p| is_gone(p)).collect();
+        for (_, p) in gone {
+            self.release_behind(net, &p.x.act);
+            let why = "its page was left before its moment came".to_owned();
+            self.answered(net, p.fetch, p.leg, Err(Stop::Declined(why)));
+        }
     }
 
     /// The session ends: every fetch being made is dropped unanswered, one on the wire given up, and none starts any more;
@@ -1625,7 +1420,6 @@ impl ZoneFetch {
         let stays = |p: &Parked| !gone.contains(&p.fetch);
         self.early.retain(|_, p| stays(p));
         self.behind_send.retain(stays);
-        self.awaiting_observed.retain(stays);
         for waiting in self.by_key.values_mut() {
             waiting.retain(stays);
         }
@@ -1648,52 +1442,29 @@ impl ZoneFetch {
         gone
     }
 
-    /// Whether fetch `id` waits for real time to reach its asking moment.
-    pub fn early(&self, id: FetchId) -> bool {
-        self.early.values().any(|p| p.fetch == id)
-    }
-
-    /// Whether an identical act whose answer is to answer `x` is out, or is the person's and waits for its moment, which
-    /// the tool's does not overtake: the person's leaves whatever the tool sent, so the server would see it twice.
+    /// Whether an act identical to `x`, the tool's, is out, or is the visit's and waits for its moment, which the tool's does not
+    /// overtake: the visit's leaves whatever the tool sent, so the server would see it twice.
     fn identical_ahead(&self, x: &Exchange) -> bool {
-        self.sends.values().any(|o| {
-            o.x.act == x.act && (o.x.answerer == Answerer::Person || x.answerer == Answerer::Tool)
-        }) || self
-            .early
-            .values()
-            .any(|p| p.x.answerer == Answerer::Person && p.x.act == x.act)
+        let waits = |p: &Parked| p.x.answerer == Answerer::Person && p.x.act == x.act;
+        self.sends.values().any(|o| o.x.act == x.act) || self.early.values().any(waits)
     }
 
-    /// One exchange started, as its answerer says. An act identical to one already answered is never sent
-    /// again: the tool's is answered from that answer's record, the person's or the tool's own, or once an
-    /// identical act that is ahead is answered; a re-execution is answered only from the person's record, and
-    /// otherwise waits for the person's instance to perform it. The person's send leaves at each click. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
-    /// fields composed with the HTTP cache's validators, and is recorded; the tool's admitted act by the network
-    /// alone, as the person's send does, the observed world's cache neither read nor written. Whoever asks, an admitted act waits here until real
-    /// time reaches the moment its world's clock asked for it, so no server receives a page's requests faster than a
-    /// browser would send them; one identical to it answered meanwhile answers it.
+    /// One exchange started, as its answerer says. The visit's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its fields
+    /// composed with the HTTP cache's validators, and is recorded. The tool's is answered from the record of an identical act, or
+    /// once one that is ahead has its answer; otherwise, where it is admitted, it goes by the network alone, as the person's send
+    /// does at each click. An admitted act waits here until real time reaches the moment that its page's clock asked at, so no
+    /// server receives a page's requests faster than a browser would send them; an identical one answered meanwhile answers it.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, mut x: Exchange) {
         // One asked once the session ends stays unsent until `end_fetches` drops it.
         if !self.fetches[&id].leaves(self.leaves) {
             return;
         }
-        if matches!(x.answerer, Answerer::Tool | Answerer::Record) {
-            if let Some((r, grant)) = self.recorded_for(&x) {
-                self.relied(id, grant.as_ref());
-                return self.answered(net, id, leg, r.map(|a| (a, None)));
+        if x.answerer == Answerer::Tool {
+            if let Some(a) = self.record.reply_for(&x.act) {
+                return self.answered(net, id, leg, Ok((a, None)));
             }
             if self.identical_ahead(&x) {
                 self.behind_send.push(Parked { fetch: id, leg, x });
-                return;
-            }
-            // Named residual. Not covered: the trunk's other nondeterministic inputs answered from the person's
-            // instance's record (peer messages, the order replies were delivered in); the person's acts are relayed
-            // to it (session.rs's relay_person_act) and the environment is the zone's one statement to both
-            // (environment.rs). Next diff builds the messages the person's instances exchanged relayed to the trunk
-            // as recorded inputs. How its absence would show: the session's DCHECK that the person's world, at rest,
-            // never asked an act the trunk awaits.
-            if x.answerer == Answerer::Record {
-                self.awaiting_observed.push(Parked { fetch: id, leg, x });
                 return;
             }
         }
@@ -1702,13 +1473,11 @@ impl ZoneFetch {
             match x.answerer {
                 Answerer::Person => {
                     self.record_passive(id, leg, &x, ObservedOutcome::Declined(token.clone()));
-                    self.record.keep_stop(&x.act, Stop::Declined(token.clone()));
                     self.release_behind(net, &x.act);
                 }
                 Answerer::Tool => self.record_refused(id, leg, &x, refusal),
                 // The panel that asked shows the person why.
                 Answerer::Send => {}
-                Answerer::Record => unreachable!("a re-execution waits for the person's record"),
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
@@ -1821,7 +1590,6 @@ impl ZoneFetch {
                                "priority": request_priority_to_string(sent.priority),
                                "incremental": sent.priority_incremental, "headers": listed})
         );
-        self.relied(id, x.grant.as_ref());
         // Fetch §4.6 HTTP-network-or-cache fetch uses a proxy-authentication entry whatever the request's
         // credentials mode, so the page's own act carries the person's proxy credentials; the tool's act only
         // where the egress decision admitted it credentialed (docs/net-stack-design.md §3).
@@ -1829,9 +1597,6 @@ impl ZoneFetch {
             Answerer::Person => CredentialState::Credentialed,
             Answerer::Tool | Answerer::Send if x.act.credentialed => CredentialState::Credentialed,
             Answerer::Tool | Answerer::Send => CredentialState::Uncredentialed,
-            Answerer::Record => {
-                unreachable!("a re-execution is answered from its record, never sent")
-            }
         };
         match net.issue(&x.partition, privacy_mode, &sent, credentials) {
             Ok(send) => {
@@ -1867,7 +1632,7 @@ impl ZoneFetch {
             .remove(&id)
             .expect("an exchange answers a fetch being made");
         match leg {
-            Leg::Preflight => match self.after_preflight(&mut f, &answer, network.is_some()) {
+            Leg::Preflight => match self.after_preflight(&mut f, &answer) {
                 Ok(()) => {
                     self.fetches.insert(id, f);
                     self.actual(net, id);
@@ -1879,7 +1644,7 @@ impl ZoneFetch {
                         let failed = ObservedOutcome::NetworkError(preflight_failed(why));
                         self.passive.push(passive_send(&f, Vec::new(), failed));
                     }
-                    let outcome = s.outcome(f.grants_text());
+                    let outcome = s.outcome();
                     self.finished.push((id, outcome));
                 }
             },
@@ -1895,11 +1660,9 @@ impl ZoneFetch {
 
     /// Fetch `id` stopped by `s` before its response.
     fn end(&mut self, id: FetchId, s: Stop) {
-        let f = self
-            .fetches
-            .remove(&id)
-            .expect("a fetch ends while it is being made");
-        self.finished.push((id, s.outcome(f.grants_text())));
+        let f = self.fetches.remove(&id);
+        assert!(f.is_some(), "a fetch ends while it is being made");
+        self.finished.push((id, s.outcome()));
     }
 
     /// One hop of fetch `id` begun: its facts computed, then its CORS-preflight fetch where §4.4 HTTP fetch asks
@@ -1911,7 +1674,7 @@ impl ZoneFetch {
             .expect("a hop begins on a fetch being made");
         match self.hop_facts(&mut f) {
             Err(s) => {
-                let outcome = s.outcome(f.grants_text());
+                let outcome = s.outcome();
                 self.finished.push((id, outcome));
             }
             Ok((hop, preflight)) => {
@@ -1936,7 +1699,6 @@ impl ZoneFetch {
             act: f.act(),
             answerer: h.answerer,
             refusal: h.refusal.clone(),
-            grant: h.grant.clone(),
             key: h.key.clone(),
             partition: h.partition.clone(),
             hop: h.index,
@@ -1969,7 +1731,6 @@ impl ZoneFetch {
             Tainting::Basic
         } else if r.mode == Mode::SameOrigin {
             return Err(Stop::NetworkError {
-                how: "answered-locally",
                 why: "a same-origin request to another origin".to_owned(),
             });
         } else if r.mode == Mode::NoCors {
@@ -2006,13 +1767,11 @@ impl ZoneFetch {
             credentialed: include_credentials,
             headers,
         };
-        let refused_url = |e: url::ParseError| Stop::NetworkError {
-            how: "answered-locally",
+        let refused_url = |e: NoAddress| Stop::NetworkError {
             why: format!("the zone's URL parser refuses {current}: {e}"),
         };
         let decision = self.policy.decide(&facts).map_err(refused_url)?;
         let refusal = refusal_of(&decision, index, &facts);
-        let grant = decision.relied_grant();
         let answerer = decision.answerer;
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
@@ -2021,8 +1780,7 @@ impl ZoneFetch {
             origin: &f.request_origin,
             mode: r.mode,
             destination: &r.destination,
-            // Chrome 159.0.8154.112 sends `Sec-Fetch-User` with the reload of a page a link led to too.
-            user_activation: r.client.is_none() || r.again,
+            user_activation: r.user_activation,
             user_initiated: r.client.is_none(),
         };
         let serialized_origin = fetch_metadata::serialize_request_origin(&md_request, &site_fn);
@@ -2093,7 +1851,6 @@ impl ZoneFetch {
                     .policy
                     .decide(&preflight_facts)
                     .map_err(|e| Stop::NetworkError {
-                        how: "answered-locally",
                         why: format!("the zone's URL parser refuses {wire}: {e}"),
                     })?;
                 let composed = compose_preflight(&PreflightComposition {
@@ -2125,7 +1882,6 @@ impl ZoneFetch {
                     },
                     answerer: d.answerer,
                     refusal: refusal_of(&d, index, &preflight_facts),
-                    grant: d.relied_grant(),
                     key: key.clone(),
                     partition: partition.clone(),
                     hop: index,
@@ -2158,7 +1914,6 @@ impl ZoneFetch {
                 body_length,
                 answerer,
                 refusal,
-                grant,
                 key,
                 preflight_answerer,
             },
@@ -2169,9 +1924,8 @@ impl ZoneFetch {
     /// Fetch §4.8 CORS-preflight fetch's steps after its response: the CORS check done for the actual request's
     /// credentials mode, the ok status, and the method and header names it grants, written to §4.9's cache where
     /// the observed world made it. Err is the network error that ends the actual request.
-    fn after_preflight(&mut self, f: &mut Fetch, answer: &Answer, sent: bool) -> Result<(), Stop> {
+    fn after_preflight(&mut self, f: &mut Fetch, answer: &Answer) -> Result<(), Stop> {
         let h = f.hop();
-        let how = if sent { "sent" } else { "answered-locally" };
         let credentials_include = f.r.credentials == "include";
         let matched = Matched {
             key: &h.partition,
@@ -2188,7 +1942,6 @@ impl ZoneFetch {
         ) || !(200..=299).contains(&answer.status)
         {
             return Err(Stop::NetworkError {
-                how,
                 why: format!(
                     "the CORS-preflight fetch of {} failed its CORS check or status",
                     h.wire
@@ -2216,12 +1969,9 @@ impl ZoneFetch {
         };
         let granted =
             cors_preflight::judge(&slices(&acam), &slices(&acah), &slices(&max_age), &asked)
-                .map_err(|why| Stop::NetworkError { how, why })?;
+                .map_err(|why| Stop::NetworkError { why })?;
         if h.preflight_answerer == Some(Answerer::Person) {
             self.preflights.store(&matched, &granted, now_micros());
-        }
-        if sent {
-            f.how = "sent";
         }
         Ok(())
     }
@@ -2229,19 +1979,7 @@ impl ZoneFetch {
     /// The hop's actual request answered: Fetch §4.7's storing of the reply's cookies, §4.4's CORS check,
     /// §4.5 HTTP-redirect fetch's next hop, or the response, filtered by §2.10 and §3.6.1's MIME-type checks.
     fn after_actual(&mut self, f: &mut Fetch, reply: Answer, network: Option<Reply>) -> Next {
-        if network.is_some() {
-            f.how = "sent";
-        }
-        let how = f.how;
-        let grants = f.grants_text();
         let h = f.hop.take().expect("an answered hop is the fetch's hop");
-        let by_person = f.r.asker == Asker::Instance(Role::Person);
-        // A load answered from a record says nothing new of the server, and an attack's own open differs in nothing.
-        let outside = (f.r.destination == "document"
-            && f.method == "GET"
-            && (by_person || network.is_some())
-            && !crate::pay::from_outside(&f.r))
-        .then(|| self.differs_outside(f, &h));
         // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
         if let (true, Some(reply)) = (h.include_credentials, &network) {
             for c in reply
@@ -2274,8 +2012,6 @@ impl ZoneFetch {
             )
         {
             return Next::Done(Outcome::NetworkError {
-                how,
-                grants,
                 why: format!("{current} failed the CORS check"),
             });
         }
@@ -2287,10 +2023,8 @@ impl ZoneFetch {
                 .collect();
             if let [only] = locations.as_slice() {
                 // Fetch §2.2.6 Responses' location URL, then §4.5 HTTP-redirect fetch.
-                let Ok(mut next) = current.join(&isomorphic(&only.value)) else {
+                let Some(mut next) = Url::parse(&isomorphic(&only.value), Some(current)) else {
                     return Next::Done(Outcome::NetworkError {
-                        how,
-                        grants,
                         why: "a redirect's Location is not a URL".to_owned(),
                     });
                 };
@@ -2313,35 +2047,27 @@ impl ZoneFetch {
                     body: Vec::new(),
                     tainting: f.tainting.word(),
                     computed_type: String::new(),
-                    how,
-                    grants: grants.clone(),
-                    referrer: h.referer.clone().unwrap_or_default(),
+                    referrer: None,
                 });
-                let count = f.url_list.len();
                 if let (false, Some(response)) = (resumable, &paused) {
                     return Next::Done(Outcome::Redirect(Box::new(Paused {
                         f: f.clone(),
                         target: next.to_string(),
                         resumable,
-                        count,
                         response: response.clone(),
                     })));
                 }
                 if !resumable || f.url_list.len() > 20 {
                     return Next::Done(Outcome::NetworkError {
-                        how,
-                        grants,
                         why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
                     });
                 }
-                let credentials_in_url = !next.username().is_empty() || next.password().is_some();
+                let credentials_in_url = !next.username().is_empty() || !next.password().is_empty();
                 if credentials_in_url
                     && ((f.r.mode == Mode::Cors && origin_of_url(&next) != origin_of_url(current))
                         || f.tainting == Tainting::Cors)
                 {
                     return Next::Done(Outcome::NetworkError {
-                        how,
-                        grants,
                         why: "a CORS redirect to a URL with credentials".to_owned(),
                     });
                 }
@@ -2367,13 +2093,8 @@ impl ZoneFetch {
                         .retain(|h| !h.0.eq_ignore_ascii_case(b"authorization"));
                 }
                 // Referrer Policy §8.2 Set request's referrer policy on redirect.
-                if let Some(p) = get(&reply.headers, "Referrer-Policy").and_then(|v| {
-                    isomorphic(&v)
-                        .split(',')
-                        .rev()
-                        .find_map(|t| ReferrerPolicy::named(t.trim()))
-                }) {
-                    f.policy = p;
+                if let Some(policy) = stated_policy(&reply.headers) {
+                    f.policy = policy;
                 }
                 let target = next.to_string();
                 f.url_list.push(next);
@@ -2382,7 +2103,6 @@ impl ZoneFetch {
                         f: f.clone(),
                         target,
                         resumable,
-                        count,
                         response,
                     })));
                 }
@@ -2390,8 +2110,6 @@ impl ZoneFetch {
             }
             if locations.len() > 1 {
                 return Next::Done(Outcome::NetworkError {
-                    how,
-                    grants,
                     why: "a redirect with more than one Location".to_owned(),
                 });
             }
@@ -2428,8 +2146,6 @@ impl ZoneFetch {
                 || (destination == "style" && essence != Some("text/css")));
         if mime_blocked || nosniff_blocked {
             return Next::Done(Outcome::NetworkError {
-                how,
-                grants,
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
@@ -2440,22 +2156,10 @@ impl ZoneFetch {
             && (integrity.asks() || (f.r.destination.is_empty() && !f.r.integrity.is_empty()));
         if opaque_fails || !integrity.matches(&reply.body) {
             return Next::Done(Outcome::NetworkError {
-                how,
-                grants,
                 why: format!("{current} is not what the request's integrity metadata names"),
             });
         }
         let computed_type = computed_type(&headers, &reply.body);
-        if let Some(mut outside) = outside {
-            let vary = vary_names(&headers);
-            let varies = |n: &str| vary.iter().any(|v| v == "*" || v.eq_ignore_ascii_case(n));
-            outside.retain(|d| d.name == "Cookie" || varies(&d.name));
-            let person = by_person.then(|| f.r.clone());
-            self.navigations.insert(
-                without_fragment(current.as_str()),
-                Navigation { person, outside },
-            );
-        }
         Next::Done(Outcome::Response(Response {
             status: reply.status,
             headers,
@@ -2463,30 +2167,9 @@ impl ZoneFetch {
             body: reply.body,
             tainting: f.tainting.word(),
             computed_type,
-            how,
-            grants,
-            referrer: h.referer.clone().unwrap_or_default(),
+            referrer: h.referer,
         }))
     }
-}
-
-/// The names of `headers`' `Vary` (RFC 9110 §12.5.5 Vary).
-fn vary_names(headers: &[Header]) -> Vec<String> {
-    headers
-        .iter()
-        .filter(|h| h.name.eq_ignore_ascii_case(b"vary"))
-        .flat_map(|h| {
-            isomorphic(&h.value)
-                .split(',')
-                .map(|n| n.trim().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-/// `address`, a URL's serialization, without its fragment, which no server sees.
-fn without_fragment(address: &str) -> String {
-    address.split('#').next().unwrap_or_default().to_owned()
 }
 
 /// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.
@@ -2547,31 +2230,20 @@ pub fn mode_word(m: Mode) -> &'static str {
     }
 }
 
-impl Response {
-    /// The reply record main.c's qjs_provide parses: `{status, statusText, headers: [[name, value], …], urlList,
-    /// computedType, type}`, header bytes crossing as their isomorphic decoding.
-    pub fn record_json(&self) -> String {
-        let headers: Vec<serde_json::Value> = self
-            .headers
-            .iter()
-            .map(|h| serde_json::json!([isomorphic(&h.name), isomorphic(&h.value)]))
-            .collect();
-        serde_json::json!({
-            "status": self.status,
-            "statusText": "",
-            "headers": headers,
-            "urlList": self.url_list,
-            "computedType": self.computed_type,
-            "type": self.tainting,
-        })
-        .to_string()
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use apiclient_zone::egress_policy::Role;
+
+    fn typed(address: &str) -> FetchRequest {
+        crate::visit::request(crate::visit::To {
+            address,
+            cache_mode: CacheMode::Default,
+            by: None,
+            is_person: true,
+            form: None,
+        })
+    }
 
     /// A zone over a grant store of its own, which holds nothing yet.
     fn zone_fetch() -> ZoneFetch {
@@ -2605,11 +2277,7 @@ pub(crate) mod tests {
 
     /// A navigation of the page's own act stopped at a redirect to `target`.
     pub(crate) fn paused_at(target: &str) -> Paused {
-        let mut r = crate::pay::seed_request(
-            "https://a.test/",
-            CacheMode::Default,
-            crate::navigation_controller::Source::default(),
-        );
+        let mut r = typed("https://a.test/");
         r.asks_redirects = true;
         let f = Fetch {
             top_level: None,
@@ -2620,15 +2288,16 @@ pub(crate) mod tests {
                 pinned: false,
             },
             navigation: true,
-            url_list: vec![Url::parse(&r.url).unwrap(), Url::parse(target).unwrap()],
+            url_list: vec![
+                Url::parse(&r.url, None).unwrap(),
+                Url::parse(target, None).unwrap(),
+            ],
             method: r.method.clone(),
             body: None,
             body_class: Body::None,
             page: Vec::new(),
             policy: r.referrer_policy,
             tainting: Tainting::Basic,
-            how: "sent",
-            grants: BTreeSet::new(),
             hop: None,
             r,
         };
@@ -2636,7 +2305,6 @@ pub(crate) mod tests {
             f,
             target: target.to_owned(),
             resumable: true,
-            count: 1,
             response: Response {
                 status: 302,
                 headers: Vec::new(),
@@ -2644,9 +2312,7 @@ pub(crate) mod tests {
                 body: Vec::new(),
                 tainting: "basic",
                 computed_type: String::new(),
-                how: "sent",
-                grants: String::new(),
-                referrer: String::new(),
+                referrer: None,
             },
         }
     }
@@ -2656,7 +2322,7 @@ pub(crate) mod tests {
     #[test]
     fn a_redirect_of_a_send_is_shown_before_it_is_followed() {
         let mut z = zone_fetch();
-        let at = Url::parse("https://b.test/x").expect("a URL");
+        let at = Url::parse("https://b.test/x", None).expect("a URL");
         let from = Source::Http {
             same_site: true,
             top_level_navigation: true,
@@ -2665,11 +2331,7 @@ pub(crate) mod tests {
         let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
         let mut p = paused_at("https://b.test/x");
         let seen = "https://a.test/";
-        let mut r = crate::pay::seed_request(
-            seen,
-            CacheMode::Default,
-            crate::navigation_controller::Source::default(),
-        );
+        let mut r = typed(seen);
         r.asker = Asker::PersonSend;
         r.destination = String::new();
         r.credentials = "include".to_owned();
@@ -2677,7 +2339,8 @@ pub(crate) mod tests {
         r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
             url: seen.to_owned(),
-            origin: origin_of_url(&Url::parse(seen).expect("a URL")),
+            origin: origin_of_url(&Url::parse(seen, None).expect("a URL")),
+            referrer_policy: ReferrerPolicy::default(),
             record: p.f.doc,
         });
         p.f = Fetch::new(
@@ -2703,11 +2366,12 @@ pub(crate) mod tests {
         f.r.destination = String::new();
         f.r.credentials = "include".to_owned();
         f.r.mode = Mode::Cors;
-        let seen = Url::parse("https://a.test/").expect("a URL");
+        let seen = Url::parse("https://a.test/", None).expect("a URL");
         f.r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
             url: seen.to_string(),
             origin: origin_of_url(&seen),
+            referrer_policy: ReferrerPolicy::default(),
             record: f.doc,
         });
         f.request_origin = origin_of_url(&seen);
@@ -2717,7 +2381,7 @@ pub(crate) mod tests {
         let Ok((h, _)) = z.hop_facts(&mut f) else {
             panic!("the page's own act was stopped");
         };
-        let mut x = exchange(h.answerer, None);
+        let mut x = exchange(h.answerer);
         x.cookies = vec!["b".to_owned()];
         f.hop = Some(h);
         z.fetches.insert(FetchId(9), f);
@@ -2761,39 +2425,29 @@ pub(crate) mod tests {
         assert!(z.take_passive().is_empty());
     }
 
-    /// A redirect to an origin the person has not widened: the page's own act goes on to it, and a forced arm that shares
-    /// the answer has its request recorded and not sent, whatever asked for the first address.
+    /// A redirect to an origin that the person has not widened: the visit's own act goes on to it, and the tool's request to it is
+    /// recorded and not sent.
     #[test]
-    fn a_followed_redirect_is_judged_by_who_follows() {
+    fn a_followed_redirect_is_judged_by_whose_it_is() {
         let mut z = zone_fetch();
-        let stopped = paused_at("https://b.test/x");
-        let later = stopped.f.r.not_before + std::time::Duration::from_secs(3600);
-        let mut page = stopped
-            .asked_by((Reach::Derived, Driven::Undriven, Pinned::Unpinned), later)
-            .f;
-        assert!(page.r.not_before == later);
+        let mut page = paused_at("https://b.test/x").f;
+        page.r.asker = Role::Person.into();
         let Ok((h, _)) = z.hop_facts(&mut page) else {
             panic!("the page's own act was stopped at the redirect's target");
         };
         assert!(h.refusal.is_none() && h.answerer == Answerer::Person);
 
-        let mut forced = stopped
-            .asked_by(
-                (Reach::Forced, Driven::Driven, Pinned::Pinned),
-                Instant::now(),
-            )
-            .f;
-        forced.r.asker = Role::Solving.into();
+        let mut forced = forced_at("https://b.test/x");
         let Ok((h, _)) = z.hop_facts(&mut forced) else {
-            panic!("a forced arm's request was not recorded");
+            panic!("a forced path's request was not recorded");
         };
         assert!(h.answerer == Answerer::Tool);
         // `start` declines an exchange with a refusal before anything is issued.
         let refusal = h
             .refusal
             .clone()
-            .expect("a forced arm's request to an origin nobody widened was admitted");
-        let mut x = exchange(h.answerer, None);
+            .expect("a forced path's request to an origin nobody widened was admitted");
+        let mut x = exchange(h.answerer);
         x.act.request.url = h.wire.to_string();
         forced.hop = Some(h);
         z.fetches.insert(FetchId(9), forced);
@@ -2808,16 +2462,10 @@ pub(crate) mod tests {
     #[test]
     fn a_persons_send_leaves_where_a_solving_worlds_request_does_not() {
         let mut z = zone_fetch();
-        let mut f = paused_at("https://b.test/x")
-            .asked_by(
-                (Reach::Forced, Driven::Driven, Pinned::Unpinned),
-                Instant::now(),
-            )
-            .f;
+        let mut f = forced_at("https://b.test/x");
         f.r.mode = Mode::Cors;
         f.r.unsafe_request = true;
         f.method = "DELETE".to_owned();
-        f.r.asker = Role::Solving.into();
         let Ok((h, preflight)) = z.hop_facts(&mut f) else {
             panic!("a solving world's request was not judged");
         };
@@ -2827,7 +2475,7 @@ pub(crate) mod tests {
         let Ok((h, preflight)) = z.hop_facts(&mut f) else {
             panic!("the person's send was not judged");
         };
-        assert!(h.refusal.is_none() && h.answerer == Answerer::Send && h.grant.is_none());
+        assert!(h.refusal.is_none() && h.answerer == Answerer::Send);
         assert!(preflight.is_none());
     }
 
@@ -2836,7 +2484,7 @@ pub(crate) mod tests {
     #[test]
     fn a_send_is_shown_as_it_leaves() {
         let mut z = zone_fetch();
-        let at = Url::parse("https://api.app.test/x").expect("a URL");
+        let at = Url::parse("https://api.app.test/x", None).expect("a URL");
         let store = |z: &mut ZoneFetch, c: &[u8]| {
             let from = Source::Http {
                 same_site: true,
@@ -2847,17 +2495,13 @@ pub(crate) mod tests {
         store(&mut z, b"strict=s1; SameSite=Strict; Secure");
         store(&mut z, b"open=o1; SameSite=None; Secure");
         store(&mut z, b"nameless; SameSite=Lax; Secure");
-        let mut r = crate::pay::seed_request(
-            at.as_str(),
-            CacheMode::Default,
-            crate::navigation_controller::Source::default(),
-        );
+        let mut r = typed(at.as_str());
         r.destination = String::new();
         r.mode = Mode::Cors;
         r.method = "DELETE".to_owned();
         r.asker = Asker::PersonSend;
         let mut sent_by = |url: &str, credentials: &str, site: &str| {
-            let u = Url::parse(url).expect("a URL");
+            let u = Url::parse(url, None).expect("a URL");
             let mut r = r.clone();
             r.credentials = credentials.to_owned();
             r.referrer = url.to_owned();
@@ -2865,6 +2509,7 @@ pub(crate) mod tests {
                 name: "d1".to_owned(),
                 url: url.to_owned(),
                 origin: origin_of_url(&u),
+                referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,
                     driven: false,
@@ -2935,7 +2580,16 @@ pub(crate) mod tests {
         }
     }
 
-    fn exchange(answerer: Answerer, grant: Option<&str>) -> Exchange {
+    /// The tool's fetch of a forced path, stopped at a redirect.
+    fn forced_at(target: &str) -> Fetch {
+        let mut f = paused_at(target).f;
+        f.r.provenance = Reach::Forced;
+        f.r.driven = Driven::Driven;
+        f.r.asker = Role::Solving.into();
+        f
+    }
+
+    fn exchange(answerer: Answerer) -> Exchange {
         Exchange {
             act: Act {
                 request: request(&[]),
@@ -2943,7 +2597,6 @@ pub(crate) mod tests {
             },
             answerer,
             refusal: None,
-            grant: grant.map(str::to_owned),
             key: None,
             partition: String::new(),
             hop: 0,
@@ -2959,125 +2612,19 @@ pub(crate) mod tests {
         }
     }
 
-    /// The person's load of a page is kept with the request it made, so a solving root that makes it again makes the same act,
-    /// and with the headers by which its server was seen to tell it from the attacker's page's.
-    #[test]
-    fn a_load_is_kept_with_what_an_attack_sends_otherwise() {
-        let mut z = zone_fetch();
-        let at = Url::parse("https://a.test/b?q#here").expect("a URL");
-        let store = |z: &mut ZoneFetch, c: &[u8]| {
-            let from = Source::Http {
-                same_site: true,
-                top_level_navigation: true,
-            };
-            let _ = z.jar.receive(jar_uri(&at), c, from, now());
-        };
-        store(&mut z, b"lax=1; Secure");
-        let typed = crate::pay::seed_request(
-            at.as_str(),
-            CacheMode::Default,
-            crate::navigation_controller::Source::default(),
-        );
-        let mut clicked = typed.clone();
-        clicked.actor = Actor::Page;
-        clicked.referrer = "https://a.test/a".to_owned();
-        clicked.client = Some(DocumentRecord {
-            name: "p1".to_owned(),
-            url: "https://a.test/a".to_owned(),
-            origin: origin_of_url(&at),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
-        });
-        let asked = |z: &mut ZoneFetch, r: &FetchRequest| {
-            let mut f = Fetch::new(r.clone(), None, Url::parse(&r.url).unwrap());
-            let Ok((h, _)) = z.hop_facts(&mut f) else {
-                panic!("a navigation was not judged");
-            };
-            f.hop = Some(h);
-            f
-        };
-        let load = |z: &mut ZoneFetch, r: &FetchRequest, vary: &[u8]| {
-            let mut f = asked(z, r);
-            let act = f.act();
-            let mut a = answer(200);
-            a.headers.push(Header {
-                name: b"Vary".to_vec(),
-                value: vary.to_vec(),
-            });
-            let _ = z.after_actual(&mut f, a, None);
-            let kept = z.navigation("https://a.test/b?q").expect("a load is kept");
-            (act, kept.clone())
-        };
-        let row = |name: &str, [sent, opened, framed]: [&str; 3]| {
-            let of = |v: &str| (!v.is_empty()).then(|| v.to_owned());
-            OutsideHeader {
-                name: name.to_owned(),
-                sent: of(sent),
-                opened: of(opened),
-                framed: of(framed),
-            }
-        };
-        // A frame loses the cookie a top-level opening keeps, and a header that only differs is nothing the server said.
-        let framed = row("Cookie", ["lax", "lax", ""]);
-        assert_eq!(load(&mut z, &typed, b"Accept").1.outside, [framed]);
-        store(&mut z, b"strict=1; SameSite=Strict; Secure");
-        let (act, kept) = load(&mut z, &clicked, b"Accept, sec-fetch-site, Referer");
-        let site = "cross-site";
-        assert_eq!(
-            kept.outside,
-            [
-                row("Cookie", ["lax; strict", "lax", ""]),
-                row("Referer", ["https://a.test/a", "", ""]),
-                row("Sec-Fetch-Site", ["same-origin", site, site]),
-            ]
-        );
-        let mut again = kept.person.expect("the person made it");
-        again.asker = Role::Solving.into();
-        again.actor = Actor::Tool;
-        again.driven = Driven::Driven;
-        let g = asked(&mut z, &again);
-        assert!(g.act() == act && g.hop().answerer == Answerer::Tool);
-        // The attack's own open is no sighting of the page as another request sees it.
-        let mut own = asked(
-            &mut z,
-            &crate::pay::outside_request("https://a.test/c", "document"),
-        );
-        let _ = z.after_actual(&mut own, answer(200), None);
-        assert!(z.navigation("https://a.test/c").is_none());
-    }
-
-    /// An act already answered is answered from that record, which states the grant its send relied on: the
-    /// tool's answer serves the tool's identical act and never a re-execution, and the person's answer, which
-    /// relied on none, serves both and is never replaced by the tool's.
+    /// The tool's act that was answered already is answered from that record, in which the visit's answer replaces the tool's and
+    /// is never replaced by it.
     #[test]
     fn an_answered_act_is_never_sent_again() {
         let mut z = zone_fetch();
-        let grant = "https://a.test method=GET";
-        let (tool, replay) = (
-            exchange(Answerer::Tool, Some(grant)),
-            exchange(Answerer::Record, None),
-        );
-        let served = |z: &ZoneFetch, x: &Exchange| {
-            let (r, g) = z.recorded_for(x)?;
-            Some((r.map(|a| a.status).map_err(|_| "stopped"), g))
-        };
-        assert!(z.recorded_for(&tool).is_none());
+        let (tool, person) = (exchange(Answerer::Tool), exchange(Answerer::Person));
+        let served = |z: &ZoneFetch| z.record.reply_for(&tool.act).map(|a| a.status);
+        assert_eq!(served(&z), None);
         z.keep_answer(&tool, &answer(201));
-        assert_eq!(served(&z, &tool), Some((Ok(201), Some(grant.to_owned()))));
-        assert!(z.recorded_for(&replay).is_none());
-        // The person's act that failed is a re-execution's answer, and none of the tool's.
-        let person = exchange(Answerer::Person, None);
-        z.record
-            .keep_stop(&person.act, Stop::Declined("no".to_owned()));
-        assert_eq!(served(&z, &replay), Some((Err("stopped"), None)));
-        assert_eq!(served(&z, &tool), Some((Ok(201), Some(grant.to_owned()))));
+        assert_eq!(served(&z), Some(201));
         z.keep_answer(&person, &answer(200));
         z.keep_answer(&tool, &answer(202));
-        assert_eq!(served(&z, &tool), Some((Ok(200), None)));
-        assert_eq!(served(&z, &replay), Some((Ok(200), None)));
+        assert_eq!(served(&z), Some(200));
     }
 
     /// The tool's act waits behind an identical act of the person's that waits for its moment, and behind no other world's.
@@ -3087,14 +2634,14 @@ pub(crate) mod tests {
         let waits = |answerer| Parked {
             fetch: FetchId(9),
             leg: Leg::Actual,
-            x: exchange(answerer, None),
+            x: exchange(answerer),
         };
-        let tool = exchange(Answerer::Tool, None);
+        let tool = exchange(Answerer::Tool);
         z.early.insert((Instant::now(), 0), waits(Answerer::Tool));
         assert!(!z.identical_ahead(&tool));
         z.early.insert((Instant::now(), 1), waits(Answerer::Person));
         assert!(z.identical_ahead(&tool));
-        let mut other = exchange(Answerer::Tool, None);
+        let mut other = exchange(Answerer::Tool);
         other.act.credentialed = false;
         assert!(!z.identical_ahead(&other));
     }

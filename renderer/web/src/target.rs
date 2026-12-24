@@ -2,11 +2,13 @@
 //! name no script can spell; an object without one has no listener.
 
 use crate::abort;
+use crate::activation;
 use crate::event::{self, ITEM, Occurrence, flag as event_flag};
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::member::{Built, NEW, does, steps, thread, web};
+use crate::module;
 use crate::platform;
 use crate::tree::PIECE;
 use crate::window;
@@ -125,6 +127,10 @@ pub const MEMBERS: &[Built] = &[
             let why = "The event is already being dispatched.";
             return exception::next(s, "InvalidStateError", why);
         }
+        if s.mem.get(of).flags & event_flag::BARE != 0 {
+            let why = "The event provided is uninitialized.";
+            return exception::next(s, "InvalidStateError", why);
+        }
         s.mem.edit(of).flags &= !event_flag::TRUSTED;
         let (target, dispatch) = (s.at(B), web(s.interpreter.store).dispatch);
         s.run_last(dispatch, [Value::object(given), target, Value::int(0)])
@@ -145,6 +151,12 @@ pub fn own(
     let name = thread(interpreter).listeners;
     let kept = interpreter.own_name(mem, r, name)?;
     kept.value.as_handle::<{ tag::STATE }, _>()
+}
+
+/// Whether the object has a listener of any event.
+pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> bool {
+    let list = own(interpreter, mem, r);
+    list.is_some_and(|list| all(mem, list).next().is_some())
 }
 
 /// The list of an object that hears events of the type, as far as one that has none would not hear them.
@@ -232,6 +244,36 @@ pub fn remove(mem: &mut Mem, list: Ref<Listeners>, r: Ref<Listener>) {
     mem.edit(list).all = rest;
 }
 
+/// DOM §2.7 "add an event listener" without options, for cssom-view-1's addListener().
+pub fn listen(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Object>,
+    kind: Name,
+    callback: Value,
+) {
+    let list = listeners(interpreter, mem, target);
+    if callback != Value::NULL && find(mem, list, kind, callback, 0).is_none() {
+        add(mem, list, kind, callback, 0);
+    }
+}
+
+/// "remove an event listener", for its removeListener().
+pub fn unlisten(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Object>,
+    kind: Name,
+    callback: Value,
+) {
+    let Some(list) = own(interpreter, mem, target) else {
+        return;
+    };
+    if let Some(found) = find(mem, list, kind, callback, 0) {
+        remove(mem, list, found);
+    }
+}
+
 /// DOM §2.7 "default passive value".
 fn is_passive(interpreter: &Interpreter<'_>, mem: &Mem, kind: Name, target: Ref<Object>) -> bool {
     let kind = interpreter.store.text(kind).to_string();
@@ -287,9 +329,7 @@ pub const OUTSIDE: i32 = 2;
 
 /// DOM §2.9 "dispatch" the event in `A` to the target in `B`; `C` has the bits above. Returns whether it was not canceled.
 ///
-/// Residual: activation behavior. The diff that brings MouseEvent and what a click does to a link, a box and a button runs it; no
-/// event that has one can be made until then. Nor is the related target of an event changed for a listener outside of its shadow
-/// tree, which attachShadow brings.
+/// Residual: the related target of an event is not changed for a listener outside of its shadow tree, which attachShadow brings.
 pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN;
     /// How many items of the path had their turn, the way down and the way up in a row.
@@ -301,6 +341,9 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
     const BEFORE: usize = OWN + 4;
     /// What a callback came to.
     const GOT: usize = OWN + 5;
+    /// The "activation target", or a hole, and what its "legacy-pre-activation behavior" found.
+    const ACTIVE: usize = OWN + 6;
+    const FOUND_THERE: usize = OWN + 7;
 
     const WALK: i32 = 1;
     const ITEMS: i32 = 2;
@@ -311,6 +354,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
     const THREW: i32 = 7;
     const REPORTED: i32 = 8;
     const RESTED: i32 = 9;
+    const ACTIVATED: i32 = 10;
 
     let object = s.object(A);
     let event = event::of(s.mem, object);
@@ -328,6 +372,10 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             let of = s.mem.edit(event);
             of.flags |= event_flag::DISPATCHED;
             of.path = path;
+            let of = s.object(B);
+            let is_active = activation::is_click(store, s.mem, object)
+                && activation::is_active(s.interpreter, s.mem, of, of);
+            s.set(ACTIVE, if is_active { target } else { Value::HOLE });
             s.give(AT, target, WALK)
         }
         WALK => {
@@ -336,6 +384,10 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             for _ in 0..PIECE {
                 let Some(next) = parent(s.interpreter, s.mem, event, at).some() else {
                     s.mem.edit(event).path = path;
+                    if let Some(active) = s.at(ACTIVE).as_object() {
+                        let found = activation::before(s.interpreter, s.mem, active);
+                        s.set(FOUND_THERE, found);
+                    }
                     s.set_number(TURN, 0.0);
                     s.set(LISTENERS, Value::HOLE);
                     return s.to(ITEMS);
@@ -350,6 +402,14 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                 } else {
                     Value::NULL
                 };
+                let hears = is_root || s.mem.get(event).flags & event_flag::BUBBLES != 0;
+                if hears
+                    && s.at(ACTIVE) == Value::HOLE
+                    && activation::is_click(store, s.mem, object)
+                    && activation::is_active(s.interpreter, s.mem, next, s.object(B))
+                {
+                    s.set(ACTIVE, Value::object(next));
+                }
                 path = path.extend(s.mem, [Value::object(next), seen, Value::FALSE]);
                 at = next;
             }
@@ -364,7 +424,19 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             let mut turn = s.number(TURN) as u32;
             for _ in 0..PIECE {
                 if turn == 2 * count {
-                    return finish(s, event);
+                    finish(s.mem, event);
+                    let is_canceled = s.mem.get(event).flags & event_flag::CANCELED != 0;
+                    let active = s.at(ACTIVE);
+                    let Some(element) = active.as_object() else {
+                        return s.return_boolean(!is_canceled);
+                    };
+                    let found = s.at(FOUND_THERE);
+                    if is_canceled {
+                        activation::undo(s.interpreter, s.mem, element, found);
+                        return s.return_boolean(false);
+                    }
+                    let given = [active, Value::object(object), found, s.at(B)];
+                    return s.run(web(store).activate, given, GOT, ACTIVATED);
                 }
                 let is_down = turn < count;
                 let item = if is_down {
@@ -496,6 +568,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             let thrown = s.caught();
             s.run(web(store).report, [thrown], GOT, REPORTED)
         }
+        ACTIVATED => s.return_boolean(true),
         REPORTED if flags & OUTSIDE != 0 => s.run(web(store).checkpoint, [], GOT, RESTED),
         _ => {
             let window = window::window(s.interpreter, s.mem);
@@ -571,23 +644,21 @@ fn shade(mem: &mut Mem, path: List<Value>) {
 }
 
 /// What "dispatch" does behind the last callback.
-fn finish(s: &mut Step<'_, '_>, event: Ref<Occurrence>) -> Next {
-    let path = s.mem.get(event).path;
+fn finish(mem: &mut Mem, event: Ref<Occurrence>) {
+    let path = mem.get(event).path;
     // "Clear targets": the last target that is seen lies in a shadow tree.
     let mut at = path.len() - ITEM;
-    while path.get(s.mem, at + 1) == Some(Value::NULL) {
+    while path.get(mem, at + 1) == Some(Value::NULL) {
         at -= ITEM;
     }
-    let clears = path.get(s.mem, at + 2) == Some(Value::TRUE);
-    let of = s.mem.edit(event);
+    let clears = path.get(mem, at + 2) == Some(Value::TRUE);
+    let of = mem.edit(event);
     (of.phase, of.current, of.path) = (0, Value::NULL, List::default());
     let done = event_flag::DISPATCHED | event_flag::STOPPED | event_flag::STOPPED_NOW;
     of.flags &= !done;
     if clears {
         of.target = Value::NULL;
     }
-    let is_canceled = of.flags & event_flag::CANCELED != 0;
-    s.return_boolean(!is_canceled)
 }
 
 /// HTML §8.1.4.6 "report an exception", the one in `A`: an event at the window, and what no listener of it cancels is counted.
@@ -665,8 +736,8 @@ fn print(s: &mut Step<'_, '_>, known: &str) {
 
 /// HTML §8.1.7.3 "perform a microtask checkpoint".
 ///
-/// Residual: "notify about rejected promises" and the end of a mutation observer's records. The first comes with the diff that
-/// keeps the promises that nobody handled, the second with MutationObserver; until then neither is heard.
+/// Residual: "notify about rejected promises", which comes with the diff that keeps the promises that nobody handled; until then a
+/// page's `unhandledrejection` is not heard.
 pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const THREW: i32 = 1;
@@ -680,6 +751,10 @@ pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
             s.expect(GOT, 0);
             Next::Call(Machine::Job, job)
         }
-        None => Next::Return(Value::UNDEFINED),
+        None => match module::next_import(s.interpreter, s.mem) {
+            Some(Some(ends)) => s.run(Machine::EndImport, ends, GOT, 0),
+            Some(None) => s.to(0),
+            None => Next::Return(Value::UNDEFINED),
+        },
     }
 }

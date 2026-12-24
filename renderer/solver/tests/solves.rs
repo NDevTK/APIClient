@@ -7,8 +7,10 @@ use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::machine;
 use renderer_js::store::Store;
-use renderer_page::{Pages, Rest};
+use renderer_page::{Pages, Rest, Visit};
 use renderer_solver::{Counts, End, Explorer, NO_ROOM, Waits};
+
+const VISIT: [(&str, &str); 1] = [("location.href", "https://a.test/")];
 
 /// The document whose only script this is.
 fn document(source: &str) -> String {
@@ -17,7 +19,7 @@ fn document(source: &str) -> String {
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
     let store = renderer_page::store();
-    let mut explorer = Explorer::new(&store, &document(source), &[]);
+    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
         400
@@ -42,7 +44,7 @@ impl<'s> Page<'s> {
         let mut world = World::new(&renderer_page::heap(1 << 32));
         let mut pages = Pages::new(store);
         pages.interpreter.asks_sources = true;
-        pages.open(&mut world, &[]);
+        pages.open(&mut world, &Visit::of(&VISIT));
         let parser = Pages::parser(&world);
         let markup = Value::name(store.name(&document(source)).0);
         Parser::feed(&mut world.mem, parser, markup);
@@ -72,6 +74,7 @@ fn run(pages: &mut Pages<'_>, world: &mut World, held: &[(String, String)]) {
                 renderer_js::read(store, world, text, entry, 1 << 20).expect("built")
             }
             Rest::Waits { .. } => {}
+            Rest::Script(Script::Pattern(id)) => renderer_js::pattern::make(store, id, 1 << 20),
             Rest::Script(Script::Source { source, .. }) => {
                 let source = store.text(source).to_string();
                 let (_, text) = held
@@ -99,7 +102,7 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
         // there can end before the arm's own text is found and leads to it once more.
         let [other, same] = [explore(source, quantum).0, ends.clone()].map(|mut ends| {
             ends.retain(|end| end.given == 0);
-            ends.sort_by_key(|end| end.printed.clone());
+            ends.sort_by_key(|end| (end.printed.clone(), end.held.clone()));
             ends.dedup();
             ends
         });
@@ -308,6 +311,18 @@ fn a_value_behind_its_name_is_solved() {
     );
 }
 
+/// A class from outside that a rule of the page's sheet is about: the style that a script asks for has both answers.
+#[test]
+fn a_style_by_a_class_from_outside_is_solved() {
+    check(
+        "var h = unknown('h', '#a'), sheet = document.createElement('style'), root = document.documentElement;
+        sheet.textContent = '.on { color: lime } #none .off { color: red }'; root.append(sheet); root.className = h.slice(1);
+        print(getComputedStyle(root).color === 'rgb(0, 255, 0)' ? 'on' : 'off');",
+        &[("#a", "off"), ("#on", "on")],
+        1,
+    );
+}
+
 /// A length is a question like any other, and a cut counted by it is one from the end.
 #[test]
 fn a_length_is_solved() {
@@ -411,6 +426,133 @@ fn a_library_that_reads_the_address_is_solved() {
             .held;
         println!("{held:?} leads to {printed}");
     }
+}
+
+/// ECMAScript §22.2.6 Properties of the RegExp Prototype Object: whoever looks for a pattern in a text from outside asks the path,
+/// and what it cuts out is a part of that text.
+#[test]
+fn what_a_pattern_finds_is_solved() {
+    let source = "var h = unknown('h', ''), tab = h.match(/^#tab-(\\w+)$/), n = /^#(\\d)$/.exec(h);
+        if (tab) print(tab[1] === 'x' ? 'x' : 'tab');
+        else if (n) print(n[1] === '7' ? 'seven' : 'digit');
+        else print(h.replace(/^#/, '') === 'b' ? 'b' : 'other');";
+    let expected = [
+        ("", "other"),
+        ("#", "other"),
+        ("#0", "digit"),
+        ("#7", "seven"),
+        ("#tab-a", "tab"),
+        ("#tab-x", "x"),
+        ("b", "b"),
+    ];
+    let (free, _, _) = solve(source);
+    let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
+    assert_eq!(free, expected);
+}
+
+/// Built-ins that take an unknown text among others say what they make of it, and none stops the script.
+#[test]
+fn built_ins_take_an_unknown() {
+    let (free, _, _) = solve(
+        "var h = unknown('h', 'x');
+        print([h, 'b'].join('+') === 'x+b', String([h]) === 'x', '' + [[h]] === 'x', 'axe'.includes(h));
+        print(new Error(h).message === 'x', 'abc'.replace('b', h), 'x'.repeat(h.length), encodeURIComponent(h));",
+    );
+    assert!(free.iter().any(|(held, _)| held == "x"), "{free:?}");
+}
+
+/// ECMAScript §25.5.2.2 SerializeJSONProperty: a text that needs no escape stands in the JSON text as it is, wherever it stands.
+#[test]
+fn a_text_inside_json_is_solved() {
+    let source = "var h = unknown('h', 'a'), all = JSON.stringify({ to: h, list: [1] });
+        if (all === '{\"to\":\"me\",\"list\":[1]}') print('me');
+        else if (JSON.stringify(h) === '\"you\"') print('you'); else print('other');";
+    let (free, counts, given) = solve(source);
+    let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
+    let expected = [
+        ("\"", "other"),
+        ("a", "other"),
+        ("me", "me"),
+        ("you", "you"),
+    ];
+    assert_eq!(free, expected);
+    println!("{counts:?} {given}");
+}
+
+/// The function that most pages without a library read a parameter with, by a pattern made of its name.
+#[test]
+fn a_parameter_that_a_pattern_finds_is_solved() {
+    let source = "function get(name, url) {
+          name = name.replace(/[\\[\\]]/g, '\\\\$&');
+          var found = new RegExp('[?&]' + name + '(=([^&#]*)|&|#|$)').exec(url);
+          if (!found) return null;
+          if (!found[2]) return '';
+          return decodeURIComponent(found[2].replace(/\\+/g, ' '));
+        }
+        var id = get('id', location.search), tab = location.hash.match(/^#tab-(\\w+)$/);
+        print(id === null ? 'none' : id === '7' ? 'seven' : id === 'a b' ? 'spaced' : 'other');
+        if (tab && tab[1] === 'x') print('x');";
+    let (ends, _) = explore(source, 1000);
+    for printed in ["none", "other", "seven", "spaced", "none / x", "seven / x"] {
+        let found = |end: &&End| end.given == 0 && end.printed.join(" / ") == printed;
+        let end = ends.iter().find(found);
+        let held = &end
+            .unwrap_or_else(|| panic!("nothing leads to {printed}: {ends:?}"))
+            .held;
+        println!("{held:?} leads to {printed}");
+    }
+}
+
+/// ECMAScript §25.5.1 JSON.parse of a text from outside: a page's message, a stored value or a reply. A string inside is a part of
+/// the text, so another is sought in its place.
+#[test]
+fn a_value_inside_json_is_solved() {
+    let source =
+        "var h = unknown('h', '{\"user\":{\"role\":\"guest\",\"id\":5},\"tags\":[\"a\"]}');
+        try {
+          var got = JSON.parse(h);
+          if (got.user.role === 'admin') print('admin ' + got.tags[0]);
+          else if (got.tags[0].startsWith('x')) print('tag');
+          else print('guest', got.user.id === 5);
+        } catch (e) { print(e.name); }";
+    let (free, _, _) = solve(source);
+    let has = |held: &str, printed: &str| free.iter().any(|(h, p)| h == held && p == printed);
+    assert!(has("", "SyntaxError"));
+    let user = |role: &str, tag: &str| {
+        format!("{{\"user\":{{\"role\":\"{role}\",\"id\":5}},\"tags\":[\"{tag}\"]}}")
+    };
+    assert!(has(&user("guest", "a"), "guest unknown() true"));
+    assert!(has(&user("admin", "a"), "unknown() admin a"));
+    assert!(has(&user("guest", "x"), "tag"));
+}
+
+/// `object[key]` with a key from outside, as a page looks up a route: each of the object's keys is a text to seek.
+/// A value that would end the piece it stands in where it is written as itself, so that only its escape leads there: the first text
+/// that has an `&` in the place has no value any more.
+#[test]
+fn a_text_that_moves_its_own_place_is_not_the_last() {
+    let source = "var h = unknown('h', '?b=1'), m = /[?&]b=([^&]*)/.exec(h);
+        if (m && decodeURIComponent(m[1]) === '&') print('found');";
+    let (free, _, _) = solve(source);
+    assert!(
+        free.contains(&("?b=%26".into(), "found".into())),
+        "{free:?}"
+    );
+}
+
+#[test]
+fn a_key_from_outside_is_solved() {
+    let source = "var h = unknown('h', ''), routes = { home: () => 'home', edit: () => 'edit', 'a-b': () => 'both' };
+        var route = routes[h.slice(1)], sent = {};
+        print(route ? route() : 'none'); sent[h] = 1; print(Object.keys(sent).length, h in sent);";
+    let (free, _, _) = solve(source);
+    let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
+    let printed = |held: &str| free.iter().find(|(h, _)| h.get(1..) == Some(held));
+    for (held, route) in [("home", "home"), ("edit", "edit"), ("a-b", "both")] {
+        let printed = printed(held).unwrap_or_else(|| panic!("nothing leads to {held}: {free:?}"));
+        assert_eq!(printed.1, format!("{route} / 1 true"));
+    }
+    assert!(free.contains(&("", "none / 1 true")), "{free:?}");
 }
 
 /// Chooses by a fixed row of numbers.
@@ -701,7 +843,7 @@ fn worlds_that_have_no_room_are_made_again() {
     );
     let ends = |ceiling| {
         let store = renderer_page::store();
-        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &[]);
+        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &Visit::of(&[]));
         let mut turns = 0;
         while explorer.turn(1000) == Waits::New {
             turns += 1;
@@ -726,7 +868,7 @@ fn a_path_that_takes_all_memory_ends() {
     let store = renderer_page::store();
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
-    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &[]);
+    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &Visit::of(&[]));
     while explorer.turn(1000) != Waits::Nothing {}
     let ends = explorer.ended.iter();
     let mut ends: Vec<_> = ends
@@ -738,5 +880,151 @@ fn a_path_that_takes_all_memory_ends() {
     assert_eq!(
         ends,
         expected.map(|(h, printed, gap)| (h, printed.to_string(), gap))
+    );
+}
+
+/// The paths that were given no answer, whatever was given on others before their text was found.
+fn leads(source: &str, expected: &[(&str, &str)]) {
+    let free = solve(source).0;
+    let free: Vec<_> = free
+        .iter()
+        .map(|(held, printed)| (&held[..], &printed[..]))
+        .collect();
+    assert_eq!(free, expected);
+}
+
+/// A name that a page asks its address for is one question, whatever else stands there.
+#[test]
+fn a_parameter_of_an_address_is_solved() {
+    leads(
+        "var q = new URLSearchParams(unknown('location.search', '?a=1'));
+        print(q.has('id') ? q.get('b b') === null ? 'some' : 'both' : 'none');",
+        &[
+            ("?a=1", "none"),
+            ("?b+b&id", "both"),
+            ("?b+b=&id", "both"),
+            ("?id", "some"),
+        ],
+    );
+    leads(
+        "var q = new URLSearchParams(unknown('location.search', '?a=1'));
+        print(q.get('b') === '<p id=x>' ? 'found' : 'none');",
+        &[
+            ("?a=1", "none"),
+            ("?b", "none"),
+            ("?b=", "none"),
+            ("?b=%3Cp+id=x%3E", "found"),
+        ],
+    );
+}
+
+/// The parts of an address that is made of a text from outside, and what the parser asks of it: whether it leaves all of it as it
+/// is, and where its parts begin.
+#[test]
+fn an_address_made_of_an_unknown_is_solved() {
+    leads(
+        "var u = new URL('/item/' + unknown('id', '7'), 'https://a.test/x?y');
+        print(u.pathname === '/item/new' ? 'new' : 'some', u.host, u.search ? 'search' : 'none');",
+        &[
+            ("#", "some a.test none"),
+            (".", "some a.test none"),
+            ("7", "some a.test none"),
+            ("?", "some a.test none"),
+            ("?#", "some a.test none"),
+            ("?a", "some a.test search"),
+            ("?a#", "some a.test search"),
+            ("new", "new a.test none"),
+            ("new#", "new a.test none"),
+            ("new?", "new a.test none"),
+            ("new?#", "new a.test none"),
+            ("new?a", "new a.test search"),
+            ("new?a#", "new a.test search"),
+        ],
+    );
+    leads(
+        "var u = new URL('https://a.test/?q=1' + unknown('hash', '#k'));
+        print(u.pathname, u.hash === '#new' ? 'new' : 'some');",
+        &[
+            ("", "/ some"),
+            (" ", "/ some"),
+            ("#", "/ some"),
+            ("#k", "/ some"),
+            ("#new", "/ new"),
+        ],
+    );
+}
+
+/// The document's own address, whose path, query and fragment are from outside: what is read of the whole is read of its parts, and
+/// an address made of the whole asks nothing.
+#[test]
+fn the_document_s_address_is_made_of_its_parts() {
+    let printed = "https: a.test https://a.test";
+    leads(
+        "print(location.protocol, location.host, location.origin);",
+        &[("", printed)],
+    );
+    leads(
+        "var u = new URL(location.href); print(u.protocol, u.host, u.origin);",
+        &[("/  ", printed)],
+    );
+    leads(
+        "var u = new URL(location.href);
+        print(u.pathname === '/new' ? 'new' : 'some', u.hash === '#x' ? 'x' : 'other');",
+        &[
+            ("/  ", "some other"),
+            ("/  #x", "some x"),
+            ("/new  ", "new other"),
+            ("/new  #x", "new x"),
+        ],
+    );
+    // One that a script changed says no more what it was made of but by its text.
+    leads(
+        "var u = new URL(location.href); u.hash = ''; u = new URL(u.toString()); print(u.host, u.pathname === '/new' ? 'new' : 'some');",
+        &[
+            ("/  ", "a.test some"),
+            ("/ ?a ", "a.test some"),
+            ("/new  ", "a.test new"),
+            ("/new ?a ", "a.test new"),
+        ],
+    );
+    leads(
+        "var u = new URL('//' + location.host + location.pathname + '?q', location.href);
+        print(u.host, u.search ? 'search' : 'none', u.pathname === '/new' ? 'new' : 'some');",
+        &[
+            ("/  ", "a.test search some"),
+            ("/new  ", "a.test search new"),
+        ],
+    );
+    leads(
+        "var u = new URL('/static/a.js', location.href);
+        print(u.href, new URL('b.js', document.baseURI).host);",
+        &[("/  ", "https://a.test/static/a.js a.test")],
+    );
+    leads(
+        "print(location.href.indexOf('#new') > 0 ? 'new' : 'some');",
+        &[("/  ", "some"), ("/  #new", "new")],
+    );
+}
+
+/// A text without a scheme is no address of its own, and one with a scheme is taken apart as the text at hand.
+#[test]
+fn an_address_that_is_all_unknown_is_asked_for_its_scheme() {
+    let source = "var is = 'none'; try { is = new URL(unknown('window.name', '')).protocol; } catch (thrown) {} print(is);";
+    let (ends, _) = explore(source, 1000);
+    let mut found: Vec<_> = ends
+        .iter()
+        .map(|end| (&end.held[0].1[..], end.printed.join(" "), end.gap.is_some()))
+        .collect();
+    found.sort();
+    let printed = str::to_owned;
+    let expected = [
+        ("", printed("none"), false),
+        ("a:", printed(""), true),
+        ("a:", printed("a:"), false),
+    ];
+    assert_eq!(found, expected);
+    leads(
+        "var is = 'none'; try { is = new URL(location.pathname).protocol; } catch (thrown) {} print(is);",
+        &[("/", "none")],
     );
 }

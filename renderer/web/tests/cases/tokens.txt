@@ -68,3 +68,38 @@ g x 0
 true InvalidCharacterError 5
 stop a,b
 2 m true 5
+[object DOMStringMap] true 0 undefined false function
+<p data-foo-bar="1" data-x="undefined" data-y--z="yz" data-0="zero" data-="empty"></p>
+fooBar,x,y-Z,0, {"fooBar":"1","x":"undefined","y-Z":"yz","0":"zero","":"empty"} true true true true true zero
+n u e h d no fooBar,x,y-Z,0,,longName,upper,X,1a,ns
+fooBar
+x
+y-Z
+0
+
+longName
+upper
+X
+1a
+ns
+true true true undefined false
+a hyphen throws SyntaxError Failed to set a named property 'a-b' on 'DOMStringMap': 'a-b' is not a valid property name.
+a space throws InvalidCharacterError Failed to set a named property 'a b' on 'DOMStringMap': 'data-a b' is not a valid attribute name.
+undefined undefined
+undefined true true true
+v v
+an accessor throws TypeError Failed to set a named property 'g' on 'DOMStringMap': Accessor properties are not allowed.
+string text
+function
+converted
+5
+0,1,2 0,1,2 [object DOMStringMap] undefined
+undefined
+[object HTMLImageElement] true <img width="5" height="6"> 5 6 0 true true true 0 Image
+<img> 0 true
+<img width="9" height=" 12px"> 9 12
+no new throws TypeError Failed to construct 'Image': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+the element by hand throws TypeError Failed to construct 'HTMLImageElement': Illegal constructor
+a auto auto false
+true
+false 0

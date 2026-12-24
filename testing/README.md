@@ -1,64 +1,36 @@
 # Testing
 
-The tools here measure the shipped host and the engine; none of them is product code. `node engine/build.mjs`
-installs the WASM engine at `engine/host/out/abi/` (qjs.wasm, its loader qjs.mjs and its stamp
-qjs.mjs.build.json), which the native host and every wasm driver load.
+The tools here measure the shipped browser; none of them is product code. `node tools/host_build.mjs` builds its three programs into
+`out/`: `apiclient-host`, `apiclient-net-process` and `apiclient-renderer-process`, which runs and solves pages.
 
-## The native host on a real seed
-
-The shipped host's run of a seed address is the native host over the WASM engine. `node engine/build.mjs
-native-host` compiles that engine for this platform (`qjs.cwasm`, which only the host built with it runs) and builds
-`engine/host/out/apiclient-host` and `apiclient-net-process`:
+## The host on a real seed
 
 ```
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
-  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
-  --seed https://example.com/
+out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --seed https://example.com/
 ```
-
-A host built alone (`cargo build`) runs `--engine <qjs.wasm> --store <object store>`: it compiles the module at its first
-run, which takes about a minute, and keeps it in the store.
 
 `--user-data-dir` is the host's profile; one fresh profile per case, so no case starts from another's product.
 
-`--engine-native <qjs-native program>` in place of `--engine` is the development vehicle: the
-native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native-none`) runs as the engine
-process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE`, and `@PROCESS` names the
-engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
-
 `--scripted-window <file>` in place of `--window` runs the session in a window with no screen, whose person is the file:
 an act a line, listed in `host/window/src/scripted.rs`. `-` reads the acts from the standard input as they arrive, so a test
-makes each one after it saw what the last led to, as `testing/page_navigation_native.mjs` does. The acts enter where a platform's window hands its own, so they
-are judged as a person's, and the window writes each cursor it would show, which `testing/page_cursor_native.mjs` compares
-with Chrome's; `testing/element_resize_native.mjs` drags the corners that resize a box and compares each size with Chrome's.
-`testing/page_loading_native.mjs` presses Reload, Stop, Back and Forward and compares each request with Chrome's.
-`testing/quit_requests_native.mjs` closes the window while the page's server never answers and states what still leaves and how long
-the process stays.
-`testing/page_acts_native.mjs` scrolls, types and follows a link on a long page that never rests, or on a real one kept on disk
-(`--saved <dir>`), and states the time from each act to its picture and the processor time the page's engine spent in between.
-Compare two builds by the processor time: the time follows the load of the machine. Neither can be read inside a page, since
-`performance.now()`, `Date.now()` and the timers of our pages count work, so a page measures what an operation is charged and
-never how long it takes.
-`testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
-`testing/page_room_native.mjs` grows a page beside its solver in a memory cgroup too small for both.
-`testing/saved_pages_native.mjs` serves pages kept on disk to a development engine, whose stops it checks against a list of the
-known gaps, and to the shipped one, whose visible text and height it compares with Chrome's.
-`testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity` and compares each answer with Chrome's.
-`testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
-that share a profile:
+makes each one after it saw what the last led to. The acts enter where a platform's window hands its own, so they are judged as
+a person's. `testing/window_native.mjs` types an address, goes back, reloads, sends a request that the solver found and closes the
+window, over two sessions that share a profile, and keeps pictures of the window with `--pictures <dir>`:
 
 ```
-node testing/two_sessions_native.mjs --host engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm
+node testing/window_native.mjs --host out/apiclient-host
 ```
 
-`testing/random_key_native.mjs` loads, presses and reloads a page over three such sessions and states that no random value is
-drawn twice and that the solver draws what the page drew.
+`testing/saved_pages_native.mjs` serves pages kept on disk and says of each what the solver found, what it came to that is not
+built, and whether its renderer lived. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
+and compares each answer with Chrome's. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does
+on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
+Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
-Five more read what a server is asked by a session without a window, each run as
-`node testing/<name>.mjs --host <apiclient-host> --engine <qjs.cwasm>`, the last two with `--chrome <binary>` too.
+Four more read what a server is asked by a session without a window, each run as
+`node testing/<name>.mjs --host <apiclient-host>`, the last two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
-`forced_redirect_native` counts a redirected load that only a forced path makes, with its origin granted and with nothing granted.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
 requests.
 

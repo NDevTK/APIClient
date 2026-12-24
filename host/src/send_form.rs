@@ -137,7 +137,7 @@ fn origin_of(spans: &[Span], origin: &str, fixed: &str) -> (String, bool) {
         })
 }
 
-/// The door (solver/endpoint.h) of a form's submission.
+/// The door of a form's submission.
 const FORM_SUBMIT: &str = "form-submit";
 
 /// `v` as a submitted form states it (HTML §4.10.22.6 Converting an entry list to a list of name-value pairs, §4.10.22.8

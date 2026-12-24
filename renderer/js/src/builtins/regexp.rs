@@ -1,5 +1,6 @@
 //! ECMAScript §22.2 RegExp (Regular Expression) Objects on the store's patterns.
 
+use crate::assumed::Assumed;
 use crate::builtins::text::substitution;
 use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag};
 use crate::convert::Unary;
@@ -9,13 +10,14 @@ use crate::matching::{self, Matching};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, tag};
 use crate::operate;
+use crate::pattern;
 use crate::property::Key;
+use crate::reads::piece;
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::Text;
-use renderer_content::code::Math;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_regexp::{Flags, Outcome, Program};
 
@@ -25,14 +27,14 @@ pub const NATIVES: &[Native] = &[
     now(RegexpConstructor, "escape", 1, escape),
     steps(RegexpPrototype, "exec", 1, 1, |s| match s.stage() {
         0 if !is_regexp(s.mem, s.frame[THIS]) => incompatible(s, "exec"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.run(Machine::BuiltinExec, [s.at(THIS), s.at(A)], OWN, 2),
         _ => array_of(s, OWN),
     })
     .is(RegexpExec),
     steps(RegexpPrototype, "test", 1, 1, |s| match s.stage() {
         0 if s.at(THIS).as_object().is_none() => incompatible(s, "test"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.run(Machine::RegexpTest, [s.at(THIS), s.at(A)], OWN, 2),
         _ => Next::Return(s.at(OWN)),
     }),
@@ -421,15 +423,14 @@ pub fn initialize(s: &mut Step<'_, '_>) -> Next {
     let empty = Value::name(Name::EMPTY.0);
     match s.stage() {
         0 if s.at(B) == Value::UNDEFINED => s.give(B, empty, 1),
-        0 => s.convert(Unary::Text, B, 1),
+        0 => s.text_of(B, 1),
         1 if s.at(C) == Value::UNDEFINED => s.give(C, empty, 2),
-        1 => s.convert(Unary::Text, C, 2),
+        1 => s.text_of(C, 2),
         2 => {
-            for cell in [B, C] {
-                if as_unknown(s.at(cell)).is_some() {
-                    return Next::Gap("a regular expression whose pattern is an unknown");
-                }
-            }
+            // Residual: the pattern of an unknown text is its example's. The diff that asks of the path which characters a
+            // pattern has gives worlds where it is another; until then a search page whose pattern comes from its address shows
+            // one world for all patterns, and no SyntaxError unless the example is one.
+            need!(s.take_examples(&[B, C], Assumed::Pattern));
             let store = s.interpreter.store;
             let [source, flags] =
                 [B, C].map(|cell| store.intern(text::whole(store, s.mem, s.frame[cell])));
@@ -625,6 +626,28 @@ pub fn test(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// The text of a group of what `Machine::Find` found, or undefined, for a pattern of the browser's own.
+pub fn group(
+    s: &mut Step<'_, '_>,
+    bounds: Value,
+    text: Value,
+    pattern: u32,
+    group: u32,
+) -> machine::Early<Value> {
+    let cells = s.mem.get(Row::at(bounds)).cells;
+    let found = Found {
+        cells,
+        text,
+        pattern,
+    };
+    match found.took_part(s, group) {
+        Some(asks) if unknown::fixed(s.interpreter.store, s.mem, asks).is_none() => {
+            Err(Next::Ask(asks))
+        }
+        _ => Ok(found.group(s, group)),
+    }
+}
+
 /// A match as the engine's own `exec` found it, whose text and pattern stand behind the bounds.
 #[derive(Clone, Copy)]
 struct Found {
@@ -656,10 +679,45 @@ impl Found {
 
     /// The text of a group, or undefined.
     fn group(&self, s: &mut Step<'_, '_>, group: u32) -> Value {
+        let store = s.interpreter.store;
+        if let Some(asks) = self.took_part(s, group) {
+            let answer = unknown::fixed(store, s.mem, asks);
+            if answer != asks.likely(store, s.mem) {
+                // The path was given an answer that its text does not have.
+                return match answer {
+                    Some(true) => unknown::derived(s.mem, &[self.text], Value::HOLE),
+                    _ => Value::UNDEFINED,
+                };
+            }
+        }
         match self.bounds(s.mem, group) {
-            Some((from, to)) => piece(s.interpreter.store, s.mem, self.text, from, to),
+            Some((from, to)) => piece(store, s.mem, self.text, from, to),
             None => Value::UNDEFINED,
         }
+    }
+
+    /// Of a group that a match may leave out, whether an unknown text has a match with it: as good as whether this one has,
+    /// but where another way of the pattern comes first. Its value is the match's own in any case.
+    fn took_part(&self, s: &Step<'_, '_>, group: u32) -> Option<Question> {
+        let store = s.interpreter.store;
+        let program = program(store, self.pattern);
+        if unknown::known(s.mem, self.text).is_some() || !program.optional.contains(&group) {
+            return None;
+        }
+        let moves = program.flags.has(Flags::GLOBAL) || program.flags.has(Flags::STICKY);
+        let from = match self.bounds(s.mem, 0) {
+            Some((from, _)) if moves => from,
+            _ => 0,
+        };
+        let pattern = pattern::made(store, store.pattern_taking(self.pattern, group));
+        Some(Question::Match(pattern, self.text, from))
+    }
+
+    /// What the path has to be asked before the groups are given to the page.
+    fn asks(&self, s: &Step<'_, '_>) -> Result<(), Next> {
+        let mut all = (1..=self.groups()).filter_map(|group| self.took_part(s, group));
+        let open = all.find(|asks| unknown::fixed(s.interpreter.store, s.mem, *asks).is_none());
+        open.map_or(Ok(()), |asks| Err(Next::Ask(asks)))
     }
 
     /// The object of the named groups, each with what `value` gives of the group that has the name, or undefined.
@@ -687,20 +745,9 @@ impl Found {
     }
 }
 
-/// The units of a text from one place to another: of an unknown's, an unknown again.
-fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
-    let whole = unknown::example(mem, of).expect("a text that was matched");
-    let v = text::cut(store, mem, whole, from, to - from);
-    if unknown::known(mem, of).is_some() {
-        return v;
-    }
-    unknown::derived(mem, &[of], v)
-}
-
 /// Two texts as one, either of which may be an unknown's.
 fn joined(s: &mut Step<'_, '_>, a: Value, b: Value) -> Result<Value, Next> {
-    let v = s.interpreter.math(s.mem, Math::Add, a, b);
-    v.map_err(|fault| s.fault(fault))
+    s.join(a, b)
 }
 
 /// Returns the array of the match in a cell, or null: §22.2.7.2 RegExpBuiltinExec, steps 18 to 34.
@@ -709,6 +756,7 @@ fn array_of(s: &mut Step<'_, '_>, cell: usize) -> Next {
     if v == Value::NULL || v.as_object().is_some() {
         return Next::Return(v);
     }
+    need!(Found::of(s.mem, v).asks(s));
     Next::Return(array(s, v))
 }
 
@@ -802,7 +850,7 @@ fn match_(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(THIS);
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@match"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.get_name(this, Name::FLAGS, FLAGS, 2),
         2 => s.convert(Unary::Text, FLAGS, 3),
         3 if !has_letter(s, FLAGS, b'g') => s.run(Machine::RegexpExec, [this, s.at(A)], FOUND, 4),
@@ -814,7 +862,7 @@ fn match_(s: &mut Step<'_, '_>) -> Next {
             out => out,
         }),
         6 => matched(s, FOUND, NOW, 7),
-        7 => s.convert(Unary::Text, NOW, 8),
+        7 => s.text_of(NOW, 8),
         8 => {
             if s.at(OUT) == Value::HOLE {
                 let out = s.array(List::default());
@@ -850,7 +898,7 @@ fn match_all(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(THIS);
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@matchAll"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => {
             let default = Value::object(s.interpreter.intrinsic(s.mem, RegexpConstructor));
             s.run(Machine::Species, [this, default], CONSTRUCTOR, 2)
@@ -894,6 +942,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
     let give = |s: &mut Step<'_, '_>| {
         let mut v = s.at(FOUND);
         if v.as_object().is_none() {
+            need!(Found::of(s.mem, v).asks(s));
             v = array(s, v);
         }
         Next::Return(s.interpreter.iterator_result(s.mem, v, false))
@@ -918,7 +967,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             }
             matched(s, FOUND, NOW, 2)
         }
-        2 => s.convert(Unary::Text, NOW, 3),
+        2 => s.text_of(NOW, 3),
         3 if is_empty(s, s.at(NOW)) => s.get(of(s, 0), LAST_INDEX, NOW, 4),
         3 => give(s),
         4 => s.convert(Unary::Length, NOW, 5),
@@ -940,7 +989,7 @@ fn search(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(THIS);
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@search"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.get(this, LAST_INDEX, BEFORE, 2),
         2 => {
             if operate::same_value(s.interpreter.store, s.mem, s.at(BEFORE), Value::int(0)) {
@@ -994,9 +1043,9 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
     let store = s.interpreter.store;
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@replace"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 if operate::is_callable(s.mem, with) => s.to(2),
-        1 => s.convert(Unary::Text, B, 2),
+        1 => s.text_of(B, 2),
         2 => s.get_name(this, Name::FLAGS, FLAGS, 3),
         3 => s.convert(Unary::Text, FLAGS, 4),
         4 => {
@@ -1022,7 +1071,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             }
             matched(s, FOUND, NOW, 7)
         }
-        7 => s.convert(Unary::Text, NOW, 8),
+        7 => s.text_of(NOW, 8),
         8 if is_empty(s, s.at(NOW)) => s.get(this, LAST_INDEX, NOW, 9),
         8 => s.to(5),
         9 => s.convert(Unary::Length, NOW, 19),
@@ -1032,6 +1081,8 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.put(s.object(THIS), LAST_INDEX, Value::number(at), 5)
         }
         // The results are there: each replaces its place in the text.
+        // Nothing is replaced: the text itself, of which more may be known than of one put together from its parts.
+        10 if s.mem.get(s.row(RESULTS)).cells.is_empty() => Next::Return(s.at(A)),
         10 => {
             s.set(OUT, Value::name(Name::EMPTY.0));
             s.set(DONE, Value::int(0));
@@ -1057,6 +1108,9 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
                 let out = s.at(OUT);
                 return Next::Return(need!(joined(s, out, rest)));
             };
+            if found.as_object().is_none() && names_groups(s, with) {
+                need!(Found::of(s.mem, found).asks(s));
+            }
             s.set_number(I, f64::from(i) + 1.0);
             s.set(FOUND, found);
             let groups = Row::of(s.mem, List::default());
@@ -1090,7 +1144,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.get(s.at(FOUND), key, NOW, 15)
         }
         15 if s.at(NOW) == Value::UNDEFINED && s.number(GROUP) > 0.0 => s.to(16),
-        15 => s.convert(Unary::Text, NOW, 16),
+        15 => s.text_of(NOW, 16),
         16 => {
             let (groups, v) = (s.row(GROUPS), s.at(NOW));
             Row::push(s.mem, groups, v);
@@ -1118,7 +1172,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             let given = crate::call::Args::of_row(s.mem, s.frame[GROUPS]);
             s.call_with(with, Value::UNDEFINED, given, NOW, 21)
         }
-        21 => s.convert(Unary::Text, NOW, 30),
+        21 => s.text_of(NOW, 30),
         20 => {
             let values = Row::of(s.mem, List::default());
             s.set(VALUES, Row::value(values));
@@ -1140,7 +1194,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             }
         }
         23 if s.at(NOW) == Value::UNDEFINED => s.give(NOW, Value::name(Name::EMPTY.0), 24),
-        23 => s.convert(Unary::Text, NOW, 24),
+        23 => s.text_of(NOW, 24),
         24 => {
             let (values, v) = (s.row(VALUES), s.at(NOW));
             Row::push(s.mem, values, v);
@@ -1175,6 +1229,13 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
 fn length_of(s: &Step<'_, '_>, v: Value) -> u32 {
     let v = unknown::example(s.mem, v).expect("a text that was matched");
     text::len(s.interpreter.store, s.mem, v)
+}
+
+/// Whether what stands for a match depends on more of it than its place: a function gets its groups, and `$` may name one.
+fn names_groups(s: &Step<'_, '_>, with: Value) -> bool {
+    let store = s.interpreter.store;
+    let example = unknown::example(s.mem, with).filter(|v| text::is_text(*v));
+    example.is_none_or(|v| text::units(store, s.mem, v).contains(&u16::from(b'$')))
 }
 
 /// The names of groups that a replacement asks for with `$<name>`, in its order.
@@ -1258,7 +1319,7 @@ fn split(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@split"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => {
             let default = Value::object(s.interpreter.intrinsic(s.mem, RegexpConstructor));
             s.run(Machine::Species, [this, default], NOW, 2)

@@ -1,7 +1,9 @@
 //! ECMAScript §19.2.6.5 Decode ( string, preserveEscapeSet ) with an empty set, as decodeURIComponent does it, a unit at a time.
-//! With `plus` a `+` is a space, as in URL §5.1 "application/x-www-form-urlencoded parsing".
+//! With `plus` it is URL §5.1 application/x-www-form-urlencoded parsing: a `+` is a space, and no text is an error. `step` reads
+//! of those only the ones that ECMAScript reads too; whatever another is decoded to, one of these is too.
 
 use crate::Text;
+use std::ops::Range;
 
 /// Between two units, a number: what was read of an escape and of a character that several escapes spell.
 ///
@@ -76,25 +78,84 @@ pub fn ends(state: State) -> bool {
     state == 0
 }
 
-/// The decoding of a whole text.
-pub fn decoded(units: impl IntoIterator<Item = u16>, plus: bool) -> Option<Vec<u16>> {
-    let (mut state, mut text) = (0, Vec::new());
-    for unit in units {
-        let (next, character) = step(state, unit, plus)?;
-        state = next;
-        match character.map(|c| (u16::try_from(c), char::from_u32(c))) {
-            // Half of a character past the BMP is a unit like any other.
-            Some((Ok(unit), _)) => text.push(unit),
-            Some((_, Some(c))) => text.extend_from_slice(c.encode_utf16(&mut [0; 2])),
-            _ => {}
+/// URL §5.1 application/x-www-form-urlencoded parsing of a name or a value: a broken escape stays, and bytes that are no UTF-8
+/// become U+FFFD.
+fn form(units: impl IntoIterator<Item = u16>) -> Vec<(u16, Range<u32>)> {
+    let (mut bytes, mut from, mut at) = (Vec::new(), Vec::new(), 0);
+    for character in char::decode_utf16(units) {
+        let character = character.unwrap_or(char::REPLACEMENT_CHARACTER);
+        bytes.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+        from.resize(bytes.len(), at);
+        at += character.len_utf16() as u32;
+    }
+    from.push(at);
+    let digit = |at: usize| char::from(*bytes.get(at)?).to_digit(16);
+    // The bytes that are spelled, and where each begins.
+    let (mut spelled, mut begin, mut at) = (Vec::with_capacity(bytes.len()), Vec::new(), 0);
+    while let Some(byte) = bytes.get(at) {
+        begin.push(from[at]);
+        at += 1;
+        spelled.push(match (byte, digit(at), digit(at + 1)) {
+            (b'%', Some(high), Some(low)) => {
+                at += 2;
+                (high << 4 | low) as u8
+            }
+            (b'+', ..) => b' ',
+            _ => *byte,
+        });
+    }
+    begin.push(from[bytes.len()]);
+    let (mut decoded, mut at) = (Vec::new(), 0);
+    let mut put = |character: char, length: usize| {
+        let units = begin[at]..begin[at + length];
+        for unit in character.encode_utf16(&mut [0; 2]) {
+            decoded.push((*unit, units.clone()));
         }
+        at += length;
+    };
+    for chunk in spelled.utf8_chunks() {
+        chunk.valid().chars().for_each(|c| put(c, c.len_utf8()));
+        if !chunk.invalid().is_empty() {
+            put(char::REPLACEMENT_CHARACTER, chunk.invalid().len());
+        }
+    }
+    decoded
+}
+
+/// The decoding of a whole text, which with `plus` every text has.
+pub fn decoded(units: impl IntoIterator<Item = u16>, plus: bool) -> Option<Vec<u16>> {
+    let places = places(units, plus)?;
+    Some(places.into_iter().map(|(unit, _)| unit).collect())
+}
+
+/// The same, with the units of the text that spell each: both halves of a character past the BMP name all of its.
+pub fn places(units: impl IntoIterator<Item = u16>, plus: bool) -> Option<Vec<(u16, Range<u32>)>> {
+    if plus {
+        return Some(form(units));
+    }
+    let (mut state, mut text, mut from, mut at) = (0, Vec::new(), 0, 0);
+    for unit in units {
+        let (next, character) = step(state, unit, false)?;
+        (state, at) = (next, at + 1);
+        let Some(c) = character else { continue };
+        match (u16::try_from(c), char::from_u32(c)) {
+            // Half of a character past the BMP is a unit like any other.
+            (Ok(unit), _) => text.push((unit, from..at)),
+            (_, Some(c)) => {
+                let mut halves = [0; 2];
+                let halves = c.encode_utf16(&mut halves);
+                text.extend(halves.iter().map(|unit| (*unit, from..at)));
+            }
+            _ => unreachable!("an escape spells a character"),
+        }
+        from = at;
     }
     ends(state).then_some(text)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::decoded;
+    use super::{decoded, places};
     use crate::Text;
 
     #[test]
@@ -122,6 +183,44 @@ mod tests {
             ("%F4%90%80%80", None),
         ] {
             assert_eq!(of(text).as_deref(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn every_text_is_decoded_as_a_form() {
+        for (text, expected) in [
+            ("a+b%2B%3c", "a b+<"),
+            ("%C3%A9\u{E9}\u{1F600}", "\u{E9}\u{E9}\u{1F600}"),
+            ("%", "%"),
+            ("%3", "%3"),
+            ("%3G%%41", "%3G%A"),
+            ("%C3a%80", "\u{FFFD}a\u{FFFD}"),
+            ("%E2%82", "\u{FFFD}"),
+            ("%EF%BB%BFa", "\u{FEFF}a"),
+        ] {
+            let units = decoded(Text::from(text).units(), true).expect("a form's text");
+            assert_eq!(Text::from_units(&units).to_string(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_unit_names_the_units_that_spell_it() {
+        for (text, plus) in [
+            ("a%3Cb%C3%A9+\u{E9}%F0%9F%98%80", false),
+            ("a+%2B%C3%A9%F0%9F%98%80\u{1F600}%E2%82x%", true),
+        ] {
+            let units: Vec<u16> = Text::from(text).units().collect();
+            let mut at = 0;
+            let all = places(units.iter().copied(), plus).expect("a text that has a decoding");
+            for (i, (unit, of)) in all.iter().enumerate() {
+                let is_half = (0xDC00..0xE000).contains(unit) && all[i - 1].1 == *of;
+                assert_eq!(if is_half { of.start } else { at }, of.start);
+                at = of.end;
+                let alone = units[of.start as usize..of.end as usize].iter().copied();
+                let alone = decoded(alone, plus).expect("a piece of it");
+                assert!(alone.contains(unit), "{text} {of:?}");
+            }
+            assert_eq!(at as usize, units.len());
         }
     }
 }

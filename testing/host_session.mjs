@@ -1,34 +1,42 @@
 // One session of the native host with no window, for a check that reads what its server was asked: apiclient-host from a fresh profile
 // (testing/README.md) at `seed`, no name leaving the machine, ended as a person closes it once `done()` holds and what the check still
-// waits for has had `after` milliseconds, or after `ms`. Answers what the host wrote, how it ended and whether `done` held.
+// waits for has had `after` milliseconds, or after `ms`. `line` is told each record of the host, by its name. Answers what the host
+// wrote, how it ended and whether `done` held.
 "use strict";
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
-/** The arguments of a check: `{ host, engine }` and what else it was given, or the usage line and exit status 2. */
+/** The arguments of a check: `{ host }` and what else it was given, or the usage line and exit status 2. */
 export function hostArguments(name, needs, more = '') {
   const args = {};
   for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
-  if (needs.some((n) => !args[n]) || !(args.engine || args['engine-native'])) {
+  if (needs.some((n) => !args[n])) {
     const words = needs.map((n) => `--${n} <${n === 'chrome' ? "Chrome's binary" : 'apiclient-host'}>`).join(' ');
-    console.log(`usage: node testing/${name} ${words} (--engine <qjs.cwasm> | --engine-native <qjs-native-none>)${more}`);
+    console.log(`usage: node testing/${name} ${words}${more}`);
     process.exit(2);
   }
   return args;
 }
 
-export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [] }) {
+export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [], line = () => {} }) {
   const profile = mkdtempSync(join(tmpdir(), 'host-session-'));
   prepare(profile);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const engine = args.engine ? ['--engine', args.engine] : ['--engine-native', args['engine-native']];
-  const host = spawn(args.host, [...engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'), '--user-data-dir', profile,
-                                 '--host-resolver-rules', 'MAP * 127.0.0.1', ...extra, '--seed', seed], { stdio: ['ignore', 'pipe', 'pipe'], env });
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', ...extra, '--seed', seed], { stdio: ['ignore', 'pipe', 'pipe'], env });
   let text = '', code = null;
   host.stdout.on('data', (d) => { text += d; });
-  host.stderr.on('data', (d) => { text += d; });
+  let last = '';
+  host.stderr.on('data', (d) => {
+    text += d;
+    const lines = (last + d).split('\n');
+    last = lines.pop();
+    for (const l of lines) {
+      const record = /^\[host\] (@[A-Z]+) (\{.*)$/.exec(l);
+      if (record) line(record[1], JSON.parse(record[2]));
+    }
+  });
   const ended = new Promise((r) => host.on('close', (c, sig) => { code = sig ?? String(c); r(); }));
   const nap = (t) => new Promise((r) => setTimeout(r, t));
   const until = Date.now() + ms;

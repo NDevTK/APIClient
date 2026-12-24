@@ -6,15 +6,17 @@
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
+use crate::named;
 use crate::platform;
+use crate::visit::{self, Happened};
 use crate::window;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
-use renderer_js::builtins::{Call, Stop};
+use renderer_js::builtins::{Call, Names};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step, operands};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
-use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::property::{Got, Key, Place, Property};
 use renderer_js::store::{Name, PLAIN, Store};
 use renderer_js::text;
@@ -40,6 +42,12 @@ record! {
 pub enum Kind {
     Local = 0,
     Session = 1,
+}
+
+impl Area {
+    fn kind(&self) -> Kind {
+        [Kind::Local, Kind::Session][usize::from(self.kind)]
+    }
 }
 
 const QUOTA: &str = "QuotaExceededError";
@@ -71,14 +79,14 @@ pub const MEMBERS: &[Built] = &[
     does("setItem", |call| {
         let (of, key) = (area(call.mem, call.this_node()), call.name_of(0));
         let value = call.given(1);
-        match write(call.interpreter.store, call.mem, of, key, value) {
+        match write(call.interpreter, call.mem, of, key, value) {
             Ok(()) => Ok(Value::UNDEFINED),
             Err(full) => Err(exception::throw(call, QUOTA, &full)),
         }
     }),
     does("removeItem", |call| {
         let (this, key) = (call.this_node(), call.name_of(0));
-        remove(call.interpreter.store, call.mem, area(call.mem, this), key);
+        remove(call.interpreter, call.mem, area(call.mem, this), key);
         Ok(Value::UNDEFINED)
     }),
     does("clear", |call| {
@@ -88,6 +96,8 @@ pub const MEMBERS: &[Built] = &[
         Map::clear(call.mem, absent);
         let of = call.mem.edit(of);
         (of.size, of.is_cleared) = (0, 1);
+        let kind = of.kind();
+        note(call.interpreter, call.mem, kind, None, None);
         Ok(Value::UNDEFINED)
     }),
 ];
@@ -205,12 +215,13 @@ fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Ne
 /// Residual: QuotaExceededError is an interface of its own since 2025, with `quota` and `requested`; here it is a DOMException of
 /// that name, until the tables of interfaces have it.
 fn write(
-    store: &Store,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     of: Ref<Area>,
     key: Name,
     value: Value,
 ) -> Result<(), String> {
+    let store = interpreter.store;
     let named = Value::name(key.0);
     let area = mem.get(of);
     let (items, absent) = (area.items, area.absent);
@@ -237,11 +248,34 @@ fn write(
             }
         }
     }
+    let kind = mem.get(of).kind();
+    note(interpreter, mem, kind, Some(key), Some(value));
     Ok(())
 }
 
+/// Notes a change of an area for who keeps it.
+fn note(
+    interpreter: &mut Interpreter<'_>,
+    mem: &Mem,
+    kind: Kind,
+    key: Option<Name>,
+    value: Option<Value>,
+) {
+    let store = interpreter.store;
+    visit::happened(interpreter, || Happened::Stored {
+        kind,
+        key: key.map(|key| store.text(key).to_string()),
+        value: value.map(|v| {
+            let v = renderer_js::unknown::example(mem, v).filter(|v| text::is_text(*v));
+            v.map_or(String::new(), |v| text::whole(store, mem, v).to_string())
+        }),
+    });
+}
+
 /// Whether there was an item. The path knows from here on that there is none.
-fn remove(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+    let (store, kind) = (interpreter.store, mem.get(of).kind());
+    let name = key;
     let (items, absent, key) = (mem.get(of).items, mem.get(of).absent, Value::name(key.0));
     let found = Map::find(store, mem, items, key);
     if let Some(position) = found {
@@ -256,6 +290,9 @@ fn remove(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
         None => {
             Map::add(store, mem, absent, key, Value::NULL, Value::HOLE);
         }
+    }
+    if found.is_some() {
+        note(interpreter, mem, kind, Some(name), None);
     }
     found.is_some()
 }
@@ -302,9 +339,8 @@ pub fn own(
     })
 }
 
-pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Ref<Map>> {
-    let home = platform::interface_of(interpreter.store, mem, r);
-    (home == Some(Home::Storage)).then(|| mem.get(area(mem, r)).items)
+pub fn names(mem: &Mem, r: Ref<Object>) -> Names {
+    Names::Of(mem.get(area(mem, r)).items)
 }
 
 pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
@@ -312,7 +348,7 @@ pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>,
         return false;
     };
     let of = area(mem, r);
-    remove(interpreter.store, mem, of, name)
+    remove(interpreter, mem, of, name)
 }
 
 /// The function that reads the property: none where the path knows its item, or that there is none.
@@ -327,13 +363,8 @@ pub fn reads(
     if known(interpreter.store, mem, of, name).is_some() {
         return None;
     }
-    Some(named(
-        interpreter,
-        mem,
-        r,
-        name,
-        web(interpreter.store).reads_named,
-    ))
+    let reads = web(interpreter.store).reads_named;
+    Some(named::function(interpreter, mem, r, name, reads))
 }
 
 pub fn writes(
@@ -343,71 +374,24 @@ pub fn writes(
     key: Key,
 ) -> Option<Value> {
     let name = visible(interpreter, mem, r, key)?;
-    Some(named(
-        interpreter,
-        mem,
-        r,
-        name,
-        web(interpreter.store).writes_named,
-    ))
+    let writes = web(interpreter.store).writes_named;
+    Some(named::function(interpreter, mem, r, name, writes))
 }
 
-/// A function that is made with the object and the name.
-fn named(
-    interpreter: &Interpreter<'_>,
-    mem: &mut Mem,
-    r: Ref<Object>,
-    name: Name,
-    number: u32,
-) -> Value {
-    let with = List::default().extend(mem, [Value::object(r), Value::name(name.0)]);
-    let with = Row::value(Row::of(mem, with));
-    Value::object(interpreter.native(mem, number, with))
-}
-
-/// The functions of `reads` and `writes`: each hands its object, its name and the value it was given to a machine.
-pub fn read_named(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let [r, name] = made_with(call);
-    let machine = web(call.interpreter.store).read_named;
-    Err(Stop::Run(machine, operands([r, name])))
-}
-
-pub fn write_named(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let [r, name] = made_with(call);
-    let machine = web(call.interpreter.store).write_named;
-    Err(Stop::Run(machine, operands([r, name, call.argument(0)])))
-}
-
-fn made_with(call: &Call<'_, '_>) -> [Value; 2] {
-    let cells = call.mem.get(Row::at(call.with)).cells;
-    [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"))
-}
-
+/// The machine of `reads`.
 pub fn reads_name(s: &mut Step<'_, '_>) -> Next {
     let (of, name) = (area(s.mem, s.object(A)), s.at(B));
     read(s, of, name, Value::UNDEFINED)
 }
 
-/// Web IDL §3.9.10 "invoke the named property setter".
-pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
-    let name = Name(s.at(B).as_name().expect("a name"));
-    let store = s.interpreter.store;
-    let says = |why: &str| {
-        let name = store.text(name);
-        format!("Failed to set a named property '{name}' on 'Storage': {why}")
-    };
-    if s.stage() == 0 {
-        if s.at(C).as_symbol().is_some() {
-            return s.type_error(&says("Cannot convert a Symbol value to a string"));
-        }
-        return s.text_of(C, 1);
-    }
-    let (of, value) = (area(s.mem, s.object(A)), s.at(C));
-    match write(store, s.mem, of, name, value) {
-        Ok(()) => Next::Return(Value::UNDEFINED),
-        Err(full) => {
-            let error = exception::object(s.interpreter, s.mem, QUOTA, &says(&full));
-            Next::Throw(Value::object(error))
-        }
-    }
+/// Sets the item of the name to a text, or gives why not.
+pub fn set(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    name: Name,
+    value: Value,
+) -> Result<(), (&'static str, String)> {
+    let full = |why| (QUOTA, why);
+    write(interpreter, mem, area(mem, r), name, value).map_err(full)
 }

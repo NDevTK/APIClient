@@ -18,6 +18,7 @@ apiclient-compression = { path = "../../compression" }
 apiclient-net = { path = "../../net" }
 # The image process's decoders, whose bytes are a server's too.
 apiclient-images = { path = "../../images" }
+url = { path = "../../../url" }
 # The key shares a target generates draw from the stack's own CSPRNG, the versions apiclient-net-stack pins.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"

@@ -12,6 +12,8 @@ pub struct Interface {
     /// Web IDL §2.9 Callback interfaces: one that has constants alone for a page to see.
     pub is_callback: bool,
     pub constructors: &'static [Arguments],
+    /// Web IDL §3.4.12 [LegacyFactoryFunction]: another constructor, by a name of its own.
+    pub factory: Option<(&'static str, Arguments)>,
     pub constants: &'static [(&'static str, f64)],
     pub special: Special,
     pub members: &'static [Member],
@@ -66,14 +68,9 @@ pub type Argument = (TypeId, Given);
 /// The place of a type in [`TYPES`].
 pub type TypeId = u16;
 
-/// That of `any`.
-pub static ANY: TypeId = {
-    let mut i = 0;
-    while !matches!(TYPES[i], Type::Any) {
-        i += 1;
-    }
-    i as TypeId
-};
+/// Those of `any` and of DOMString.
+pub const ANY: TypeId = table::T::Any as TypeId;
+pub const TEXT: TypeId = table::T::DOMString as TypeId;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Given {

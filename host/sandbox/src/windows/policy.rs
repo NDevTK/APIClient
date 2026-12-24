@@ -78,12 +78,9 @@ const FORCE_MS_SIGNED_BINS: u64 = 1 << 44;
 
 // winbase.h's PROCESS_CREATION_MITIGATION_POLICY2_* flags of every role.
 /// Named residual. Not covered: hardware shadow stacks (CET). An executable has them where its header says
-/// CETCOMPAT, which rustc does not ask of the linker, so no host process does; the engine's cannot, since wasmtime
-/// resumes a trap by setting the stack pointer (wasmtime-internal-unwinder's resume_to_exception_handler), which
-/// leaves the shadow stack behind. Next diff builds: /CETCOMPAT on both binaries, with
-/// POLICY2_CET_USER_SHADOW_STACKS_ALWAYS_OFF for the engine and the chrome, as a jitting renderer's
-/// MITIGATION_CET_DISABLED. Absence shows as: ProcessUserShadowStackPolicy reading 0 in the network process on a
-/// processor that has shadow stacks.
+/// CETCOMPAT, which rustc does not ask of the linker, so no host process does. Next diff builds: /CETCOMPAT on every
+/// binary. Absence shows as: ProcessUserShadowStackPolicy reading 0 in a sandboxed process on a processor that has shadow
+/// stacks.
 const RESTRICT_INDIRECT_BRANCH_PREDICTION: u64 = 1 << 16;
 const FSCTL_DISABLED: u64 = 1 << 56;
 const CREATION2: u64 = RESTRICT_INDIRECT_BRANCH_PREDICTION | FSCTL_DISABLED;
@@ -96,15 +93,14 @@ const GIB: u64 = 1 << 30;
 
 /// Named residual. Not covered: kWinSboxZeroAppShim (sandbox/policy/features.cc), on by default for a renderer,
 /// whose spawner clears the application compatibility data in the suspended program's PEB
-/// (ApplyZeroAppShimToSuspendedProcess), so apphelp.dll applies no shim. Next diff builds: that write for the engine
-/// and the chrome. Absence shows as: apphelp.dll among an engine process's modules on a machine whose compatibility
+/// (ApplyZeroAppShimToSuspendedProcess), so apphelp.dll applies no shim. Next diff builds: that write for the
+/// renderer. Absence shows as: apphelp.dll among a renderer's modules on a machine whose compatibility
 /// database names the host's binary.
 pub(super) fn of(role: Role) -> Policy {
     match role {
-        // AddDefaultConfigForSandboxedProcess and the kRenderer arms; the chrome is an engine instance over the
-        // host's own document. CSRSS's port stays open, as in Chrome: kEnableCsrssLockdown is
+        // AddDefaultConfigForSandboxedProcess and the kRenderer arms. CSRSS's port stays open, as in Chrome: kEnableCsrssLockdown is
         // FEATURE_DISABLED_BY_DEFAULT (sandbox/policy/features.cc).
-        Role::Engine | Role::Chrome | Role::Renderer => Policy {
+        Role::Renderer | Role::Fonts => Policy {
             initial_token: TokenLevel::RestrictedSameAccess,
             final_token: TokenLevel::Lockdown,
             delayed_integrity: Some(WinUntrustedLabelSid),

@@ -91,7 +91,7 @@ pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
     let (compare, a, b) = match question {
         Question::Truth(v) => (Compare::StrictNotEqual, v, Value::int(0)),
         Question::Compare(compare, a, b) => (compare, a, b),
-        Question::Nullish(_) | Question::Match(..) => return None,
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => return None,
     };
     let (compare, of, k) = match (measured(mem, a), measured(mem, b)) {
         (Some(of), None) => (compare, of, known(mem, b)?),
@@ -146,10 +146,9 @@ fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
     let (Some(a), Some(b)) = (steps(a), steps(b)) else {
         return false;
     };
-    let source = |r: Ref<Unknown>| mem.get(r).source();
     let same = |(a, b): (&Step, &Step)| match (a, b) {
         (Step::Known(a), Step::Known(b)) => a == b,
-        (Step::Of(a), Step::Of(b)) => source(*a).is_some() && source(*a) == source(*b),
+        (Step::Of(a), Step::Of(b)) => a == b,
         (Step::Join, Step::Join) => true,
         (Step::Cut(a), Step::Cut(b)) => a == b,
         (Step::Decode { plus: a }, Step::Decode { plus: b }) => a == b,

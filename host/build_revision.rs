@@ -3,7 +3,7 @@
 //! shared target directory recompiles the member, whatever the sources' modification times say. Cargo judges a
 //! member's freshness by those times, and a snapshot checked out before another revision's build would otherwise
 //! take that build's artifacts as its own. The value reaches the code as `env!("APICLIENT_REVISION")`, which
-//! each binary states in its `--version` line. engine/native_host.mjs's sourceRevision computes it.
+//! each binary states in its `--version` line. tools/host_build.mjs's sourceRevision computes it.
 //!
 //! The build script's own binary is a unit cargo also judges by modification times, and the snapshots of every
 //! revision share it, so the script reads the revision at its compile too: rustc records an `option_env!` read
@@ -18,7 +18,7 @@ pub fn main() {
     let revision = std::env::var("APICLIENT_REVISION").unwrap_or_else(|e| {
         panic!(
             "APICLIENT_REVISION is not set ({e}): a member's artifacts are named by the source revision they are \
-             compiled from; set it to `node engine/native_host.mjs --revision`'s output"
+             compiled from; set it to `node tools/host_build.mjs --revision`'s output"
         )
     });
     assert!(

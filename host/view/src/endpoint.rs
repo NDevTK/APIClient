@@ -89,7 +89,7 @@ pub fn template_text(template: &[Part]) -> String {
     template.iter().map(|p| format!("/{p}")).collect()
 }
 
-/// What a server that answers every request at one address reads to tell them apart (solver/operation.h).
+/// What a server that answers every request at one address reads to tell them apart.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Operation {
     /// The member that names it: `operationName`, `query`, `sha256Hash` or `method`.
@@ -126,7 +126,7 @@ pub enum RequestKind {
 }
 
 impl RequestKind {
-    /// The kind's word, solver/endpoint.h's ENDPOINT_KINDS.
+    /// The kind's word.
     pub fn token(self) -> &'static str {
         match self {
             RequestKind::Call => "call",

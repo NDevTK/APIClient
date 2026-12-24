@@ -1,7 +1,10 @@
 //! The interpreter. It keeps nothing between two instructions but the frame: a rest writes where the function goes on
 //! into it, and any world of the instance can be run from there, by any thread.
 
-use crate::access::{Decided, above, compared, decide, plain, takes_key, wants_primitive};
+use crate::access::{
+    Decided, above, compared, decide, imported, plain, takes_key, wants_primitive,
+};
+use crate::assumed::Assumed;
 use crate::bigint;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
@@ -181,6 +184,15 @@ impl<'s> Interpreter<'s> {
         path
     }
 
+    /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
+    pub fn renew(&mut self, mem: &mut Mem) {
+        let realm = self.make_realm(mem);
+        let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
+        let path = mem.edit(self.path);
+        (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
+        (path.modules, path.imports) = (Ref::NONE, Ref::NONE);
+    }
+
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
     pub fn stand(&mut self, mem: &Mem, path: Ref<Path>) {
         (self.path, self.realm) = (path, mem.get(path).realm);
@@ -201,8 +213,21 @@ impl<'s> Interpreter<'s> {
 
     /// Puts the frame of the script `code` on an empty stack, where `run` finds it.
     pub fn enter(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>, code: u32) {
+        self.enter_script(mem, stack, path, code, Value::UNDEFINED);
+    }
+
+    /// The same of a script that was loaded as this text says, which is the base of its `import()`s.
+    pub fn enter_script(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        code: u32,
+        script: Value,
+    ) {
         self.stand(mem, path);
-        let function = self.closure(mem, code, Ref::NONE, renderer_content::code::Form::Plain);
+        let root = self.root(mem, script, Value::HOLE);
+        let function = self.closure(mem, code, root, renderer_content::code::Form::Plain);
         let global = Value::object(mem.get(self.realm).global);
         let code = self.store.code(code);
         self.push_function(mem, stack, code, function, global, Value::UNDEFINED, &[]);
@@ -292,7 +317,11 @@ impl<'s> Interpreter<'s> {
                 return Got::Proxy(at);
             }
             let above = object.prototype;
-            remembers &= object.shape() != DICTIONARY && !object.is(Class::TypedArray);
+            remembers &= object.shape() != DICTIONARY
+                && !matches!(
+                    object.class(),
+                    Class::TypedArray | Class::Namespace | Class::NamedElement
+                );
             if depth == 1 {
                 first = (at, object.shape());
             }
@@ -1020,6 +1049,18 @@ impl<'s> Interpreter<'s> {
                     }
                     at!(to) = value;
                 }
+                Op::GetImport { to, up, index } => {
+                    let mut r = environment_of(at!(cell::ENVIRONMENT));
+                    for _ in 0..up {
+                        r = mem.get(r).outer;
+                    }
+                    let value = imported(mem, Environment::get(mem, r, index));
+                    if value == Value::HOLE {
+                        let name = self.name_at(running(mem, frame), pc as u32 - 1);
+                        throw!(self.early(mem, name));
+                    }
+                    at!(to) = value;
+                }
                 Op::GetCellOrHole { to, up, index } => {
                     let mut r = environment_of(at!(cell::ENVIRONMENT));
                     for _ in 0..up {
@@ -1617,9 +1658,9 @@ impl<'s> Interpreter<'s> {
                 Op::SloppyThis => {
                     let this = at!(cell::THIS);
                     if this.as_object().is_none() {
-                        if as_unknown(this).is_some() {
-                            rest!(Rest::Gap("a sloppy function whose `this` is unknown"));
-                        }
+                        let Some(this) = Assumed::This.of(mem, self.path, this) else {
+                            rest!(Rest::Gap(Assumed::This.words()));
+                        };
                         let global = mem.get(realm).global;
                         let this = self.wrap(mem, this).unwrap_or(global);
                         at!(cell::THIS) = Value::object(this);
@@ -1634,7 +1675,8 @@ impl<'s> Interpreter<'s> {
                 | Op::Await { .. }
                 | Op::Finish { .. }
                 | Op::Import { .. }
-                | Op::ImportMeta { .. }) => break Ok(Leave::Suspend(op)),
+                | Op::ImportMeta { .. }
+                | Op::Linked) => break Ok(Leave::Suspend(op)),
             }
         };
         let leave = why.unwrap_or_else(|before| {

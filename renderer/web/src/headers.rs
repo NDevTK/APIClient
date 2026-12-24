@@ -1,16 +1,13 @@
 //! Fetch §5.1 Headers class, and §2.2.2 Headers, which it stands for.
 
 use crate::given::{Given, GivenText};
-use crate::member::{Built, NEW, does, steps};
+use crate::member::{Built, NEW, does};
 use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
-use renderer_js::operate;
-use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -20,10 +17,13 @@ record! {
         /// The number of a `Guard`.
         guard: u16,
         gap: u32,
-        /// Names, in small letters, and values by turns.
-        pub list: List,
+        /// Of each header its name in small letters, its value, and its name as it is sent, by turns.
+        list: List,
     }
 }
+
+/// How many of the list are one header's.
+const WIDE: usize = 3;
 
 /// "Guard": which changes script may make.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -122,26 +122,50 @@ impl Headers {
         r
     }
 
+    /// A list of the names and values that a server sent.
+    pub fn of_pairs(
+        store: &Store,
+        mem: &mut Mem,
+        pairs: impl Iterator<Item = (Value, Value)>,
+    ) -> Ref<Headers> {
+        let mut list = List::default();
+        for (name, value) in pairs {
+            let small = text::whole(store, mem, name)
+                .to_string()
+                .to_ascii_lowercase();
+            let small = Value::name(store.name(&small).0);
+            list = list.extend(mem, [small, value, name]);
+        }
+        Headers::new(mem, Guard::Immutable, list)
+    }
+
     fn guard(&self) -> Guard {
         GUARDS[usize::from(self.guard)]
     }
 
     /// The headers as they are sent: names and values.
     pub fn all(store: &Store, mem: &Mem, r: Ref<Headers>) -> Vec<(String, String)> {
+        let text = |v| text::whole(store, mem, v).to_string();
+        let pairs = Headers::pairs(mem, r);
+        pairs
+            .map(|(name, value)| (text(name), text(value)))
+            .collect()
+    }
+
+    /// The same as values of the page.
+    pub fn pairs(mem: &Mem, r: Ref<Headers>) -> impl Iterator<Item = (Value, Value)> {
         let list = mem.get(r).list;
-        let at = |i| {
-            let v = list.get(mem, i).expect("a name and its value");
-            text::whole(store, mem, v).to_string()
-        };
-        let pairs = (0..list.len()).step_by(2);
-        pairs.map(|i| (at(i), at(i + 1))).collect()
+        let at = move |i| list.get(mem, i).expect("a name and its value");
+        (0..list.len())
+            .step_by(WIDE)
+            .map(move |i| (at(i + 2), at(i + 1)))
     }
 
     /// The values of a name, where they stand.
     fn of_name(mem: &Mem, r: Ref<Headers>, name: Value) -> Vec<(u32, Value)> {
         let list = mem.get(r).list;
         (0..list.len())
-            .step_by(2)
+            .step_by(WIDE)
             .filter(|i| list.get(mem, *i) == Some(name))
             .map(|i| (i, list.get(mem, i + 1).expect("its value")))
             .collect()
@@ -179,6 +203,7 @@ impl Headers {
         if worth.contains(['\0', '\r', '\n']) {
             return Err("Invalid value".to_owned());
         }
+        let written = name;
         let name = said.to_ascii_lowercase();
         let named = Value::name(store.name(&name).0);
         match mem.get(r).guard() {
@@ -196,15 +221,16 @@ impl Headers {
             Guard::Response if matches!(&name[..], "set-cookie" | "set-cookie2") => return Ok(()),
             _ => {}
         }
-        if sets {
-            let old = Headers::of_name(mem, r, named);
-            if let Some((first, _)) = old.first() {
-                mem.get(r).list.set(mem, first + 1, value);
-                Headers::remove(mem, r, named, 1);
-                return Ok(());
-            }
+        let first = Headers::of_name(mem, r, named).first().map(|of| of.0);
+        if let Some(first) = first.filter(|_| sets) {
+            mem.get(r).list.set(mem, first + 1, value);
+            Headers::remove(mem, r, named, 1);
+            return Ok(());
         }
-        let list = mem.get(r).list.extend(mem, [named, value]);
+        // All of one name are sent as the first was written.
+        let first = first.and_then(|first| mem.get(r).list.get(mem, first + 2));
+        let written = first.unwrap_or(written);
+        let list = mem.get(r).list.extend(mem, [named, value, written]);
         mem.edit(r).list = list;
         Ok(())
     }
@@ -216,7 +242,12 @@ impl Headers {
             .map(|of| of.0)
             .collect();
         let list = mem.get(r).list;
-        let stays = (0..list.len()).filter(|i| !gone.iter().skip(keeps).any(|at| at / 2 == i / 2));
+        let stays = (0..list.len()).filter(|i| {
+            !gone
+                .iter()
+                .skip(keeps)
+                .any(|at| (*at..at + WIDE as u32).contains(i))
+        });
         let kept: Vec<Value> = stays.filter_map(|i| list.get(mem, i)).collect();
         let list = List::default().extend(mem, kept);
         mem.edit(r).list = list;
@@ -233,9 +264,9 @@ impl Headers {
     /// Adds the headers of another list, but for those that the guard refuses.
     pub fn take(store: &Store, mem: &mut Mem, r: Ref<Headers>, from: Ref<Headers>) {
         let list = mem.get(from).list;
-        for i in (0..list.len()).step_by(2) {
+        for i in (0..list.len()).step_by(WIDE) {
             let of = |i| list.get(mem, i).expect("a name and its value");
-            let (name, value) = (of(i), of(i + 1));
+            let (name, value) = (of(i + 2), of(i + 1));
             let added = Headers::add(store, mem, r, name, value, false);
             debug_assert!(added.is_ok(), "a header of a list is one");
         }
@@ -263,10 +294,13 @@ impl Headers {
         Ok(())
     }
 
-    /// §2.2.2 "sort and combine": the names in their order, `set-cookie` as often as it stands.
+    /// §2.2.2 "sort and combine", which are the value pairs to iterate over: the names in their order, `set-cookie` as often as
+    /// it stands.
     fn sorted(store: &Store, mem: &mut Mem, r: Ref<Headers>) -> Vec<[Value; 2]> {
         let list = mem.get(r).list;
-        let names = (0..list.len()).step_by(2).filter_map(|i| list.get(mem, i));
+        let names = (0..list.len())
+            .step_by(WIDE)
+            .filter_map(|i| list.get(mem, i));
         let mut names: Vec<(String, Value)> = names
             .map(|name| (text::whole(store, mem, name).to_string(), name))
             .collect();
@@ -384,63 +418,8 @@ pub const MEMBERS: &[Built] = &[
     }),
 ];
 
-/// Web IDL §3.7.9 Iterable declarations, of names with their values.
-///
-/// Residual: an iterator is an array's over what the list was when it was asked for. One of its own class, which looks at the list
-/// again at each step, comes with the other pair iterators, FormData's and URLSearchParams'; until then a header that is added
-/// while a page iterates is not met.
-pub const ITERATES: &[Built] = &[
-    steps("entries", 1, |s| {
-        iterates(s, |s, pair| {
-            let pair = List::default().extend(s.mem, pair);
-            s.interpreter.array(s.mem, pair)
-        })
-    }),
-    steps("keys", 1, |s| iterates(s, |_, pair| pair[0])),
-    steps("values", 1, |s| iterates(s, |_, pair| pair[1])),
-    steps("forEach", 1, |s| {
-        let r = of(s.mem, s.this_node());
-        if s.stage() == 0 {
-            let callback = s.given(0);
-            if !operate::is_callable(s.mem, callback) {
-                return s.type_error(
-                    "Failed to execute 'forEach' on 'Headers': parameter 1 is not of type 'Function'.",
-                );
-            }
-            s.set(OWN, Value::int(0));
-            return s.to(1);
-        }
-        let at = s.at(OWN).as_int().expect("a count");
-        let all = Headers::sorted(s.interpreter.store, s.mem, r);
-        let Some([name, value]) = all.get(at as usize).copied() else {
-            return Next::Return(Value::UNDEFINED);
-        };
-        s.set(OWN, Value::int(at + 1));
-        let (this, callback) = (Value::object(s.this_node()), s.given(0));
-        let on = match s.given(1) {
-            Value::HOLE => Value::UNDEFINED,
-            on => on,
-        };
-        s.call(
-            callback,
-            on,
-            &[value, name, this],
-            renderer_js::machine::cell::INTO as usize,
-            1,
-        )
-    }),
-];
-
-/// The iterator over an array of what `gives` makes of each pair.
-fn iterates(s: &mut Step<'_, '_>, gives: fn(&mut Step<'_, '_>, [Value; 2]) -> Value) -> Next {
-    if s.stage() == 1 {
-        return Next::Return(s.at(OWN));
-    }
-    let r = of(s.mem, s.this_node());
-    let all = Headers::sorted(s.interpreter.store, s.mem, r);
-    let all: Vec<Value> = all.into_iter().map(|pair| gives(s, pair)).collect();
-    let all = List::default().extend(s.mem, all);
-    let array = s.interpreter.array(s.mem, all);
-    let values = s.interpreter.intrinsic(s.mem, Intrinsic::ArrayValues);
-    s.call(Value::object(values), array, &[], OWN, 1)
+/// For the iterators of a Headers: the pair with a number, of what the list is now.
+pub fn pair_at(store: &Store, mem: &mut Mem, headers: Ref<Object>, i: u32) -> Option<[Value; 2]> {
+    let r = of(mem, headers);
+    Headers::sorted(store, mem, r).get(i as usize).copied()
 }

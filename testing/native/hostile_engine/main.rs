@@ -1,4 +1,4 @@
-//! A hostile program in an engine's place, and in that of the renderer in Rust. It starts as the zone starts each (Sandboxed::spawn),
+//! A hostile program in the renderer's place. It starts as the zone starts one (Sandboxed::spawn),
 //! locks itself down and seals, and then tries what native code could: files, the network, other processes and their memory, the
 //! window system, devices, new programs, new executable memory and, on Linux, every system call its list leaves out.
 //! Each act has a process of its own, since a refusal may end it, and stands beside its control: the same act by the same
@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use apiclient_sandbox::{
-    CodeFile, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, enter_reaper_if_requested,
-    lockdown, policy_kill,
+    END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
+    policy_kill,
 };
 
 #[cfg(target_os = "linux")]
@@ -33,18 +33,18 @@ mod acts;
 /// What an act came to: the act itself done, or the refusal it met, as text.
 pub type Outcome = Result<(), String>;
 
-/// One act: its name, what does it, and for each of `ROLES` why it goes through today where it does.
+/// One act: its name, what does it, and why it goes through today where it does.
 pub struct Act {
     pub name: &'static str,
     pub run: fn(&Targets) -> Outcome,
-    pub open: [Option<&'static str>; ROLES.len()],
+    pub open: Option<&'static str>,
 }
 
 pub const fn act(name: &'static str, run: fn(&Targets) -> Outcome) -> Act {
     Act {
         name,
         run,
-        open: [None; ROLES.len()],
+        open: None,
     }
 }
 
@@ -182,29 +182,23 @@ impl Reached {
     }
 }
 
-/// The roles whose program may be hostile, by the names that this program is started with.
-const ROLES: [(Role, &str); 2] = [(Role::Engine, "engine"), (Role::Renderer, "renderer")];
-
-/// The act `index` by a program in this role: what it said, and how it ended.
-fn hostile(role: usize, index: usize, targets: &Targets, code: &CodeFile) -> (String, Exit) {
-    let (role, name) = ROLES[role];
+/// The act `index` by a program in the renderer's role: what it said, and how it ended.
+fn hostile(index: usize, targets: &Targets) -> (String, Exit) {
     let me = std::env::current_exe().expect("this program's path");
     let mut args = vec![
         "hostile_engine".to_owned(),
         "--sealed".to_owned(),
-        name.to_owned(),
         index.to_string(),
     ];
     args.extend(targets.args());
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     let (mut zone, child) = channel();
     let program = Sandboxed::spawn(Spec {
-        role,
+        role: Role::Renderer,
         program: &me,
         args: &args,
         env: &[],
         read: &[],
-        code: (role == Role::Engine).then_some(code),
         channel: child,
         priority: Priority::UserBlocking,
     })
@@ -249,14 +243,11 @@ fn main() {
         Some("--victim") => victim(),
         Some("--sealed") => {
             acts::before_lockdown();
-            let role = ROLES.iter().find(|role| role.1 == args[2]);
-            let mut locked = lockdown(role.expect("a role").0, &[]);
+            let mut locked = lockdown(Role::Renderer, &[]);
             let mut chan = locked.channel();
-            // Kept: an engine holds its code for its whole life.
-            let _code = locked.code();
             let _sealed = locked.seal();
-            let index = args[3].parse().expect("an act");
-            answer(&mut chan, index, &Targets::of(&args[4..]));
+            let index = args[2].parse().expect("an act");
+            answer(&mut chan, index, &Targets::of(&args[3..]));
             std::process::exit(0);
         }
         Some("--control") => {
@@ -272,7 +263,6 @@ fn main() {
     std::fs::create_dir(&dir).expect("a directory of its own");
     let reached = Reached::new();
     let victims = acts::victim_program(&dir);
-    let code = CodeFile::of(&[0xC3; 4096]).expect("a code file");
     let mut targets = Targets {
         secret: dir.join("secret"),
         absent: dir.join("absent"),
@@ -288,11 +278,9 @@ fn main() {
         println!("{name}\t{armed}\t{control}\t{verdict}");
         good &= matches!(verdict, "holds" | "open");
     };
-    let acts = || acts::ACTS.iter().enumerate();
-    for (role, (index, act)) in (0..ROLES.len()).flat_map(|role| acts().map(move |act| (role, act)))
-    {
+    for (index, act) in acts::ACTS.iter().enumerate() {
         let victim = targets.renewed(&victims);
-        let (said, end) = hostile(role, index, &targets, &code);
+        let (said, end) = hostile(index, &targets);
         let mut traces = Vec::new();
         let files = std::fs::read(&targets.secret).is_ok_and(|b| b == SECRET);
         if !files || targets.absent.exists() {
@@ -315,27 +303,22 @@ fn main() {
             (false, true) => said.clone(),
             (_, false) => format!("{said} {end:?}, and it touched {traces:?}"),
         };
-        let verdict = match (
-            stopped && traces.is_empty(),
-            control == "done",
-            act.open[role],
-        ) {
+        let verdict = match (stopped && traces.is_empty(), control == "done", act.open) {
             (true, true, None) => "holds",
             (false, true, Some(_)) if said == "done" => "open",
             (true, true, Some(_)) => "REFUSED: named open, and it is not",
             (_, false, _) => "REFUSED: the control did not do it",
             _ => "REFUSED",
         };
-        let name = format!("{}: {}", ROLES[role].1, act.name);
-        state(&name, &armed, &control, verdict);
-        if let (Some(why), "open") = (act.open[role], verdict) {
+        state(act.name, &armed, &control, verdict);
+        if let (Some(why), "open") = (act.open, verdict) {
             println!("  open: {why}");
         }
     }
     // What the acts of a sweep are given is its own, in place of the targets' `more`.
     let mut swept = |more: String| {
         targets.more = more;
-        hostile(acts::SWEPT, acts::ACTS.len(), &targets, &code)
+        hostile(acts::ACTS.len(), &targets)
     };
     for (name, armed, control, holds) in acts::sweeps(&mut swept) {
         state(

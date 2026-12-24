@@ -274,6 +274,14 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         Class::Buffer | Class::TypedArray | Class::DataView => {
             return Err(Next::Gap("the clone of a buffer"));
         }
+        Class::Platform if platform::implements(store, s.mem, r, Home::Blob) => {
+            let (state, home) = (
+                platform::state(s.mem, r),
+                platform::interface_of(store, s.mem, r),
+            );
+            let new = platform::make(s.interpreter, s.mem, home.expect("a Blob"), state);
+            (new, None, Value::HOLE)
+        }
         Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::DOMException) => {
             let state = platform::state(s.mem, r);
             let new = platform::make(s.interpreter, s.mem, Home::DOMException, state);

@@ -1,5 +1,6 @@
 //! ECMAScript §20.1 Object Objects.
 
+use crate::assumed::Assumed;
 use crate::builtins::{Call, Native, Role, now, quick, steps, typed_array};
 use crate::bytes::Window;
 use crate::convert::{Unary, descriptor_of, from_descriptor};
@@ -17,7 +18,6 @@ use crate::realm::Intrinsic::{
 };
 use crate::store::{ENUMERABLE, Name, PLAIN};
 use crate::text;
-use crate::unknown::as_unknown;
 use renderer_heap::{List, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -194,10 +194,8 @@ pub fn assign_keys(s: &mut Step<'_, '_>) -> Next {
 fn create(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A], Assumed::Prototype));
             let above = s.at(A);
-            if as_unknown(above).is_some() {
-                return Next::Gap("Object.create of an unknown");
-            }
             if above.as_object().is_none() && above != Value::NULL {
                 let v = s.show(above);
                 return s.type_error(&format!(
@@ -295,9 +293,7 @@ pub fn define_all(s: &mut Step<'_, '_>) -> Next {
 fn define_property(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            if as_unknown(s.at(A)).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("Object.defineProperty with an unknown object or key");
-            }
+            need!(s.take_examples(&[A, B], Assumed::Defined));
             if s.at(A).as_object().is_none() {
                 return s.type_error("Object.defineProperty called on non-object");
             }
@@ -732,7 +728,9 @@ fn has_own(s: &mut Step<'_, '_>) -> Next {
 fn has_own_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     let r = call.this.as_object()?;
     let key = call.argument(0);
-    if call.mem.get(r).is(Class::Proxy)
+    let of = call.mem.get(r);
+    if of.is(Class::Proxy)
+        || of.is(Class::Namespace)
         || matches!(operate::kind(key), Kind::Object(_) | Kind::Unknown(_))
     {
         return None;

@@ -4,7 +4,7 @@
 
 use renderer_base::{Numbered, Work};
 use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Place, Reg, Site, cell};
-use renderer_content::source::{Plan, Source};
+use renderer_content::source::{Entry, Plan, Source};
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
     At, Declared, Function, FunctionKind, List, Logical, Meaning, Node, Scope, ScopeKind, Tree,
@@ -284,6 +284,7 @@ impl State {
         Emitter {
             store,
             script: &source.tree,
+            is_valued: source.entry == Entry::Valued,
             plan: &source.plan,
             first_code: source.first_code,
             state: self,
@@ -300,6 +301,8 @@ impl State {
 struct Emitter<'a> {
     store: &'a Store,
     script: &'a Tree,
+    /// Whether the value of the script is asked for.
+    is_valued: bool,
     plan: &'a Plan,
     first_code: u32,
     state: &'a mut State,
@@ -392,7 +395,9 @@ impl Emitter<'_> {
             }
         }
         self.undefined = self.take();
-        if function.kind == FunctionKind::Eval {
+        if function.kind == FunctionKind::Eval
+            || self.is_valued && function.kind == FunctionKind::Script
+        {
             self.completion = self.take();
         }
         let mut tasks = Vec::new();
@@ -428,12 +433,17 @@ impl Emitter<'_> {
         if guarded {
             self.promise = self.take();
         }
+        let is_module = function.kind == FunctionKind::Module;
+        if is_module {
+            tasks.extend([Task::OpenScope(function.scope), Task::Emit(Op::Linked)]);
+        }
         if function.is_async && !function.generator {
             let promise = self.promise;
             tasks.extend([Task::Emit(Op::Begin { promise }), Task::Place(from)]);
         }
         match self.in_class {
             Some(class) => self.scope = class,
+            None if is_module => {}
             None => tasks.push(Task::OpenScope(function.scope)),
         }
         if self.arguments != 0 && function.simple && !function.strict {
@@ -996,16 +1006,16 @@ impl Emitter<'_> {
                     self.emit(Op::GetProperty { to, object, site });
                     to
                 }
-                Declared::Import => {
-                    return self.fail("imports are not compiled yet: another module's binding");
-                }
                 _ => self.undefined,
             };
             // The parameters of a list with an expression get their values one after the other, and the `this` of a derived
             // constructor waits for `super()`.
             let late = binding.declared.is_late()
                 || binding.declared == Declared::This && self.is_derived(scope);
-            let lexical = late || (binding.declared == Declared::Parameter && !simple);
+            // An import gets its value where the module is linked.
+            let lexical = late
+                || binding.declared == Declared::Import
+                || (binding.declared == Declared::Parameter && !simple);
             match self.home_of(i) {
                 Some(Home::Environment(index)) if !lexical => self.emit(Op::InitCell {
                     value,
@@ -1654,7 +1664,13 @@ impl Emitter<'_> {
                 if let Some(binding) = self.binding(target) {
                     let bound = &self.script.bindings[binding as usize];
                     match (bound.declared, self.home(target)) {
-                        (Declared::Const | Declared::Using | Declared::AwaitUsing, _) => {
+                        (
+                            Declared::Const
+                            | Declared::Using
+                            | Declared::AwaitUsing
+                            | Declared::Import,
+                            _,
+                        ) => {
                             return self.emit(Op::ConstantAssigned);
                         }
                         // §10.2.11: the name of a function expression is immutable, and sloppy code writes it in vain.
@@ -1735,7 +1751,7 @@ impl Emitter<'_> {
         let binding = self.binding(target)?;
         if matches!(
             self.script.bindings[binding as usize].declared,
-            Declared::Const | Declared::Itself
+            Declared::Const | Declared::Itself | Declared::Import
         ) {
             return None;
         }
@@ -1865,7 +1881,11 @@ impl Emitter<'_> {
             }
             Some(Home::Environment(index)) => {
                 let up = self.up(bound.scope);
-                self.emit(Op::GetCell { to, up, index });
+                self.emit(if bound.declared == Declared::Import {
+                    Op::GetImport { to, up, index }
+                } else {
+                    Op::GetCell { to, up, index }
+                });
             }
             None => unreachable!("a binding is used inside its open scope"),
         }

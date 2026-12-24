@@ -9,12 +9,14 @@ use crate::memo::{Chain, ChainId, Memo};
 use crate::pseudo::State;
 use crate::selector::{Attribute, Combinator, Complex, ListId, Prefix, Selectors, Simple, Test};
 use crate::unit::{is_space, lower};
+use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
-use renderer_js::text;
+use renderer_js::{text, unknown};
+use std::collections::HashMap;
 use std::task::Poll;
 
 /// What an element is beside its place in the tree, its name and its attributes: asked of who holds that.
@@ -29,6 +31,21 @@ pub trait Elements {
 
     /// HTML §4.13.7.2: whether the custom element has the state.
     fn has_state(&self, element: Ref<Node>, state: Name) -> bool;
+
+    /// Whether an attribute's value that came from outside passes the test, as its example does or not: each path has an answer
+    /// of its own. Nothing else is asked, and nobody who has only one path needs to answer.
+    fn passes(&self, _test: &UnknownTest<'_>, example: bool) -> bool {
+        example
+    }
+}
+
+/// A test of an unknown text.
+pub struct UnknownTest<'a> {
+    pub value: Value,
+    pub test: Test,
+    /// What it is held against. Where the case does not count it is in lower case.
+    pub other: &'a [u16],
+    pub folds: bool,
 }
 
 /// What the machine reads, the same at each step.
@@ -68,11 +85,44 @@ impl Matching<'_> {
         units.len() == name.len() && units.iter().map(|unit| fold(*unit)).eq(name.units())
     }
 
+    /// The unknown whose text an attribute's value is, or the text itself.
+    ///
+    /// Residual. Not covered: a value that markup with units from outside gave, which goes by its example. The next diff builds: the
+    /// parser's own unknown for such a value. Absence shows as: a selector whose match on such an element never forks.
+    pub(crate) fn told(self, value: Value) -> Value {
+        unknown::of_text(self.mem, value)
+    }
+
+    /// The units of a value, or those of the example, where they are `least` or more, and otherwise none.
+    fn units(self, told: Value, least: usize) -> Vec<u16> {
+        let v = unknown::example(self.mem, told).filter(|v| text::is_text(*v));
+        let v = v.expect("a text of the DOM");
+        if (text::len(self.store, self.mem, v) as usize) < least {
+            return Vec::new();
+        }
+        text::units(self.store, self.mem, v)
+    }
+
+    /// The answer of the path where the value is not known, which the example had.
+    fn passes(self, value: Value, test: Test, other: &[u16], folds: bool, example: bool) -> bool {
+        if unknown::known(self.mem, value).is_some() {
+            return example;
+        }
+        let test = UnknownTest {
+            value,
+            test,
+            other,
+            folds,
+        };
+        self.elements.passes(&test, example)
+    }
+
     fn has_id(self, r: Ref<Node>, id: QName, name: Name) -> bool {
         let value = Attributes::find(self.mem, node::attributes(self.mem, r), id);
         value.is_some_and(|v| {
-            text::len(self.store, self.mem, v) as usize == self.store.text(name).len()
-                && self.is_named(&text::units(self.store, self.mem, v), name)
+            let v = self.told(v);
+            let is = self.is_named(&self.units(v, self.store.text(name).len()), name);
+            self.is_or_may(v, Test::Equals, name, is)
         })
     }
 
@@ -80,11 +130,20 @@ impl Matching<'_> {
         let class = QName::plain(Name::CLASS);
         let value = Attributes::find(self.mem, node::attributes(self.mem, r), class);
         value.is_some_and(|v| {
-            text::len(self.store, self.mem, v) as usize >= self.store.text(name).len()
-                && text::units(self.store, self.mem, v)
-                    .split(|unit| is_space(*unit))
-                    .any(|word| self.is_named(word, name))
+            let v = self.told(v);
+            let units = self.units(v, self.store.text(name).len());
+            let mut words = units.split(|unit| is_space(*unit));
+            let is = words.any(|word| self.is_named(word, name));
+            self.is_or_may(v, Test::Word, name, is)
         })
+    }
+
+    fn is_or_may(self, value: Value, test: Test, name: Name, example: bool) -> bool {
+        if value.as_name().is_some() {
+            return example;
+        }
+        let units: Vec<u16> = self.store.text(name).units().collect();
+        self.passes(value, test, &units, self.quirks, example)
     }
 
     pub(crate) fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
@@ -158,9 +217,7 @@ impl Matching<'_> {
     }
 
     fn is_in(self, name: QName, space: &Prefix) -> bool {
-        let is = |uri: Option<Name>| {
-            name.uri(self.store).as_ref() == uri.map(|uri| self.store.text(uri))
-        };
+        let is = |uri: Option<Name>| name.is_of(self.store, uri);
         match space {
             Prefix::Any | Prefix::Implied(None) => true,
             Prefix::None => is(None),
@@ -198,24 +255,27 @@ impl Matching<'_> {
         if of.test == Test::Exists {
             return true;
         }
-        let own = text::units(self.store, self.mem, value);
+        let value = self.told(value);
+        let own = self.units(value, 0);
         let fold = |unit: u16| if folds { lower(unit) } else { unit };
         let asked: Vec<u16> = of.value.units().map(fold).collect();
         let is = |own: &[u16]| {
             own.len() == asked.len() && own.iter().zip(&asked).all(|(a, b)| fold(*a) == *b)
         };
         let part = |from: usize| own.get(from..from + asked.len()).is_some_and(is);
-        match of.test {
+        let found = match of.test {
             Test::Exists => true,
             Test::Equals => is(&own),
-            Test::Word => !asked.is_empty() && own.split(|unit| is_space(*unit)).any(is),
             Test::Dash => part(0) && own.get(asked.len()).is_none_or(|unit| *unit == 0x2D),
-            // §6.2: an empty value is in none.
-            _ if asked.is_empty() || asked.len() > own.len() => false,
+            // §6.1, §6.2: an empty value is in none, and one with a space is no word.
+            _ if asked.is_empty() => return false,
+            Test::Word if asked.iter().any(|unit| is_space(*unit)) => return false,
+            Test::Word => own.split(|unit| is_space(*unit)).any(is),
             Test::Prefix => part(0),
-            Test::Suffix => part(own.len() - asked.len()),
-            Test::Substring => (0..=own.len() - asked.len()).any(part),
-        }
+            Test::Suffix => own.len() >= asked.len() && part(own.len() - asked.len()),
+            Test::Substring => (0..=own.len().saturating_sub(asked.len())).any(part),
+        };
+        self.passes(value, of.test, &asked, folds, found)
     }
 
     fn parts_of(self, complex: u32) -> Complex {
@@ -305,6 +365,7 @@ struct Count {
 #[derive(Debug)]
 enum Frame {
     Select(Select),
+    Places(Places),
     Has(Has),
     Count(Count),
 }
@@ -315,6 +376,41 @@ pub struct Matcher {
     frames: Vec<Frame>,
     /// What the frame that ended last found.
     found: Option<bool>,
+}
+
+/// Siblings being counted for `Memo::place`, all of them at once, or a long list would be walked for each of its elements. It answers
+/// nothing itself: what asked for a place asks again.
+#[derive(Debug)]
+struct Places {
+    at: Ref<Node>,
+    last: bool,
+    typed: bool,
+    /// It is still on its way to the first of them.
+    back: bool,
+    counts: HashMap<Option<QName>, u32, Seeded>,
+}
+
+impl Places {
+    /// Goes on by one sibling. False behind the last.
+    fn next(&mut self, of: Matching<'_>, memo: &mut Memo) -> bool {
+        let (before, behind) = match self.last {
+            true => (of.next(self.at), of.previous(self.at)),
+            false => (of.previous(self.at), of.next(self.at)),
+        };
+        if self.back
+            && let Some(before) = before
+        {
+            self.at = before;
+            return true;
+        }
+        self.back = false;
+        let name = self.typed.then(|| of.mem.get(self.at).name());
+        let count = self.counts.entry(name).or_default();
+        *count += 1;
+        memo.put_place(self.at, self.last, self.typed, *count);
+        self.at = behind.unwrap_or(self.at);
+        behind.is_some()
+    }
 }
 
 impl Matcher {
@@ -396,7 +492,7 @@ impl Matcher {
                     }
                     let holds = match found {
                         Some(found) => found != matches!(part, Simple::Not(_)),
-                        None => match select.part(of, memo, part, work) {
+                        None => match select.part(of, memo, part) {
                             Asked::Is(holds) => holds,
                             Asked::List(list) => {
                                 let (at, anchor) = (select.at, select.anchor);
@@ -416,6 +512,11 @@ impl Matcher {
                         select.part += 1;
                     } else if !select.again(of, memo) {
                         self.end(false);
+                    }
+                }
+                Frame::Places(places) => {
+                    if !places.next(of, memo) {
+                        self.frames.pop();
                     }
                 }
                 Frame::Has(has) => {
@@ -479,6 +580,19 @@ enum Asked {
     Frame(Frame),
 }
 
+impl Asked {
+    /// First the siblings of `r` have to be counted.
+    fn count(r: Ref<Node>, last: bool, typed: bool) -> Asked {
+        Asked::Frame(Frame::Places(Places {
+            at: r,
+            last,
+            typed,
+            back: true,
+            counts: HashMap::default(),
+        }))
+    }
+}
+
 impl Simple {
     /// Whether it asks of an element what its chain does not say.
     fn asks_beyond(self, of: Matching<'_>, memo: &Memo) -> bool {
@@ -507,10 +621,9 @@ impl Simple {
 }
 
 impl Select {
-    fn part(&mut self, of: Matching<'_>, memo: &mut Memo, part: Simple, work: &mut Work) -> Asked {
+    fn part(&mut self, of: Matching<'_>, memo: &mut Memo, part: Simple) -> Asked {
         let r = self.at.element;
 
-        let mut place = |last, typed| memo.place(of, r, last, typed, work);
         let holds = match part {
             Simple::Universal => true,
             Simple::Tag(tag) => {
@@ -534,7 +647,7 @@ impl Select {
                     Simple::Id(id) => id,
                     _ => unreachable!("one of the two"),
                 };
-                if memo.chained {
+                if memo.chained && !self.at.link(of, memo).open {
                     self.at.link(of, memo).id == Some(id)
                 } else {
                     of.has_id(r, memo.id, id)
@@ -546,7 +659,7 @@ impl Select {
                     Simple::Class(class) => class,
                     _ => unreachable!("one of the two"),
                 };
-                if memo.chained {
+                if memo.chained && !self.at.link(of, memo).open {
                     self.at.link(of, memo).classes.contains(&class)
                 } else {
                     of.has_class(r, class)
@@ -556,9 +669,21 @@ impl Select {
             Simple::State(State::FirstChild) => of.previous(r).is_none(),
             Simple::State(State::LastChild) => of.next(r).is_none(),
             Simple::State(State::OnlyChild) => of.previous(r).is_none() && of.next(r).is_none(),
-            Simple::State(State::FirstOfType) => place(false, true) == 1,
-            Simple::State(State::LastOfType) => place(true, true) == 1,
-            Simple::State(State::OnlyOfType) => place(false, true) == 1 && place(true, true) == 1,
+            Simple::State(State::FirstOfType) => match memo.place(r, false, true) {
+                Some(place) => place == 1,
+                None => return Asked::count(r, false, true),
+            },
+            Simple::State(State::LastOfType) => match memo.place(r, true, true) {
+                Some(place) => place == 1,
+                None => return Asked::count(r, true, true),
+            },
+            Simple::State(State::OnlyOfType) => {
+                match (memo.place(r, false, true), memo.place(r, true, true)) {
+                    (Some(first), Some(last)) => first == 1 && last == 1,
+                    (None, _) => return Asked::count(r, false, true),
+                    (_, None) => return Asked::count(r, true, true),
+                }
+            }
             Simple::State(State::Empty) => of.is_empty(r),
             Simple::State(State::Root) => of.is_root(r),
             Simple::State(State::Scope) | Simple::NestingRoot => of.is_scope(r),
@@ -580,7 +705,10 @@ impl Select {
             Simple::Nth(at) => {
                 let nth = of.selectors.nths[at as usize];
                 let Some(list) = nth.of else {
-                    return Asked::Is(nth.holds(place(nth.last, nth.typed)));
+                    return match memo.place(r, nth.last, nth.typed) {
+                        Some(place) => Asked::Is(nth.holds(place)),
+                        None => Asked::count(r, nth.last, nth.typed),
+                    };
                 };
                 return Asked::Frame(Frame::Count(Count {
                     nth: at,

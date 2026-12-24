@@ -3,7 +3,12 @@
 
 use crate::convert::{self, Now};
 use crate::select::Queries;
-use crate::{BUILT, collection, event, handler, platform, reflect, script, storage, tasks};
+use crate::style::Blocks;
+use crate::visit::Happened;
+use crate::{
+    BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
+    search_params, sheets, storage, tasks, url_record,
+};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -64,12 +69,10 @@ pub const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Ne
 /// The interface's constructor among its `Built`.
 pub const NEW: &str = "constructor";
 
-/// What iterates over pairs, and what `forEach` takes: any two values.
-const PAIRS: [&str; 4] = ["entries", "forEach", "keys", "values"];
-static EACH: [Argument; 2] = [
-    (renderer_idl::ANY, Given::Required),
-    (renderer_idl::ANY, Given::Optional),
-];
+/// The interface's legacy factory function among its `Built`.
+pub const FACTORY: &str = "factory";
+/// The algorithm of a stringifier that is no attribute.
+const STRINGIFIER: &str = "toString";
 
 /// What a function of script does for a member.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -132,6 +135,13 @@ pub struct Web {
     pub content_loaded: Machine,
     pub execute: Machine,
     pub loaded: Machine,
+    /// Those of `url_record` and `search_params`.
+    pub parse_address: Machine,
+    pub encode: Machine,
+    pub divide: Machine,
+    pub write_form: Machine,
+    /// The prototypes of the iterators of the interfaces whose declaration has pairs.
+    pub iterators: Vec<(Home, builtins::Home)>,
     pub idle: Machine,
     /// Those of `fetch` and `body`.
     pub fetched: Machine,
@@ -140,6 +150,37 @@ pub struct Web {
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
+    /// `observer::notify` and `timeline::notify`.
+    pub notify: Machine,
+    pub observe: Machine,
+    /// Those of `module`, and the native that reports a rejection.
+    pub arrived: Machine,
+    pub run_module: Machine,
+    pub import_map: Machine,
+    pub javascript: Machine,
+    pub activate: Machine,
+    pub restore: Machine,
+    /// That of `details`.
+    pub toggle: Machine,
+    /// Those of `submission` and of `validity`.
+    pub submit: Machine,
+    pub depart: Machine,
+    pub validate: Machine,
+    /// That of `request`.
+    pub answers: Machine,
+    /// Those of `form_data` and of `file_reader`.
+    pub collect: Machine,
+    pub reads_file: Machine,
+    /// That of `kept`.
+    pub keep: Machine,
+    pub reset: Machine,
+    pub exchange: Machine,
+    pub extract: Machine,
+    pub parse_document: Machine,
+    pub serialize: Machine,
+    pub rejects: u32,
+    /// `history::traverse`.
+    pub traverse: Machine,
     /// `forward`.
     forward: Machine,
     /// Those of `storage`, and the numbers of the functions that begin them.
@@ -161,6 +202,9 @@ pub struct Thread {
     pub threw: Vec<String>,
     /// What a page came to that is not built and that it can go on without, until who runs it is told.
     pub missed: Vec<&'static str>,
+    /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
+    pub notes: bool,
+    pub happened: Vec<Happened>,
     pub html: Html,
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
@@ -168,6 +212,8 @@ pub struct Thread {
     pub request: Name,
     pub handlers: handler::Names,
     pub queries: Queries,
+    pub styles: Blocks,
+    pub sheets: sheets::Read,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
@@ -217,7 +263,7 @@ impl Web {
             Side::Set => format!("Failed to set the '{name}' property on '{of}'"),
             Side::Get => format!("Failed to read the '{name}' property from '{of}'"),
             Side::Call => format!("Failed to execute '{name}' on '{of}'"),
-            Side::New => format!("Failed to construct '{of}'"),
+            Side::New => format!("Failed to construct '{name}'"),
         };
         format!("{which}: {why}")
     }
@@ -226,7 +272,10 @@ impl Web {
     pub fn message(&self, context: i32, why: &str) -> String {
         if why.starts_with(|c: char| c.is_ascii_lowercase()) {
             let why = match self.bound[(context >> 8) as usize].side {
-                Side::Set => format!("The provided value {why}"),
+                Side::Set => match why.strip_prefix("is not of type ") {
+                    Some(name) => format!("Failed to convert value to {name}"),
+                    None => format!("The provided value {why}"),
+                },
                 _ => format!("parameter {} {why}", (context & 0xFF) + 1),
             };
             return self.refusal(context, &why);
@@ -351,7 +400,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let number = call.data();
     let bound = &web.bound[usize::from(number)];
     if bound.side == Side::New {
-        let of = bound.home.interface().name;
+        let of = bound.name;
         if matches!(bound.does, Does::Refuses) {
             return Err(
                 call.type_error(&format!("Failed to construct '{of}': Illegal constructor"))
@@ -474,6 +523,35 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
     gives.map(|v| convert::given_back(store, call.mem, v))
 }
 
+/// Web IDL §3.7.7.1.1 Default toJSON operation: a new object with the attributes of the interface and of those it inherits from, by
+/// their getters, which run no code of the page. An interface that has the operation has no attribute of a type without a JSON form.
+pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let web = web(call.interpreter.store);
+    let mut chain = vec![web.home(call.data())];
+    while let Some(above) = chain[chain.len() - 1].interface().parent {
+        chain.push(above);
+    }
+    let above = call
+        .interpreter
+        .intrinsic(call.mem, Intrinsic::ObjectPrototype);
+    let made = call
+        .interpreter
+        .object_of(call.mem, Class::Ordinary, above, &[]);
+    for home in chain.into_iter().rev() {
+        let getters = web.bound.iter();
+        for bound in getters.filter(|of| of.home == home && of.side == Side::Get) {
+            let value = does_with(call, bound, &[])?;
+            let key = Key::of(
+                call.interpreter.store,
+                call.interpreter.store.name(bound.name),
+            );
+            call.interpreter
+                .define_own(call.mem, made, key, value, PLAIN);
+        }
+    }
+    Ok(Value::object(made))
+}
+
 /// Web IDL §3.7.6 Attributes, the setter of one with [PutForwards]: the attribute of the object in `A` whose name is in `B` is an
 /// object, whose own of the name in `C` gets the value in `D`.
 fn forward(s: &mut Step<'_, '_>) -> Next {
@@ -539,11 +617,11 @@ pub fn tables() -> Tables {
         Machine::native(number)
     };
     let mut bound = Vec::new();
-    let convert = machine(&mut tables, "convert", 5, convert::convert);
+    let convert = machine(&mut tables, "convert", 6, convert::convert);
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
-    let dispatch = machine(&mut tables, "dispatch", 6, crate::target::dispatch);
+    let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
@@ -553,7 +631,7 @@ pub fn tables() -> Tables {
     let frame = machine(&mut tables, "frame", 4, tasks::frame);
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
-    let content_loaded = machine(&mut tables, "content_loaded", 0, tasks::content_loaded);
+    let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
     let execute = machine(&mut tables, "execute", 2, script::execute);
     let loaded = machine(&mut tables, "loaded", 1, script::loaded);
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
@@ -562,18 +640,52 @@ pub fn tables() -> Tables {
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
+    let arrived = machine(&mut tables, "arrived", 1, module::arrived);
+    let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
+    let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
+    let activate = machine(&mut tables, "activate", 2, crate::activation::activate);
+    let exchange = machine(&mut tables, "exchange", 1, crate::exchange::proceed);
+    let extract = machine(&mut tables, "extract", 1, crate::body::extract);
+    let parse_document = machine(
+        &mut tables,
+        "parse_document",
+        2,
+        crate::markup::parse_document,
+    );
+    let serialize = machine(&mut tables, "serialize", 6, |s| {
+        crate::markup::serialize(s, false)
+    });
+    let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
+    let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
+    let reads_file = machine(&mut tables, "reads_file", 1, crate::file_reader::reads);
+    let answers = machine(&mut tables, "answers", 0, crate::request::answers);
+    let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
+    let depart = machine(&mut tables, "depart", 2, crate::history::depart);
+    let validate = machine(&mut tables, "validate", 2, crate::validity::validate);
+    let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
+    let restore = machine(&mut tables, "restore", 1, crate::history::restore);
+    let keep = machine(&mut tables, "keep", 4, crate::kept::write);
+    let run_module = machine(&mut tables, "run_module", 1, module::run);
+    let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
+    let traverse = machine(&mut tables, "traverse", 3, crate::history::traverse);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
-    let write_named = machine(&mut tables, "write_named", 0, storage::writes_name);
+    let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
     let mut function = |run| {
         let number = tables.natives.len() as u32;
         let native = Native::of(0, "", 0, Run::Now(run)).role(Role::Loose);
         tables.natives.push(native);
         number
     };
-    let reads_named = function(storage::read_named);
-    let writes_named = function(storage::write_named);
-    for interface in &INTERFACES {
+    let rejects = function(module::rejects);
+    let reads_named = function(named::read_named);
+    let writes_named = function(named::write_named);
+    let parse_address = machine(&mut tables, "parse_address", 5, url_record::parse);
+    let encode = machine(&mut tables, "encode", 0, url_record::encode);
+    let divide = machine(&mut tables, "divide", 4, search_params::divide);
+    let write_form = machine(&mut tables, "write_form", 3, search_params::write);
+    for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
             "DOMException" => Intrinsic::ErrorPrototype as builtins::Home,
@@ -598,17 +710,35 @@ pub fn tables() -> Tables {
         unforgeable.extend(own.map(|(object, names)| (home, object, names)));
     }
     crate::ambient::console(&mut tables);
+    crate::css::namespace(&mut tables);
+    let pairs = |home: &Home| {
+        let iterable = home.interface().special.iterable;
+        built(*home).is_some() && iterable.is_some_and(|of| of.len() == 2)
+    };
+    let pairs: Vec<Home> = Home::all().filter(pairs).collect();
+    let iterators = pairs
+        .into_iter()
+        .map(|home| (home, iterable::members(&mut tables, home)));
+    let iterators = iterators.collect();
     tables.global = (Class::Platform, prototype_home(Home::Window));
+    let resolve = Native::of(
+        0,
+        "resolve",
+        1,
+        Run::Steps(0, crate::import_map::meta_resolve),
+    );
+    tables.resolve = Some(tables.natives.len() as u32);
+    tables.natives.push(resolve.role(Role::Later));
     tables.exotic = Exotic {
         own: |interpreter, mem, r, key| {
-            storage::own(interpreter, mem, r, key)
+            named::own(interpreter, mem, r, key)
                 .or_else(|| collection::own(interpreter, mem, r, key))
         },
         indices: collection::indices,
-        names: storage::names,
-        reads: storage::reads,
-        writes: storage::writes,
-        deletes: storage::deletes,
+        names: named::names,
+        reads: named::reads,
+        writes: named::writes,
+        deletes: named::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.
     for of in &mut bound {
@@ -637,12 +767,40 @@ pub fn tables() -> Tables {
         content_loaded,
         execute,
         loaded,
+        parse_address,
+        encode,
+        divide,
+        write_form,
+        iterators,
         idle,
         fetched,
         consumed,
         promised,
         clone,
         deliver,
+        notify,
+        observe,
+        arrived,
+        run_module,
+        import_map,
+        javascript,
+        activate,
+        restore,
+        toggle,
+        submit,
+        depart,
+        validate,
+        answers,
+        collect,
+        reads_file,
+        keep,
+        reset,
+        exchange,
+        extract,
+        parse_document,
+        serialize,
+        rejects,
+        traverse,
         forward,
         read_named,
         write_named,
@@ -656,18 +814,22 @@ pub fn tables() -> Tables {
             prints_errors: false,
             threw: Vec::new(),
             missed: Vec::new(),
+            notes: false,
+            happened: Vec::new(),
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
             handlers: handler::Names::new(store),
             queries: Queries::default(),
+            styles: Blocks::default(),
+            sheets: sheets::Read::default(),
         })
     };
     tables
 }
 
-/// The algorithms of an interface that a page finds: one of `BUILT`, or an HTML element's whose every member reflects.
-fn built(home: Home) -> Option<Vec<Built>> {
+/// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
+pub fn built(home: Home) -> Option<Vec<Built>> {
     if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
         return Some(of.1.concat());
     }
@@ -681,12 +843,8 @@ fn built(home: Home) -> Option<Vec<Built>> {
         }
         return Some(event::NEW_ONE.to_vec());
     }
-    let reflects = |member: &Member| match &member.what {
-        What::Attribute(_, _, Some(how)) => how.reads && reflect::is_built(how),
-        _ => handler::is_one(member),
-    };
-    let is_whole = home.is(Home::HTMLElement) && home.interface().members.iter().all(reflects);
-    is_whole.then(Vec::new)
+    // An element of the interface is made whatever stands of it, so its constructor is there to ask what an element is.
+    home.is(Home::HTMLElement).then(Vec::new)
 }
 
 fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
@@ -727,6 +885,23 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     });
     native.is = Some(constructor_home(home));
     tables.natives.push(native);
+    let factory = of.iter().flatten().find(|built| built.name == FACTORY);
+    if let Some(built) = factory {
+        let (name, takes) = interface.factory.expect("a factory of the interface");
+        let bound_to = Bound {
+            home,
+            name,
+            side: Side::New,
+            flags: 0,
+            does: Does::Built(built.does),
+            takes: vec![takes],
+            promises: false,
+        };
+        let native = self::native(bound, Intrinsic::Global as builtins::Home, bound_to);
+        tables
+            .natives
+            .push(native.role(Role::Factory(prototype_home(home))));
+    }
     let tag = Constant::Text(interface.name);
     tables
         .constants
@@ -754,7 +929,9 @@ fn members(
         let name = built.name.strip_prefix("static ").unwrap_or(built.name);
         let has = interface.members.iter().any(|member| member.name == name);
         assert!(
-            has || built.name == NEW || interface.special.iterable.is_some(),
+            has || built.name == NEW
+                || built.name == FACTORY
+                || built.name == STRINGIFIER && interface.special.stringifier == Some(""),
             "{} has no member {}",
             interface.name,
             built.name
@@ -825,9 +1002,12 @@ fn members(
         }
     }
     if let Some(of_text) = interface.special.stringifier
-        && let Some(built) = of.iter().find(|built| built.name == of_text)
+        && let Some(built) = of.iter().find(|built| match of_text {
+            "" => built.name == STRINGIFIER,
+            of_text => built.name == of_text,
+        })
     {
-        // Web IDL §3.7.8 Stringifiers, of an attribute.
+        // Web IDL §3.7.8 Stringifiers, of an attribute or with an algorithm of its own.
         let of = Bound {
             home,
             name: "toString",
@@ -851,27 +1031,6 @@ fn members(
                 let same = Constant::Same(Intrinsic::ArrayPrototype, name);
                 tables.constants.push((object, name, same, PLAIN));
             }
-        }
-    }
-    // Web IDL §3.7.9 Iterable declarations, of pairs.
-    for built in of.iter().filter(|_| !interface.special.indexed_getter) {
-        if !PAIRS.contains(&built.name) || interface.special.iterable.is_none() {
-            continue;
-        }
-        let of = Bound {
-            home,
-            name: built.name,
-            side: Side::Call,
-            flags: 0,
-            does: Does::Built(built.does),
-            takes: vec![if built.name == "forEach" { &EACH } else { &[] }],
-            promises: false,
-        };
-        let native = native(bound, object, of).role(Role::Fixed(PLAIN));
-        tables.natives.push(native);
-        if built.name == "entries" {
-            let same = Constant::SameAs(object, "entries");
-            tables.constants.push((object, "@@iterator", same, HIDDEN));
         }
     }
     let hidden = |member: &&Member| {

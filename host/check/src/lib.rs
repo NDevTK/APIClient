@@ -1,4 +1,4 @@
-//! engine/host/check.h's regimes in Rust. `debug_assert!` is DCHECK: armed in the host-dev profile, compiled
+//! Chromium's CHECK and DCHECK (base/check.h) in Rust. `debug_assert!` is DCHECK: armed in the host-dev profile, compiled
 //! out in release. `assert!`, `panic!` and `expect` are CHECK: always fatal, and with `panic = "abort"` the
 //! process ends at the violated invariant. `dfail!` is DFAIL: fatal in dev, and in release it records its site
 //! as reached and continues on the code beneath it. Every record is one JSON line written with one write(2),

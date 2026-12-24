@@ -6,10 +6,13 @@
 //!
 //!   cd renderer_process && cargo test
 
+use apiclient_messages::records::{Content, Long, Record, Runs};
+use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
 use apiclient_messages::{
-    Bytes, Document, Finding, Reader, Sink, Source, Str, ToHost, ToRenderer, Waits, frame,
+    Bytes, Cache, Credentials, Destination, Document, Filter, Finding, List, Mode, Reader,
+    Redirect, Request, Sink, Source, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
-use apiclient_renderer::{Broken, Event, Renderer};
+use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{
     Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel, lockdown,
@@ -79,13 +82,11 @@ impl Heard {
     }
 
     fn commit(&mut self, number: u32, address: &str, name: &str, bytes: &[u8]) {
-        self.renderer.say(&ToRenderer::Commit {
-            document: Document(number),
-            address: Str::new(address).expect("a short address"),
+        let opens = Opens {
             name: Str::new(name).expect("a short name"),
-            work: WORK,
-        });
-        self.renderer.body(Document(number), bytes);
+            ..opens(address)
+        };
+        self.renderer.open(Document(number), WORK, &opens, bytes);
     }
 
     /// Closes the channel. A renderer ends by itself then.
@@ -99,15 +100,60 @@ impl Heard {
     }
 }
 
+fn opens(address: &str) -> Opens {
+    Opens::at(address).expect("a short address")
+}
+
+/// What a server that has the pages of testing/findings says to a request, which leaves only where a visit makes it.
+fn server(asked: &Asked) -> Answer {
+    if asked.way.forced || asked.way.pinned {
+        return Answer::Unsent;
+    }
+    let address = asked
+        .address
+        .split(['?', '#'])
+        .next()
+        .expect("a first part");
+    let path = address
+        .splitn(4, '/')
+        .nth(3)
+        .expect("an address has a path");
+    let file = findings_directory().join("pages").join(path);
+    let (status, body) = match std::fs::read(file) {
+        Ok(body) => (200, body),
+        Err(_) => (404, Vec::new()),
+    };
+    Answer::Reply(reply(&asked.address, status, body))
+}
+
+fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
+    Reply {
+        address: address.to_owned(),
+        redirected: false,
+        filter: Filter::Basic,
+        status,
+        status_text: Vec::new(),
+        headers: Vec::new(),
+        body,
+    }
+}
+
 /// What a renderer said of one document until it rested.
 #[derive(Default, Debug)]
 struct Said {
     findings: Vec<Finding>,
     gaps: Vec<String>,
     threw: Vec<String>,
+    asked: Vec<Asked>,
+    records: Vec<Record>,
+    did: Vec<(u32, Did)>,
 }
 
 fn solve(heard: &mut Heard, number: u32) -> Said {
+    solve_with(heard, number, server)
+}
+
+fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> Said {
     let mut said = Said::default();
     loop {
         match heard.next() {
@@ -120,6 +166,15 @@ fn solve(heard: &mut Heard, number: u32) -> Said {
             Event::Said(ToHost::Threw { document, what }) if document.0 == number => {
                 said.threw.push(what.to_string());
             }
+            Event::Asked(asked) if asked.document.0 == number => {
+                heard.renderer.answer(asked.request, server(&asked), 5);
+                said.asked.push(*asked);
+            }
+            Event::Long(document, long) if document.0 == number => match *long {
+                Long::Record { record } => said.records.push(record),
+                Long::Did { at, did } => said.did.push((at, did)),
+                Long::Sighting { .. } => {}
+            },
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             event => panic!("document {number} is solved, and there came {event:?}"),
         }
@@ -283,6 +338,7 @@ fn two_documents_are_solved_beside_each_other() {
     while resting.len() < 2 {
         match heard.next() {
             Event::Said(ToHost::Found { document, .. }) => found.push(document.0),
+            Event::Long(..) => {}
             Event::Said(ToHost::Resting { document, .. }) => {
                 resting.insert(document.0);
             }
@@ -303,11 +359,281 @@ fn a_long_document_is_whole() {
     heard.end();
 }
 
+/// A request crosses with all of its parts, however many messages they take, and its answer comes back so. One that failed and one
+/// that did not leave are told apart, and a path that did not ask first has the answer too.
+fn requests_are_asked_and_answered() {
+    const LONG: usize = 3 * ToRenderer::BODY + 7;
+    const VALUE: usize = ToRenderer::HEADER_VALUE;
+    let page = format!(
+        "<p id=p></p><script>
+        var p = document.getElementById('p');
+        function shown() {{ p.insertAdjacentHTML('beforeend', name); }}
+        async function all() {{
+            var body = new Array({LONG} + 1).join('b');
+            var r = await fetch('/api?q=1#f', {{ method: 'POST', body: body, headers: {{ 'X-One': '\\u00e9', 'x-two': '2' }},
+                credentials: 'include', cache: 'no-store', redirect: 'manual' }});
+            var text = await r.text();
+            if (r.status == 201 && r.statusText == 'Made' && r.headers.get('x-long').length == {VALUE} && r.url.endsWith('/there') && r.redirected
+                && text.length == {LONG} && text[{LONG} - 1] == 'r') p.innerHTML = name;
+            try {{ await fetch('/fails'); }} catch (e) {{ if (name == 'other') await fetch('/other'); }}
+        }}
+        all();
+        </script><img src='/a.png' onload='shown()'><script src='/s.js'></script>",
+    );
+    let server = |asked: &Asked| {
+        if asked.way.forced || asked.way.pinned {
+            return Answer::Unsent;
+        }
+        let made = |body| reply(&asked.address, 200, body);
+        Answer::Reply(match &asked.address[..] {
+            "http://a.test/api?q=1#f" => Reply {
+                status: 201,
+                status_text: b"Made".to_vec(),
+                address: "http://a.test/there".to_owned(),
+                redirected: true,
+                headers: vec![("x-long".to_owned(), vec![b'l'; VALUE])],
+                ..made(vec![b'r'; LONG])
+            },
+            "http://a.test/a.png" => made(PNG.to_vec()),
+            "http://a.test/s.js" => made(b"document.write(name)".to_vec()),
+            _ => return Answer::Failed,
+        })
+    };
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    heard.commit(1, "http://a.test/", "", page.as_bytes());
+    let said = solve_with(&mut heard, 1, server);
+    heard.end();
+    let asked = |address: &str| {
+        let mut of = said.asked.iter();
+        of.find(|asked| asked.address == address)
+            .unwrap_or_else(|| panic!("nothing asked for {address}: {said:?}"))
+    };
+    let api = asked("http://a.test/api?q=1#f");
+    assert_eq!(api.method, "POST");
+    assert_eq!(api.body, Some(vec![b'b'; LONG]));
+    let header = |name: &str, value: &[u8]| (name.to_owned(), value.to_vec());
+    let headers = [
+        header("X-One", b"\xE9"),
+        header("x-two", b"2"),
+        header("Content-Type", b"text/plain;charset=UTF-8"),
+    ];
+    assert_eq!(api.headers, headers);
+    let how = (&api.mode, &api.credentials, &api.cache, &api.redirect);
+    let stated = (
+        &Mode::Cors,
+        &Credentials::Include,
+        &Cache::NoStore,
+        &Redirect::Manual,
+    );
+    assert_eq!((how, &api.destination), (stated, &Destination::None));
+    let script = asked("http://a.test/s.js");
+    let (mode, destination) = (&script.mode, &script.destination);
+    assert_eq!((mode, destination), (&Mode::NoCors, &Destination::Script));
+    assert!(asked("http://a.test/other").way.pinned, "{said:?}");
+    // Each request has its record, which names it by the zone's number and holds its body whole.
+    for of in &said.asked {
+        let record = said
+            .records
+            .iter()
+            .find(|record| record.asked == Some(of.request.0));
+        let record = record.unwrap_or_else(|| panic!("{} has no record", of.address));
+        let whole = |runs: &Runs| -> String {
+            runs.iter()
+                .map(|run| run.text.as_deref().expect("it left"))
+                .collect()
+        };
+        assert_eq!(
+            (whole(&record.method), whole(&record.address)),
+            (of.method.clone(), of.address.clone())
+        );
+        match (&record.body, &of.body) {
+            (Some(Content::Text { runs, .. }), Some(sent)) => {
+                assert_eq!(whole(runs).as_bytes(), sent)
+            }
+            (record, sent) => assert!(
+                record.is_none() && sent.is_none(),
+                "{record:?} and {sent:?}"
+            ),
+        }
+    }
+    assert_eq!(said.findings.len(), 3, "{:?}", said.findings);
+}
+
+/// Each element and import asks with the destination of its own, and what comes back is used as that.
+fn each_destination_crosses() {
+    let page = b"<link rel=stylesheet href=/s.css><img src=/a.png><p id=p></p><script src=/s.js></script>
+        <script type=module>
+        import json from '/j.json' with { type: 'json' };
+        import text from '/t.txt' with { type: 'text' };
+        await fetch('/f');
+        if (json.is && text == 'text' && getComputedStyle(p).display == 'inline') document.body.innerHTML = name;
+        </script>";
+    let server = |asked: &Asked| {
+        if asked.way.forced || asked.way.pinned {
+            return Answer::Unsent;
+        }
+        let made = |kind: &str, body: &[u8]| {
+            Answer::Reply(Reply {
+                headers: vec![("Content-Type".to_owned(), kind.as_bytes().to_vec())],
+                ..reply(&asked.address, 200, body.to_vec())
+            })
+        };
+        match &asked.address[..] {
+            "http://a.test/s.css" => made("text/css", b"p { display: inline }"),
+            "http://a.test/a.png" => made("image/png", PNG),
+            "http://a.test/j.json" => made("application/json", b"{\"is\":true}"),
+            "http://a.test/t.txt" => made("text/plain", b"text"),
+            _ => made("text/javascript", b""),
+        }
+    };
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    heard.commit(1, "http://a.test/", "", page);
+    let said = solve_with(&mut heard, 1, server);
+    heard.end();
+    let asked: BTreeMap<_, _> = said
+        .asked
+        .iter()
+        .map(|of| {
+            (
+                of.address.rsplit('/').next().expect("a name"),
+                of.destination.name(),
+            )
+        })
+        .collect();
+    let stated = [
+        ("a.png", "image"),
+        ("f", ""),
+        ("j.json", "json"),
+        ("s.css", "style"),
+        ("s.js", "script"),
+        ("t.txt", "text"),
+    ];
+    assert_eq!(asked, BTreeMap::from(stated));
+    assert_eq!(said.findings.len(), 1, "{:?}", said.findings);
+}
+
+/// An image of 3 by 2.
+const PNG: &[u8] = b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x00\x03\x00\x00\x00\x02\x08\x00\x00\x00\x00\xB8\x1F9\xC6\x00\x00\x00\x0BIDATx\xDAc`\x80\x00\x00\x00\x08\x00\x01\x24\xFC\x04r\x00\x00\x00\x00IEND\xAEB`\x82";
+
 /// Whether a renderer broke the conversation as it should have.
 type IsExpected = fn(&Broken) -> bool;
 
+/// A page finds what the visit has, and says of its own path, and of no other, what it did and when.
+fn a_visit_finds_what_another_left() {
+    const FIRST: &str = "<title>one</title><script>
+        document.cookie = 'c=1; path=/'; localStorage.a = 'b'; sessionStorage.clear(); delete localStorage.a;
+        history.pushState({ n: 7 }, '', '/q'); history.replaceState({ n: 8 }, '');
+        if (name === 'other') { document.cookie = 'other=1'; location = '/other'; }
+        setTimeout(() => { document.title = 'late'; history.go(-3); location.href = '/next'; }, 2000);</script>";
+    const SECOND: &str = "<title></title><a href=/to target=there></a><script>
+        document.title = [document.referrer, document.cookie, localStorage.a, sessionStorage.b, history.state.n, history.length];
+        document.links[0].click(); location.reload();</script>";
+    let text = |of: &str| Str::new(of).expect("short");
+    let title = |of: &str| Did::Title { title: text(of) };
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let before = Opens {
+        before: 2,
+        ..opens("https://a.test/p")
+    };
+    heard
+        .renderer
+        .open(Document(1), WORK, &before, FIRST.as_bytes());
+    let first = solve(&mut heard, 1);
+    assert_eq!(first.gaps, Vec::<String>::new());
+    let states = first.did.iter().filter_map(|(_, did)| match did {
+        Did::Entry { state, .. } => Some(state.clone()),
+        _ => None,
+    });
+    let states: Vec<_> = states.collect();
+    assert_ne!(states[0], states[1]);
+    let entry = |state: &Bytes<_>, how| Did::Entry {
+        address: text("https://a.test/q"),
+        state: state.clone(),
+        how,
+    };
+    let stored = |value: Option<&str>| Did::Stored {
+        area: Area::Local,
+        key: Some(text("a")),
+        value: value.map(text),
+    };
+    let leaves = |to: Target| Did::Leaves { to };
+    let next = Target {
+        method: Str::new("GET").expect("short"),
+        address: text("https://a.test/next"),
+        headers: List::new(Vec::new()).expect("short"),
+        body: None,
+        replaces: false,
+        window: text(""),
+        policy: Str::new("").expect("short"),
+        is_download: false,
+    };
+    let expected = [
+        Did::Cookie {
+            cookie: text("c=1; path=/"),
+        },
+        stored(Some("b")),
+        Did::Stored {
+            area: Area::Session,
+            key: None,
+            value: None,
+        },
+        stored(None),
+        entry(&states[0], How::Pushed),
+        entry(&states[1], How::Replaced),
+        title("one"),
+        Did::ContentLoaded,
+        Did::Loaded,
+        title("late"),
+        leaves(next.clone()),
+        Did::Goes { delta: Delta(-3) },
+    ];
+    let mut said: Vec<_> = first.did.iter().map(|(_, did)| did.clone()).collect();
+    // The title is seen where a run of the path ends, which is none of the page's own moments.
+    let key = |did: &Did| expected.iter().position(|of| of == did);
+    said.sort_by_key(key);
+    assert_eq!(said, expected);
+    assert!(first.did.iter().all(|(at, did)| {
+        let is_late = key(did).expect("one of them") > 8;
+        (*at >= 2000) == is_late
+    }));
+    let item = |key: &str, value: &str| Item {
+        key: text(key),
+        value: text(value),
+    };
+    let found = Opens {
+        referrer: text("https://b.test/"),
+        cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
+        local: List::new(vec![item("a", "l")]).expect("short"),
+        session: List::new(vec![item("b", "s")]).expect("short"),
+        state: states[1].clone(),
+        before: 1,
+        behind: 1,
+        ..opens("https://a.test/q")
+    };
+    heard
+        .renderer
+        .open(Document(2), WORK, &found, SECOND.as_bytes());
+    let second = solve(&mut heard, 2);
+    let title = title("https://b.test/,c=1,l,s,8,3");
+    let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
+    assert!(
+        did.contains(&title) && did.contains(&Did::Reloads),
+        "{did:?}"
+    );
+    let to = did.iter().find_map(|did| match did {
+        Did::Leaves { to } => Some(to),
+        _ => None,
+    });
+    let to = to.unwrap_or_else(|| panic!("{did:?}"));
+    assert_eq!(
+        (&to.method[..], &to.address[..], &to.window[..]),
+        ("GET", "https://a.test/to", "there")
+    );
+    heard.end();
+}
+
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
-fn breaks() -> [(&'static str, Option<IsExpected>); 10] {
+fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
     [
         ("honest", None),
@@ -320,6 +646,10 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 10] {
         ("early", Some(|b| *b == Broken::Order(Document(2)))),
         ("twice", Some(|b| *b == Broken::Order(Document(1)))),
         ("cut", Some(|b| *b == Broken::Cut)),
+        ("between", Some(|b| *b == Broken::Request(Request(1)))),
+        ("again", Some(|b| *b == Broken::Request(Request(1)))),
+        ("beyond", Some(|b| *b == Broken::Request(Request(2)))),
+        ("half", Some(|b| *b == Broken::Cut)),
     ]
 }
 
@@ -352,6 +682,33 @@ fn stand_in(mode: &str) -> ! {
             waits: Waits::Nothing,
         })
     };
+    let ask = |request, headers, bytes| {
+        frame(&ToHost::Ask {
+            document: Document(1),
+            request: Request(request),
+            at: 0,
+            way: Way {
+                forced: false,
+                pinned: false,
+            },
+            method: Str::new("GET").expect("short"),
+            address: Str::new("http://a.test/").expect("short"),
+            mode: Mode::Cors,
+            credentials: Credentials::Omit,
+            cache: Cache::Default,
+            redirect: Redirect::Follow,
+            destination: Destination::None,
+            integrity: Str::new("").expect("short"),
+            headers,
+            bytes,
+        })
+    };
+    let bytes_of = |request| {
+        frame(&ToHost::AskBytes {
+            request: Request(request),
+            bytes: Bytes::new(*b"abc").expect("short"),
+        })
+    };
     let changed = |mut bytes: Vec<u8>, at: usize, byte: u8| {
         bytes[at] = byte;
         bytes
@@ -368,10 +725,21 @@ fn stand_in(mode: &str) -> ! {
         "early" => resting(2),
         "twice" => [resting(1), resting(1)].concat(),
         "cut" => gap(1, "a")[..7].to_vec(),
+        // One of its headers is owed.
+        "between" => [ask(1, 1, None), gap(1, "a")].concat(),
+        "again" => [ask(1, 0, None), ask(1, 0, None)].concat(),
+        "beyond" => [
+            ask(1, 0, Some(3)),
+            bytes_of(1),
+            ask(2, 0, Some(2)),
+            bytes_of(2),
+        ]
+        .concat(),
+        "half" => [ask(1, 0, Some(6)), bytes_of(1)].concat(),
         mode => panic!("no stand-in is {mode}"),
     };
     channel.write_all(&said).expect("the zone's channel writes");
-    if mode == "cut" {
+    if matches!(mode, "cut" | "half") {
         std::process::exit(0);
     }
     // It never ends by itself: the zone ends it.
@@ -391,9 +759,12 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
         heard.commit(1, "http://a.test/", "", page);
         heard.renderer.say(&ToRenderer::Commit {
             document: Document(2),
-            address: Str::new("http://a.test/").expect("short"),
-            name: Str::new("").expect("short"),
             work: WORK,
+        });
+        heard.renderer.say(&ToRenderer::Opens {
+            document: Document(2),
+            bytes: Bytes::new(opens("http://a.test/").bytes()).expect("short"),
+            last: true,
         });
         heard.renderer.say(&ToRenderer::Body {
             document: Document(2),
@@ -415,7 +786,7 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
         };
         loop {
             match heard.next() {
-                Event::Said(_) => {}
+                Event::Said(_) | Event::Asked(_) => {}
                 Event::Broke(broken) => {
                     assert!(is_expected(&broken), "{mode}: {broken:?}");
                     println!("breaks {mode}: {broken:?}");
@@ -455,7 +826,6 @@ fn a_crash_is_stated() {
         args: &[program.as_os_str()],
         env: &[],
         read: &[],
-        code: None,
         channel: theirs,
         priority: Priority::UserBlocking,
     });
@@ -503,6 +873,9 @@ fn main() {
     rows_are_as_stated();
     two_documents_are_solved_beside_each_other();
     a_long_document_is_whole();
+    requests_are_asked_and_answered();
+    each_destination_crosses();
+    a_visit_finds_what_another_left();
     a_renderer_that_breaks_the_conversation_is_ended();
     a_crash_is_stated();
     println!("renderer_process: every test passed");

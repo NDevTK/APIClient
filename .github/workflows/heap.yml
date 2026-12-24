@@ -1,0 +1,45 @@
+# The heap crate (renderer/heap) under Miri, which finds undefined behaviour and data races. No change of that crate goes in
+# without it: its `unsafe` is judged here. It takes some twenty minutes, so it runs for a landing that touches the crate only.
+# Started by hand:
+#   gh api repos/<owner>/<repo>/actions/workflows/heap.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
+name: heap
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or full SHA)"
+        required: true
+        default: main
+
+run-name: "heap ${{ inputs.ref }}"
+
+concurrency:
+  group: heap
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - name: Stacked borrows, five orders of threads
+        working-directory: renderer
+        run: cargo miri test --locked -p renderer-heap --lib --tests
+        env:
+          MIRIFLAGS: -Zmiri-many-seeds=0..5
+      - name: Tree borrows
+        working-directory: renderer
+        run: cargo miri test --locked -p renderer-heap --lib --tests
+        env:
+          MIRIFLAGS: -Zmiri-tree-borrows

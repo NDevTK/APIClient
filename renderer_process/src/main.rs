@@ -2,10 +2,17 @@
 //! thread reads the channel; this one runs the documents and says what comes of them. It ends where the channel does.
 
 mod document;
+mod faces;
+mod records;
+mod requests;
+mod visit;
 
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
-use document::Document;
+use document::{Document, gap};
+use renderer_faces::FaceTable;
+use renderer_solver::Came;
+use requests::Requests;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::exit;
@@ -56,6 +63,9 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
     let mut running: VecDeque<Number> = VecDeque::new();
+    let mut requests = Requests::default();
+    // One for all documents: which font the machine has is the same for each path of each.
+    let mut faces = FaceTable::default();
     loop {
         let next = if running.is_empty() {
             Some(from.recv().expect("the listener ends the process"))
@@ -63,15 +73,17 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
             from.try_recv().ok()
         };
         match next {
-            Some(ToRenderer::Commit {
-                document,
-                address,
-                name,
-                work,
-            }) => {
-                let new = Document::new(&address, &name, work);
-                let was = documents.insert(document, new);
+            Some(ToRenderer::Commit { document, work }) => {
+                let was = documents.insert(document, Document::new(work));
                 assert!(was.is_none(), "{document:?} was committed twice");
+            }
+            Some(ToRenderer::Opens {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document);
+                of.expect("it was committed").opens(&bytes, last);
             }
             Some(ToRenderer::Body {
                 document,
@@ -86,14 +98,66 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
             }
             Some(ToRenderer::Solve { document, work }) => {
                 let of = documents.get_mut(&document);
-                of.expect("it was committed").work = work;
+                of.expect("it was committed").solve(work);
                 running.push_back(document);
+            }
+            Some(message) => {
+                let Some(message) = faces::hear(&mut faces, message) else {
+                    // A document that asked has nothing else to do, or goes on by itself.
+                    for (document, of) in &mut documents {
+                        if of.goes_on() {
+                            running.push_back(*document);
+                        }
+                    }
+                    continue;
+                };
+                if let Some((document, number, came)) = requests.hear(message) {
+                    let of = documents.get_mut(&document).expect("it was committed");
+                    let was = of.runs;
+                    of.came(number, came);
+                    if of.runs && !was {
+                        running.push_back(document);
+                    }
+                }
             }
             None => {
                 let document = running.pop_front().expect("one runs");
                 let of = documents.get_mut(&document).expect("it was committed");
-                if of.turn(QUANTUM, &mut |said| say(&said.of(document))) {
+                let waits = of.turn(QUANTUM, &mut |said| say(&said.of(document)));
+                // Each request behind what the page did before it: a cookie that it set, or an address that it took.
+                let asks = of.asks();
+                let mut did = of.did().into_iter();
+                let mut done = 0;
+                let mut say_did = |did| records::said(document, did).iter().for_each(say);
+                for ask in asks {
+                    did.by_ref().take(ask.behind - done).for_each(&mut say_did);
+                    done = ask.behind;
+                    match requests.ask(document, &ask) {
+                        Some(messages) => messages.iter().for_each(say),
+                        None => {
+                            say(&gap("a request that no message holds").of(document));
+                            of.came(ask.number, Came::Unsent);
+                        }
+                    }
+                }
+                did.for_each(say_did);
+                faces::asks(&mut faces).iter().for_each(say);
+                // Behind the requests, whose numbers they name.
+                let (records, sightings) = of.records();
+                let records = records.iter().map(|of| {
+                    let asked = of
+                        .asked
+                        .and_then(|number| requests.number(document, number));
+                    records::record(of, asked)
+                });
+                let sightings = sightings.iter().map(records::sighting);
+                for long in records.chain(sightings) {
+                    records::said(document, long).iter().for_each(say);
+                }
+                if of.runs {
                     running.push_back(document);
+                } else if of.rests(&waits) {
+                    say(&ToHost::Resting { document, waits });
                 }
             }
         }
@@ -101,6 +165,11 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
+        println!("apiclient-renderer-process {revision}");
+        return;
+    }
     let mut locked = lockdown(Role::Renderer, &[]);
     assert!(CHANNEL.set(locked.channel()).is_ok(), "it is set once");
     std::panic::set_hook(Box::new(crashed));

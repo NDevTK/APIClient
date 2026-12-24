@@ -7,8 +7,19 @@ name = "cookies"
 version = "0.0.0"
 
 [[package]]
+name = "fonts"
+version = "0.0.0"
+
+[[package]]
+name = "math"
+version = "0.0.0"
+
+[[package]]
 name = "renderer-base"
 version = "0.0.0"
+dependencies = [
+ "math",
+]
 
 [[package]]
 name = "renderer-compile"
@@ -18,7 +29,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -34,12 +45,14 @@ dependencies = [
 name = "renderer-css"
 version = "0.0.0"
 dependencies = [
+ "math",
  "renderer-base",
  "renderer-content",
  "renderer-dom",
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "url",
 ]
 
 [[package]]
@@ -51,6 +64,15 @@ dependencies = [
  "renderer-heap",
  "renderer-idl",
  "renderer-js",
+]
+
+[[package]]
+name = "renderer-faces"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-layout",
 ]
 
 [[package]]
@@ -77,12 +99,29 @@ version = "0.0.0"
 name = "renderer-js"
 version = "0.0.0"
 dependencies = [
+ "math",
  "renderer-base",
  "renderer-compile",
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
+]
+
+[[package]]
+name = "renderer-layout"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "unicode",
+ "url",
 ]
 
 [[package]]
@@ -103,7 +142,7 @@ name = "renderer-regexp"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -131,22 +170,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "renderer-unicode"
-version = "0.0.0"
-
-[[package]]
-name = "renderer-url"
-version = "0.0.0"
-dependencies = [
- "renderer-base",
- "renderer-unicode",
-]
-
-[[package]]
 name = "renderer-web"
 version = "0.0.0"
 dependencies = [
  "cookies",
+ "math",
  "renderer-base",
  "renderer-compile",
  "renderer-content",
@@ -156,5 +184,16 @@ dependencies = [
  "renderer-html",
  "renderer-idl",
  "renderer-js",
- "renderer-url",
+ "url",
+]
+
+[[package]]
+name = "unicode"
+version = "0.0.0"
+
+[[package]]
+name = "url"
+version = "0.0.0"
+dependencies = [
+ "unicode",
 ]

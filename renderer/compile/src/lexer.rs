@@ -249,21 +249,21 @@ fn is_line_end(c: u32) -> bool {
 fn is_space(c: u32) -> bool {
     match ASCII.get(c as usize) {
         Some(kind) => kind & SPACE != 0,
-        None => c == 0xFEFF || renderer_unicode::is_space_separator(c),
+        None => c == 0xFEFF || unicode::is_space_separator(c),
     }
 }
 
 fn is_word_start(c: u32) -> bool {
     match ASCII.get(c as usize) {
         Some(kind) => kind & WORD_START != 0,
-        None => renderer_unicode::is_id_start(c),
+        None => unicode::is_id_start(c),
     }
 }
 
 fn is_word(c: u32) -> bool {
     match ASCII.get(c as usize) {
         Some(kind) => kind & WORD != 0,
-        None => renderer_unicode::is_id_continue(c),
+        None => unicode::is_id_continue(c),
     }
 }
 

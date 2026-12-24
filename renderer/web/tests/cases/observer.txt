@@ -1,0 +1,53 @@
+# Google Chrome for Testing 159.0.8154.112
+no new throws TypeError Failed to construct 'MutationObserver': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+no callback throws TypeError Failed to construct 'MutationObserver': 1 argument required, but only 0 present.
+a number throws TypeError Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.
+no target throws TypeError Failed to execute 'observe' on 'MutationObserver': 1 argument required, but only 0 present.
+no node throws TypeError Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.
+no options throws TypeError Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.
+an old attribute without attributes throws TypeError Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.
+a filter without attributes throws TypeError Failed to execute 'observe' on 'MutationObserver': The options object may only set 'attributeFilter' when 'attributes' is true or not present.
+old data without data throws TypeError Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.
+no old attribute gives undefined
+no old data gives undefined
+[object MutationObserver] 1 1 constructor,disconnect,observe,takeRecords addedNodes,attributeName,attributeNamespace,constructor,nextSibling,oldValue,previousSibling,removedNodes,target,type
+a record by hand throws TypeError Failed to construct 'MutationRecord': Illegal constructor
+innerHTML: childList DIV   null +P,B -  
+innerHTML again: childList DIV   null +I -P,B  
+textContent: childList DIV   null +#text"x" -I  
+the same data: characterData #text"x"   "x" + -  
+an empty text: childList DIV   null + -#text"x"  
+once more: 
+no children: 
+a fragment: childList DIV   null +#text"1",U -  
+and of it: childList #document-fragment   null + -#text"1",U  
+a replaced child: childList DIV   null +S -#text"1"  U
+by itself: childList DIV   null + -S  U; childList DIV   null +S -  U
+a move: childList DIV   null + -S  U; childList DIV   null +S - U 
+by the one behind: childList DIV   null + -S U ; childList DIV   null +S -U  
+by the one before: childList DIV   null + -A S B; childList DIV   null +A -B S I
+by an empty fragment: childList DIV   null + -A S I
+before itself: childList DIV   null + -S  I; childList DIV   null +S -  I
+replaceWith: childList DIV   null +#text"v",Q -S  I
+replaceChildren with one of them: childList DIV   null +I -#text"v",Q,I  
+and with two: childList DIV   null + -I  ; childList DIV   null +I,#text"w" -  
+attributes: attributes DIV a  null + -  ; attributes DIV a  "1" + -  ; attributes DIV a  "1" + -  ; attributes DIV z urn:x null + -  ; attributes DIV class  null + -  ; attributes DIV class  "c" + -  ; attributes DIV data-x-y  null + -  ; attributes DIV t  null + -  
+what left still is: childList DIV   null + -S  ; characterData #text"u"   "t" + -  ; childList S   null +#text"k" - #text"u" 
+and once where it is again: attributes S id  null + -  
+normalize: characterData #text"abc"   "a" + -  ; childList DIV   null + -#text"b" #text"abc" #text"c"; characterData #text"abc"   "ab" + -  ; childList DIV   null + -#text"c" #text"abc" #text""; childList DIV   null + -#text"" #text"abc" 
+splitText: characterData #text"a"   "abc" + -  ; childList DIV   null +#text"bc" - #text"a" 
+outerHTML: childList DIV   null +Q,#text"z" -P #text"bc" 
+insertAdjacentHTML: childList DIV   null +Q,#text"z" - #text"z" 
+character data: characterData #text"n"   "a" + -  ; characterData #text"n"   "a!" + -  ; characterData #text"n"   "!" + -  ; characterData #text"n"   "" + -  
+adoptNode: childList DIV   null + -#text"n"  #text"bc"
+into another document: attributes DIV id  null + -  
+from there: characterData #text"p"   "bc" + -  
+nobody: 
+a filter: attributes DIV id  null + -  ; attributes DIV b  null + -  
+other options: childList DIV   null +#text"j" - #text"z" 
+and all again: characterData #text"k"   "j" + -  
+two that ask, one for the old: attributes EM id  null + -  ; attributes EM id  "1" + -  
+one that does not: attributes EM id  null + -  
+1 [object MutationRecord] [object NodeList] true 0 false true 0
+a template's contents: 
+observed: childList #document-fragment   null +I -B,#text"c"  ; childList #document-fragment   null +#text"d" - I 

@@ -1,6 +1,8 @@
 //! DOM §4.9 Interface Element, its attributes.
 
 use crate::collection::{self, Filter};
+use crate::control;
+use crate::details;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
@@ -8,6 +10,7 @@ use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::reflect::{is_space, lower};
 use crate::script;
+use crate::sheets;
 use crate::tokens;
 use crate::tree::{self, Mode};
 use renderer_base::Text;
@@ -16,6 +19,7 @@ use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, Step};
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
@@ -173,15 +177,44 @@ fn write(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
 /// DOM §4.9 "set an attribute value" and "remove an attribute", with the attribute change steps of HTML. Every member that writes
 /// an attribute does it here.
 pub fn change(call: &mut Call<'_, '_>, element: Ref<Node>, name: QName, value: Option<Value>) {
+    change_of(call.interpreter, call.mem, element, name, value);
+}
+
+pub fn change_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    name: QName,
+    value: Option<Value>,
+) {
+    let before = control::before(interpreter.store, mem, element, name);
+    let was_open = details::is_open(interpreter, mem, element);
     match value {
-        Some(value) => attributes::set(call.mem, element, name, value),
+        Some(value) => attributes::set(interpreter.store, mem, element, name, value),
         None => {
-            attributes::remove(call.mem, element, name);
+            attributes::remove(mem, element, name);
         }
     }
-    script::changed(call.interpreter, call.mem, element, name, value.is_some());
+    if let Some(before) = before {
+        control::changed(interpreter, mem, element, name, before);
+    }
+    script::changed(interpreter, mem, element, name, value.is_some());
+    details::changed(interpreter, mem, element, name, was_open);
     let value = value.unwrap_or(Value::NULL);
-    handler::changed(call.interpreter, call.mem, element, name, value);
+    handler::changed(interpreter, mem, element, name, value);
+}
+
+/// What an element that a parser or a clone made does for the attributes that it came with.
+pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    match mem.get(r).name() {
+        name if name == QName::html(Name::IMG) => script::update_image(interpreter, mem, r),
+        name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
+        // One that a script took away meanwhile loads where it goes in again.
+        _ if sheets::may_load(mem, r) && tree::is_connected(mem, r) => {
+            sheets::load(interpreter, mem, r, true);
+        }
+        _ => {}
+    }
 }
 
 /// Infra §4.6 "ASCII lowercase" of a name.
@@ -241,7 +274,7 @@ pub fn check_name(call: &mut Call<'_, '_>, i: usize) -> Result<(), Stop> {
     Err(exception::throw(call, "InvalidCharacterError", &why))
 }
 
-fn is_attribute_name(units: &[u16]) -> bool {
+pub fn is_attribute_name(units: &[u16]) -> bool {
     !units.is_empty()
         && !units
             .iter()

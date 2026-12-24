@@ -1,0 +1,11 @@
+# Fonts: the tables of one font, its measures, and the glyphs of a text. It runs in a sandbox and depends on nothing.
+[package]
+name = "fonts"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[workspace]

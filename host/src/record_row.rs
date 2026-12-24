@@ -8,12 +8,11 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, AttackerRoute, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow,
-    ParkedSearch, PartKind, Performer, Provenance, RecordClass, Row, RowKey,
+    ApiRow, Body, BodyContent, Feed, FindingRow, Param, PartKind, Provenance, RecordClass, Row,
+    RowKey,
 };
 
-use crate::panel_document::{RowRef, RowTone, RowView, Section};
-use crate::plain_words;
+use crate::panel_state::{RowRef, RowTone, RowView, Section};
 use crate::record_detail;
 use crate::request_text::RequestText;
 
@@ -35,22 +34,6 @@ pub struct Record {
     pub text: String,
     /// An endpoint's requests, what the page itself sent first, by the store's rows they are; empty for any other row.
     pub members: Vec<RowKey>,
-}
-
-/// The acts a JSON `acts` array (solver/act_list.h) states, in a few words; None where there is none.
-fn after_acts(json: &str) -> Option<String> {
-    let acts: serde_json::Value = serde_json::from_str(json).ok()?;
-    let kind = |a: &serde_json::Value| a.get("kind")?.as_str().map(str::to_owned);
-    let kinds: Vec<String> = acts.as_array()?.iter().filter_map(kind).collect();
-    match kinds.as_slice() {
-        [] => None,
-        [one] => Some(match one.as_str() {
-            "click" => "after a click".to_owned(),
-            "message" => "after a message".to_owned(),
-            k => format!("after a {k}"),
-        }),
-        more => Some(format!("after {} steps", more.len())),
-    }
 }
 
 /// The names a body holds at its top, or None where it has none: a text, an array or bytes.
@@ -80,37 +63,16 @@ pub fn attacker_part(a: &ApiRow) -> Option<String> {
     Some(format!("an attacker can choose: {}", parts.join(", ")))
 }
 
-/// What the payload of `p` that ran forced on the least rested on, which no attacker's page brings about.
-pub fn forced_on(p: &ParkedRow) -> Option<Vec<String>> {
-    let forced = p.searches.iter().filter(|s| !s.missing.is_empty());
-    let least = forced.min_by_key(|s| s.missing.len())?;
-    let needs = least.missing.iter();
-    Some(
-        needs
-            .map(|m| plain_words::missing(m, &p.partition))
-            .collect(),
-    )
-}
-
-/// Whether every search of `p` ended with a payload that ran only forced, and with no path an attacker reaches still open.
-pub fn only_forced(p: &ParkedRow) -> bool {
-    let ended = |s: &ParkedSearch| !s.missing.is_empty() && s.route != AttackerRoute::Open;
-    !p.searches.is_empty() && p.searches.iter().all(ended)
-}
-
 /// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
 /// words.
 fn when_sent(a: &ApiRow) -> Vec<String> {
-    let how = match (a.driven, a.provenance) {
-        (true, _) => "in code this visit did not run",
-        (_, Provenance::Observed) => "sent on this visit",
-        (_, Provenance::Derived) => "sent by the page's code",
-        (_, Provenance::Forced) => "behind a check this visit did not pass",
+    let how = match a.provenance {
+        Provenance::Observed => "sent on this visit",
+        Provenance::Derived => "sent by the page's code",
+        Provenance::Forced => "behind a check this visit did not pass",
     };
     // What an attacker has the page do says more than whether this visit did it.
     let mut said = vec![attacker_part(a).unwrap_or_else(|| how.to_owned())];
-    let acts = a.simplest().and_then(|w| w.acts.as_deref());
-    said.extend(acts.and_then(after_acts));
     said.extend(a.body.as_ref().and_then(fields_sent));
     if a.credentials
         .iter()
@@ -256,54 +218,6 @@ pub fn api(a: &ApiRow) -> Record {
     }
 }
 
-pub fn entry(e: &EntryRow) -> Record {
-    let by = match e.by {
-        _ if !e.reached => "only where the page does what it did not do on this visit",
-        Performer::Victim => "a person has to do it",
-        Performer::Attacker => "another page can do it",
-    };
-    let from: BTreeSet<String> = e
-        .sources
-        .iter()
-        .map(|s| plain_words::source(&s.name, &e.origin))
-        .collect();
-    let mut said = vec![by.to_owned()];
-    if !from.is_empty() {
-        let from: Vec<String> = from.into_iter().collect();
-        said.push(format!("the page reads {}", from.join(", ")));
-    }
-    let view = RowView {
-        key: RowRef::Row(RowKey::Record(e.partition.clone(), e.identity)),
-        lead: e.act.clone(),
-        main: record_detail::entry_sentence(e),
-        sub: String::new(),
-        tone: RowTone::Plain,
-    };
-    let handler = e.handler.as_deref().unwrap_or_default();
-    let text = lower(&[
-        &view.lead,
-        &view.main,
-        &said.join("\n"),
-        handler,
-        &e.listener,
-        &e.partition,
-    ]);
-    Record {
-        section: if e.reached {
-            Section::EntryPoints
-        } else {
-            Section::Unreached
-        },
-        view,
-        said,
-        learned: 0,
-        not_asked: false,
-        attacker: e.class == RecordClass::SecurityApi,
-        text,
-        members: Vec::new(),
-    }
-}
-
 pub fn finding(f: &FindingRow) -> Record {
     let mut said = vec![];
     if !f.not_asked.is_empty() {
@@ -350,84 +264,6 @@ pub fn finding(f: &FindingRow) -> Record {
 /// `n` `thing`s, in the singular for one.
 pub fn counted(n: u64, thing: &str) -> String {
     format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
-}
-
-/// The row of a search that proved nothing, while the solver `works` or once it does not.
-pub fn parked(p: &ParkedRow, works: bool) -> Record {
-    let sums = |(t, r), s: &ParkedSearch| (t + s.tried, r + s.reached);
-    let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    // What stopped a search that has nothing left to try, first and once however many instances ran it; a policy's
-    // refusal is named by its directive below.
-    let over = p.searches.iter().filter(|s| s.over);
-    let whys: BTreeSet<String> = over
-        .filter(|s| s.why.as_deref() != Some("policy"))
-        .filter_map(|s| plain_words::stopped_search(s, &p.search.sink))
-        .collect();
-    let mut said: Vec<String> = whys.into_iter().collect();
-    if p.searches.iter().any(|s| !s.over) {
-        said.insert(0, plain_words::open_search(works).to_owned());
-    }
-    let forced = only_forced(p);
-    if let Some(needs) = forced_on(p) {
-        let needs = needs.join(", and ");
-        if forced {
-            said = vec![format!("needs {needs}")];
-        } else {
-            said.push(format!("a payload ran only with {needs}"));
-        }
-    }
-    said.push(format!(
-        "{} tried, {reached} arrived there",
-        counted(tried, "payload")
-    ));
-    // Each directive once, however many policies and instances it refused a breakout in.
-    let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
-    let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
-    said.extend(directives.iter().map(|d| format!("blocked by {d}")));
-    // Each way to the sink is the senders one path needs together.
-    let ways = p.searches.iter().flat_map(|s| &s.sender_demand);
-    let ways: BTreeSet<String> = ways.map(|w| record_detail::senders(w)).collect();
-    if !ways.is_empty() {
-        let ways: Vec<String> = ways.into_iter().collect();
-        said.push(format!("needs {}", ways.join(", or ")));
-    }
-    let view = RowView {
-        key: RowRef::Row(RowKey::Parked(p.partition.clone(), p.search.clone())),
-        lead: String::new(),
-        main: record_detail::parked_sentence(p),
-        sub: String::new(),
-        tone: if forced {
-            RowTone::Plain
-        } else {
-            RowTone::Attacker
-        },
-    };
-    let text = lower(&[
-        &view.main,
-        &said.join("\n"),
-        &p.search.sink,
-        &p.search.source,
-        &p.partition,
-        if forced {
-            "not attacker reachable"
-        } else {
-            "not proven"
-        },
-    ]);
-    Record {
-        section: if forced {
-            Section::Forced
-        } else {
-            Section::Unproven
-        },
-        view,
-        said,
-        learned: 0,
-        not_asked: false,
-        attacker: !forced,
-        text,
-        members: Vec::new(),
-    }
 }
 
 /// The address `main` shows with `names` for its query, which its requests do not all carry alike.
@@ -487,7 +323,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         Provenance::Derived => 1,
         Provenance::Forced => 2,
     };
-    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, a.driven, near(a)));
+    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, near(a)));
     let mut read = BTreeSet::new();
     records.retain(|(_, a)| read.insert(as_read(&RequestText::new(a))));
     let rows: Vec<Record> = records.iter().map(|(_, a)| api(a)).collect();

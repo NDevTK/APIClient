@@ -35,6 +35,7 @@ use crate::base::net_errors::*;
 use crate::base::request_priority::{
     MAXIMUM_PRIORITY, MINIMUM_PRIORITY, NUM_PRIORITIES, RequestPriority,
 };
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::session_usage::SessionUsage;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
@@ -65,9 +66,7 @@ use crate::ssl::ssl_connection_status_flags::{
     SslVersion, ssl_connection_status_to_cipher_suite, ssl_connection_status_to_version,
 };
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
-use crate::url::url_constants::HTTPS_SCHEME;
+use url::Url;
 
 /// The largest DATA frame payload the session sends: a 16 KiB write less the frame header.
 pub const MAX_SPDY_FRAME_CHUNK_SIZE: i32 = (16 * 1024) - 9;
@@ -176,7 +175,8 @@ pub struct SpdyStreamRequest {
     stream_type: Cell<SpdyStreamType>,
     session: RefCell<WeakPtr<SpdySession>>,
     stream: RefCell<WeakPtr<SpdyStream>>,
-    url: RefCell<Gurl>,
+    /// None before `start_request` and once it is reset.
+    url: RefCell<Option<Url>>,
     priority: Cell<RequestPriority>,
     callback: RefCell<Option<CompletionOnceCallback>>,
     confirm_handshake_end: Cell<TimeTicks>,
@@ -192,7 +192,7 @@ impl SpdyStreamRequest {
             stream_type: Cell::new(SpdyStreamType::Bidirectional),
             session: RefCell::new(WeakPtr::null()),
             stream: RefCell::new(WeakPtr::null()),
-            url: RefCell::new(Gurl::default()),
+            url: RefCell::new(None),
             priority: Cell::new(MINIMUM_PRIORITY),
             callback: RefCell::new(None),
             confirm_handshake_end: Cell::new(TimeTicks::default()),
@@ -216,7 +216,7 @@ impl SpdyStreamRequest {
         &self,
         stream_type: SpdyStreamType,
         session: &WeakPtr<SpdySession>,
-        url: &Gurl,
+        url: &Url,
         can_send_early: bool,
         priority: RequestPriority,
         callback: CompletionOnceCallback,
@@ -227,11 +227,10 @@ impl SpdyStreamRequest {
         debug_assert!(self.session.borrow().get().is_none());
         debug_assert!(self.stream.borrow().get().is_none());
         debug_assert!(self.callback.borrow().is_none());
-        debug_assert!(url.is_valid(), "a stream's URL is valid");
         self.stream_type.set(stream_type);
         self.session.replace(session.clone());
         self.url
-            .replace(crate::base::url_util::simplify_url_for_request(url));
+            .replace(Some(crate::base::url_util::simplify_url_for_request(url)));
         self.priority.set(priority);
         self.callback.replace(Some(callback));
         self.detect_broken_connection.set(detect_broken_connection);
@@ -301,8 +300,11 @@ impl SpdyStreamRequest {
         self.stream_type.get()
     }
 
-    pub fn url(&self) -> Gurl {
-        self.url.borrow().clone()
+    pub fn url(&self) -> Url {
+        self.url
+            .borrow()
+            .clone()
+            .expect("a request that was started has a URL")
     }
 
     pub fn priority(&self) -> RequestPriority {
@@ -338,7 +340,7 @@ impl SpdyStreamRequest {
         self.stream_type.set(SpdyStreamType::Bidirectional);
         self.session.replace(WeakPtr::null());
         self.stream.replace(WeakPtr::null());
-        self.url.replace(Gurl::default());
+        self.url.replace(None);
         self.priority.set(MINIMUM_PRIORITY);
         self.callback.replace(None);
     }
@@ -671,7 +673,13 @@ impl SpdySession {
         // does not fail the session.
         let mut entries = self.accept_ch_entries_received_via_alps.borrow_mut();
         for entry in alps_decoder.get_accept_ch() {
-            let scheme_host_port = SchemeHostPort::from_url(&Gurl::from_bytes(&entry.origin));
+            let url = std::str::from_utf8(&entry.origin)
+                .ok()
+                .and_then(|url| Url::parse(url, None));
+            let Some(url) = url else {
+                continue;
+            };
+            let scheme_host_port = SchemeHostPort::from_url(&url);
             let serialized = scheme_host_port.serialize();
             if serialized.is_empty() || entry.origin != serialized.as_bytes() {
                 continue;
@@ -2080,7 +2088,7 @@ impl SpdySession {
         if err == ERR_HTTP_1_1_REQUIRED {
             let host_port_pair = self.spdy_session_key.host_port_pair();
             self.http_server_properties.set_http11_required(
-                &SchemeHostPort::new(HTTPS_SCHEME, host_port_pair.host(), host_port_pair.port()),
+                &SchemeHostPort::new("https", host_port_pair.host(), host_port_pair.port()),
                 self.spdy_session_key.network_anonymization_key(),
             );
         }
@@ -2265,14 +2273,7 @@ impl SpdySession {
             return;
         }
         if stream_id == 0 {
-            if origin.is_empty() {
-                return;
-            }
-            let gurl = Gurl::from_bytes(origin);
-            if !gurl.is_valid() || gurl.host().is_empty() || !gurl.scheme_is(HTTPS_SCHEME) {
-                return;
-            }
-            // The residual above: CanPool would decide here.
+            // The residual above: for an https origin CanPool would decide here.
             return;
         }
         if !origin.is_empty() {
@@ -2282,7 +2283,7 @@ impl SpdySession {
             return;
         };
         let gurl = stream.url();
-        if !gurl.scheme_is(HTTPS_SCHEME) {
+        if gurl.scheme() != "https" {
             return;
         }
         let scheme_host_port = SchemeHostPort::from_url(gurl);

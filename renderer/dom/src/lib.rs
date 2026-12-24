@@ -2,9 +2,12 @@
 #![forbid(unsafe_code)]
 
 pub mod attributes;
+pub mod control;
 pub mod interface;
+pub mod iterators;
 pub mod name;
 pub mod node;
+pub mod observe;
 
 pub use attributes::Attributes;
 pub use interface::element_interface;
@@ -16,6 +19,10 @@ pub use renderer_idl::Home;
 pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<Attributes>(),
     renderer_heap::Kind::of::<node::Extra>(),
+    renderer_heap::Kind::of::<control::Control>(),
     renderer_heap::Kind::of::<node::State>(),
     renderer_heap::Kind::of::<Changes>(),
+    renderer_heap::Kind::of::<observe::Watch>(),
+    renderer_heap::Kind::of::<observe::Observer>(),
+    renderer_heap::Kind::of::<observe::Registered>(),
 ];

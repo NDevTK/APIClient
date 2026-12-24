@@ -353,7 +353,7 @@ impl Interpreter<'_> {
         let home = home.expect("a home is made before its functions");
         let key = Key::of(self.store, name);
         match native.role {
-            Role::Loose => {}
+            Role::Loose | Role::Later => {}
             Role::Method => self.define_own(mem, home, key, Value::object(r), HIDDEN),
             Role::Fixed(attributes) => {
                 self.define_own(mem, home, key, Value::object(r), attributes)
@@ -382,6 +382,11 @@ impl Interpreter<'_> {
                         self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR | shown);
                     }
                 }
+            }
+            Role::Factory(prototype) => {
+                let prototype = list.get(mem, prototype.into()).expect("made before");
+                self.define_own(mem, r, Key::Name(Name::PROTOTYPE), prototype, 0);
+                self.define_own(mem, home, key, Value::object(r), HIDDEN);
             }
             Role::Constructor(prototype) | Role::Abstract(prototype) => {
                 if let Some(prototype) = prototype {

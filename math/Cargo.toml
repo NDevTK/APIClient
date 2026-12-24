@@ -1,0 +1,12 @@
+# The functions of ECMAScript's Math object whose results are approximations, each the double nearest to the true value: the same
+# on every system. The renderer takes it by path. It has no dependency, and uses of the platform only + - * / and the square root.
+[package]
+name = "math"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[workspace]

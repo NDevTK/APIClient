@@ -71,17 +71,14 @@ second loopback port, and `{attacker}` in `entry` is that origin.
 `stage <case> <variant>` writes one variant's files for its two origins and `served.json`, which lists every
 file with its sha256 and the response headers `knownbug/headers.tsv` resolves for it — the CORS header on
 the attacker origin among them — so a host other than this driver can serve the same case from the same data.
-`run` serves that manifest from two loopback ports and drives the page with the native host built beside the
-binary (`engine/host/out/apiclient-host`, running the binary as its engine process), so the zone and the engine
-are one frozen revision:
+`run` serves that manifest from two loopback ports and drives the page with the native host:
 
-    NODE_USE_ENV_PROXY=1 node testing/corpus/knownbug.mjs run --bin <snapshot>/engine/host/out/qjs-native-none \
+    NODE_USE_ENV_PROXY=1 node testing/corpus/knownbug.mjs run --host out/apiclient-host \
         [--budget <seconds>] [--jobs <n>] [case[:variant]...]
 
 A run ends when the host exits or at the wall-clock backstop, and the row says which (`ended`). Each
-case-variant prints one JSON row, appended to `engine/.work/knownbug/results.jsonl`, and the run ends with a
-table. The four columns are read from the root's last `@RESULT` document on the host's stdout: `reached` is
-`_sinkReached > 0`, `tainted` is `_sinkTainted > 0`, `candidate` is `_candidates > 0` or a search that tried
-a payload, and the verdict is FIRED when `securitySinks` holds an entry with a `poc` and no `search` field —
-the engine's fire-verified PoC. A row with no `@RESULT` at all reports `no-result`, never a zero. The first
-`@WHY`/`@E` record the engine wrote is the row's `abort`, and the whole transcript is the row's `log`.
+case-variant prints one JSON row, appended to `out/knownbug/results.jsonl`, and the run ends with a
+table. Its columns are read from what the solver said (`testing/solver_result.mjs`): `solved` where every page came to have
+nothing left, `records` and `gaps` how many requests it composed and how many things it met that are not built, and the verdict
+is FIRED where it proved a finding. A row whose page was given to no solver reports `no-result`, never a zero. The first
+`@E` record or panic of the host is the row's `abort`, and the whole transcript is the row's `log`.

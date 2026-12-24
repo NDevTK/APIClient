@@ -1,12 +1,15 @@
 //! DOM §4.2.3 Mutation algorithms, as machines: how far one is lies in its frame, and a piece of a walk is one step.
 
+use crate::control;
+use crate::details;
 use crate::exception;
 use crate::member::web;
 use crate::node::name_of;
 use crate::script::{self, Prepared};
+use crate::sheets;
 use crate::window;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree};
+use renderer_dom::{Kind, Tree, observe};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue, Row};
@@ -171,6 +174,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
     /// The scripts to prepare, and how many of the nodes inserted, or of the scripts, are done.
     const SCRIPTS: usize = OWN + 3;
     const PLACE: usize = OWN + 4;
+    /// Until then a `Row` of the children of the parent that went, if anyone may ask for them.
+    const REMOVED: usize = SCRIPTS;
     let (new, parent) = (node::of_value(s.at(A)), s.object(B));
     let given = s.at(MODE).as_int().expect("what to do");
     let (mode, context) = (given & 0xF, given >> 4);
@@ -184,6 +189,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             }
             let added = Row::value(Row::of(s.mem, List::default()));
             s.set(ADDED, added);
+            let removed = Row::value(Row::of(s.mem, List::default()));
+            s.set(REMOVED, removed);
             s.set(AT, Value::object(parent));
             s.to(1)
         }
@@ -219,6 +226,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 return exception::next_of(s, context, name, &why);
             }
             if is(Mode::ReplaceAll) || is(Mode::ReplaceAllUnchecked) {
+                node::children_leave(s.mem, parent);
                 return s.to(3);
             }
             // The reference child: what the new node goes before is not the node itself, nor what it replaces.
@@ -230,16 +238,25 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 before = s.mem.get(new).next();
             }
             s.set(C, node::value(before));
+            // As Chrome 159 has it, a new node leaves its place before the old one does: replacing a child with itself or with
+            // its sibling is two changes.
+            if is(Mode::Replace) && !s.mem.get(new).parent().is_none() {
+                remove(s.mem, new);
+            }
             if is(Mode::Replace) && child != new {
-                remove(s.mem, child);
+                note(s.mem, child, s.row(REMOVED));
+                node::unlink(s.mem, child);
             }
             s.to(4)
         }
         // "Replace all": the children go first.
         3 => {
             for _ in 0..PIECE {
-                match s.mem.get(parent).last().some() {
-                    Some(last) => remove(s.mem, last),
+                match s.mem.get(parent).first().some() {
+                    Some(first) => {
+                        note(s.mem, first, s.row(REMOVED));
+                        node::unlink_told(s.mem, first);
+                    }
                     None => {
                         s.set(C, Value::HOLE);
                         return s.to(4);
@@ -263,7 +280,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let Some(next) = next.some() else {
                 return s.to(6);
             };
-            if !s.mem.get(next).parent().is_none() {
+            if s.mem.get(next).parent() == new && !new.is_none() {
+                node::unlink(s.mem, next);
+            } else if !s.mem.get(next).parent().is_none() {
                 remove(s.mem, next);
             }
             let added = s.row(ADDED);
@@ -279,16 +298,19 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let list = s.mem.get(s.row(ADDED)).cells;
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
+            control::inserted(s.interpreter.store, s.mem, next);
+            details::inserted(s.interpreter, s.mem, next);
             s.work.charge(1);
             s.to(4)
         }
         6 => {
+            tell(s.mem, new, (parent, child), s.row(ADDED), s.row(REMOVED));
             node::Changes::note(s.mem, parent);
             let is_ours = s.mem.get(parent).owner() == window::document(s.interpreter, s.mem);
             if s.at(CONNECTED) != Value::TRUE || !is_ours {
                 return Next::Return(s.at(D));
             }
-            // The scripts that this may start: HTML §4.12.1.1 "children changed steps" and "post-connection steps".
+            // The style sheets that this loads, and the scripts that it may start: HTML §4.12.1.1 "children changed steps" and "post-connection steps".
             let scripts = Row::of(s.mem, List::default());
             if script::may_start(s.mem, parent) {
                 Row::push(s.mem, scripts, Value::object(parent));
@@ -313,8 +335,11 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 };
                 match next {
                     Some(next) => {
+                        control::moved(s.interpreter.store, s.mem, root, next);
                         if script::may_start(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));
+                        } else if sheets::may_load(s.mem, next) {
+                            sheets::load(s.interpreter, s.mem, next, false);
                         }
                         s.set(AT, Value::object(next));
                     }
@@ -340,9 +365,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             }
             match script::prepare(s.interpreter, s.mem, next, false) {
                 Prepared::Nothing => Next::More,
-                Prepared::Runs(source) => {
+                Prepared::Runs(source, of) => {
                     let execute = web(s.interpreter.store).execute;
-                    s.run(execute, [Value::object(next), source, Value::HOLE], AT, 9)
+                    s.run(execute, [Value::object(next), source, of], AT, 9)
                 }
                 Prepared::Blocks(_) => unreachable!("only a parser waits for a script"),
             }
@@ -383,11 +408,47 @@ pub fn adopt(
                 }
             }
         };
-        node::set_owner(s.mem, at, owner);
+        node::set_owner(s.interpreter.store, s.mem, at, owner);
         at = node::inclusive_after(s.mem, root, at)?;
     }
     s.work.charge(PIECE as u64);
     Some(at)
+}
+
+/// Puts a child that leaves its parent in the row for who tells it, if anyone may ask.
+fn note(mem: &mut Mem, r: Ref<Node>, removed: Ref<Row>) {
+    if observe::is_on(mem, mem.get(r).parent()) {
+        Row::push(mem, removed, Value::object(r));
+    }
+}
+
+/// The tree mutation records of a node, or of what a fragment had, that went into a parent before a child for what was removed.
+fn tell(
+    mem: &mut Mem,
+    new: Ref<Node>,
+    (parent, before): (Ref<Node>, Ref<Node>),
+    added: Ref<Row>,
+    removed: Ref<Row>,
+) {
+    if new
+        .some()
+        .is_some_and(|new| mem.get(new).is_a(Kind::Fragment))
+    {
+        observe::tree(mem, new, [Ref::NONE, added], [Ref::NONE; 2]);
+    }
+    if !observe::is_on(mem, parent) {
+        return;
+    }
+    let all = mem.get(added).cells;
+    let first = match all.get(mem, 0) {
+        Some(first) => node::of_value(first),
+        None => before,
+    };
+    let previous = match first.some() {
+        Some(first) => mem.get(first).previous(),
+        None => mem.get(parent).last(),
+    };
+    observe::tree(mem, parent, [added, removed], [previous, before]);
 }
 
 /// "Remove" a node that has a parent.

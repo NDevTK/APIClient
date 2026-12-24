@@ -11,15 +11,16 @@ use super::http_response_info::HttpResponseInfo;
 use crate::base::host_port_pair::HostPortPair;
 use crate::base::net_errors::{ERR_IO_PENDING, ERR_PROXY_AUTH_REQUESTED, NetError, OK};
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
+use url::Url;
 
 /// HttpProxyClientSocket's request_: the CONNECT to `endpoint`, as `https://` and the endpoint, which is what the
 /// auth controller generates a token for.
 pub fn tunnel_request_info(endpoint: &HostPortPair) -> HttpRequestInfo {
     HttpRequestInfo {
-        url: Gurl::new(&format!("https://{endpoint}")),
         method: b"CONNECT".to_vec(),
-        ..HttpRequestInfo::default()
+        ..HttpRequestInfo::new(
+            Url::parse(&format!("https://{endpoint}"), None).expect("an address"),
+        )
     }
 }
 

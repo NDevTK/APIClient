@@ -1,0 +1,171 @@
+# Google Chrome for Testing 159.0.8154.112
+hidden " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+text " a b " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+search " a b " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+tel " a b " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+url "a b" "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+email "a b" "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+password " a b " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+date "" "2024-02-29" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" ""
+month "" "" "" "2024-02" "" "" "" "" "" "" "" "" "" "" "" "" "" "" "" ""
+week "" "" "" "" "" "2020-W53" "" "" "" "" "" "" "" "" "" "" "" "" "" ""
+time "" "" "" "" "" "" "09:05" "" "09:05:07.120" "" "" "" "" "" "" "" "" "" "" ""
+datetime-local "" "" "" "" "" "" "" "" "" "2024-02-29T09:05" "2024-02-29T09:05" "" "" "" "" "" "" "" "" ""
+number "" "" "" "" "" "" "" "" "" "" "" "1.50" "-.5e2" "" "" "150" "" "" "" ""
+range "50" "50" "50" "50" "50" "50" "50" "50" "50" "50" "50" "1.5"/"2" "0" "50" "50" "100" "50" "50" "50" "50"
+color "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#000000" "#abcdef" "#aabbcc" "#ff0000" "#000000"
+checkbox " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+radio " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+file ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""InvalidStateError ""
+submit " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+image " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+reset " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+button " a\n b\r " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+none " a b " "2024-02-29" "2023-02-29" "2024-02" "2024-W53" "2020-W53" "09:05" "24:00" "09:05:07.120" "2024-02-29T09:05" "2024-02-29 09:05:00" "1.50" "-.5e2" "1." "+1" "150" "#AbCdEf" "#abc" "red" ""
+first first
+second
+mine second second
+mine
+mine fourth
+""
+"fourth" fourth
+now
+now
+xy xy
+on
+""
+19
+13
+19
+10
+12
+12
+0.33
+0.25
+"a@b , c@d"
+"a@b,c@d"
+number 1.5 null
+number number 259200000
+number date throws InvalidStateError Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.
+number none ""
+number up 2.5 -0.5
+range 30 null
+range number 100
+range date throws InvalidStateError Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.
+range none "50"
+range up 31 28
+date 1709164800000 2024-02-29T00:00:00.000Z
+date number 1970-01-04
+date date 1971-02-05
+date none ""
+date up 2024-03-01 2024-02-27
+month 649 2024-02-01T00:00:00.000Z
+month number 
+month date 1971-02
+month none ""
+month up 2024-03 2023-12
+week 1708905600000 2024-02-26T00:00:00.000Z
+week number 1970-W01
+week date 1971-W05
+week none ""
+week up 2024-W10 2024-W07
+time 32701500 1970-01-01T09:05:01.500Z
+time number 00:00
+time date 12:00
+time none ""
+time up 09:06:01.500 09:03:01.500
+datetime-local 1709197500000 null
+datetime-local number 1970-01-04T00:00
+datetime-local date throws InvalidStateError Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.
+datetime-local none ""
+datetime-local up 2024-02-29T09:06 2024-02-29T09:03
+text NaN null
+text number throws InvalidStateError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.
+text date throws InvalidStateError Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.
+text none throws InvalidStateError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.
+text up throws InvalidStateError Failed to execute 'stepUp' on 'HTMLInputElement': This form element is not steppable.
+checkbox NaN null
+checkbox number throws InvalidStateError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.
+checkbox date throws InvalidStateError Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.
+checkbox none throws InvalidStateError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.
+checkbox up throws InvalidStateError Failed to execute 'stepUp' on 'HTMLInputElement': This form element is not steppable.
+color NaN null
+color number throws InvalidStateError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.
+color date throws InvalidStateError Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.
+color none throws InvalidStateError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.
+color up throws InvalidStateError Failed to execute 'stepUp' on 'HTMLInputElement': This form element is not steppable.
+steps 1,5,9,9,9,5
+any throws InvalidStateError Failed to execute 'stepUp' on 'HTMLInputElement': This form element does not have an allowed value step.
+not finite throws TypeError Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite.
+false false on false
+true
+false true true
+false
+true true false true
+false true
+011011
+001111
+001111
+001111
+000111
+000111
+0000111
+0000111
+"a\nb" "a\nb" 3 textarea
+"a\nbc"
+"x\ny\nz" "a\nbc" 5
+"x\ny\nz" "again"
+"x\ny\nz" "def"
+""
+"\nlead"
+select-one 1 "2" 4 0100 2
+3 "4" 4 0001 4
+0 "one two" 4 1000 one two one two L one two 3
+-1 "" 4 0000 
+1 "2" 4 0100 2
+0 "one two" 4 1000 one two
+-1 "" 4 0000 
+0 "one two" 5 10000 one two
+0 "one two" 5 10000 one two
+-1 "" 5 00000 
+0 "2" 4 1000 2
+0 "2" 1 1 2
+0 "2" 3 100 2 "<option value=\"2\" selected=\"\">b</option><optgroup label=\"g\"></optgroup><option></option><option></option>"
+-1 "" 0  
+1 "y" 3 010 y
+1 "y" 3 010 y
+-1 "" 2 00 
+select-multiple 0 "x" 3 101 x|z
+0 "x" 3 111 x|y|z
+1 "y" 3 011 y|z
+0 "x" 3 100 x
+-1 "" 3 000 
+0 "x" 3 100 x
+0 "x" 3 100 x
+0 "v2" 3 100 v2 true "<option value=\"v2\" selected=\"\">t2</option><option>t3</option><option value=\"v\">t</option>"
+0 "in place" 5 10000 in place "<option>in place</option><option value=\"v\">t</option><option></option><option></option><option>far</option>"
+1 "v" 5 01000 v by itself true null 1
+1 "v" 5 01000 v
+0 "v" 5 10000 v
+add throws TypeError Failed to execute 'add' on 'HTMLSelectElement': The provided value is not of type '(HTMLOptGroupElement or HTMLOptionElement)'.
+add undefined
+set throws TypeError Failed to set an indexed property [0] on 'HTMLSelectElement': parameter 2 is not of type 'HTMLOptionElement'.
+true false null 0 b a a
+false
+"" "" <option></option>
+"x y" "x y" " x  y "
+<option value="z"> x  y </option>
+[object HTMLOptionsCollection] true true Option 0 true
+submit
+reset
+button
+submit
+submit
+submit fieldset output "v"
+in in
+new in new
+new d
+true c
+d c
+y y
+0 "1" 2 10 1

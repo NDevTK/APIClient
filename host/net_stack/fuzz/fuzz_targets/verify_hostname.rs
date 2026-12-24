@@ -1,8 +1,7 @@
 //! net/cert/x509_certificate.cc's X509Certificate::VerifyHostname over server bytes: the input's first byte is
 //! the reference hostname's length, and the rest is the presented names, split at `\n`, a name starting with
-//! `@` being an iPAddress and any other a dNSName. A host of at most 255 bytes never holds a label long
-//! enough to reach url_idna.rs's dfail!. The verdict is independent of the names' order, and adding names
-//! never withdraws a match.
+//! `@` being an iPAddress and any other a dNSName. The verdict is independent of the names' order, and adding
+//! names never withdraws a match.
 
 #![no_main]
 

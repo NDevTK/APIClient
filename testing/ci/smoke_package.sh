@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Runs one platform's unpacked package (testing/ci/package.sh) on its own runner against the seed $2, from the
 # package directory $1, as a person would: headless, then in its window through the package's run script where
-# the runner has a display (Linux under Xvfb). Each run is stopped after $3 seconds; it passed when the host wrote
-# its solving root's surface naming the seed's host, which the network process fetched and the engine ran: the
-# whole result document (@RESULT), which the host prints once at the session's end, or a partial
-# (@RESULTDELTA), which is all a window run prints while the person keeps its window open. Last, a second start on the
-# profile of a running one, and two sessions on one profile with a person's acts in a window with no screen
-# (testing/two_sessions_native.mjs). The result file is $4 (testing/ci/report.sh).
+# the runner has a display (Linux under Xvfb). Each run is stopped after $3 seconds; it passed when the host shows
+# the seed's page, which the network process fetched (@SEED), and gave it to a renderer (@SOLVING), whose process is still
+# there. Last, a second start on the profile of a running one, and two sessions on one profile with a person's acts in a
+# window with no screen (testing/window_native.mjs). The result file is $4 (testing/ci/report.sh).
 set -u
 pkg="$(cd "$1" && pwd)" seed="$2" seconds="$3" out="$4"
 cd "$(dirname "$0")/../.." || exit 2
@@ -23,9 +21,8 @@ judge() {
   timeout -s INT -k 30 "$seconds" "$@" > "$log" 2>&1
   echo "stopped with status $? after at most $seconds s"
   grep -E '^@E |panicked|DFAIL' "$log" | head -n 20
-  grep -c '^@RESULT ' "$log" | sed 's/^/@RESULT lines: /'
-  grep -c '^@RESULTDELTA ' "$log" | sed 's/^/@RESULTDELTA lines: /'
-  grep -E '^@RESULT(DELTA)? ' "$log" | grep -q -F "$host"
+  grep -E '^\[host\] @(SEED|SOLVING|SOLVED|SOLVERGONE|GAP|FOUND) ' "$log" | cut -c 1-300
+  grep '^\[host\] @SOLVING ' "$log" | grep -F '"solved":true' | grep -q -F "$host" && ! grep -q '^\[host\] @SOLVERGONE ' "$log"
 }
 # Two starts on one profile (host/src/process_singleton.rs), the host's arguments but its seed given: the second hands
 # its address to the first and ends with status 0, and the first loads it.
@@ -52,10 +49,8 @@ step "package" bash -c 'cd "$1" && sha256sum -c SHA256SUMS' - "$pkg"
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
   step "apparmor profile" sudo bash "$pkg/apparmor/install.sh" "$pkg/*"
 fi
-step "sandbox selftest" "$pkg/apiclient-host$exe" --sandbox-selftest --net-process "$pkg/apiclient-net-process$exe"
-step "headless run" bash -c 'judge "$1/apiclient-host$2" --engine "$1/qjs.cwasm" \
-  --user-data-dir "$3/headless" --net-process "$1/apiclient-net-process$2" \
-  --seed "$4"' - "$pkg" "$exe" "$data" "$seed"
+step "sandbox selftest" "$pkg/apiclient-host$exe" --sandbox-selftest
+step "headless run" bash -c 'judge "$1/apiclient-host$2" --user-data-dir "$3/headless" --seed "$4"' - "$pkg" "$exe" "$data" "$seed"
 case "${RUNNER_OS:-}" in
   Linux) step "window (run.sh under Xvfb)" bash -c 'APICLIENT_DATA="$2" judge xvfb-run -a -s "-screen 0 1280x800x24" \
            "$1/run.sh" "$3"' - "$pkg" "$data/window" "$seed" ;;
@@ -63,16 +58,10 @@ case "${RUNNER_OS:-}" in
   Windows) step "window (run.cmd)" bash -c 'APICLIENT_DATA="$(cygpath -w "$2")" judge cmd.exe //c "$(cygpath -w "$1/run.cmd")" "$3"' \
            - "$pkg" "$data/window" "$seed" ;;
 esac
-window=("$pkg/apiclient-host$exe" --engine "$pkg/qjs.cwasm" --user-data-dir "$data/two" \
-  --net-process "$pkg/apiclient-net-process$exe" --window)
+window=("$pkg/apiclient-host$exe" --user-data-dir "$data/two" --window)
 display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
 step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
-step "the window follows the page" node testing/page_navigation_native.mjs --host "$pkg/apiclient-host$exe" \
-  --engine "$pkg/qjs.cwasm"
-step "the window closes on a server that never answers" node testing/quit_requests_native.mjs --host "$pkg/apiclient-host$exe" \
-  --engine "$pkg/qjs.cwasm"
-step "two sessions on one profile" node testing/two_sessions_native.mjs --host "$pkg/apiclient-host$exe" \
-  --engine "$pkg/qjs.cwasm"
+step "what a person does in the window" node testing/window_native.mjs --host "$pkg/apiclient-host$exe"
 report_close

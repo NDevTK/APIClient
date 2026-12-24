@@ -4,7 +4,7 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use};
+use renderer_page::{Answer, Asked, Leaves, Pages, Reply, Rest, Sent, Use, Visit};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -12,13 +12,31 @@ fn file(name: &str) -> PathBuf {
     cases.join(name.split('?').next().expect("a name"))
 }
 
-/// What the server says to `echo`: what it was asked.
+/// The type that `chrome.mjs` gives a file.
+fn kind_of(name: &str) -> String {
+    let path = name.split('?').next().expect("a first part");
+    let kind = match path.rsplit('.').next().expect("a last part") {
+        "css" => "text/css",
+        "js" => "text/javascript",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        _ => "text/html",
+    };
+    kind.to_owned()
+}
+
+/// What the server says to `echo`: what it was asked, with header names in small letters, as the server Chrome was measured on reads
+/// them.
 fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+        let text = text.replace('\r', "\\r").replace('\n', "\\n");
         format!("\"{text}\"")
     };
-    let mut headers = sent.headers;
+    let headers = sent.headers.into_iter();
+    let mut headers: Vec<_> = headers
+        .map(|(name, value)| (name.to_ascii_lowercase(), value))
+        .collect();
     headers.sort();
     let headers = headers
         .iter()
@@ -38,26 +56,60 @@ fn echo(sent: Sent) -> Reply {
         headers.join(","),
         text(&body)
     );
+    good(sent.address, "application/json", body.into_bytes())
+}
+
+/// The line that the page of the case `submits` prints of what its frame was answered.
+fn submitted(sent: Sent) -> String {
+    let kind = sent.headers.iter().find(|(name, _)| name == "Content-Type");
+    let kind = kind.map_or("", |(_, value)| value);
+    let mark = kind
+        .split_once("boundary=")
+        .map(|(_, mark)| mark.to_owned());
+    let address = sent
+        .address
+        .split_once("127.0.0.1")
+        .expect("of this server");
+    let address = address.1.split('#').next().expect("a first part");
+    let body = String::from_utf8(sent.body.unwrap_or_default()).expect("a text");
+    let mut body = body.replace('\\', "\\\\").replace('"', "\\\"");
+    body = body.replace('\r', "\\r").replace('\n', "\\n");
+    let line = format!("sent {} {address} {kind} \"{body}\"", sent.method);
+    match mark {
+        Some(mark) => line.replace(&mark, "MARK"),
+        None => line,
+    }
+}
+
+/// What the server of `chrome.mjs` says of a body.
+fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     Reply {
-        url: sent.address,
+        url,
         status: 200,
-        headers: vec![("content-type".to_owned(), "application/json".to_owned())],
-        body: body.into_bytes(),
+        status_text: "OK".to_owned(),
+        headers: vec![
+            ("content-type".to_owned(), kind.to_owned()),
+            ("content-length".to_owned(), body.len().to_string()),
+        ],
+        body,
         ..Reply::default()
     }
 }
 
-/// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest. A request
+/// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
+/// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
-fn run(name: &str, quantum: u32) -> Vec<String> {
+fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
-    let at = [("location.origin", origin), ("location.href", &address[..])];
-    pages.open(&mut world, &at);
+    let sources = [("location.href", &address[..]), ("location.origin", origin)];
+    pages.open(&mut world, &Visit::of(&sources));
+    let next = world.fork();
+    let mut opened = world.switch(next);
     let parser = Pages::parser(&world);
     let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -89,6 +141,13 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                 let delay: f64 = digits.parse().unwrap_or(0.0);
                 open.push((delay, asked, sent));
             }
+            Rest::Leaves(Leaves::To(asked)) => {
+                assert_eq!(pages.aim(&world, asked).window, "f");
+                pages
+                    .interpreter
+                    .printed
+                    .push(submitted(pages.sent(&world, asked)));
+            }
             Rest::Waits { requests, time } => {
                 // An image that asked anew does not wait for what it asked before.
                 assert!(
@@ -106,29 +165,40 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                 open.iter_mut().for_each(|open| open.0 -= passes);
                 if first == Some(passes) {
                     let (_, asked, sent) = open.remove(0);
-                    let address = sent.address.strip_prefix(origin).expect("of this server");
-                    let address = address[1..]
+                    // No other server answers: its addresses are the names of no file.
+                    // The server asks nobody for a name and a password.
+                    let asks = sent.address.replace("//user:word@", "//");
+                    let address = asks.strip_prefix(origin);
+                    let address = address.filter(|address| address.starts_with('/'));
+                    let is_own = address.is_some();
+                    let address = address.unwrap_or("/of another server")[1..]
                         .split('#')
                         .next()
                         .expect("a first part")
                         .to_owned();
                     let is_image = asked.purpose == Use::Image;
                     let answer = match std::fs::read(file(&address)) {
+                        // Who runs the page compares, and no case names the right one.
+                        _ if !sent.integrity.is_empty() => Answer::Failed,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
-                        Err(_) if asked.purpose == Use::Fetch => Answer::Reply(Reply {
-                            url: sent.address,
-                            status: 404,
-                            status_text: "Not Found".to_owned(),
-                            ..Reply::default()
-                        }),
+                        Err(_)
+                            if asked.purpose == Use::Fetch
+                                || is_own
+                                    && matches!(asked.purpose, Use::Exchange | Use::Pauses) =>
+                        {
+                            Answer::Reply(Reply {
+                                url: sent.address,
+                                status: 404,
+                                status_text: "Not Found".to_owned(),
+                                ..Reply::default()
+                            })
+                        }
                         Err(_) => Answer::Failed,
                         Ok(_) if is_image => Answer::Image(3, 4),
-                        Ok(source) => Answer::Reply(Reply {
-                            url: format!("{origin}/{address}"),
-                            status: 200,
-                            body: source,
-                            ..Reply::default()
-                        }),
+                        Ok(source) => {
+                            let url = format!("{origin}/{address}");
+                            Answer::Reply(good(url, &kind_of(&address), source))
+                        }
                     };
                     pages.pass(&mut world, passes);
                     pages.answer(&mut world, asked.id, answer);
@@ -143,7 +213,13 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let other = world.fork();
-        drop(world.switch(other));
+        let stands = world.switch(other);
+        if parks {
+            let parked = stands.park(&opened);
+            drop((stands, world.switch(opened)));
+            let resumed = world.resume(&parked);
+            opened = world.switch(resumed);
+        }
         world.collect_all();
     }
 }
@@ -151,17 +227,19 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
 fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
-    for quantum in [1 << 20, 100] {
-        let found = run(name, quantum);
-        for (i, line) in expected.iter().enumerate() {
+    for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
+        // What is made of the page's address prints as one from outside.
+        let found = run(name, quantum, parks).into_iter();
+        let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
+        let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
             let found = found.get(i).map_or("nothing", |line| line);
-            assert_eq!(
-                found,
-                *line,
-                "line {} of {name}, {quantum} units a turn",
-                i + 1
-            );
-        }
+            (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
+        });
+        let wrong: String = wrong.take(12).collect();
+        assert!(
+            wrong.is_empty(),
+            "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
+        );
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
 }
@@ -172,6 +250,11 @@ fn a_page_loads_in_the_order_of_chrome() {
 }
 
 #[test]
+fn style_sheets_hold_and_block_as_in_chrome() {
+    check("styles");
+}
+
+#[test]
 fn what_a_page_fetches_is_what_chrome_gives_it() {
     check("fetch");
 }
@@ -179,6 +262,72 @@ fn what_a_page_fetches_is_what_chrome_gives_it() {
 #[test]
 fn inserted_scripts_run_in_the_order_of_chrome() {
     check("inserted");
+}
+
+#[test]
+fn addresses_are_resolved_as_in_chrome() {
+    check("addresses");
+}
+
+#[test]
+fn entries_are_told_as_in_chrome() {
+    check("timeline");
+}
+
+#[test]
+fn an_import_map_says_what_a_specifier_names() {
+    check("import-map");
+}
+
+#[test]
+fn a_javascript_address_runs_as_in_chrome() {
+    check("javascript");
+}
+
+#[test]
+fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
+    check("loading");
+}
+
+/// A form goes to the frame `f`, which there is none of here: the page is told by the harness what the server was asked.
+#[test]
+fn a_form_is_submitted_as_in_chrome() {
+    check("submits");
+}
+
+#[test]
+fn blobs_and_forms_are_read_and_sent_as_in_chrome() {
+    check("blobs");
+}
+
+#[test]
+fn a_click_on_a_control_acts_as_in_chrome() {
+    check("acts");
+}
+
+#[test]
+fn a_click_follows_a_link_as_in_chrome() {
+    check("click");
+}
+
+#[test]
+fn an_exchange_goes_as_in_chrome() {
+    check("xhr");
+}
+
+#[test]
+fn modules_run_in_the_order_of_chrome() {
+    check("modules");
+}
+
+#[test]
+fn the_history_of_a_document_is_that_of_chrome() {
+    check("history");
+}
+
+#[test]
+fn observers_hear_scripts_and_the_parser_as_in_chrome() {
+    check("observe");
 }
 
 #[test]

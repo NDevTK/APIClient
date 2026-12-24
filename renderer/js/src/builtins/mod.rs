@@ -1,6 +1,7 @@
 //! The built-in functions, in tables: whose property each is, what it wants its arguments converted to, and the function
 //! that runs it, in one step or as a machine.
 
+use crate::assumed::Assumed;
 use crate::call::{Args, Invoke};
 use crate::convert::To;
 use crate::interpret::{Interpreter, Leave, Rest};
@@ -11,7 +12,6 @@ use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
 use crate::store::{CONFIGURABLE, Name, ShapeId, Store};
-use crate::unknown::as_unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
 use std::any::Any;
@@ -63,10 +63,14 @@ pub enum Role {
     Setter,
     /// A constructor, which is a property of the global object, and its `prototype`.
     Constructor(Option<Home>),
+    /// A constructor whose `prototype` does not name it: Web IDL §3.7.2 Legacy factory functions.
+    Factory(Home),
     /// One that is no property of its home.
     Abstract(Option<Home>),
-    /// Nobody's property.
+    /// Nobody's property, and with an empty name.
     Loose,
+    /// The property of an object that is made later.
+    Later,
 }
 
 /// The number of an object that a realm makes for itself: an `Intrinsic`, and from [`crate::realm::HOMES`] on those of the
@@ -178,7 +182,10 @@ impl Native {
     }
 
     pub fn constructs(&self) -> bool {
-        matches!(self.role, Role::Constructor(_) | Role::Abstract(_))
+        matches!(
+            self.role,
+            Role::Constructor(_) | Role::Abstract(_) | Role::Factory(_)
+        )
     }
 
     /// Whether the result follows from what the arguments are converted to and has no effect.
@@ -215,14 +222,22 @@ pub struct Made {
     pub above: Option<Home>,
 }
 
+/// The names of a legacy platform object's properties that script writes.
+pub enum Names {
+    /// The keys of a map.
+    Of(Ref<Map>),
+    /// These few.
+    Are(Vec<Name>),
+}
+
 /// What an object of `Class::Platform` has beside its properties: Web IDL §3.9 Legacy platform objects.
 #[derive(Clone, Copy)]
 pub struct Exotic {
     pub own: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Property>,
     /// How many array indices it has.
     pub indices: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> u32,
-    /// Its named properties, as the names that are the keys of a map, if script may write them.
-    pub names: fn(&Interpreter<'_>, &Mem, Ref<Object>) -> Option<Ref<Map>>,
+    /// Its named properties, if script may write them.
+    pub names: fn(&Interpreter<'_>, &Mem, Ref<Object>) -> Option<Names>,
     /// The function that reads the property of this name, or the one that writes it, given the value: none where the property is
     /// an ordinary one.
     pub reads: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
@@ -241,6 +256,8 @@ pub struct Tables {
     /// The names of an object's property %Symbol.unscopables%.
     pub unscopables: Vec<(Home, Vec<&'static str>)>,
     pub exotic: Exotic,
+    /// The number of the function that a module's `import.meta` has as `resolve`, made with what its text was loaded as.
+    pub resolve: Option<u32>,
     /// What the crate that added to the tables keeps beside them.
     pub more: Box<dyn Any + Send + Sync>,
     /// What each interpreter keeps for that crate: the scratch of its machines, and nothing of any world.
@@ -310,6 +327,7 @@ impl Tables {
                 writes: |_, _, _, _| None,
                 deletes: |_, _, _, _| false,
             },
+            resolve: None,
             more: Box::new(()),
             thread: |_| Box::new(()),
         }
@@ -474,15 +492,18 @@ impl Call<'_, '_> {
         }
     }
 
-    /// The value, if the path knows it.
-    pub fn known(&self, v: Value) -> Result<Value, Stop> {
-        if as_unknown(v).is_some() {
-            return Err(Stop::Gap("a built-in function looks at an unknown"));
-        }
-        Ok(v)
+    /// The value, or an unknown's example, which the path then assumed.
+    pub fn known(&mut self, v: Value) -> Result<Value, Stop> {
+        self.known_as(v, Assumed::Looked)
     }
 
-    pub fn truthy(&self, v: Value) -> Result<bool, Stop> {
+    /// The same, for `what` it is that looks.
+    pub fn known_as(&mut self, v: Value, what: Assumed) -> Result<Value, Stop> {
+        let known = what.of(self.mem, self.interpreter.path, v);
+        known.ok_or(Stop::Gap(what.words()))
+    }
+
+    pub fn truthy(&mut self, v: Value) -> Result<bool, Stop> {
         let v = self.known(v)?;
         Ok(operate::truthy(self.interpreter.store, self.mem, v))
     }

@@ -1,7 +1,7 @@
 # The Rust renderer
 
 The renderer (page engine, JavaScript engine and solver) is rewritten in Rust, in `renderer/`, on a design made for many
-worlds from its first line. The C engine ships until the new one replaces it whole. This file is the design and the marks its
+worlds from its first line. This file is the design and the marks its
 first slice is judged by. A sentence marked *open* is a hypothesis the slice settles.
 
 ## Why not a translation
@@ -74,7 +74,7 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
 - `unsafe` is allowed in the heap crate and nowhere else in `renderer/`. There it stands in two places: the arena, which takes and
   gives back memory, and `mem.rs`, where bytes become records. Everything else, the table, packing, the trace and the stack, reads and
   writes rows of atomic words, which no mistake turns into undefined behaviour. Any bytes are a record once their kind and size were
-  seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/renderer.yml`).
+  seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/heap.yml`).
 - A handle of the wrong kind or to a freed record is a check, fatal in every build, never a read of other memory. One of a sister
   world may name a record of its kind here. In a dev build the sides of a fork hand out places far apart, so it names nothing; which
   of the two its build does stands in every park, and a build reads only parks of its own way.
@@ -221,7 +221,7 @@ where a script reads a string, and a tenth takes and gives back blocks.
 | The writes of real worlds | a world holds less than half of what the C engine's holds on each site; a switch takes 0.5 to 1 µs whatever the world wrote | passed |
 | A loop that forks once a turn | flat | passed |
 | The same recordings at their end | 1.19 to 1.37 bytes for each byte alive | passed |
-| Parked at every step and resumed | not built | open |
+| Parked at every step and resumed | in one session: every page case, parked at each rest, prints the same lines. Five saved pages park as 0.9 to 2.8 MB, in 0.3 to 1.6 ms, and stand again in 0.4 to 2.0 ms (`page/examples/park.rs`). For another session: not built | open |
 | A thousand documents in one world | not built: the store is not reclaimed yet | open |
 | Two and four threads | the same work done; 1.84 to 2.02 and 3.05 to 3.90 times as much a second, in five loops and two pages (`html/examples/threads.rs`) | passed |
 | Code | no capture by hand; `unsafe` in 14 blocks of the heap; the DOM and the parser take 6,700 lines, Lexbor's 40,000, tables of data not counted on either side | passed |
@@ -254,21 +254,17 @@ bounds, because the address space around the memory is reserved. As the engine s
 
 1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and Chrome. 3. The
 solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation, workers and storage. 5. CSS, layout and
-paint. 6. The switch, in two steps, neither of
-which waits for a corpus or for what the C engine passes.
+paint.
 
-**Solving first.** The solver's processes become this renderer as soon as a page's requests, its modules and the records of its API
-cross the edge (section 12). The same diff deletes what the host has for solving on the C engine, so there is one solver and no choice
-between two. What it finds less than before is listed and is work, and no reason to wait: real pages under it say what to build next.
+Both steps are done. All pages are solved, and visited, by this renderer: its unforced path is the page's own run, whose requests go out
+as the visit's. It does not draw yet, so for a while the window shows no page and no panel, and a run is read on the command line.
+Frames, then the toolbar and the panel, come back as section 15 is built, judged by pictures of live and saved sites beside Chrome.
 
-**The person's page second**, with the window's own documents (the toolbar and the panel), once it draws pages well enough to use:
-judged by looking at live and saved sites beside Chrome. That diff deletes the C engine, WebAssembly and the rest of what section 14
-lists.
+## 8. The C engine
 
-## 8. The C engine until then
-
-It is closed. `engine/` takes a repair of a security fault or of a crash that ends a real site's page, and nothing else. Tests,
-measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they carry over.
+It is deleted. The renderer is written from the standard's text and from what Chrome does, measured, and the C engine is no reference
+for it: not its code in the history, not its comments, not what its test documents expected. The marks below that name it were
+measured beside it while it stood.
 
 ## 9. What can be built beside the first slice
 
@@ -277,28 +273,17 @@ each part a crate of its own: the JavaScript lexer, parser and compiler; the reg
 automata of the string domain; number and text conversion; the CSS tokenizer and the parser of a sheet. A part that walks
 page-sized input still yields at the quantum.
 
-## 10. What leaves with the C engine
+## 10. What stands in `testing/` and `tools/`
 
-`engine/` goes whole in the diff that ships the new renderer, and nothing is kept in it for later. Until then it only shrinks: what
-no workflow, landing check or build calls goes at once.
-
-| In `engine/` today | At the switch |
-|---|---|
-| `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
-| What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
-| `wpt`, `idlgen`, `ghtest`, `getbuild` and the generators of C tables | deleted; WPT's runner is written anew over the messages of section 12. `test262` runs on the renderer already (`js/examples/test262.rs`, daily) |
-| `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
-| The fixture documents (`host/fixture/`) and `engine/tests/` | deleted |
-
-A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
-Any other is deleted.
+A script stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command. Any other is
+deleted. The web platform tests need a runner over the messages of section 12, which is not written yet.
 
 ## 11. One sandbox
 
 The new renderer is a native program in the OS sandbox and in no other. WebAssembly was the second wall of an engine written in C,
 where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate, and the second wall costs 1.5 to
 2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
-WebAssembly goes in the diff that ships this renderer, with wasmtime; until then the C engine keeps it.
+WebAssembly is gone with the C engine that needed it.
 
 What is lost with it: a fault in the heap crate reads and writes the whole process, and tries the system calls the sandbox still
 allows. So the process holds nothing but its own agent cluster's data, and the sandbox is judged as if the engine were hostile. Each
@@ -340,18 +325,21 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
   world it left and how that world came to be (forced, driven, pinned), which is the renderer's claim: egress judges from it whether the
   message goes further than the record, and it permits nothing. An answer reaches every path that asked the same, so the renderer asks
   once for them.
+- **An answer has its moment on each path**: so long after the path asked as the answer took, whichever path ran first, and a path that
+  is made again has each when it had it. A request that did not leave has no answer: its path goes on with its timers and waits.
 
 ### The families
 
 | Family | To the renderer | To the host | In the host |
 |---|---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` | `navigation_controller`, `registry` and `error_page` stay; what seats a document in `session.rs` is written anew |
-| Requests | `Answered`, `Bytes`, `Ended` | `Ask`: method, address, headers, body, mode, credentials, destination, integrity, due point; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` become one reader. Redirects stay in the zone |
-| Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are new, since the zone keeps none today |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` go, and `host/renderer` gathers a request before anything judges it. Redirects stay in the zone |
+| Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are `web_storage.rs` |
+| The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font | `host/fonts` chooses, on a thread of `font_service.rs`. The renderer keeps the answers for all its paths in `renderer/faces` |
 | Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
 | Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |
-| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | the record store and the panel stay and are given typed values, not JSON; `result_delta` goes |
-| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | `park_store` and `level1` stay, with new bytes |
+| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | `host/src/solving` makes the panel's rows of the typed values; the record store and the panel stay |
+| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | the store that keeps them and the division of work by what pages found are written anew |
 | Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
 | Work, memory and life | `Solve` and `Commit`: for how much work; `Ceiling`, `End` | `Resting`: what waits; `Holds`, `Wants`, `Crashed` | how the zone divides memory stays |
 
@@ -380,7 +368,7 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - The renderer has one thread for the channel. Its loop takes the person's input first, then a frame that is due, then the page's tasks.
   Solving runs in processes of its own.
 - The host has one loop over all that arrives, with one handler for each kind, which changes the host's record and sends what follows.
-  Of `session.rs` the loop, the registry, the person's view and history, quitting, grants, the choice of what runs and the parks stay.
+  Of `session.rs` the loop, the registry, the person's view and history, quitting, grants, and the choice of what runs stay.
   Stepping an instance goes, with the queue of what is written before its next step, the lines pulled after one, and the calls answered in
   place.
 - The host draws the last whole frame it has and scrolls it itself. A renderer has at most two frames that were not shown, and `Shown`
@@ -491,9 +479,114 @@ step that ends its reason, and is not carried over as it is:
 | `host/engine`: wasmtime, the module cache, the linear memory, the spill store, paint ahead | an instance of WebAssembly is stepped | a program in the sandbox; its own heap, ceiling and tiles |
 | `session.rs`, one file of 9,000 lines: step an instance, then pull its lines, requests and notices | the engine answers calls | one handler for each kind of message, in the file of its family |
 | `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
-| the zone's `*_row.rs`, `shape.rs`, `result_delta.rs`: JSON of records and labels with unknowns in braces, parsed back | the result was a document printed to a stream | records as types: a text and its unknowns are runs, never a spelling |
-| Three parsers of addresses: the `url` library in the zone, the port of Chrome's in the network stack, `renderer/url` | each part brought its own | one crate, `url/` at the top, beside `cookies/` and `messages/`. An address is judged as it is sent: two parsers that differ are a way past the egress decision |
 | `serde_json`, `sfv`, `base64`, `sha2` in the host | convenience | gone with the text forms, or our own where a header or a proof needs one |
 
-What was designed for the browser and not for that engine stays: the sandbox, the network stack, the egress decision, the registry,
-the history, the record store's rules, the compositor and the window.
+What was designed for the browser and not for that engine is kept: the sandbox, the network stack, the egress decision, the history,
+the record store's rules, the confirmations and the window. Some of it left with the C engine, because nothing drew a page or took
+an act on one, and it comes back from the history at `a76bbe4347`, not written anew, each with the message of section 12 that it works
+on. A row leaves this list in the commit that brings it back.
+
+| What the person had | Its file there | Comes back with |
+|---|---|---|
+| Composing layers and tiles, and scrolling ahead of the page's own frame | `host/compositor`, `scrolled.rs` | `Frame` |
+| The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | `Frame` |
+| Clicks, drags, the wheel, keys and text in the page or the panel, and the pointer's shape | `pointer.rs`, `page_cursor.rs` | input and `Took` |
+| The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
+| Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
+| Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
+| "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
+| The tab strip, toolbar and panel in real type | `chrome.rs`, `chrome_document.rs`, `panel_document.rs` | the renderer's drawing |
+| What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
+| What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
+| Solving that goes on in a later session | `park_store.rs` | parks |
+| Events that others can cause, what an input reached without a proof, the acts that lead to a request | `record_row.rs`, `record_detail.rs` | the solver's records of each |
+
+## 15. Boxes, layout and the picture
+
+Four parts, each with one input and one output: boxes from the tree and its styles, fragments from boxes, a display list from
+fragments, tiles from a display list. All of it is derived (section 1). What a path can ask of it, a size, a place, the element at
+a point, is charged by the question.
+
+- **A box is a content**: the values of its style, the names of its children, and what it shows itself, a text, a picture's name
+  and size, a control's value. It names no element and not how its style was found: groups of values are compared by value, so a
+  sheet that changes nothing makes no new box. A change makes the boxes from the changed one up to the root anew and no other,
+  worlds that made the same change share them, and no dirty bit exists that code could forget to set.
+- **It has two names**: one of what layout reads, the groups of its style that it asks, the text and its children's layout names,
+  and one of what painting reads. A fragment is found by the first, a display list by the box and its fragment. So a colour on
+  `body` or the background of a hover lays nothing out.
+- **A long row of children is a tree of short rows.** A row is cut behind a child whose digest ends in so many zeros, with a
+  longest row, so the same children give the same tree whatever history made them, and an insertion makes a few rows new. Cuts by
+  position would make them all new. In block layout a row has a fragment of its own, found by the margins and floats that reach
+  it.
+- **A fragment stands under its box's layout name with the parts of the space that this layout read**, each with its answer, as a
+  style does with what it asked: the sizes on offer and whether they are definite, percentages, writing mode, the baseline and
+  floats that reach it (Chrome's `ConstraintSpace`). A block that read no height is found again at any height. It is written once,
+  with its children's fragments and their offsets, so nothing is laid out in place, and a layout for the content size and one for
+  good are two entries.
+- **Containers.** A box is named by its children, their styles may ask a container's size, and that comes from layout. So boxes
+  are made with the sizes of the last layout, none at first. Where layout comes to a container of another size it rests before
+  going in, the styles and boxes below are made with the new one, and layout begins again from the root, where all that did not
+  change is found. That is one new start for each depth of containers, and it ends, because a queried size does not come from what
+  is in the container. A scroll bar is the one way it could: one that came in a layout stays until that layout is done.
+- **Lengths** are whole numbers of 1/64 of a pixel, as in Chrome, since `getBoundingClientRect` shows them. Rounding is Chrome's,
+  measured at each algorithm.
+- **Layout is a step machine** like a parser: a box deeper in is a frame of the world's stack, and it rests where a style asks for
+  the size of a container (section 13) or a picture's or a font's bytes are not there. No layout runs page code.
+- **Text.** The items of an inline formatting context are one text with its styles and directions. A run is shaped once for its
+  text, face, size, features and language, and found by those. Breaking lines cuts runs and shapes again only where the font says
+  that a cut is unsafe.
+- **Scrolling** is a record of the world and changes no box. Sticky and anchored boxes take their shift where the list is made.
+- **An unknown** in what a box shows, or in its style, is laid out by its example. The box says that one is in it and a fragment
+  that one went into it; which one, the elements below say, since a content names no record. A number read from such a fragment is
+  an unknown with that example, so a page that compares a width has both arms. A size that no unknown went into is a number.
+- **Where an element is**: a derived row from an element to its box's place in its short row, and from the first element of a row
+  to that row's place in the one above, so an insertion leaves the rows behind it as they were. A text has a second such answer,
+  from an offset in its node to the place in the collapsed text of its formatting context, for `Range` and the caret.
+  Element-from-point goes down the fragments in the reverse of the painting order.
+
+**The display list** is made in the order of CSS 2 Appendix E and css-position-4 §Painting Order: rectangles, rounded rectangles,
+paths, runs of glyphs, pictures and shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as
+Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. The list of a
+fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
+while the page runs on.
+
+**The rasterizer**, `raster/` at the top of the repository, a workspace of its own without dependencies, takes such a list and
+draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it
+inside the trusted zone.
+
+- A pixel's coverage is the area of what the fill rule keeps in it, after a shape's points moved to the grid that Chrome's software
+  raster moves them to, since a page reads coverage back from a canvas. A row is cut where edges begin, end and cross, and the
+  trapezoids between them are summed: a sum of signed areas is wrong where contours overlap inside a pixel. Colours are blended in
+  sRGB with eight bits, premultiplied. The grid, the rounding, the gradients' precision and the dither are measured in Chrome, and a
+  picture of Chrome's says that it was drawn in software: with a graphics processor its edges differ.
+- Its arithmetic gives the same bytes on every machine: only `+ - * /` and the square root of `f32` and `f64`, and its own sine
+  and power in place of the C library's. Coverage is computed from the shape's own coordinates and not from where a tile begins,
+  so a list drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for
+  all systems.
+- A glyph's coverage is kept by its face, size, glyph and quarter of a pixel, without the colour: what a text's brightness changes
+  in it is a table applied when it is blended. A tile that was drawn is kept by its list's name.
+- Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is
+  charged.
+
+**Fonts** are read by one crate of ours, `fonts/` beside it, which runs in a sandbox only: names and coverage for the choice of a
+face, metrics, outlines (`glyf`, `CFF`, `CFF2`) with their variations, colour glyphs, and shaping with `GSUB`, `GPOS` and `kern`.
+It takes what reads a font's bytes from `host/fonts` and `host/images`. What reads the machine's settings and picks among its
+fonts stays in the host. Its answers are an input every world shares. What Chrome does with hints and with positions between
+pixels is measured on each system before any of it is built; outlines without hints come first.
+
+**A picture early.** Each step below ends with pictures of the saved pages beside Chrome's, from the first on, however little is
+on them:
+
+1. The rasterizer with rectangles, paths, clips, gradients, pictures and glyph outlines, tested on lists written by hand against
+   pictures Chrome made of the same shapes. It needs nothing else of the renderer.
+2. Boxes, block layout and lines of text in one face; backgrounds, borders and text painted.
+3. Floats, positioning, flex, then grid and tables, in the order in which the saved pages have elements in a wrong place because
+   of each.
+4. `Frame` over the messages, and with it the person's page.
+
+| Question | Passes when |
+|---|---|
+| Correct places | the rectangle of every element of the saved pages is Chrome 159's, and each difference is settled |
+| Correct pictures | pixels beside Chrome's, with the difference shown, and WPT's reference tests |
+| A small change | its layout reads a number of boxes that follows from the change and its ancestors, not from the page |
+| A page's first layout, and a tile | their time beside Chrome 159's, stated as a ratio |

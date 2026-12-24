@@ -21,15 +21,11 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_BASIC_UI_RESTRICTIONS,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject,
-};
-use windows_sys::Win32::System::ProcessStatus::{
-    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::SystemServices::{
     COMPONENT_FILTER, COMPONENT_KTM, JOB_OBJECT_UILIMIT_ALL,
@@ -94,27 +90,6 @@ fn job(process_memory: u64) -> OwnedHandle {
         "the job's UI restrictions",
     );
     job
-}
-
-/// The most `job` (null for the one this process runs in) lets each process commit; u64::MAX where it sets no such
-/// limit.
-fn process_limit(job: HANDLE) -> u64 {
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    // SAFETY: a job handle this process owns, or null for its own, and a writable struct of the size passed.
-    let r = unsafe {
-        QueryInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            (&raw mut limits).cast(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            std::ptr::null_mut(),
-        )
-    };
-    check(r, "reading a job's limits");
-    if limits.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY == 0 {
-        return u64::MAX;
-    }
-    limits.ProcessMemoryLimit as u64
 }
 
 /// `args` as one command line by the C runtime's parsing rules (CommandLineToArgvW's inverse): an argument
@@ -348,17 +323,6 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     } else {
         None
     };
-    let code = spec.code.map(|c| {
-        assert!(
-            matches!(spec.role, Role::Engine | Role::Chrome),
-            "only an engine maps code of its spawner's"
-        );
-        inherited(
-            c.0.handle(),
-            super::code_file::GRANTED,
-            "duplicating the code file",
-        )
-    });
     // SAFETY: the channel's child end is this function's to mark inheritable.
     check(
         unsafe { SetHandleInformation(chan.handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) },
@@ -367,9 +331,6 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     let mut handles = vec![chan.handle()];
     if let Some(e) = &stderr {
         handles.push(raw(e));
-    }
-    if let Some(c) = &code {
-        handles.push(raw(c));
     }
     let contained = container.as_ref().map(|c| c.creation_attributes());
     let attributes: &[&str] = if contained.is_some() {
@@ -471,7 +432,7 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = chan.handle();
-    si.StartupInfo.hStdOutput = code.as_ref().map_or(std::ptr::null_mut(), raw);
+    si.StartupInfo.hStdOutput = std::ptr::null_mut();
     si.StartupInfo.hStdError = stderr.as_ref().map_or(std::ptr::null_mut(), raw);
     si.lpAttributeList = list;
     si.StartupInfo.lpDesktop = super::desktop::alternate_desktop().as_ptr().cast_mut();
@@ -573,34 +534,6 @@ impl Process {
 
     pub(crate) fn job(&self) -> HANDLE {
         raw(&self.job)
-    }
-
-    /// The bytes the program may still commit: the least process limit of the jobs that hold it, its own and the
-    /// one the zone itself runs in, which nests it, less what it holds (PrivateUsage).
-    /// Named residual. Not covered: a launcher's job-wide JobMemoryLimit, which every process of the zone shares.
-    /// Next diff builds: that limit less the job's own usage, in platform::commit_room. Absence shows as: an
-    /// instance's `ramLimitSource` reading `growth-refused` on a Windows host started under such a job.
-    pub(crate) fn commit_room(&self) -> u64 {
-        let mut nested = 0;
-        // SAFETY: the pseudo-handle of this process, any job, and a writable BOOL.
-        let r = unsafe { IsProcessInJob(GetCurrentProcess(), std::ptr::null_mut(), &mut nested) };
-        check(r, "IsProcessInJob");
-        let launcher = if nested != 0 {
-            process_limit(std::ptr::null_mut())
-        } else {
-            u64::MAX
-        };
-        let mut held = PROCESS_MEMORY_COUNTERS_EX {
-            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: a process handle this process owns and a writable struct of the size passed, which starts as
-        // PROCESS_MEMORY_COUNTERS does.
-        let r = unsafe { K32GetProcessMemoryInfo(self.process(), (&raw mut held).cast(), held.cb) };
-        check(r, "GetProcessMemoryInfo");
-        process_limit(self.job())
-            .min(launcher)
-            .saturating_sub(held.PrivateUsage as u64)
     }
 
     /// Ends the job and every process in it.

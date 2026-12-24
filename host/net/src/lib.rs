@@ -243,7 +243,6 @@ impl NetProcess {
             args: &args,
             env: &[],
             read: &[],
-            code: None,
             channel: child_end,
             priority: Priority::UserBlocking,
         })?;

@@ -31,9 +31,9 @@ const THING: u64 = 1;
 const EXTRA: u64 = 2;
 
 mod c {
-    /// sizeof(CowEntry) with its two index slots and its key (engine/host/solver/cow.c).
+    /// sizeof(CowEntry) with its two index slots and its key in the C engine that was recorded.
     pub const ENTRY: i64 = 296;
-    /// sizeof(Flow) (engine/host/solver/flow.h).
+    /// sizeof(Flow) there.
     pub const FLOW: i64 = 3088;
 }
 

@@ -1,15 +1,10 @@
-//! The session history of the person's top-level traversable, kept by the zone (Chromium's NavigationController):
-//! HTML §7.4.1.1 Session history entries, the current session history step, and the navigable's ongoing
-//! navigation (§7.4.2.1 Supporting concepts). Each document the person's navigations seat runs in an engine
-//! instance of its own, so the traversable's entries live here; the presented instance states the history steps
-//! its document applies (§7.4.4, §7.4.2.3.3, §7.4.3), which add or select entries of its own document state.
-//! No child navigable is tracked, so every used step is an entry's (§7.4.1.4) and a step is its entry's index.
-//! Before the first navigation the one entry is the initial about:blank document's, which that navigation
-//! replaces; `entries` is empty then.
+//! The session history of the person's top-level traversable, kept by the zone (Chromium's NavigationController): HTML §7.4.1.1
+//! Session history entries, the current session history step, and the navigable's ongoing navigation (§7.4.2.1 Supporting
+//! concepts). No child navigable is tracked, so every used step is an entry's (§7.4.1.4) and a step is its entry's index.
 //!
-//! Named residual. Not covered: entries the active document's instance does not hold (its document state's entries
-//! from before a traversal or reload repopulated it). Next diff hands an instance its document state's entries when it
-//! is seated. How its absence would show: Back to such an entry loading the document anew where Chrome fires `popstate`.
+//! Residual. Not covered: an entry of the page that the person has before them, which is loaded again where Chrome tells its
+//! document of it (`popstate`). The next diff has the renderer take the person's acts, this one first. Absence shows as Back in an
+//! application of one page that asks its server for the document again.
 
 use crate::fetch::DocumentRecord;
 
@@ -17,371 +12,196 @@ use crate::fetch::DocumentRecord;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavigationId(u64);
 
-/// How a navigation's document becomes the traversable's: §7.4.2.3.1 finalize a cross-document navigation's
-/// history handling (`Push`, `Replace`), §7.4.3's apply the reload history step (`Reload`), or apply the traverse
-/// history step to the entry at a step (`Traverse`).
+/// How a navigation's document becomes the traversable's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Application {
+enum Application {
     Push,
     Replace,
+    /// §7.4.3 Reloading and traversing: the entry stays.
     Reload,
+    /// The entry of that index becomes the current one.
     Traverse(usize),
 }
 
-/// A history step the active document applied (§7.4.6.1's NavigationType): a same-document push or replace
-/// (§7.4.2.3.3 finalize a same-document navigation), or a traversal between its own entries.
+/// §7.4.1.1 "session history entry", with what of its "document state" asks for the document again.
+#[derive(Clone, Debug, Default)]
+pub struct Entry {
+    pub address: String,
+    /// The "classic history API state" as the page's renderer serialized it, empty for null.
+    pub state: Vec<u8>,
+    /// The document that asked for this one, as it was then: its "initiator origin" and "request referrer". None for one that the
+    /// person named.
+    pub by: Option<DocumentRecord>,
+    /// Whether the document came of a request with a body, which a reload would send again.
+    pub is_posted: bool,
+}
+
+/// How a page came to another entry of its own document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Applied {
-    Push,
-    Replace,
-    Traverse,
+pub enum Within {
+    Pushed,
+    Replaced,
+    Went(i32),
 }
 
-/// What traversing the history by a delta asks (§7.4.3): the active document's instance to traverse its own
-/// entries, or a navigation that populates the target entry's document (§7.4.5), none being kept (no back/forward
-/// cache).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Traversal {
-    SameDocument(i32),
-    CrossDocument(NavigationId, String),
+#[derive(Clone, Copy)]
+struct Ongoing {
+    id: NavigationId,
+    application: Application,
+    is_person: bool,
 }
 
-/// Who a session history entry's document was asked for by, of its document state (§7.4.1.2): its request referrer, as
-/// Referrer Policy left it, and the document that initiated the navigation, None for the person. Chrome 159.0.8154.112
-/// asks for the entry again as that request was: a reload or Back to a page a cross-site link led to sends the
-/// referrer it was sent, `Sec-Fetch-Site: cross-site`, and no `SameSite=Strict` cookie.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Source {
-    pub referrer: String,
-    pub initiator: Option<DocumentRecord>,
-}
-
-/// A session history entry (§7.4.1.1): its URL, and its document state (§7.4.1.2) by the zone's identity for it, with
-/// that state's source.
-/// Named residual. Not covered: the state's POST resource, which a navigation to the entry sends again. Next diff keeps
-/// its body and type here, and asks the person before they are sent. Absence shows as: Back to a page a form's POST made
-/// asking for its address with GET, where Chrome asks to confirm the form's resubmission.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
-    url: String,
-    document_state: u64,
-    source: Source,
-    /// Its scroll restoration mode, scroll position and serialized state, as its document's instance stated them last
-    /// (`history.entry`): text the zone hands to the next document at the entry and does not read.
-    kept: Option<String>,
-}
-
-impl Entry {
-    /// The entry's document was populated again, from `url`, its response's. Another origin's is handed nothing the
-    /// first one's stated.
-    fn moved(&mut self, url: &str) {
-        let origin = |u: &str| url::Url::parse(u).map(|u| u.origin());
-        if origin(url) != origin(&self.url) {
-            self.kept = None;
-        }
-        url.clone_into(&mut self.url);
-    }
-}
-
+#[derive(Default)]
 pub struct NavigationController {
+    /// Oldest first, and the current one's index: None before the first document.
     entries: Vec<Entry>,
-    /// The current session history step; None while the initial about:blank entry is current.
     current: Option<usize>,
-    /// The steps whose entries the active document's instance holds, a run its own history steps stay inside;
-    /// empty once that instance no longer presents the document.
-    held: std::ops::Range<usize>,
-    /// Those of the document an ongoing navigation of the person's leaves, which has it still if the navigation is
-    /// stopped.
-    kept: std::ops::Range<usize>,
-    /// The ongoing navigation and how its document will be applied.
-    ongoing: Option<(NavigationId, Application)>,
+    /// §7.4.2.1's ongoing navigation. A later one replaces it.
+    ongoing: Option<Ongoing>,
     minted: u64,
 }
 
 impl NavigationController {
-    pub fn new() -> NavigationController {
-        NavigationController {
-            entries: Vec::new(),
-            current: None,
-            held: 0..0,
-            kept: 0..0,
-            ongoing: None,
-            minted: 0,
-        }
-    }
-
-    /// The person's navigation to `url` from the browser UI begun (§7.4.2.2 navigate, userInvolvement "browser
-    /// UI"), superseding any ongoing one: its history handling is "replace" where `url` is the active document's,
-    /// or the initial about:blank document is active, and "push" otherwise (step 13's "auto" arm).
+    /// The person's navigation to `url` begins: §7.4.2.2 Beginning navigation replaces the entry where the address is its own.
     pub fn navigate(&mut self, url: &str) -> NavigationId {
-        let replace = self.current.is_none_or(|c| self.entries[c].url == url);
-        self.begin(if replace {
-            Application::Replace
-        } else {
-            Application::Push
-        })
+        self.begin(self.to(url, false), true)
     }
 
-    /// Whether `url` is a fragment navigation of the active document (§7.4.2.2 navigate step 16): its entry's URL but for
-    /// the fragment, and a fragment. Chrome 159.0.8154.112 asks no request for one typed, the entry's own URL included,
-    /// and loads an address typed without a fragment.
-    /// Named residual. Not covered: one entered while a cross-document navigation is ongoing, which Chrome navigates to
-    /// in the document it still shows. Next diff aborts the ongoing one (§7.4.2.5). Its absence shows as that address
-    /// loading its document anew.
-    pub fn is_fragment(&self, url: &str) -> bool {
-        let bare = |u: &str| {
-            let mut u = url::Url::parse(u).ok()?;
-            u.set_fragment(None);
-            Some(u)
-        };
-        let Some(current) = self.current.filter(|_| self.ongoing.is_none()) else {
-            return false;
-        };
-        self.held.contains(&current)
-            && url.contains('#')
-            && bare(url).is_some_and(|u| bare(&self.entries[current].url) == Some(u))
+    /// The page's own navigation to `url` begins. None while the person's is under way, which a page does not end without an act of
+    /// theirs in it (Chromium's Navigator::ShouldIgnoreIncomingRendererRequest; measured in Chrome 159.0.8154.112).
+    pub fn page_navigates(&mut self, url: &str, replaces: bool) -> Option<NavigationId> {
+        (!self.is_the_persons()).then(|| self.begin(self.to(url, replaces), false))
     }
 
-    /// The person's reload begun (§7.4.3 reload, from the browser UI): the active entry's document repopulated.
-    pub fn reload(&mut self) -> NavigationId {
-        assert!(
-            self.current.is_some(),
-            "a reload of the traversable before its first document"
-        );
-        self.begin(Application::Reload)
+    fn is_the_persons(&self) -> bool {
+        self.ongoing.is_some_and(|of| of.is_person)
     }
 
-    /// §7.4.3 traverse the history by a delta, from the browser UI; None where no entry is there ("abort these
-    /// steps"). An entry the active document's instance holds is that document's to traverse to; any other is
-    /// reached by a navigation to its URL.
-    pub fn traverse_by_delta(&mut self, delta: i32) -> Option<Traversal> {
-        assert!(delta != 0, "a traversal by a zero delta, which is a reload");
-        let target = self
-            .current?
-            .checked_add_signed(isize::try_from(delta).ok()?)?;
-        let url = self.entries.get(target)?.url.clone();
-        if self.held.contains(&target) {
-            return Some(Traversal::SameDocument(delta));
+    fn to(&self, url: &str, replaces: bool) -> Application {
+        let is_here = self.current_url().is_none_or(|current| current == url);
+        match replaces || is_here {
+            true => Application::Replace,
+            false => Application::Push,
         }
-        let id = self.begin(Application::Traverse(target));
-        Some(Traversal::CrossDocument(id, url))
     }
 
-    fn begin(&mut self, application: Application) -> NavigationId {
+    /// The reload of the current entry begins; None before the first document, and for a page while the person's navigation is under
+    /// way.
+    pub fn reload(&mut self, is_person: bool) -> Option<(NavigationId, Entry)> {
+        let entry = self.entries[self.current?].clone();
+        if !is_person && self.is_the_persons() {
+            return None;
+        }
+        Some((self.begin(Application::Reload, is_person), entry))
+    }
+
+    /// The traversal by `delta` entries begins, with the entry it leads to; None where there is no such entry, and for a page while
+    /// the person's navigation is under way.
+    pub fn traverse_by_delta(
+        &mut self,
+        delta: i32,
+        is_person: bool,
+    ) -> Option<(NavigationId, Entry)> {
+        let target = self.at(delta)?;
+        if !is_person && self.is_the_persons() {
+            return None;
+        }
+        let entry = self.entries[target].clone();
+        Some((self.begin(Application::Traverse(target), is_person), entry))
+    }
+
+    /// The index of the entry so many from the current one.
+    fn at(&self, delta: i32) -> Option<usize> {
+        let target = self.current?.checked_add_signed(delta as isize)?;
+        (target < self.entries.len()).then_some(target)
+    }
+
+    fn begin(&mut self, application: Application, is_person: bool) -> NavigationId {
         self.minted += 1;
         let id = NavigationId(self.minted);
-        self.ongoing = Some((id, application));
+        self.ongoing = Some(Ongoing {
+            id,
+            application,
+            is_person,
+        });
         id
     }
 
-    /// The source of the request the ongoing navigation `id` sends: its entry's for a reload or a traversal, and the
-    /// person alone for an address they typed.
-    pub fn source(&self, id: NavigationId) -> Source {
-        let entry = match self.ongoing {
-            Some((o, Application::Reload)) if o == id => self.current,
-            Some((o, Application::Traverse(t))) if o == id => Some(t),
-            _ => None,
-        };
-        entry.map_or_else(Source::default, |e| self.entries[e].source.clone())
-    }
-
-    /// Whether `id` is still the ongoing navigation: one a later navigation or traversal superseded is aborted
-    /// (§7.4.2.5 Aborting navigation), and its response makes no document of the traversable.
+    /// Whether `id` is the ongoing navigation, which none replaced or stopped.
     pub fn is_ongoing(&self, id: NavigationId) -> bool {
-        self.ongoing.is_some_and(|(o, _)| o == id)
+        self.ongoing.is_some_and(|of| of.id == id)
     }
 
-    /// The ongoing navigation `id`'s document, at `url` (its response's URL), made the traversable's active one:
-    /// §7.4.2.3.1 finalize a cross-document navigation for a push or a replace, which clears the forward session
-    /// history (§7.4.1.4) before appending, and for a reload or a traversal the target entry's URL set to the
-    /// response's, as §7.4.5's redirects set it. The new document's instance holds that one entry.
-    pub fn finalize(&mut self, id: NavigationId, url: &str) {
-        let Some((ongoing, application)) = self.ongoing.take() else {
-            panic!("a navigation finalized with none ongoing");
+    /// The document of the ongoing navigation becomes the traversable's, at this entry.
+    pub fn finalize(&mut self, entry: Entry) {
+        let of = self.ongoing.take();
+        let of = of.expect("a document commits for the ongoing navigation");
+        let at = match (of.application, self.current) {
+            (Application::Push, Some(current)) => {
+                self.entries.truncate(current + 1);
+                current + 1
+            }
+            (Application::Push | Application::Replace, None) => 0,
+            (Application::Replace | Application::Reload, Some(current)) => current,
+            (Application::Traverse(target), _) => target,
+            (Application::Reload, None) => unreachable!("only a document is reloaded"),
         };
-        assert_eq!(ongoing, id, "a superseded navigation was finalized");
-        self.apply(application, url, None);
-    }
-
-    /// A navigation of the page's own, asked for by `source`, made a document at `url` the traversable's active one, as
-    /// `finalize` does the person's; an ongoing one of theirs goes on.
-    pub fn loaded(
-        &mut self,
-        handling: Application,
-        url: &str,
-        source: Source,
-    ) -> Result<(), String> {
-        if self.current.is_none() || matches!(handling, Application::Traverse(_)) {
-            return Err(format!(
-                "a {handling:?} of a traversable's document that has none"
-            ));
+        if at == self.entries.len() {
+            self.entries.push(entry);
+        } else {
+            self.entries[at] = entry;
         }
-        self.apply(handling, url, Some(source));
-        Ok(())
+        self.current = Some(at);
     }
 
-    /// `source` is None for the person's navigation, which leaves its entry the one it has.
-    fn apply(&mut self, application: Application, url: &str, source: Option<Source>) {
-        self.minted += 1;
-        let fresh = Entry {
-            url: url.to_owned(),
-            document_state: self.minted,
-            source: source.clone().unwrap_or_default(),
-            kept: None,
+    /// The document stands at another entry of its own: §7.4.4 Non-fragment synchronous "navigations", and what a fragment or
+    /// a traversal within it leads to. Whether there is such an entry, which a renderer of ours always names.
+    pub fn stands(&mut self, address: String, state: Vec<u8>, how: Within) -> bool {
+        let Some(current) = self.current else {
+            unreachable!("a document stands at an entry");
         };
-        let step = match (application, self.current) {
-            (Application::Replace, Some(c)) => {
-                self.entries[c] = fresh;
-                c
+        let at = match how {
+            Within::Pushed => {
+                self.entries.truncate(current + 1);
+                let entry = self.entries[current].clone();
+                self.entries.push(entry);
+                // What was under way led to an entry that is gone.
+                self.ongoing = self.ongoing.filter(|of| match of.application {
+                    Application::Traverse(target) => target <= current,
+                    _ => true,
+                });
+                Some(current + 1)
             }
-            (Application::Push, Some(c)) => {
-                self.entries.truncate(c + 1);
-                self.entries.push(fresh);
-                c + 1
-            }
-            (Application::Push | Application::Replace, None) => {
-                debug_assert!(self.entries.is_empty(), "entries before the first document");
-                self.entries.push(fresh);
-                0
-            }
-            (Application::Reload, Some(c)) => {
-                self.entries[c].moved(url);
-                if let Some(source) = source {
-                    self.entries[c].source = source;
-                }
-                c
-            }
-            (Application::Traverse(t), Some(_)) => {
-                self.entries[t].moved(url);
-                t
-            }
-            (Application::Reload | Application::Traverse(_), None) => {
-                unreachable!("reload and traverse begin only with an active entry")
-            }
+            Within::Replaced => Some(current),
+            Within::Went(delta) => self.at(delta),
         };
-        self.current = Some(step);
-        self.held = step..step + 1;
-        self.kept = 0..0;
+        let Some(at) = at else {
+            return false;
+        };
+        let entry = &mut self.entries[at];
+        (entry.address, entry.state) = (address, state);
+        self.current = Some(at);
+        true
     }
 
-    /// The active document's instance is gone, so none of its entries can be traversed to in it.
-    pub fn document_gone(&mut self) {
-        self.held = 0..0;
-        self.kept = 0..0;
-    }
-
-    /// The person's navigation away from the active document has begun its fetch: until it is stopped, no entry is
-    /// that document's to traverse to.
-    pub fn document_left(&mut self) {
-        if !self.held.is_empty() {
-            self.kept = std::mem::take(&mut self.held);
-        }
-    }
-
-    /// The person's ongoing navigation, if any, aborted (§7.4.2.5): the active document stays, with its entries.
+    /// The person stopped the ongoing navigation, or it came to no document.
     pub fn stop(&mut self) {
         self.ongoing = None;
-        if !self.kept.is_empty() {
-            self.held = std::mem::take(&mut self.kept);
-        }
     }
 
-    /// A history step the active document's instance states it applied, `delta` steps from the current one, to an
-    /// entry at `url`: a push appends an entry of its document state after clearing the forward history
-    /// (§7.4.2.3.3 finalize a same-document navigation), a replace sets the current entry's URL, and a traversal
-    /// selects an entry it holds. The instance is untrusted, so a step the zone's own record refutes is refused:
-    /// a URL its document cannot be rewritten to (§7.2.5 The History interface), or an entry it does not hold.
-    pub fn applied(&mut self, step: Applied, delta: i64, url: &str) -> Result<(), String> {
-        let Some(c) = self.current.filter(|c| self.held.contains(c)) else {
-            return Err("a history step from an instance holding no entry".to_owned());
-        };
-        let rewritable = |from: &str| can_have_url_rewritten(from, url);
-        match step {
-            Applied::Push if delta == 1 && rewritable(&self.entries[c].url) => {
-                let Entry {
-                    document_state,
-                    source,
-                    ..
-                } = self.entries[c].clone();
-                self.entries.truncate(c + 1);
-                self.entries.push(Entry {
-                    url: url.to_owned(),
-                    document_state,
-                    source,
-                    kept: None,
-                });
-                self.current = Some(c + 1);
-                self.held = self.held.start..c + 2;
-            }
-            Applied::Replace if delta == 0 && rewritable(&self.entries[c].url) => {
-                self.entries[c].url = url.to_owned();
-            }
-            Applied::Traverse => {
-                let target = isize::try_from(delta)
-                    .ok()
-                    .and_then(|d| c.checked_add_signed(d))
-                    .filter(|t| delta != 0 && self.held.contains(t) && self.entries[*t].url == url)
-                    .ok_or_else(|| format!("a traversal by {delta} to {url}, no entry it holds"))?;
-                self.current = Some(target);
-            }
-            _ => {
-                return Err(format!(
-                    "a {step:?} by {delta} to {url}, which its document cannot make"
-                ));
-            }
-        }
-        Ok(())
+    pub fn is_loading(&self) -> bool {
+        self.ongoing.is_some()
     }
 
-    /// What the current entry's document stated of it (`Entry::kept`).
-    pub fn stated(&mut self, kept: String) {
-        if let Some(c) = self.current {
-            self.entries[c].kept = Some(kept);
-        }
-    }
-
-    /// The record the current entry's document is seated with (core/frame/session_history.h's
-    /// session_history_seat_entry), once there is one.
-    pub fn seat_record(&self) -> Option<String> {
-        let c = self.current?;
-        let kept = self.entries[c].kept.as_deref().unwrap_or("auto\t\t\t");
-        Some(format!("{}\t{c}\t{kept}", self.entries.len()))
-    }
-
-    /// The current entry's URL, which the omnibox shows.
     pub fn current_url(&self) -> Option<&str> {
-        self.current.map(|c| self.entries[c].url.as_str())
+        self.current
+            .map(|current| self.entries[current].address.as_str())
     }
 
-    /// Whether an entry precedes the current one, which the chrome's back button shows.
-    pub fn can_go_back(&self) -> bool {
-        self.current.is_some_and(|c| c > 0)
-    }
-
-    /// Whether an entry follows the current one, which the chrome's forward button shows.
-    pub fn can_go_forward(&self) -> bool {
-        self.current.is_some_and(|c| c + 1 < self.entries.len())
-    }
-}
-
-/// HTML §7.2.5 The History interface's "can have its URL rewritten", for a document at `document_url` and a
-/// `target` URL; both are serialized URLs, and one that does not parse cannot be rewritten to.
-fn can_have_url_rewritten(document_url: &str, target: &str) -> bool {
-    let (Ok(d), Ok(t)) = (url::Url::parse(document_url), url::Url::parse(target)) else {
-        return false;
-    };
-    if t.scheme() != d.scheme()
-        || t.username() != d.username()
-        || t.password() != d.password()
-        || t.host() != d.host()
-        || t.port() != d.port()
-    {
-        return false;
-    }
-    match t.scheme() {
-        "http" | "https" => true,
-        "file" => t.path() == d.path(),
-        _ => t.path() == d.path() && t.query() == d.query(),
+    /// How many entries are before the current one and behind it.
+    pub fn around(&self) -> (usize, usize) {
+        let before = self.current.unwrap_or(0);
+        (before, self.entries.len().saturating_sub(before + 1))
     }
 }
 
@@ -389,223 +209,90 @@ fn can_have_url_rewritten(document_url: &str, target: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn go(h: &mut NavigationController, url: &str) {
-        let id = h.navigate(url);
-        h.finalize(id, url);
+    fn entry(address: &str) -> Entry {
+        Entry {
+            address: address.to_owned(),
+            ..Entry::default()
+        }
     }
 
-    fn back_across(h: &mut NavigationController, delta: i32) -> String {
-        let Some(Traversal::CrossDocument(id, url)) = h.traverse_by_delta(delta) else {
-            panic!("a cross-document traversal by {delta}");
-        };
-        h.finalize(id, &url);
-        url
+    fn go(history: &mut NavigationController, url: &str) {
+        history.navigate(url);
+        history.finalize(entry(url));
     }
 
-    fn urls(h: &NavigationController) -> Vec<&str> {
-        h.entries.iter().map(|e| e.url.as_str()).collect()
-    }
-
-    #[test]
-    fn an_entry_is_seated_with_what_its_document_stated() {
-        let mut h = NavigationController::new();
-        assert_eq!(h.seat_record(), None);
-        go(&mut h, "https://a.test/x");
-        assert_eq!(h.seat_record().as_deref(), Some("1\t0\tauto\t\t\t"));
-        h.stated("auto\t0\t700\tAA==".to_owned());
-        go(&mut h, "https://a.test/y");
-        assert_eq!(h.seat_record().as_deref(), Some("2\t1\tauto\t\t\t"));
-        back_across(&mut h, -1);
-        assert_eq!(h.seat_record().as_deref(), Some("2\t0\tauto\t0\t700\tAA=="));
-        let r = h.reload();
-        h.finalize(r, "https://b.test/x");
-        assert_eq!(h.seat_record().as_deref(), Some("2\t0\tauto\t\t\t"));
+    fn addresses(history: &NavigationController) -> Vec<&str> {
+        let entries = history.entries.iter();
+        entries.map(|entry| &entry.address[..]).collect()
     }
 
     #[test]
-    fn a_stopped_navigation_leaves_the_document_its_entries() {
-        let mut h = NavigationController::new();
-        h.stop();
-        go(&mut h, "https://a.test/x");
-        h.applied(Applied::Push, 1, "https://a.test/x#y")
-            .expect("a push");
-        let first = h.navigate("https://b.test/");
-        h.document_left();
-        let second = h.navigate("https://c.test/");
-        h.document_left();
-        assert!(!h.is_ongoing(first) && h.is_ongoing(second));
-        h.stop();
-        assert!(!h.is_ongoing(second));
-        assert_eq!(h.current_url(), Some("https://a.test/x#y"));
-        assert_eq!(h.traverse_by_delta(-1), Some(Traversal::SameDocument(-1)));
-        h.document_gone();
-        h.stop();
-        assert!(matches!(
-            h.traverse_by_delta(-1),
-            Some(Traversal::CrossDocument(..))
-        ));
+    fn a_navigation_drops_what_lay_ahead() {
+        let mut history = NavigationController::default();
+        assert!(history.reload(true).is_none());
+        for url in ["a:1", "a:2", "a:3", "a:3"] {
+            go(&mut history, url);
+        }
+        assert_eq!(addresses(&history), ["a:1", "a:2", "a:3"]);
+        let (_, back) = history.traverse_by_delta(-2, true).expect("two back");
+        history.finalize(back);
+        assert_eq!(history.around(), (0, 2));
+        assert!(history.traverse_by_delta(-1, true).is_none());
+        go(&mut history, "a:4");
+        assert_eq!(addresses(&history), ["a:1", "a:4"]);
+        assert_eq!(history.around(), (1, 0));
+    }
+
+    /// A reload that a server leads elsewhere changes its entry, and a stopped or replaced navigation none.
+    #[test]
+    fn only_the_ongoing_navigation_commits() {
+        let mut history = NavigationController::default();
+        go(&mut history, "a:1");
+        let first = history.navigate("a:2");
+        let (second, _) = history.reload(true).expect("a document");
+        assert!(!history.is_ongoing(first) && history.is_ongoing(second));
+        history.finalize(entry("a:9"));
+        assert_eq!(history.current_url(), Some("a:9"));
+        let third = history.navigate("a:2");
+        history.stop();
+        assert!(!history.is_ongoing(third) && !history.is_loading());
+    }
+
+    /// Whatever the page asks for while the person goes elsewhere is not done, and the last that it asks for otherwise is.
+    #[test]
+    fn a_page_does_not_end_the_persons_navigation() {
+        let mut history = NavigationController::default();
+        go(&mut history, "a:1");
+        go(&mut history, "a:2");
+        let persons = history.navigate("a:3");
+        assert_eq!(history.page_navigates("a:4", false), None);
+        assert!(history.reload(false).is_none());
+        assert!(history.traverse_by_delta(-1, false).is_none());
+        assert!(history.is_ongoing(persons));
+        history.stop();
+        let first = history.page_navigates("a:4", false).expect("none is ahead");
+        let second = history.page_navigates("a:5", true).expect("its own");
+        assert!(!history.is_ongoing(first) && history.is_ongoing(second));
+        history.finalize(entry("a:5"));
+        assert_eq!(addresses(&history), ["a:1", "a:5"]);
     }
 
     #[test]
-    fn an_address_is_a_fragment_of_the_presented_entry() {
-        let mut h = NavigationController::new();
-        assert!(!h.is_fragment("https://a.test/x#y"));
-        go(&mut h, "https://a.test/x");
-        assert!(h.is_fragment("https://a.test/x#y") && h.is_fragment("https://a.test/x#"));
-        assert!(!h.is_fragment("https://a.test/x") && !h.is_fragment("https://a.test/z#y"));
-        h.applied(Applied::Push, 1, "https://a.test/x#y")
-            .expect("a push");
-        assert!(h.is_fragment("https://a.test/x#y"));
-        assert!(!h.is_fragment("https://a.test/x"), "no fragment is a load");
-        h.document_gone();
-        assert!(!h.is_fragment("https://a.test/x#z"));
-    }
-
-    #[test]
-    fn push_replace_and_the_forward_history() {
-        let mut h = NavigationController::new();
-        assert!(!h.can_go_back() && !h.can_go_forward());
-        go(&mut h, "https://a.test/");
-        go(&mut h, "https://b.test/");
-        go(&mut h, "https://c.test/");
-        assert_eq!(
-            urls(&h),
-            ["https://a.test/", "https://b.test/", "https://c.test/"]
-        );
-        assert!(h.can_go_back() && !h.can_go_forward());
-        // The active document's own URL navigates as a replace, keeping the history's length.
-        go(&mut h, "https://c.test/");
-        assert_eq!(h.entries.len(), 3);
-        assert_eq!(back_across(&mut h, -2), "https://a.test/");
-        assert!(!h.can_go_back() && h.can_go_forward());
-        assert!(h.traverse_by_delta(-1).is_none());
-        // A push from the first entry clears the two after it.
-        go(&mut h, "https://d.test/");
-        assert_eq!(urls(&h), ["https://a.test/", "https://d.test/"]);
-        assert!(!h.can_go_forward());
-    }
-
-    #[test]
-    fn a_later_navigation_aborts_the_ongoing_one() {
-        let mut h = NavigationController::new();
-        go(&mut h, "https://a.test/");
-        go(&mut h, "https://b.test/");
-        let typed = h.navigate("https://c.test/");
-        let Some(Traversal::CrossDocument(back, _)) = h.traverse_by_delta(-1) else {
-            panic!("a cross-document traversal");
-        };
-        assert!(!h.is_ongoing(typed) && h.is_ongoing(back));
-        // A redirect during the traversal's population sets the entry's URL.
-        h.finalize(back, "https://a.test/home");
-        assert_eq!(urls(&h), ["https://a.test/home", "https://b.test/"]);
-        let r = h.reload();
-        h.finalize(r, "https://a.test/home");
-        assert_eq!(h.current, Some(0));
-    }
-
-    #[test]
-    fn a_pages_own_load_is_an_entry_of_its_own() {
-        let mut h = NavigationController::new();
-        assert!(
-            h.loaded(Application::Push, "https://a.test/", Source::default())
-                .is_err()
-        );
-        go(&mut h, "https://a.test/");
-        h.applied(Applied::Push, 1, "https://a.test/#b")
-            .expect("a push");
-        // A person's navigation under way is of the document the page leads to meanwhile.
-        let typed = h.navigate("https://c.test/");
-        let linked = Source {
-            referrer: "https://a.test/".to_owned(),
-            initiator: None,
-        };
-        h.loaded(Application::Push, "https://a.test/linked", linked.clone())
-            .expect("a link followed");
-        assert!(h.is_ongoing(typed));
-        let again = h.reload();
-        assert_eq!(h.source(again), linked);
-        h.stop();
-        h.loaded(
-            Application::Replace,
-            "https://a.test/moved",
-            Source::default(),
-        )
-        .expect("location.replace");
-        assert_eq!(
-            urls(&h),
-            [
-                "https://a.test/",
-                "https://a.test/#b",
-                "https://a.test/moved"
-            ]
-        );
-        // The instance holds none of the entries of the document it left.
-        assert_eq!(back_across(&mut h, -1), "https://a.test/#b");
-    }
-
-    #[test]
-    fn same_document_steps() {
-        let mut h = NavigationController::new();
-        go(&mut h, "https://a.test/");
-        go(&mut h, "https://b.test/");
-        // pushState and a fragment navigation add entries of the document's state.
-        h.applied(Applied::Push, 1, "https://b.test/route").unwrap();
-        h.applied(Applied::Push, 1, "https://b.test/route#x")
-            .unwrap();
-        h.applied(Applied::Replace, 0, "https://b.test/route#y")
-            .unwrap();
-        assert_eq!(h.current_url(), Some("https://b.test/route#y"));
-        // Back within the document is the instance's; across documents it is a navigation.
-        assert_eq!(h.traverse_by_delta(-1), Some(Traversal::SameDocument(-1)));
-        h.applied(Applied::Traverse, -2, "https://b.test/").unwrap();
-        assert!(matches!(
-            h.traverse_by_delta(-1),
-            Some(Traversal::CrossDocument(_, ref u)) if u == "https://a.test/"
-        ));
-        // A step the zone's record refutes is refused.
-        assert!(h.applied(Applied::Push, 1, "https://evil.test/").is_err());
-        assert!(h.applied(Applied::Traverse, -1, "https://a.test/").is_err());
-        assert!(
-            h.applied(Applied::Traverse, 1, "https://b.test/elsewhere")
-                .is_err()
-        );
-        assert!(h.applied(Applied::Push, 2, "https://b.test/x").is_err());
-        // A push after going back clears the entries after it.
-        h.applied(Applied::Push, 1, "https://b.test/other").unwrap();
-        assert_eq!(
-            urls(&h),
-            ["https://a.test/", "https://b.test/", "https://b.test/other"]
-        );
-        // A document whose instance is gone holds nothing, so going back to its entries navigates.
-        h.document_gone();
-        assert!(h.applied(Applied::Replace, 0, "https://b.test/x").is_err());
-        assert!(matches!(
-            h.traverse_by_delta(-1),
-            Some(Traversal::CrossDocument(..))
-        ));
-    }
-
-    #[test]
-    fn url_rewriting() {
-        assert!(can_have_url_rewritten(
-            "https://a.test/x?q",
-            "https://a.test/y?r#f"
-        ));
-        assert!(!can_have_url_rewritten(
-            "https://a.test/",
-            "https://a.test:8443/"
-        ));
-        assert!(!can_have_url_rewritten("https://a.test/", "http://a.test/"));
-        assert!(!can_have_url_rewritten(
-            "https://u@a.test/",
-            "https://a.test/"
-        ));
-        assert!(can_have_url_rewritten("file:///a?x", "file:///a?y"));
-        assert!(!can_have_url_rewritten("file:///a", "file:///b"));
-        assert!(can_have_url_rewritten(
-            "data:text/html,x",
-            "data:text/html,x#f"
-        ));
-        assert!(!can_have_url_rewritten("about:blank", "about:blank?q"));
+    fn a_document_has_entries_of_its_own() {
+        let mut history = NavigationController::default();
+        go(&mut history, "a:1");
+        go(&mut history, "a:2");
+        let (_, back) = history.traverse_by_delta(-1, true).expect("one back");
+        history.finalize(back);
+        let ahead = history.traverse_by_delta(1, true).expect("one ahead").0;
+        assert!(history.stands("a:1#x".to_owned(), vec![1], Within::Pushed));
+        assert!(!history.is_ongoing(ahead));
+        assert!(history.stands("a:1#y".to_owned(), vec![2], Within::Replaced));
+        assert_eq!(addresses(&history), ["a:1", "a:1#y"]);
+        assert!(!history.stands("a:1".to_owned(), Vec::new(), Within::Went(1)));
+        assert!(history.stands("a:1".to_owned(), Vec::new(), Within::Went(-1)));
+        assert_eq!(history.around(), (0, 1));
+        let (_, ahead) = history.traverse_by_delta(1, true).expect("one ahead");
+        assert_eq!((&ahead.address[..], &ahead.state[..]), ("a:1#y", &[2][..]));
     }
 }

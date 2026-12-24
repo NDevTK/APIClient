@@ -2,41 +2,78 @@
 #![forbid(unsafe_code)]
 
 pub mod abort;
+pub mod activation;
+pub mod address;
 pub mod ambient;
+pub mod base64;
+pub mod blob;
 pub mod body;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
 pub mod collection;
+pub mod computed;
+pub mod control;
 pub mod convert;
 pub mod cookie;
+pub mod crypto;
+pub mod css;
+pub mod details;
 pub mod document;
 pub mod element;
+pub mod encoding;
 pub mod event;
 pub mod exception;
+pub mod exchange;
 pub mod fetch;
+pub mod file_reader;
+pub mod form_data;
+pub mod forms;
 pub mod given;
 pub mod handler;
 pub mod headers;
+pub mod history;
+pub mod import_map;
+pub mod iterable;
+pub mod javascript;
+pub mod kept;
 pub mod markup;
+pub mod media;
 pub mod member;
+pub mod mime;
+pub mod module;
+pub mod moment;
+pub mod mouse;
+pub mod named;
 pub mod node;
+pub mod observer;
 pub mod parent;
+pub mod performance;
 pub mod platform;
 pub mod reflect;
 pub mod request;
 pub mod script;
+pub mod search_params;
 pub mod select;
+pub mod sheets;
 pub mod state;
 pub mod storage;
+pub mod style;
+pub mod submission;
 pub mod target;
 pub mod tasks;
+pub mod timeline;
 pub mod tokens;
+pub mod traversal;
 pub mod tree;
+pub mod url;
+pub mod url_record;
+pub mod validity;
+pub mod visit;
 pub mod window;
 
 pub use member::tables;
-pub use window::open;
+pub use visit::open;
 
 use member::Built;
 use renderer_heap::Kind;
@@ -53,56 +90,153 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<request::Request>(),
+    Kind::of::<module::Script>(),
+    Kind::of::<module::Graph>(),
+    Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<body::Response>(),
+    Kind::of::<history::Past>(),
+    Kind::of::<url_record::Address>(),
+    Kind::of::<url::Of>(),
+    Kind::of::<search_params::Params>(),
+    Kind::of::<exchange::Exchange>(),
+    Kind::of::<blob::Blob>(),
+    Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
 ];
 
-/// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
-/// reflect needs none.
+/// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. An HTML
+/// element's needs none where all its attributes reflect.
 #[rustfmt::skip]
 const BUILT: &[(Home, &[&[Built]])] = &[
-    (Home::DOMException, &[exception::MEMBERS]),
-    (Home::EventTarget, &[target::MEMBERS]),
-    (Home::Event, &[event::MEMBERS]),
-    (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
-    (Home::UIEvent, &[event::NEW_ONE, event::UI]),
-    (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS, storage::WINDOW, fetch::WINDOW, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
-    (Home::MessageChannel, &[channel::CHANNEL]),
-    (Home::MessagePort, &[channel::PORT]),
-    (Home::IdleDeadline, &[tasks::IDLE]),
+        (Home::Blob, &[blob::BLOB]),
+    (Home::CDATASection, &[]),
+    (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::Comment, &[character_data::COMMENT]),
+    (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::CSSStyleDeclaration, &[style::MEMBERS]),
+    (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
+    (Home::Document, &[
+        document::MEMBERS,
+        ambient::DOCUMENT,
+        traversal::DOCUMENT,
+        document::LOADING,
+        document::COLLECTIONS,
+        cookie::DOCUMENT,
+        window::WRITES,
+        parent::PARENT,
+        select::PARENT,
+        parent::BY_ID,
+    ]),
+    (Home::DocumentFragment, &[
+        character_data::FRAGMENT,
+        parent::PARENT,
+        select::PARENT,
+        parent::BY_ID,
+    ]),
+    (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
+    (Home::DOMException, &[exception::MEMBERS]),
+    (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::DOMParser, &[markup::PARSES]),
+    (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
-    (Home::Performance, &[tasks::PERFORMANCE]),
-    (Home::Storage, &[storage::MEMBERS]),
-    (Home::Headers, &[headers::MEMBERS, headers::ITERATES]),
+    (Home::Element, &[
+        element::MEMBERS,
+        markup::ELEMENT,
+        select::ELEMENT,
+        parent::PARENT,
+        select::PARENT,
+        parent::BETWEEN_ELEMENTS,
+        parent::CHILD,
+    ]),
+    (Home::Event, &[event::MEMBERS]),
+    (Home::EventTarget, &[target::MEMBERS]),
+        (Home::File, &[blob::FILE]),
+    (Home::FileList, &[blob::LIST]),
+    (Home::FileReader, &[file_reader::MEMBERS]),
+    (Home::FormData, &[form_data::FORM_DATA]),
+    (Home::Headers, &[headers::MEMBERS]),
+    (Home::History, &[history::HISTORY]),
+    (Home::HTMLBaseElement, &[address::BASE]),
+    (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
+    (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
+    (Home::HTMLDataListElement, &[forms::DATA_LIST]),
+    (Home::HTMLDocument, &[]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
+    (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
+    (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
+    (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
+    (Home::HTMLImageElement, &[script::IMAGE]),
+    (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
+    (Home::HTMLLabelElement, &[forms::LABEL]),
+    (Home::HTMLLegendElement, &[forms::LEGEND]),
+    (Home::HTMLOptionElement, &[forms::OPTION]),
+    (Home::HTMLOptionsCollection, &[forms::OPTIONS]),
+    (Home::HTMLOutputElement, &[forms::OUTPUT, validity::CONTROL]),
+    (Home::HTMLScriptElement, &[script::SCRIPT]),
+    (Home::HTMLSelectElement, &[forms::SELECT, validity::CONTROL]),
+    (Home::HTMLTemplateElement, &[element::TEMPLATE]),
+        (Home::HTMLTextAreaElement, &[forms::TEXT_AREA, validity::CONTROL]),
+    (Home::HTMLTitleElement, &[&[script::TEXT]]),
+    (Home::HTMLUnknownElement, &[]),
+    (Home::IdleDeadline, &[tasks::IDLE]),
+    (Home::Location, &[history::LOCATION]),
+    (Home::MathMLElement, &[named::DATASET, style::INLINE]),
+    (Home::MediaQueryList, &[media::LIST]),
+    (Home::MessageChannel, &[channel::CHANNEL]),
+    (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
+    (Home::MessagePort, &[channel::PORT]),
+        (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
+    (Home::MutationObserver, &[observer::MEMBERS]),
+    (Home::MutationRecord, &[observer::RECORD]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
+    (Home::Node, &[node::MEMBERS]),
+    (Home::NodeFilter, &[]),
+    (Home::NodeIterator, &[traversal::ITERATOR]),
+    (Home::NodeList, &[collection::NODE_LIST]),
+    (Home::Performance, &[performance::PERFORMANCE]),
+    (Home::PerformanceEntry, &[performance::ENTRY]),
+    (Home::PerformanceMark, &[performance::MARK]),
+    (Home::PerformanceMeasure, &[performance::MEASURE]),
+    (Home::PerformanceObserver, &[timeline::OBSERVER]),
+    (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
+    (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+        (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
+    (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
+    (Home::RadioNodeList, &[forms::RADIOS]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
-    (Home::Node, &[node::MEMBERS]),
-    (Home::Location, &[window::LOCATION]),
-    (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
-    (Home::HTMLDocument, &[]),
-    (Home::XMLDocument, &[]),
-    (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
-    (Home::DocumentFragment, &[character_data::FRAGMENT, parent::PARENT, select::PARENT, parent::BY_ID]),
-    (Home::Element, &[element::MEMBERS, markup::ELEMENT, select::ELEMENT, parent::PARENT, select::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
-    (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::Screen, &[ambient::SCREEN]),
+    (Home::Storage, &[storage::MEMBERS]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
-    (Home::CDATASection, &[]),
-    (Home::Comment, &[character_data::COMMENT]),
-    (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
-    (Home::NodeList, &[collection::NODE_LIST]),
-    (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
-    (Home::DOMImplementation, &[document::IMPLEMENTATION]),
-    (Home::HTMLScriptElement, &[script::SCRIPT]),
-    (Home::HTMLTemplateElement, &[element::TEMPLATE]),
-    (Home::HTMLElement, &[]),
-    (Home::HTMLUnknownElement, &[]),
-    (Home::SVGElement, &[]),
-    (Home::MathMLElement, &[]),
+    (Home::TextDecoder, &[encoding::DECODER]),
+    (Home::TextEncoder, &[encoding::ENCODER]),
+    (Home::TreeWalker, &[traversal::WALKER]),
+    (Home::UIEvent, &[event::NEW_ONE, event::UI]),
+        (Home::URL, &[url::URL, blob::URL]),
+    (Home::URLSearchParams, &[search_params::PARAMS]),
+        (Home::ValidityState, &[validity::STATE]),
+    (Home::Window, &[
+        window::MEMBERS,
+        storage::WINDOW,
+        fetch::WINDOW,
+        tasks::TIMERS,
+                crypto::WINDOW,
+        base64::WINDOW,
+        ambient::WINDOW,
+        channel::WINDOW,
+        media::WINDOW,
+        computed::WINDOW,
+        history::WINDOW,
+        ambient::VIEWS,
+    ]),
+    (Home::XMLDocument, &[]),
+    (Home::XMLHttpRequest, &[exchange::MEMBERS]),
+    (Home::XMLHttpRequestEventTarget, &[]),
+    (Home::XMLHttpRequestUpload, &[]),
 ];

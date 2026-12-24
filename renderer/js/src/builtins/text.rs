@@ -19,8 +19,8 @@ use crate::realm::Intrinsic::{
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
 use renderer_heap::{Mem, Value};
-use renderer_unicode::normal::{Form, normalized};
-use renderer_unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
+use unicode::normal::{Form, normalized};
+use unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
 
 const THIS_TEXT: To = To::ThisText;
 
@@ -375,11 +375,8 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
                 let v = s.show(s.at(A));
                 return Next::Return(text::of_str(s.mem, &v));
             }
-            if called && crate::unknown::as_unknown(s.at(A)).is_some() {
-                return match s.interpreter.unary(s.mem, Unary::Text, s.frame[A]) {
-                    Ok(v) => Next::Return(v),
-                    Err(fault) => s.fault(fault),
-                };
+            if called {
+                return s.text_of(A, 1);
             }
             s.convert(Unary::Text, A, 1)
         }

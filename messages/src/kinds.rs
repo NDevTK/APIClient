@@ -1,7 +1,9 @@
-//! The messages, by who reads them. Every one names the document it is about; none states an origin, which the host takes from its
-//! own record of the document.
+//! The messages, by who reads them. Every one names the document it is about, or a request that was made for one; none states an
+//! origin, which the host takes from its own record of the document.
 
 use crate::field::{choice, record};
+use crate::fonts::{File, Font, Question};
+use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
@@ -23,20 +25,19 @@ impl Field for Document {
 choice! {
     /// What the host says to a renderer, which ends where the stream does.
     pub enum ToRenderer {
-        /// A document stands in this renderer from here on, and its bytes follow. The renderer solves it for `work` and then rests:
-        /// a page may have paths without end, so how much of the machine it is worth is the host's to say.
-        ///
-        /// Residual: an address or a name longer than these cannot be sent. They travel as shared memory once requests, whose
-        /// bodies need that too, are built. Until then the host cannot make the message, and says so where it would.
+        /// A document stands in this renderer from here on, and what it finds and its bytes follow. The renderer solves it for `work`
+        /// and then rests: a page may have paths without end, so how much of the machine it is worth is the host's to say.
         Commit {
             document: Document,
-            /// As URL §4.5 "URL serializing" writes it, with its fragment.
-            address: Str<{ ToRenderer::ADDRESS }>,
-            /// HTML §7.3.1: the target name of the navigable that shows it.
-            name: Str<{ ToRenderer::NAME }>,
             /// In the solver's units (renderer/base/src/work.rs), each turn of the solver counted whole.
             work: u32,
         } = 1,
+        /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
+        Opens {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 8,
         /// The next bytes of a document, and whether they are its last.
         Body {
             document: Document,
@@ -48,13 +49,54 @@ choice! {
             document: Document,
             work: u32,
         } = 3,
+        /// The head of the answer to a request, which so many `AnswerHeader`s follow and then its body in `AnswerBytes`.
+        Answered {
+            request: Request,
+            /// The last of its "URL list".
+            address: Str<{ ToRenderer::ADDRESS }>,
+            /// Whether that has more than one.
+            redirected: bool,
+            filter: Filter,
+            status: u32,
+            /// As the server's bytes are, one unit for each.
+            status_text: Bytes<{ ToRenderer::HEADER_NAME }>,
+            headers: u32,
+        } = 4,
+        AnswerHeader {
+            request: Request,
+            name: Str<{ ToRenderer::HEADER_NAME }>,
+            value: Bytes<{ ToRenderer::HEADER_VALUE }>,
+        } = 5,
+        AnswerBytes {
+            request: Request,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+        } = 6,
+        /// Nothing more comes for the request. Where it failed or did not leave, an answer that began is none.
+        Ended {
+            request: Request,
+            end: End,
+            /// How many milliseconds it took from the first of its messages on.
+            took: u32,
+        } = 7,
+        /// The answer to the `AskFace` of this number: none where the machine has no such font.
+        Face {
+            ask: u32,
+            font: Option<Font>,
+        } = 9,
+        /// The next bytes of a font file that was asked for, and whether they are its last. One that is there no more has none.
+        FontBytes {
+            file: File,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 10,
     }
 }
 
 impl ToRenderer {
     pub const ADDRESS: usize = 32 * 1024;
-    pub const NAME: usize = 16 * 1024;
     pub const BODY: usize = 48 * 1024;
+    pub const HEADER_NAME: usize = 1024;
+    pub const HEADER_VALUE: usize = 48 * 1024;
 }
 
 choice! {
@@ -85,6 +127,52 @@ choice! {
         Crashed {
             what: Str<4096>,
         } = 5,
+        /// A path of the document asks for something, and every path that asks the same has the answer. So many `AskHeader`s and so
+        /// many bytes in `AskBytes` follow, and nothing else before them.
+        Ask {
+            document: Document,
+            request: Request,
+            way: Way,
+            /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
+            /// zone's: the request leaves no sooner.
+            at: u32,
+            method: Str<256>,
+            address: Str<{ ToRenderer::ADDRESS }>,
+            mode: Mode,
+            credentials: Credentials,
+            cache: Cache,
+            redirect: Redirect,
+            destination: Destination,
+            integrity: Str<{ 8 * 1024 }>,
+            headers: u32,
+            /// None for a request without a body.
+            bytes: Option<u32>,
+        } = 6,
+        AskHeader {
+            request: Request,
+            name: Str<{ ToRenderer::HEADER_NAME }>,
+            value: Bytes<{ ToRenderer::HEADER_VALUE }>,
+        } = 7,
+        AskBytes {
+            request: Request,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+        } = 8,
+        /// The renderer asks the machine's fonts something, by a number that is greater than those before it. The answer holds for all
+        /// its paths, whenever they ask the same.
+        AskFace {
+            ask: u32,
+            question: Question,
+        } = 10,
+        /// It asks for the bytes of a file that a `Face` named, once of each.
+        AskFont {
+            file: File,
+        } = 11,
+        /// The next bytes of a `records::Long` about the document, and whether they are its last. Nothing else comes between them.
+        Part {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 9,
     }
 }
 
@@ -96,6 +184,8 @@ choice! {
         /// Searches for texts that lead where a path has been already, the next of them given so many texts so far.
         Searches { tried: u32, } = 2,
         Nothing = 3,
+        /// The answers to requests that were asked, and no other path.
+        Answers = 4,
     }
 }
 

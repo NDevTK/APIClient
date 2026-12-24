@@ -1,0 +1,60 @@
+# Google Chrome for Testing 159.0.8154.112
+[object CSSStyleDeclaration] true null 0 true
+constructor,cssFloat,cssText,getPropertyPriority,getPropertyValue,item,length,parentRule,removeProperty,setProperty
+750 accentColor,additiveSymbols,alignContent,alignItems,alignSelf,alignmentBaseline,all,anchorName,anchorScope,animation,animationComposition,animationDelay wordBreak,wordSpacing,wordWrap,writingMode,x,y,zIndex,zoom
+false
+750
+read | 1colorredtruefalse | color: red; | COLOR : RED;foo:bar;
+written | 2 | color: red; width: 1px; | color: red; width: 1px;
+refused | 0 |  | foo:bar
+removes nothing |  |  | foo:bar
+removes | red | width: 1px; | width: 1px;
+emptied |  |  | 
+null |  |  | 
+undefined | red | color: red; | color:red
+a space | red | color: red; | color:red
+nothing there |  |  | null
+numbers | string | opacity: 0.5; z-index: 5; | opacity: 0.5; z-index: 5;
+an object | block | display: block; | display: block;
+TypeError Failed to set a named property 'color' on 'CSSStyleDeclaration': Cannot convert a Symbol value to a string
+cssText | 0px auto | margin: 0px auto; color: blue !important; | margin: 0px auto; color: blue !important;
+cssText null | 0 |  | 
+forwarded | 0px | top: 0px; left: 0px; | top: 0px; left: 0px;
+important | important | color: red !important; | color: red !important;
+no priority |  |  | null
+not in the value |  |  | null
+no semicolon |  |  | null
+no longer important | color | width: 1px; color: blue; | width: 1px; color: blue;
+in place color: blue !important; width: 1px;
+of a shorthand | importantimportant | margin: 1px !important; | margin:1px !important
+mixed | , | margin-right: 1px; margin-bottom: 1px; margin-left: 1px; margin-top: 2px !important; | margin:1px;margin-top:2px!important
+TypeError Failed to execute 'setProperty' on 'CSSStyleDeclaration': 2 arguments required, but only 1 present.
+a side | margin-top,margin-right,margin-bottom,margin-left,color | margin: 2px 1px 1px; color: red; | margin: 2px 1px 1px; color: red;
+a side less |  | margin-right: 1px; margin-bottom: 1px; margin-left: 1px; color: red; | margin-right: 1px; margin-bottom: 1px; margin-left: 1px; color: red;
+all sides | color,margin-bottom,margin-left,margin-right,margin-top | margin: 2px; color: red; | margin: 2px; color: red;
+border | 17,1px solid red,1px,none | border: 1px solid red; | border:1px solid red
+one side of it |  | border-width: medium 1px 1px; border-style: none solid solid; border-color: currentcolor red red; border-image: none; | border:1px solid red;border-top:none
+background | red,0px 0px, 0% 0%,cover, auto | background: url("a") 0px 0px / cover no-repeat, red; | background:url(a) no-repeat 0 0 / cover, red;
+font | 12px,1,normal,19 | font: 12px / 1 Arial; | font:12px/1 Arial
+flex | 0%,0.3s | flex: 1 1 0%; transition: opacity 0.3s; | flex:1;transition:opacity .3s
+all | 1,initial,initial | all: initial; | all:initial
+custom | --a,--B,--c,--d | --a: 1px; --B: {a:b}; --c: ; --d: ; | --a: 1px ;--B:{a:b}; --c:;--d: 
+1px true {a:b} false
+custom set | 1px  2px | --x: 1px  2px; | --x: 1px  2px;
+custom refused | 0 |  | null
+var | var(--a) 1px,true,4 | margin: var(--a) 1px; | margin:var(--a) 1px
+var last | var(--x) | width: var(--x); | width:1px;width:var(--x)
+float | left,left,left | float: left; | float:left
+cssFloat | right | float: right; | float: right;
+webkit | none,none,none,none | transform: none; | transform: none;
+dashed | 3px | margin-top: 3px; | margin-top: 3px;
+true,true,false,false,false,false,false,false,true,true,true
+true margin-top: 3px;
+1 true
+{"value":"3px","writable":true,"enumerable":true,"configurable":true} true 3px
+{"value":"margin-top","writable":false,"enumerable":true,"configurable":true} margin-top true margin-top
+true color
+true true false false false
+object undefined
+old tricks | 1 | height: 1px; | *zoom:1;_width:1px;filter:alpha(opacity=50);height:1px
+height: 2px; height: 1px;

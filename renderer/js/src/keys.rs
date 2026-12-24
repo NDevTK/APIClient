@@ -1,6 +1,8 @@
 //! The own keys of objects and what walks them: ECMAScript §10.1.11.1 OrdinaryOwnPropertyKeys ( O ), §7.3.25
 //! CopyDataProperties and §14.7.5.9 EnumerateObjectProperties ( O ).
 
+use crate::assumed::Assumed;
+use crate::builtins::Names;
 use crate::convert::descriptor_of;
 use crate::interpret::Interpreter;
 use crate::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -10,7 +12,6 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::property::{Got, Key, elements, names_of, shared, shared_end};
 use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN};
 use crate::text;
-use crate::unknown::as_unknown;
 use renderer_heap::{List, Mem, Ref, Value};
 
 /// Which keys are asked for.
@@ -45,7 +46,7 @@ impl Interpreter<'_> {
 fn computed(s: &mut Step<'_, '_>, r: Ref<Object>) -> u32 {
     let object = s.mem.get(r);
     match object.class() {
-        Class::Platform => {
+        Class::Platform | Class::NamedElement => {
             let indices = s.interpreter.store.tables.exotic.indices;
             indices(s.interpreter, s.mem, r)
         }
@@ -80,6 +81,24 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             }
             s.to(if wanted & TEXTS == 0 { 5 } else { 1 })
         }
+        // §10.4.6.11 [[OwnPropertyKeys]] ( ) of a module's namespace: the exports in their order.
+        1 if s.mem.get(r).is(Class::Namespace) => {
+            let map = crate::modules::exports_of(s.mem, r);
+            let store = s.interpreter.store;
+            let name = |position| Map::entry(s.mem, map, position).and_then(|e| e.key.as_name());
+            let names = (0..s.mem.get(map).end()).filter_map(name);
+            let keys: Vec<_> = names.map(|name| Key::of(store, Name(name))).collect();
+            // Whether a key is shown is asked of its property.
+            for key in keys.iter().filter(|_| wanted & VISIBLE != 0) {
+                if s.interpreter.is_early(s.mem, r, *key) {
+                    let name = key.value(s.mem);
+                    return Next::Throw(s.interpreter.early(s.mem, name));
+                }
+            }
+            let keys: Vec<_> = keys.into_iter().map(Key::kept).collect();
+            push(s, &keys);
+            s.to(5)
+        }
         // What the class computes.
         1 => {
             let end = computed(s, r);
@@ -96,10 +115,18 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         // The names it gives them.
         6 => {
             let names = s.interpreter.store.tables.exotic.names;
-            let is_platform = s.mem.get(r).is(Class::Platform);
+            let is_platform = s.mem.get(r).class().is_exotic();
             let names = is_platform.then(|| names(s.interpreter, s.mem, r));
-            let Some(map) = names.flatten() else {
-                return s.to(2);
+            let map = match names.flatten() {
+                Some(Names::Of(map)) => map,
+                Some(Names::Are(names)) => {
+                    let store = s.interpreter.store;
+                    let keys = names.into_iter().map(|name| Key::of(store, name).kept());
+                    let keys: Vec<_> = keys.collect();
+                    push(s, &keys);
+                    return s.to(2);
+                }
+                None => return s.to(2),
             };
             let end = s.mem.get(map).end();
             let to = end.min(at + PIECE);
@@ -228,12 +255,10 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
     const KEYS: usize = OWN + 2;
     const AT: usize = OWN + 3;
     const ABOVE: usize = OWN + 4;
-    let v = s.at(A);
     match s.stage() {
         0 => {
-            if as_unknown(v).is_some() {
-                return Next::Gap("a `for`-`in` over an unknown");
-            }
+            need!(s.take_examples(&[A], Assumed::ForIn));
+            let v = s.at(A);
             let out = Row::of(s.mem, List::default());
             s.set(OUT, Row::value(out));
             if v == Value::UNDEFINED || v == Value::NULL {
@@ -308,10 +333,8 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
     let target = s.object(A);
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[B], Assumed::Copied));
             let from = s.at(B);
-            if as_unknown(from).is_some() {
-                return Next::Gap("the properties of an unknown are copied");
-            }
             if from == Value::UNDEFINED || from == Value::NULL {
                 return Next::Return(s.at(A));
             }

@@ -172,8 +172,7 @@ fn drop_capabilities(last_cap: u32) {
 
 /// The most a program may commit of private memory it can write, and never again more: SandboxLinux's
 /// GetProcessDataSizeLimit at Chromium 159.0.8154.112. A `page`'s program, as a renderer, has 8 GiB, 16 where the machine
-/// holds more than that and 32 where it holds more than 32; any other 4. The zone reads the limit
-/// (Peer::commit_room) and grants an instance less than what is left under it.
+/// holds more than that and 32 where it holds more than 32; any other 4.
 fn limit_memory(page: bool) {
     const GIB: u64 = 1 << 30;
     // SAFETY: an all-zero sysinfo is a valid value of the C struct.

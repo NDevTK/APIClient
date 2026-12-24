@@ -1,26 +1,30 @@
 //! DOM §4.5 Interface Document and §4.5.1 Interface DOMImplementation, and what HTML §3.1 adds to a document's tree.
 
+use crate::address;
 use crate::collection::{self, Filter, of_document};
 use crate::element::{
     by_class_name, by_tag_name, by_tag_name_ns, extract, is_element_name, lowered,
 };
+use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, NEW, does, steps};
 use crate::node::{clone, document_element, name_of};
 use crate::platform;
+use crate::script::child_text;
 use crate::tasks::{self, Ready};
-use crate::tree::{self, Mode, or_null};
+use crate::tree::{self, Mode, PIECE, or_null};
 use crate::window;
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, flag};
+use renderer_dom::{Kind, QName, Space, Tree, flag};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
+use renderer_js::store::Store;
 use renderer_js::text;
 
 pub const MEMBERS: &[Built] = &[
@@ -47,10 +51,17 @@ pub const MEMBERS: &[Built] = &[
         platform::keep(call.interpreter, call.mem, this, key, r);
         Ok(r)
     }),
+    steps("URL", 1, address::url),
+    steps("documentURI", 1, address::url),
     does("compatMode", |call| {
         let quirks = call.mem.get(call.this_node()).has(flag::QUIRKS);
         Ok(name(call, if quirks { "BackCompat" } else { "CSS1Compat" }))
     }),
+    // Residual: every document is given as text, so its "encoding" is UTF-8. The bytes of one, with what its reply and its markup say
+    // of them, bring another; until then a page of a legacy encoding is told the wrong name here and in the queries it sends.
+    does("characterSet", |call| Ok(encoding(call))),
+    does("charset", |call| Ok(encoding(call))),
+    does("inputEncoding", |call| Ok(encoding(call))),
     does("doctype", |call| {
         let mut children = node::children(call.mem, call.this_node());
         let found = children.find(|child| call.mem.get(*child).is_a(Kind::Doctype));
@@ -65,6 +76,11 @@ pub const MEMBERS: &[Built] = &[
         name: "body",
         does: Act::Now(|call| Ok(or_null(body(call.mem, call.this_node())))),
         sets: Some(Act::Steps(0, set_body)),
+    },
+    Built {
+        name: "title",
+        does: Act::Steps(1, title),
+        sets: Some(Act::Steps(2, set_title)),
     },
     does("getElementsByTagName", by_tag_name),
     does("getElementsByTagNameNS", by_tag_name_ns),
@@ -98,6 +114,18 @@ pub const MEMBERS: &[Built] = &[
         let name = QName::written(store, uri.as_ref(), prefix.as_ref(), &local);
         let r = node::element(store, call.mem, this, name, Ref::NONE, 0);
         Ok(Value::object(r))
+    }),
+    does("createEvent", |call| {
+        let given = call
+            .text_of(0)
+            .map_or(String::new(), |name| name.to_string());
+        match event::create_bare(call, &given.to_ascii_lowercase()) {
+            Some(event) => Ok(Value::object(event?)),
+            None => {
+                let why = format!("The provided event type ('{given}') is invalid.");
+                Err(exception::throw(call, "NotSupportedError", &why))
+            }
+        }
     }),
     does("createDocumentFragment", |call| {
         let this = call.this_node();
@@ -231,7 +259,7 @@ pub const IMPLEMENTATION: &[Built] = &[
             if !call.mem.get(doctype).parent().is_none() {
                 tree::remove(call.mem, doctype);
             }
-            node::set_owner(call.mem, doctype, document);
+            node::set_owner(call.interpreter.store, call.mem, doctype, document);
             node::append(call.mem, document, doctype);
         }
         if let Some(name) = name {
@@ -306,6 +334,10 @@ fn child_of(mem: &Mem, parent: Ref<Node>, names: &[Name]) -> Ref<Node> {
         .unwrap_or(Ref::NONE)
 }
 
+fn encoding(call: &Call<'_, '_>) -> Value {
+    Value::name(call.interpreter.store.name("UTF-8").0)
+}
+
 /// HTML §3.1.5 "the html element", if the document element is one.
 fn html(mem: &Mem, document: Ref<Node>) -> Option<Ref<Node>> {
     let root = document_element(mem, document).some()?;
@@ -321,6 +353,136 @@ pub fn head(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
 pub fn body(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
     let names = [Name::BODY, Name::FRAMESET];
     html(mem, document).map_or(Ref::NONE, |html| child_of(mem, html, &names))
+}
+
+/// HTML §3.1.5 "the title element" of the document from the node `at` on: found, or none, or how far the search came.
+fn title_element(
+    mem: &Mem,
+    document: Ref<Node>,
+    at: Ref<Node>,
+) -> Result<Option<Ref<Node>>, Ref<Node>> {
+    let root = document_element(mem, document);
+    let svg = QName::svg(Name::SVG);
+    if root.some().is_some_and(|root| mem.get(root).name() == svg) {
+        let is_title = |r: &Ref<Node>| mem.get(*r).name() == QName::svg(Name::TITLE);
+        return Ok(node::children(mem, root).find(is_title));
+    }
+    let mut next = at;
+    for _ in 0..PIECE {
+        let Some((after, _)) = node::after(mem, document, next) else {
+            return Ok(None);
+        };
+        next = after;
+        if mem.get(next).name() == QName::html(Name::TITLE) {
+            return Ok(Some(next));
+        }
+    }
+    Err(next)
+}
+
+/// The document's title at once, for who shows it.
+pub fn title_of(store: &Store, mem: &mut Mem, document: Ref<Node>) -> Value {
+    let mut found = Err(document);
+    while let Err(at) = found {
+        found = title_element(mem, document, at);
+    }
+    let found = found.unwrap_or(None);
+    let whole = found.and_then(|found| child_text(store, mem, found).ok());
+    whole.map_or(Value::name(Name::EMPTY.0), |whole| {
+        collapsed(store, mem, whole)
+    })
+}
+
+/// Infra §4.7 "strip and collapse ASCII whitespace".
+fn collapsed(store: &Store, mem: &mut Mem, whole: Value) -> Value {
+    let units = text::units(store, mem, whole);
+    let is_space = |unit: &u16| matches!(*unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20);
+    let words = units.split(is_space).filter(|word| !word.is_empty());
+    let words = words.collect::<Vec<_>>().join(&0x20);
+    if words[..] == units[..] {
+        whole
+    } else {
+        text::of_units(mem, &words)
+    }
+}
+
+/// The getter steps of `title`.
+fn title(s: &mut Step<'_, '_>) -> Next {
+    const AT: usize = OWN;
+    if s.stage() == 0 {
+        let document = s.object(B);
+        return s.give(AT, Value::object(document), 1);
+    }
+    let (document, at) = (s.object(B), s.object(AT));
+    let found = match title_element(s.mem, document, at) {
+        Ok(found) => found,
+        Err(at) => {
+            s.work.charge(PIECE as u64);
+            return s.give(AT, Value::object(at), 1);
+        }
+    };
+    let Some(found) = found else {
+        return Next::Return(Value::name(Name::EMPTY.0));
+    };
+    let store = s.interpreter.store;
+    let whole = match child_text(store, s.mem, found) {
+        Ok(whole) => whole,
+        Err(fault) => return s.fault(fault),
+    };
+    Next::Return(collapsed(store, s.mem, whole))
+}
+
+/// The setter steps of `title`.
+fn set_title(s: &mut Step<'_, '_>) -> Next {
+    const AT: usize = OWN;
+    const FOUND: i32 = 2;
+    let document = s.object(B);
+    if s.stage() == 0 {
+        return s.give(AT, Value::object(document), 1);
+    }
+    if s.stage() != FOUND {
+        let at = s.object(AT);
+        let found = match title_element(s.mem, document, at) {
+            Ok(found) => found.unwrap_or(Ref::NONE),
+            Err(at) => {
+                s.work.charge(PIECE as u64);
+                return s.give(AT, Value::object(at), 1);
+            }
+        };
+        let root = document_element(s.mem, document);
+        let is_of = |space: Space| {
+            root.some()
+                .is_some_and(|r| s.mem.get(r).name().space() == space)
+        };
+        let (is_svg, is_html) = (is_of(Space::Svg), is_of(Space::Html));
+        let parent = if is_svg { root } else { head(s.mem, document) };
+        if found.is_none() && parent.is_none() || !is_svg && !is_html {
+            return Next::Return(Value::UNDEFINED);
+        }
+        if found.is_none() {
+            let name = if is_svg {
+                QName::svg(Name::TITLE)
+            } else {
+                QName::html(Name::TITLE)
+            };
+            let new = node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0);
+            s.set(AT, Value::object(new));
+            let before = if is_svg {
+                s.mem.get(root).first()
+            } else {
+                Ref::NONE
+            };
+            return tree::insert_then(s, new, parent, before, Mode::Insert, OWN + 1, FOUND);
+        }
+        return s.give(AT, Value::object(found), FOUND);
+    }
+    let (at, given) = (s.object(AT), s.given(0));
+    let new = if text::len(s.interpreter.store, s.mem, given) == 0 {
+        Ref::NONE
+    } else {
+        node::text(s.mem, document, given)
+    };
+    tree::replace_all(s, new, at)
 }
 
 /// The setter steps of `body`.

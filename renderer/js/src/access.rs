@@ -1,6 +1,7 @@
 //! What the interpreter's instructions do where their short way in the loop does not lead: properties, names, members of
 //! literals and classes. Each gives a value, or says why the instruction leaves the loop.
 
+use crate::assumed::Assumed;
 use crate::call::{Args, Invoke};
 use crate::convert::{self, Unary};
 use crate::interpret::{Interpreter, Leave, Rest};
@@ -26,6 +27,28 @@ record! {
         constant: u16,
         index: u32,
         home: Ref<Environment>,
+    }
+}
+
+impl Lexical {
+    /// Of a binding that another module exports, for the cell of the name that imports it.
+    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u16) -> Value {
+        let (r, new) = mem.make::<Lexical>(0);
+        (new.constant, new.index, new.home) = (1, index.into(), home);
+        Value::handle::<{ tag::STATE }, _>(r)
+    }
+}
+
+/// What the cell of an imported name says: the value of the binding, or a hole where it has none yet. A module's namespace is
+/// the cell's own value.
+#[inline]
+pub fn imported(mem: &Mem, cell: Value) -> Value {
+    match cell.as_handle::<{ tag::STATE }, Lexical>() {
+        Some(r) => {
+            let of = mem.get(r);
+            Environment::get(mem, of.home, of.index as u16)
+        }
+        None => cell,
     }
 }
 
@@ -313,6 +336,17 @@ impl Interpreter<'_> {
                 operands([from, Value::int(at)]),
             ));
         }
+        if let (Some(_), Some((_, example))) = (from.as_object(), known)
+            && text::is_text(example)
+        {
+            return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
+        }
+        Ok(self.item_by_example(mem, from, key))
+    }
+
+    /// `from[key]` of the examples, as an unknown made of the two.
+    pub fn item_by_example(&mut self, mem: &mut Mem, from: Value, key: Value) -> Value {
+        let known = unknown::example(mem, from).zip(unknown::example(mem, key));
         let known = known.filter(|(from, key)| {
             *from != Value::UNDEFINED
                 && *from != Value::NULL
@@ -326,7 +360,7 @@ impl Interpreter<'_> {
                 Got::Getter(_) | Got::Proxy(_) => Value::HOLE,
             }
         });
-        Ok(unknown::derived(mem, &[from, key], example))
+        unknown::derived(mem, &[from, key], example)
     }
 
     #[inline(never)]
@@ -545,9 +579,9 @@ impl Interpreter<'_> {
         value: Value,
         member: Member,
     ) -> Slow<()> {
-        if as_unknown(key).is_some() {
-            return gap("a member of a literal or a class whose key is unknown");
-        }
+        let Some(key) = Assumed::Member.of(mem, self.path, key) else {
+            return gap(Assumed::Member.words());
+        };
         let r = object
             .as_object()
             .expect("a literal, a class or an instance");

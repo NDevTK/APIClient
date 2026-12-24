@@ -11,20 +11,21 @@ own copy of the page that can be paused and resumed. One run gives two views:
 - **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
   the engine built.
 
-![The solver panel beside a page with a script-injection hole](docs/screenshots/solver-panel-surface.png)
+![The window: a request that the solver found, sent by the person, with its reply](docs/screenshots/solver-panel-surface.png)
 
 By default it sends only what the page itself would send. A request it worked out by exploring is listed, not sent,
 until you allow it for that origin. `SECURITY.md` has the full model.
 
 ## The window
 
-The toolbar has back, forward, reload or stop, and an address bar. The page takes your clicks, typing and scrolling. The
-count at the right of the address bar, or F12, opens the solver panel, which fills in while the run goes on:
+The page's title stands on top, and below it back, forward, reload or stop, and the address, which you can type in. The count at
+the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it
+wider. The page's own place beside it is still empty: the new engine runs pages and does not draw them yet, so a page takes no clicks.
 
 | Tab | What it lists |
 |---|---|
-| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached and nothing is proven yet, which does not mean they are safe; each says whether it is still being tried. What ran only with something no attacker's page can bring about is folded apart, with what it needs. |
-| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit; the events someone else can cause; and the pages it leads to. **attacker** leaves only what an attacker chooses a part of or can make the page send. |
+| Findings | Attacks the solver ran in this browser and saw work. An empty list never means that a page is safe. |
+| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit, and the pages it leads to. **attacker** leaves only what an attacker chooses a part of. |
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
@@ -32,24 +33,18 @@ A record opens to its details: the request with the values to fill in, where eac
 can choose, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
 sent from the panel.
 
-![A proven finding, with the steps that reproduce it](docs/screenshots/solver-panel-record.png)
-
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: more than one tab, and a view of the worlds a run forked.
+Not built yet: the page's picture and clicks in it, more than one tab, the places that attacker input reached without a proof, the
+events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
 There is a package for Linux (x64), Windows (x64) and macOS (Apple silicon). Each presents itself as Chrome 159 on the
 system it runs on. On a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to start and
 says what is missing.
-
-On Linux a page is drawn in the fonts of the machine, as Chrome draws it there. On Windows and macOS it is drawn in the ones the
-browser brings, DejaVu, Liberation and Noto Sans CJK, so text looks different from Chrome's until those systems' fonts are read too. Emoji are
-drawn in colour on Linux where the machine's emoji font holds pictures, as Noto Color Emoji does. On the others, and in a canvas, a
-black sign, a box or a gap stands in their place, as the font of the text has it.
 
 ### Linux
 
@@ -72,7 +67,7 @@ black sign, a box or a gap stands in their place, as the font of the text has it
 
 The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 on x64. It holds
 `apiclient-host.exe` (the browser and its window), `apiclient-net-process.exe` (the network process),
-`qjs.cwasm` and `qjs.mjs.build.json` (the compiled engine and its build stamp), `run.cmd` and `SHA256SUMS`.
+`apiclient-renderer-process.exe` (the engine that runs and solves pages), `run.cmd` and `SHA256SUMS`.
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-windows-x64.md` names the artifact and
    its download address, which GitHub serves to a signed-in account until the repository's artifact retention
@@ -89,14 +84,14 @@ The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 o
 4. `.\run.cmd https://example.com/` (or `run.cmd https://example.com/` from `cmd`) opens the window on that seed.
    The profile is kept in `%LOCALAPPDATA%\APIClient` (`APICLIENT_DATA` moves it). Behind a
    TLS-intercepting proxy, `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the
-   session. `.\apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox and says
+   session. `.\apiclient-host.exe --sandbox-selftest` starts the network process and a renderer under the Windows sandbox and says
    whether it held.
 
 ### macOS
 
 The package `apiclient-macos-arm64-<revision>` runs on Apple silicon Macs. It holds `apiclient-host` (the
-browser and its window), `apiclient-net-process` (the network process), `qjs.cwasm` and `qjs.mjs.build.json` (the
-compiled engine and its build stamp), `run.sh` and `SHA256SUMS`.
+browser and its window), `apiclient-net-process` (the network process),
+`apiclient-renderer-process` (the engine that runs and solves pages), `run.sh` and `SHA256SUMS`.
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-macos-arm64.md` names the artifact and
    its download address; `smoke-macos-arm64.md` beside it records the package running a real seed on a macOS
@@ -112,53 +107,41 @@ compiled engine and its build stamp), `run.sh` and `SHA256SUMS`.
 
 ## Building
 
-The engine builds on Linux only; the packages for Windows and macOS are built by CI.
-
-Requirements: Node 22, clang 18, and Rust 1.97 for the host. The WASM engine also needs an emsdk installed
-at `engine/.work/emsdk`, because build.mjs spawns `engine/.work/emsdk/upstream/emscripten/emcc`.
+Rust is all a build needs: `rust-toolchain.toml` names the version. Node 22 runs the build script and the checks.
 
 ```
 npm install
-node engine/build.mjs                # the shipped engine: the Memory64 WASM build
-node engine/build.mjs native         # the native engine build
-node engine/build.mjs native-host    # the Rust host beside the WASM engine
+node tools/host_build.mjs        # the three programs into out/, for release
+node tools/host_build.mjs dev    # the same with debug assertions armed
 ```
 
-`build.mjs` compiles, links, stamps and installs, and runs no document. The fixture documents, their replays and the
-release build run on GitHub's machines (`.github/workflows/fixtures.yml`), started with `node engine/ghtest.mjs <revision>`.
-A single fixture document runs against a native build: `qjs-native-none --doc <name>`. The document names
-are `TF_DOCS` in `engine/host/test_forced.c`.
+The packages for Linux, Windows and macOS are built by GitHub (`.github/workflows/host-matrix.yml`).
 
 ### Running it
 
-`node engine/build.mjs` installs the WASM engine at `engine/host/out/abi/qjs.wasm`, and `node engine/build.mjs
-native-host` compiles it for this platform (`qjs.cwasm`) and builds the host that runs it, and its network process, in
-`engine/host/out`:
-
 ```
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
-  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
-  --window --seed https://example.com/
+out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --window --seed https://example.com/
 ```
 
-Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions, the record store of
-the product's identities among it, lives there; a run in a fresh one starts from an empty product.
+The engine is new and does not draw pages yet: the window shows what the solver finds on the page, as text.
 
-`--engine-native <qjs-native program>` runs the native engine build in place of `--engine` (Linux,
-development only). The host writes the result document to stdout as one `@RESULT` line (and `@PARK` for
-the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) to stderr as JSON lines.
+Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
+
+The host writes its records to stderr as JSON lines: the requests it sends (`@SEND`), and of the pages it
+solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) and what they came to that is not built (`@GAP`).
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `engine/qjs`, `engine/lexbor` | The JavaScript engine, grown from QuickJS, and the DOM, HTML, CSS and URL parsers, grown from Lexbor (C). |
-| `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`) and the test documents (`fixture/`, driven by `test_forced.c`) (C). |
+| `renderer/` | The engine: JavaScript, DOM, HTML, CSS, the event loop and the solver, in Rust, built so that a page's whole state can be forked, parked and resumed (`docs/renderer-design.md`). |
+| `renderer_process/`, `messages/` | The engine as a program that seals itself in the sandbox, and the typed messages between it and the host. |
+| `raster/`, `url/`, `unicode/`, `cookies/` | The rasterizer, the one parser of addresses, Unicode's tables and the rules of cookies, used by the engine and the host. |
 | `host/` | The program itself, a Rust workspace: the window and session (`src/`, `window`, `compositor`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
 | `testing/` | Real-site runs, comparisons against real Chrome, and the CI scripts. `testing/README.md` is the guide. |
-| `engine/*.mjs` | Build, check and publish tools (Node). None of it ships. |
+| `tools/` | Build, check and publish tools (Node). None of it ships. |
 
-Pages run in a WebAssembly engine inside an operating-system sandbox, one process per origin. No JavaScript runs in
+Pages run in the engine inside an operating-system sandbox, one process per origin. No JavaScript runs in
 the host. `docs/spec/host.md` and `docs/spec/network-stack.md` say more.
 
 ## Tests
@@ -168,9 +151,8 @@ GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the re
 
 | Workflow | What it runs | When |
 |---|---|---|
-| `fixtures` | Every test document on the native engine | Each batch of changes, before it reaches `main` |
-| `test262` | The JavaScript standard's own tests, on the new engine | Once a day, when that engine changed |
-| `wpt` | The web platform tests | Daily, when `main` has moved |
+| `renderer`, `host`, `heap` | The tests of the engine and of the host, and the heap under Miri | After each landing that reaches them |
+| `test262` | The JavaScript standard's own tests, on the engine | Once a day, when the engine changed |
 | `host-matrix` | The host on Linux, Windows and macOS, and the three packages, each run on its own system | By hand |
 | `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |
 

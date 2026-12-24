@@ -1,16 +1,23 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
+use crate::visit::{Found, did};
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::Opens;
 use apiclient_messages::{
     Document as Number, Finding, List, Sink, Source, Step, Str, ToHost, Waits,
 };
 use renderer_html::Decoder;
 use renderer_js::store::Store;
-use renderer_solver::Explorer;
+use renderer_solver::record::{Record, Sighting};
+use renderer_solver::{Ask, Came, Explorer};
 use std::collections::HashSet;
 
 enum State<'s> {
+    /// What it finds comes, as so many bytes of an `Opens` so far.
+    Opening(Vec<u8>),
     /// Its bytes come, as the text that they are so far.
     Loading {
+        opens: Box<Opens>,
         decoder: Decoder,
         markup: String,
     },
@@ -18,8 +25,6 @@ enum State<'s> {
 }
 
 pub struct Document<'s> {
-    /// What the sources of the page hold on the visit, by their names in the renderer (renderer/page/src/source.rs).
-    sources: Vec<(&'static str, String)>,
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
@@ -27,6 +32,8 @@ pub struct Document<'s> {
     said: usize,
     gaps: HashSet<&'static str>,
     threw: HashSet<Str<256>>,
+    /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
+    pub runs: bool,
 }
 
 /// What is said of a document, before its number.
@@ -34,7 +41,6 @@ pub enum Said {
     Found(Finding),
     Gap(Str<256>),
     Threw(Str<256>),
-    Resting(Waits),
 }
 
 impl Said {
@@ -43,58 +49,35 @@ impl Said {
             Said::Found(finding) => ToHost::Found { document, finding },
             Said::Gap(what) => ToHost::Gap { document, what },
             Said::Threw(what) => ToHost::Threw { document, what },
-            Said::Resting(waits) => ToHost::Resting { document, waits },
         }
     }
 }
 
-/// HTML §7.2.4: what the getters of a Location answer for this address, which the zone gives as URL §4.5 "URL serializing" writes it:
-/// a scheme, `//` and a host where it has one, a path, a query and a fragment.
-fn location(address: &str) -> [(&'static str, &str); 9] {
-    // One that is there and empty is answered as one that is not.
-    let told = |part: &'_ str| part.len() > 1;
-    let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
-    let (rest, search) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
-    let (protocol, rest) = rest.split_at(rest.find(':').map_or(0, |at| at + 1));
-    let (host, path) = match rest.strip_prefix("//") {
-        Some(rest) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
-        None => ("", rest),
-    };
-    let host = host.rsplit('@').next().expect("one part at least");
-    // The colon of a port stands behind the bracket of an IPv6 address.
-    let port = host.rfind(':').filter(|at| host[*at..].find(']').is_none());
-    let (hostname, port) = host.split_at(port.unwrap_or(host.len()));
-    let is_tuple = matches!(protocol, "http:" | "https:" | "ws:" | "wss:" | "ftp:");
-    let origin = &address[..protocol.len() + 2 * usize::from(is_tuple) + host.len()];
-    [
-        ("location.href", address),
-        ("location.protocol", protocol),
-        ("location.host", host),
-        ("location.hostname", hostname),
-        ("location.port", port.strip_prefix(':').unwrap_or(port)),
-        ("location.pathname", path),
-        ("location.search", if told(search) { search } else { "" }),
-        ("location.hash", if told(hash) { hash } else { "" }),
-        ("location.origin", if is_tuple { origin } else { "null" }),
-    ]
-}
-
 impl<'s> Document<'s> {
-    pub fn new(address: &str, name: &str, work: u32) -> Document<'s> {
-        let sources = location(address).into_iter();
-        let sources = sources.chain([("window.name", name)]);
+    pub fn new(work: u32) -> Document<'s> {
         Document {
-            sources: sources
-                .map(|(name, text)| (name, text.to_owned()))
-                .collect(),
             work,
-            state: State::Loading {
-                decoder: Decoder::default(),
-                markup: String::new(),
-            },
+            state: State::Opening(Vec::new()),
             said: 0,
             gaps: HashSet::new(),
             threw: HashSet::new(),
+            runs: false,
+        }
+    }
+
+    /// Takes the next bytes of what it finds.
+    pub fn opens(&mut self, bytes: &[u8], last: bool) {
+        let State::Opening(all) = &mut self.state else {
+            panic!("what a document finds came behind its last part");
+        };
+        all.extend_from_slice(bytes);
+        if last {
+            let opens = Opens::of(all).expect("the zone says what a document finds");
+            self.state = State::Loading {
+                opens: Box::new(opens),
+                decoder: Decoder::default(),
+                markup: String::new(),
+            };
         }
     }
 
@@ -103,25 +86,71 @@ impl<'s> Document<'s> {
     /// Residual: every document is read as UTF-8. HTML §13.2.3.2 "Determining the character encoding" comes with a decoder for
     /// each encoding; until then a page in another shows U+FFFD where its letters are beyond ASCII.
     pub fn body(&mut self, store: &'s Store, bytes: &[u8], last: bool) {
-        let State::Loading { decoder, markup } = &mut self.state else {
-            panic!("bytes came behind the last of a document");
+        let State::Loading {
+            opens,
+            decoder,
+            markup,
+        } = &mut self.state
+        else {
+            panic!("bytes of a document came before what it finds, or behind its last");
         };
         for text in decoder.decode(bytes, last) {
             markup.push_str(&text.to_string());
         }
         if last {
-            let sources: Vec<_> = self
-                .sources
-                .iter()
-                .map(|(name, text)| (*name, &text[..]))
-                .collect();
-            let explorer = Explorer::new(store, markup, &sources);
+            let explorer = Explorer::new(store, markup, &Found::new(opens).visit());
             self.state = State::Solving(Box::new(explorer));
+            self.runs = true;
         }
     }
 
-    /// Goes on for as much work and says what came of it. Whether it goes on behind that: where not, that was said last.
-    pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> bool {
+    fn solver(&mut self) -> &mut Explorer<'s> {
+        let State::Solving(explorer) = &mut self.state else {
+            panic!("a document runs before all of its bytes came");
+        };
+        explorer
+    }
+
+    /// The document at rest goes on for as much work.
+    pub fn solve(&mut self, work: u32) {
+        self.work = work;
+        self.runs = true;
+    }
+
+    /// The requests that its paths made since this was asked last.
+    pub fn asks(&mut self) -> Vec<Ask> {
+        self.solver().asks()
+    }
+
+    /// What the solver says of the requests that the paths made, since this was asked last: records, and records again with other
+    /// texts.
+    pub fn records(&mut self) -> (Vec<Record>, Vec<Sighting>) {
+        let solver = self.solver();
+        let records = std::mem::take(&mut solver.records);
+        (records, std::mem::take(&mut solver.sightings))
+    }
+
+    /// What the page did on the visit since this was asked last, in its order, none for what is longer than there may be.
+    pub fn did(&mut self) -> Vec<Option<Long>> {
+        let all = std::mem::take(&mut self.solver().did);
+        all.into_iter().map(did).collect()
+    }
+
+    /// Something came that it may wait for. Whether its next turn is due now and was not before.
+    pub fn goes_on(&mut self) -> bool {
+        let was = std::mem::replace(&mut self.runs, self.work > 0);
+        self.runs && !was
+    }
+
+    /// Says what came of one of them.
+    pub fn came(&mut self, number: u32, came: Came) {
+        self.solver().came(number, came);
+        // One that did its work has the answer once it goes on.
+        self.runs = self.work > 0;
+    }
+
+    /// Goes on for as much work and says what came of it. What waits behind that.
+    pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
         let State::Solving(explorer) = &mut self.state else {
             panic!("a document runs before all of its bytes came");
         };
@@ -133,6 +162,14 @@ impl<'s> Document<'s> {
         for end in explorer.ended.drain(..) {
             if let Some(what) = end.gap.filter(|what| self.gaps.insert(what)) {
                 say(gap(what));
+            }
+        }
+        for what in explorer.assumed() {
+            // The analysis is not whole there, as at what is not built.
+            if self.gaps.insert(what) {
+                say(gap(&format!(
+                    "an unknown was taken for the text it held: {what}"
+                )));
             }
         }
         for what in explorer.threw() {
@@ -148,16 +185,23 @@ impl<'s> Document<'s> {
                 tried: u32::try_from(tried).expect("texts that were kept in memory"),
             },
             renderer_solver::Waits::Nothing => Waits::Nothing,
+            renderer_solver::Waits::Answers => Waits::Answers,
         };
-        if self.work > 0 && waits != Waits::Nothing {
-            return true;
+        self.runs = self.work > 0 && !matches!(waits, Waits::Nothing | Waits::Answers);
+        waits
+    }
+
+    /// Whether the document rests behind a turn that said this, once all that it asked is on its way.
+    pub fn rests(&mut self, waits: &Waits) -> bool {
+        let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
+        if rests {
+            self.work = 0;
         }
-        say(Said::Resting(waits));
-        false
+        rests
     }
 }
 
-fn gap(what: &str) -> Said {
+pub fn gap(what: &str) -> Said {
     Said::Gap(Str::new(what).expect("a gap is named in a few words"))
 }
 
@@ -188,60 +232,5 @@ fn said(finding: &renderer_solver::Finding) -> Said {
             steps: List::new(steps).expect("a page has three sources that an attacker sets"),
             not_asked: finding.not_asked,
         }),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::location;
-
-    /// As `new URL(address)` and a document at the address have them in Chrome 159.
-    #[test]
-    fn an_address_has_its_parts() {
-        for (address, parts) in [
-            (
-                "http://a.test:81/p/q?q=1#a?b#c",
-                [
-                    "http:",
-                    "a.test:81",
-                    "a.test",
-                    "81",
-                    "/p/q",
-                    "?q=1",
-                    "#a?b#c",
-                    "http://a.test:81",
-                ],
-            ),
-            (
-                "https://[::1]/?#",
-                ["https:", "[::1]", "[::1]", "", "/", "", "", "https://[::1]"],
-            ),
-            (
-                "https://[::1]:8/",
-                [
-                    "https:",
-                    "[::1]:8",
-                    "[::1]",
-                    "8",
-                    "/",
-                    "",
-                    "",
-                    "https://[::1]:8",
-                ],
-            ),
-            (
-                "about:blank",
-                ["about:", "", "", "", "blank", "", "", "null"],
-            ),
-            (
-                "data:text/html,a?b",
-                ["data:", "", "", "", "text/html,a", "?b", "", "null"],
-            ),
-            ("file:///a/b", ["file:", "", "", "", "/a/b", "", "", "null"]),
-        ] {
-            let found = location(address).map(|part| part.1);
-            assert_eq!(found[0], address);
-            assert_eq!(found[1..], parts, "{address}");
-        }
     }
 }
