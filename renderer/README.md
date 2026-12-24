@@ -20,6 +20,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
 | `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
+| `solver` | which worlds run next, and the texts that lead them where a page's questions ask | `base`, `heap`, `content`, `js`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
 
 To come: `html`, `dom`. A crate of its own for each part that can be tested alone.

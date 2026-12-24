@@ -49,6 +49,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-solver"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-js",
+ "renderer-string-domain",
+]
+
+[[package]]
 name = "renderer-string-domain"
 version = "0.0.0"
 dependencies = [
