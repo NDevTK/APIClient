@@ -61,7 +61,6 @@ pub enum Answerer {
 pub enum Pinned {
     Pinned,
     Unpinned,
-    Unstated,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,16 +73,14 @@ pub enum Actor {
 pub enum Driven {
     Driven,
     Undriven,
-    Unstated,
 }
 
-/// The class of a request part's bytes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The class of a request part's bytes, the weakest last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Bytes {
     Concrete,
     Example,
     Unknown,
-    Unstated,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,7 +92,7 @@ pub enum Body {
 }
 
 /// The zone's record of the document a request is made from: how it was reached, and whether a drive or a pin
-/// reached it. A record stating `observed` carries neither mark (document-record.js's docRecord).
+/// reached it. A record stating `observed` carries neither mark.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DocRecord {
     pub reach: Reach,
@@ -242,7 +239,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
     SignalDecl {
         name: "witness",
         gates: true,
-        values: &["pinned", "unpinned", "unstated"],
+        values: &["pinned", "unpinned"],
         never: &[],
         default_only: &[],
     },
@@ -252,7 +249,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
     SignalDecl {
         name: "bytes",
         gates: true,
-        values: &["concrete", "example", "unknown", "unstated"],
+        values: &["concrete", "example", "unknown"],
         never: &["unknown"],
         default_only: &[],
     },
@@ -691,31 +688,14 @@ impl Zone {
         v[Signal::Cookies as usize] = if f.credentialed { 0 } else { 1 };
         v[Signal::HeaderAuthority as usize] = if f.headers.is_some() { 1 } else { 0 };
         v[Signal::Witness as usize] = if f.doc.pinned { 0 } else { f.pinned as usize };
-        // The weakest class over every part: unknown, then unstated, then example, then concrete.
-        let mut part = [false; 4];
-        part[f.address as usize] = true;
-        for &class in f.headers.unwrap_or(&[]) {
-            assert!(
-                class != Bytes::Unstated,
-                "a header value's class is concrete, example or unknown"
-            );
-            part[class as usize] = true;
-        }
-        match f.body {
-            Body::None => {}
-            Body::Concrete => part[Bytes::Concrete as usize] = true,
-            Body::Example => part[Bytes::Example as usize] = true,
-            Body::Unknown => part[Bytes::Unknown as usize] = true,
-        }
-        v[Signal::Bytes as usize] = if part[2] {
-            2
-        } else if part[3] {
-            3
-        } else if part[1] {
-            1
-        } else {
-            0
+        // The weakest class over every part.
+        let body = match f.body {
+            Body::None | Body::Concrete => Bytes::Concrete,
+            Body::Example => Bytes::Example,
+            Body::Unknown => Bytes::Unknown,
         };
+        let headers = f.headers.unwrap_or(&[]).iter().copied();
+        v[Signal::Bytes as usize] = headers.fold(f.address.max(body), Bytes::max) as usize;
         v[Signal::UrlAuthority as usize] = if url.authority.is_some() { 0 } else { 1 };
         v[Signal::Lineage as usize] = 0;
         let attacker = self.attacker_site.as_deref().is_some_and(|site| {
@@ -1038,19 +1018,12 @@ mod tests {
                                         (role, actor, url, method, credentialed, destination);
                                     for provenance in reaches {
                                         for &doc in &records {
-                                            for pinned in
-                                                [Pinned::Pinned, Pinned::Unpinned, Pinned::Unstated]
-                                            {
-                                                for driven in [
-                                                    Driven::Driven,
-                                                    Driven::Undriven,
-                                                    Driven::Unstated,
-                                                ] {
+                                            for pinned in [Pinned::Pinned, Pinned::Unpinned] {
+                                                for driven in [Driven::Driven, Driven::Undriven] {
                                                     for address in [
                                                         Bytes::Concrete,
                                                         Bytes::Example,
                                                         Bytes::Unknown,
-                                                        Bytes::Unstated,
                                                     ] {
                                                         for body in [Body::None, Body::Unknown] {
                                                             for headers in header_lists {
@@ -1109,6 +1082,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(asked, 3 * 2 * 2 * 2 * 2 * 2 * 2 * 3 * 9 * 3 * 3 * 4 * 2 * 2);
+        assert_eq!(asked, 3 * 2 * 2 * 2 * 2 * 2 * 2 * 3 * 9 * 2 * 2 * 3 * 2 * 2);
     }
 }
