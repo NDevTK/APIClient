@@ -28,6 +28,8 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
 fi
 [ "$part" = all ] && step "test" cargo test "${PROFILE[@]}" --workspace --no-fail-fast
 step "sandbox probe" cargo run "${PROFILE[@]}" -p apiclient-sandbox --features probe --example sandbox_probe
+# A program in an engine's place that tries what native code could.
+step "hostile engine" cargo run "${PROFILE[@]}" -p apiclient-sandbox --example hostile_engine
 # The network process's wire against the followed Chrome on this OS (testing/wire_native.mjs): Chrome for Testing
 # navigates, the same requests are replayed through the sandboxed network process, and the two captures are
 # compared. The capture's certificate takes OpenSSL 1.1.1 or later (Homebrew's on macOS).
