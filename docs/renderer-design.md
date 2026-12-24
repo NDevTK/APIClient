@@ -74,7 +74,7 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
 - `unsafe` is allowed in the heap crate and nowhere else in `renderer/`. There it stands in two places: the arena, which takes and
   gives back memory, and `mem.rs`, where bytes become records. Everything else, the table, packing, the trace and the stack, reads and
   writes rows of atomic words, which no mistake turns into undefined behaviour. Any bytes are a record once their kind and size were
-  seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/renderer.yml`).
+  seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/heap.yml`).
 - A handle of the wrong kind or to a freed record is a check, fatal in every build, never a read of other memory. One of a sister
   world may name a record of its kind here. In a dev build the sides of a fork hand out places far apart, so it names nothing; which
   of the two its build does stands in every park, and a build reads only parks of its own way.
