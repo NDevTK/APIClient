@@ -139,6 +139,8 @@ pub struct Web {
 pub struct Thread {
     /// Whether the text of an exception that nobody caught or canceled is printed.
     pub prints_errors: bool,
+    /// The text of each such exception, on whatever path, until who runs the page takes them.
+    pub threw: Vec<String>,
     /// What a page came to that is not built and that it can go on without, until who runs it is told.
     pub missed: Vec<&'static str>,
     pub html: Html,
@@ -550,6 +552,7 @@ pub fn tables() -> Tables {
     tables.thread = |store| {
         Box::new(Thread {
             prints_errors: false,
+            threw: Vec::new(),
             missed: Vec::new(),
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),

@@ -248,6 +248,11 @@ impl<'s> Pages<'s> {
         world.mem.get(window::of_realm(&world.mem, realm)).thrown
     }
 
+    /// What scripts threw that nothing caught and no listener canceled since this was asked last, on whatever path.
+    pub fn threw(&mut self) -> Vec<String> {
+        std::mem::take(&mut thread(&mut self.interpreter).threw)
+    }
+
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
         self.interpreter.stand(&world.mem, Self::path(world));
