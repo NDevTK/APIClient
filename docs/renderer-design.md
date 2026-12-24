@@ -480,8 +480,25 @@ step that ends its reason, and is not carried over as it is:
 | `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
 | `serde_json`, `sfv`, `base64`, `sha2` in the host | convenience | gone with the text forms, or our own where a header or a proof needs one |
 
-What was designed for the browser and not for that engine stays: the sandbox, the network stack, the egress decision, the registry,
-the history, the record store's rules, the compositor and the window.
+What was designed for the browser and not for that engine is kept: the sandbox, the network stack, the egress decision, the history,
+the record store's rules, the confirmations and the window. Some of it left with the C engine, because nothing drew a page or took
+an act on one, and it comes back from the history at `a76bbe4347`, not written anew, each with the message of section 12 that it works
+on. A row leaves this list in the commit that brings it back.
+
+| What the person had | Its file there | Comes back with |
+|---|---|---|
+| Composing layers and tiles, and scrolling ahead of the page's own frame | `host/compositor`, `scrolled.rs` | `Frame` |
+| The page for a load that failed, and the mark of a page whose process ended | `error_page.rs`, `chrome_document.rs` | `Frame` |
+| The panel beside the page, opened and closed with F12, its width as the person set it | `panel_document.rs`, `panel_width.rs` | `Frame` |
+| Clicks, drags, the wheel, keys and text in the page or the panel, and the pointer's shape | `pointer.rs`, `page_cursor.rs` | input and `Took` |
+| The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
+| Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
+| Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
+| "Leave site?", a page's last requests as it ends, and closing over a page that hangs | `confirmation.rs`, `quit_watch.rs` | leaving a page |
+| The tab strip and toolbar in real type, with the title, the loading mark and the counts | `chrome.rs`, `chrome_document.rs` | the renderer's drawing |
+| What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
+| Solving that goes on in a later session | `park_store.rs` | parks |
+| Events that others can cause, what an input reached without a proof, the acts that lead to a request | `record_row.rs`, `record_detail.rs` | the solver's records of each |
 
 ## 15. Boxes, layout and the picture
 
