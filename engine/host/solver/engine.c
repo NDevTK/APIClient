@@ -12818,7 +12818,7 @@ void engine_page_run_json(JsonBuf *b)
         json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"stored\":%s,\"doing\":\"%s\",\"waits\":",
                         (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
                         flow_cold(f) ? "true" : "false",
-                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) || flow_cold(f) ? "rebuilding"
+                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) ? "rebuilding"
                         : f->in_compile ? "compiling" : "running");
         if (waits) json_buf_str(b, waits);
         else json_buf_raw(b, "null");
