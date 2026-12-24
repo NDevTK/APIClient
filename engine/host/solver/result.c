@@ -2038,6 +2038,9 @@ int result_cold_json(JsonBuf *b) {
         METRIC_SET(tw_image_decode_spans, tw.spans[THREAD_WORK_IMAGE_DECODE]);
         METRIC_SET(tw_image_decode_bytes, (long long)tw.bytes[THREAD_WORK_IMAGE_DECODE]);
         METRIC_SET(tw_image_decode_us, tw.cpu_us[THREAD_WORK_IMAGE_DECODE]);
+        METRIC_SET(tw_image_made_spans, tw.spans[THREAD_WORK_IMAGE_MADE]);
+        METRIC_SET(tw_image_made_bytes, (long long)tw.bytes[THREAD_WORK_IMAGE_MADE]);
+        METRIC_SET(tw_image_made_us, tw.cpu_us[THREAD_WORK_IMAGE_MADE]);
         METRIC_SET(tw_text_shape_spans, tw.spans[THREAD_WORK_TEXT_SHAPE]);
         METRIC_SET(tw_text_shape_code_points, (long long)tw.bytes[THREAD_WORK_TEXT_SHAPE]);
         METRIC_SET(tw_text_shape_us, tw.cpu_us[THREAD_WORK_TEXT_SHAPE]);

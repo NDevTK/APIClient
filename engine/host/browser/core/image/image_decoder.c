@@ -1,4 +1,4 @@
-/* The image decoder over Wuffs, libwebp, libjpeg-turbo and libpng. See image_decoder.h. */
+/* The image decoder over host/images, Wuffs, libwebp and libjpeg-turbo. See image_decoder.h. */
 #include "core/image/image_decoder.h"
 
 #include <float.h>
@@ -12,13 +12,11 @@
 #include <wuffs.h>   /* the pinned store tree, engine/wuffs.mjs */
 
 #include "check.h"
-#include "core/image/color_profile.h"
 #include "core/image/exif_metadata.h"
+#include "core/image/image_host.h"
 #include "core/image/jpeg_image_decoder.h"
-#include "core/image/png_image_decoder.h"
 #include "core/mime/mime_sniff.h"      /* mime_sniff_image_pattern: MIME Sniffing §6.1 */
 #include "core/timing/thread_work.h"
-#include "solver/metrics.h"
 #include "solver/rest_unit.h"
 
 /* PHASE_COLOR converts the ended decode's frame to sRGB, a rest unit of its bytes per step, before the decode
@@ -31,7 +29,7 @@ typedef enum {
     IDEC_WUFFS,                  /* `dec` */
     IDEC_WEBP,                   /* libwebp, as Blink's WEBPImageDecoder is */
     IDEC_JPEG,                   /* `jpeg`, Blink's JPEGImageDecoder */
-    IDEC_PNG                     /* `png`, libpng's progressive reader */
+    IDEC_PNG                     /* `png`, host/images */
 } IdecFormat;
 
 /* The refusal for a size Chromium does not take (idec_size_taken). */
@@ -44,7 +42,7 @@ struct ImageDecoder {
     IdecFormat format;
     wuffs_base__image_decoder *dec;   /* owned (malloc'd by the module's alloc) for IDEC_WUFFS */
     JpegImageReader *jpeg;       /* owned, for IDEC_JPEG */
-    PngImageReader *png;         /* owned, for IDEC_PNG */
+    uint32_t png;                /* the host's number for the decode, for IDEC_PNG */
     WebPDemuxer *demux;          /* owned, over all `n` bytes, once the WebP container parsed */
     WebPIDecoder *idec;          /* owned while the first frame decodes; writes into `rgba` */
     WebPDecBuffer wbuf;
@@ -53,7 +51,7 @@ struct ImageDecoder {
        closed, so a decoder that runs out of revealed bytes suspends rather than failing, as Skia's stream does. */
     wuffs_base__io_buffer src;
     DecodePhase phase;
-    ColorProfile *profile;       /* owned, the image's embedded profile once its reader read one */
+    uint32_t profile;            /* the host's number for the embedded profile's conversion, 0 for none; ended with this */
     size_t converted;            /* bytes of `rgba` PHASE_COLOR has converted */
     ImageDecodeStatus ended;     /* the answer that ended the decode; meaningful in PHASE_ENDED */
     bool have_size;
@@ -74,7 +72,7 @@ struct ImageDecoder {
 /* The largest side the decoder Chromium runs for a type accepts, beyond which it fails the image as Chrome 155
    does (measured: the side below loads and one more fires `error`): BMPImageReader::IsInfoHeaderValid's 1 << 16.
    GIF's decoder is this one, WebP's sides are 14-bit fields, libjpeg refuses a side past its own
-   JPEG_MAX_DIMENSION and the PNG reader states its own, so none of those has a rule here. */
+   JPEG_MAX_DIMENSION and host/images states PNG's, so none of those has a rule here. */
 #define IDEC_BMP_MAX_SIDE  65535u
 
 /* MIME Sniffing §6.1's image type to the decoder for it, with the largest side it accepts. */
@@ -88,7 +86,7 @@ static void idec_alloc(ImageDecoder *id)
     if (type == NULL) return;
     if (strcmp(type, "image/png") == 0) {
         id->format = IDEC_PNG;
-        id->png = png_image_reader_new(id->in, id->n, id->goal);
+        id->png = image_host_start(id->in, id->n, id->goal == IMAGE_DECODE_FIRST_FRAME);
         return;
     } else if (strcmp(type, "image/gif") == 0) {
         d = wuffs_gif__decoder__alloc_as__wuffs_base__image_decoder();
@@ -188,8 +186,8 @@ static bool idec_density_corrected(const ExifMetadata *m, uint32_t pw, uint32_t 
 }
 
 /* ImageDecoder::ApplyExifMetadata once the size is known: the orientation SkExif parsed, or the default, and the
-   density-corrected size. Skia's PNG codec takes only the orientation from an eXIf. */
-static void idec_apply_exif(ImageDecoder *d, const ExifMetadata *m, bool density)
+   density-corrected size. */
+static void idec_apply_exif(ImageDecoder *d, const ExifMetadata *m)
 {
     uint32_t w = wuffs_base__pixel_config__width(&d->config.pixcfg);
     uint32_t h = wuffs_base__pixel_config__height(&d->config.pixcfg);
@@ -200,7 +198,7 @@ static void idec_apply_exif(ImageDecoder *d, const ExifMetadata *m, bool density
                 "keeps only from 1 to 8", m->origin);
         d->orientation = (ImageOrientation)m->origin;
     }
-    if (density) d->has_density = idec_density_corrected(m, w, h, &d->density_w, &d->density_h);
+    d->has_density = idec_density_corrected(m, w, h, &d->density_w, &d->density_h);
 }
 
 static ImageDecodeStatus idec_end(ImageDecoder *d, ImageDecodeStatus st)
@@ -214,7 +212,7 @@ static ImageDecodeStatus idec_end(ImageDecoder *d, ImageDecodeStatus st)
    before the decode answers `st`. */
 static ImageDecodeStatus idec_frame_ended(ImageDecoder *d, ImageDecodeStatus st)
 {
-    if (d->rgba == NULL || d->profile == NULL || !color_profile_converts(d->profile)) return idec_end(d, st);
+    if (d->rgba == NULL || d->profile == 0) return idec_end(d, st);
     d->phase = PHASE_COLOR;
     d->ended = st;
     return IMAGE_DECODE_MORE;
@@ -227,7 +225,7 @@ static size_t idec_convert(ImageDecoder *d)
 
     if (pixels == 0) pixels = 1;
     if (pixels > left) pixels = left;
-    color_profile_to_srgb(d->profile, d->rgba + d->converted, pixels);
+    image_host_convert(d->profile, d->rgba + d->converted, pixels * 4);
     d->converted += pixels * 4;
     return pixels * 4;
 }
@@ -316,19 +314,15 @@ static const char *idec_webp_refusal(VP8StatusCode c)
 
 /* WEBPImageDecoder::ReadColorProfile: a still image's ICCP chunk, kept when its profile is RGB. Blink reads none
    for an animated image. */
-static ColorProfile *idec_webp_profile(ImageDecoder *d)
+static uint32_t idec_webp_profile(ImageDecoder *d)
 {
     uint32_t flags = WebPDemuxGetI(d->demux, WEBP_FF_FORMAT_FLAGS);
     WebPChunkIterator it;
-    ColorProfile *p = NULL;
+    uint32_t p = 0;
 
-    if ((flags & ANIMATION_FLAG) || !(flags & ICCP_FLAG)) return NULL;
-    if (WebPDemuxGetChunk(d->demux, "ICCP", 1, &it)) p = color_profile_from_icc(it.chunk.bytes, it.chunk.size);
+    if ((flags & ANIMATION_FLAG) || !(flags & ICCP_FLAG)) return 0;
+    if (WebPDemuxGetChunk(d->demux, "ICCP", 1, &it)) p = image_host_profile(it.chunk.bytes, it.chunk.size, IMAGE_HOST_RGB);
     WebPDemuxReleaseChunkIterator(&it);
-    if (p != NULL && color_profile_data_space(p) != COLOR_PROFILE_RGB) {
-        color_profile_free(p);
-        p = NULL;
-    }
     return p;
 }
 
@@ -418,7 +412,7 @@ static ImageDecodeStatus idec_resume_jpeg(ImageDecoder *d)
         wuffs_base__pixel_config__set(&d->config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
                                       WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
         d->have_size = true;
-        idec_apply_exif(d, jpeg_image_reader_exif(d->jpeg), true);
+        idec_apply_exif(d, jpeg_image_reader_exif(d->jpeg));
     }
     if (st == IMAGE_DECODE_MORE) return st;
     d->refusal = jpeg_image_reader_refusal(d->jpeg);
@@ -428,41 +422,62 @@ static ImageDecodeStatus idec_resume_jpeg(ImageDecoder *d)
     return idec_frame_ended(d, st);
 }
 
-/* The PNG reader's resume, with its size and refusal read into this decoder's once it has them. */
-static ImageDecodeStatus idec_resume_png(ImageDecoder *d)
+/* A step of a PNG's decode. Its unit is eight times that of the bytes revealed to the C decoders, which make some ten bytes of
+   each: a rest costs a call of the host's. */
+static ImageDecodeStatus idec_step_png(ImageDecoder *d, size_t *work)
 {
-    ImageDecodeStatus st = png_image_reader_decode(d->png, d->src.meta.wi);
-    uint32_t w, h;
+    const uint32_t unit = (uint32_t)(8 * rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES));
+    ImageHostStep s;
 
-    if (!d->have_size && png_image_reader_size(d->png, &w, &h)) {
+    image_host_step(d->png, unit, d->rgba, d->rgba_len, &s);
+    CHECK(s.left <= unit, "a decode did less than no work");
+    *work = unit - s.left;
+    if (!d->have_size && s.width != 0) {
         wuffs_base__pixel_config__set(&d->config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
-                                      WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
+                                      WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, s.width, s.height);
         d->have_size = true;
-        idec_apply_exif(d, png_image_reader_exif(d->png), false);
+        if (s.orientation != 0) d->orientation = (ImageOrientation)s.orientation;
     }
-    if (st == IMAGE_DECODE_MORE) return st;
-    d->refusal = png_image_reader_refusal(d->png);
-    d->rgba = png_image_reader_take_rgba(d->png, &d->rgba_len);
-    d->frame_begun = d->rgba != NULL;
-    d->profile = png_image_reader_take_profile(d->png);
-    return idec_frame_ended(d, st);
+    switch ((ImageHostState)s.state) {
+    case IMAGE_HOST_RESTS: return IMAGE_DECODE_MORE;
+    case IMAGE_HOST_SIZED:
+        d->rgba_len = (size_t)s.width * s.height * 4;
+        d->rgba = calloc(d->rgba_len, 1);
+        if (d->rgba == NULL) return idec_end(d, IMAGE_DECODE_NO_ROOM);
+        d->frame_begun = true;
+        return IMAGE_DECODE_MORE;
+    case IMAGE_HOST_DONE: return idec_end(d, IMAGE_DECODE_DONE);
+    case IMAGE_HOST_INCOMPLETE: return idec_end(d, IMAGE_DECODE_INCOMPLETE);
+    case IMAGE_HOST_CORRUPT: break;
+    }
+    d->refusal = "#png: damaged";
+    return idec_end(d, IMAGE_DECODE_CORRUPT);
 }
 
-ImageDecodeStatus image_decoder_step(ImageDecoder *d)
+ThreadWorkKind image_decoder_work_kind(const ImageDecoder *d)
+{
+    return d->format == IDEC_PNG ? THREAD_WORK_IMAGE_MADE : THREAD_WORK_IMAGE_DECODE;
+}
+
+ImageDecodeStatus image_decoder_step(ImageDecoder *d, size_t *work)
 {
     ThreadWorkSpan span;
     size_t reveal;
     ImageDecodeStatus st = IMAGE_DECODE_UNSUPPORTED;
 
     DCHECK(d != NULL && d->phase != PHASE_ENDED, "an image decode was stepped after it ended");
+    *work = 0;
     if (d->format == IDEC_NONE) return idec_end(d, IMAGE_DECODE_UNSUPPORTED);
-    if (d->phase == PHASE_COLOR) {
-        size_t bytes;
-
+    if (d->format == IDEC_PNG) {
         thread_work_begin(&span);
-        bytes = idec_convert(d);
-        thread_work_end(&span, THREAD_WORK_IMAGE_DECODE, bytes);
-        thread_work_charge(THREAD_WORK_IMAGE_DECODE, bytes);
+        st = idec_step_png(d, work);
+        thread_work_end(&span, THREAD_WORK_IMAGE_MADE, *work);
+        return st;
+    }
+    if (d->phase == PHASE_COLOR) {
+        thread_work_begin(&span);
+        *work = idec_convert(d);
+        thread_work_end(&span, THREAD_WORK_IMAGE_DECODE, *work);
         return d->converted < d->rgba_len ? IMAGE_DECODE_MORE : idec_end(d, d->ended);
     }
     reveal = d->n - d->src.meta.wi;
@@ -473,11 +488,11 @@ ImageDecodeStatus image_decoder_step(ImageDecoder *d)
     case IDEC_WUFFS: st = idec_resume(d); break;
     case IDEC_WEBP: st = idec_resume_webp(d); break;
     case IDEC_JPEG: st = idec_resume_jpeg(d); break;
-    case IDEC_PNG: st = idec_resume_png(d); break;
-    case IDEC_NONE: DFAIL("an image with no decoder was resumed; the step ends it as UNSUPPORTED first"); break;
+    case IDEC_PNG:
+    case IDEC_NONE: DFAIL("an image was revealed to no decoder; the step answers it first"); break;
     }
     thread_work_end(&span, THREAD_WORK_IMAGE_DECODE, reveal);
-    thread_work_charge(THREAD_WORK_IMAGE_DECODE, reveal);
+    *work = reveal;
     return st;
 }
 
@@ -545,75 +560,16 @@ const char *image_decoder_refusal(const ImageDecoder *d)
     return d->phase == PHASE_ENDED && d->ended == IMAGE_DECODE_CORRUPT ? d->refusal : NULL;
 }
 
-/* The coordinate: every step either reveals bytes or converts them, never both, so the sum grows at each step. */
-static size_t idec_coordinate(const ImageDecoder *d)
-{
-    return d->src.meta.wi + d->converted;
-}
-
-size_t image_decoder_revealed(const ImageDecoder *d)
-{
-    DCHECK(d != NULL, "an image decode's coordinate was asked of nothing");
-    return idec_coordinate(d);
-}
-
 void image_decoder_free(ImageDecoder *d)
 {
     if (d == NULL) return;
     WebPIDelete(d->idec);
     WebPDemuxDelete(d->demux);
     jpeg_image_reader_free(d->jpeg);
-    png_image_reader_free(d->png);
-    color_profile_free(d->profile);
+    if (d->png != 0) image_host_end(d->png);
+    if (d->profile != 0) image_host_end(d->profile);
     free(d->dec);
     free(d->rgba);
     free(d->work);
     free(d);
-}
-
-ImageDecoder *image_decoder_at(ImageDecoder **cache, const uint8_t *bytes, size_t n, ImageDecodeGoal goal,
-                               size_t revealed)
-{
-    ImageDecoder *d;
-
-    DCHECK(cache != NULL, "an image decode was asked for at a coordinate with no cache slot");
-    d = *cache;
-    if (d != NULL && d->in == bytes && d->n == n && d->goal == goal && idec_coordinate(d) == revealed) return d;
-    image_decoder_free(d);
-    d = *cache = image_decoder_new(bytes, n, goal);
-    if (revealed == 0) return d;
-    thread_work_residency_begin();
-    while (idec_coordinate(d) < revealed) {
-        ImageDecodeStatus st = image_decoder_step(d);
-
-        DCHECKF(st == IMAGE_DECODE_MORE, "an image decode replayed to %zu of the %zu its path paid for ended with "
-                "%d; a decode is a function of its bytes", idec_coordinate(d), revealed, (int)st);
-    }
-    thread_work_residency_end();
-    DCHECKF(idec_coordinate(d) == revealed, "an image decode replayed to %zu, past the %zu its path paid for; a "
-            "step reveals or converts one rest unit", idec_coordinate(d), revealed);
-    METRIC_ADD(image_decodes_rederived, 1);
-    return d;
-}
-
-ImageHeaderAnswer image_decoder_header_step(ImageDecoder **cache, const uint8_t *bytes, size_t n, size_t *revealed,
-                                            ImageHeader *hdr)
-{
-    ImageDecoder *d = image_decoder_at(cache, bytes, n, IMAGE_DECODE_HEADER, *revealed);
-    ImageDecodeStatus st;
-    bool sized;
-
-    rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
-    st = image_decoder_step(d);
-    rest_unit_end();
-    *revealed = idec_coordinate(d);
-    if (st == IMAGE_DECODE_MORE) return IMAGE_HEADER_RESTS;
-    sized = st == IMAGE_DECODE_DONE && image_decoder_size(d, &hdr->width, &hdr->height);
-    if (sized) {
-        hdr->orientation = d->orientation;
-        hdr->has_preferred = image_decoder_density_corrected_size(d, &hdr->preferred_width, &hdr->preferred_height);
-    }
-    image_decoder_free(d);
-    *cache = NULL;
-    return sized ? IMAGE_HEADER_SIZED : IMAGE_HEADER_NONE;
 }

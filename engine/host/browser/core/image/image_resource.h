@@ -9,14 +9,13 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 
-#include "core/image/image_decoder.h"
+#include "core/image/image_decoding_store.h"
 #include "core/image/image_size.h"
 #include "core/loader/document_load.h"
 
 typedef struct {
     JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
-    size_t        revealed;  /* the header decode's coordinate */
-    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+    uint32_t      steps;     /* of the header's decode, taken (core/image/image_decoding_store.h) */
     bool          svg;
     JSValue       document;  /* the SVG document (owned), JS_UNDEFINED for a bitmap */
     DocumentLoad *load;      /* its load while the parse stands (owned) */

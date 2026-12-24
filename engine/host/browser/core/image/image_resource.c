@@ -72,7 +72,7 @@ ImageResourceAnswer image_resource_load_step(JSContext *ctx, ImageResourceLoad *
     *img = JS_UNDEFINED;
     if (l->svg) return ir_svg_step(ctx, l, readable, img, hdr);
     bytes = fetch_body_bytes(ctx, l->body, &n);
-    switch (image_decoder_header_step(&l->decoder, bytes, n, &l->revealed, hdr)) {
+    switch (image_decoding_header_step(bytes, n, &l->steps, hdr)) {
     case IMAGE_HEADER_RESTS:
         return IMAGE_RESOURCE_RESTS;
     case IMAGE_HEADER_NONE:
@@ -84,16 +84,9 @@ ImageResourceAnswer image_resource_load_step(JSContext *ctx, ImageResourceLoad *
     return IMAGE_RESOURCE_LOADED;
 }
 
-static void ir_decoder_destroy(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
-
 void image_resource_load_visit(JSContext *ctx, ImageResourceLoad *l, JSStepVisit *v)
 {
     v->val(ctx, &l->body);
-    v->cache(ctx, (void **)&l->decoder, ir_decoder_destroy);
     v->val(ctx, &l->document);
     if (l->load != NULL) v->tree(ctx, (void **)&l->load, NULL, 0, &document_load_step_ops);
 }

@@ -83,12 +83,14 @@
    steps: its cascaded and computed values read by the style change event's walk (transitions, image and font loads). The
    record's later serves charge nothing, as a layout memo hit does. */
 #define THREAD_WORK_UNITS_PER_KI_STYLE_ASKS (300 * 1024)
-/* An image decode, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). Named residual.
-   Not covered: the decoder's work follows the pixels it writes as well as the bytes it reads, so a small datastream
-   naming a large image is undercharged. Next diff builds: a second term charged per row written, fitted with this
-   one on real sites' images. Absence shows as: a step whose `stepUs` is large against its `stepWork` while
-   twImageDecodeBytes moved by little. */
+/* An image decode in C, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). Named residual.
+   Not covered: the decoder's work follows the pixels it writes as well as the bytes it reads, so a small JPEG, WebP, GIF or
+   BMP naming a large image is undercharged. Next diff builds: that format's decoder in host/images, charged as the next
+   rate. Absence shows as: a step whose `stepUs` is large against its `stepWork` while twImageDecodeBytes moved by little. */
 #define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 181
+/* An image decode by host/images, per KiB read and made, a frame's own bytes included: 34 ms for the 28 MB of one photograph
+   of 2000 by 1500, over 0.222 us an opcode. A placeholder: what sets it is twImageMadeUs over twImageMadeBytes on real sites. */
+#define THREAD_WORK_UNITS_PER_KIB_IMAGE_MADE 6
 /* A text shape, per Ki code points handed to HarfBuzz or segmented for it (core/layout/text_run.c's shape
    phases). */
 #define THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE 2457
@@ -130,6 +132,7 @@ typedef enum {
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record held (core/css/css_cascade_pass.c) */
     THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
+    THREAD_WORK_IMAGE_MADE,     /* bytes host/images read and made (core/image/image_host.h) */
     THREAD_WORK_TEXT_SHAPE,     /* code points segmented and shaped (core/layout/text_run.c's shape phases) */
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
     THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.h's
