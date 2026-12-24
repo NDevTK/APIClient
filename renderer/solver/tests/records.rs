@@ -128,7 +128,7 @@ fn a_request_says_where_its_units_came_from() {
         ),
         (
             "fetch('u', { method: 'POST', body: JSON.stringify({ a: name, b: 1 }) })",
-            "POST u content-type: text/plain;charset=UTF-8 = {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
+            "POST u Content-Type: text/plain;charset=UTF-8 = {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
         ),
         (
             "fetch('u/' + (parseInt(location.search.slice(3)) + 1))",
