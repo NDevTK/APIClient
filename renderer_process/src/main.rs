@@ -2,10 +2,13 @@
 //! thread reads the channel; this one runs the documents and says what comes of them. It ends where the channel does.
 
 mod document;
+mod requests;
 
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
-use document::Document;
+use document::{Document, gap};
+use renderer_solver::Came;
+use requests::Requests;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::exit;
@@ -56,6 +59,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
     let mut running: VecDeque<Number> = VecDeque::new();
+    let mut requests = Requests::default();
     loop {
         let next = if running.is_empty() {
             Some(from.recv().expect("the listener ends the process"))
@@ -86,14 +90,36 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
             }
             Some(ToRenderer::Solve { document, work }) => {
                 let of = documents.get_mut(&document);
-                of.expect("it was committed").work = work;
+                of.expect("it was committed").solve(work);
                 running.push_back(document);
+            }
+            Some(message) => {
+                if let Some((document, number, came)) = requests.hear(message) {
+                    let of = documents.get_mut(&document).expect("it was committed");
+                    let was = of.runs;
+                    of.came(number, came);
+                    if of.runs && !was {
+                        running.push_back(document);
+                    }
+                }
             }
             None => {
                 let document = running.pop_front().expect("one runs");
                 let of = documents.get_mut(&document).expect("it was committed");
-                if of.turn(QUANTUM, &mut |said| say(&said.of(document))) {
+                let waits = of.turn(QUANTUM, &mut |said| say(&said.of(document)));
+                for ask in of.asks() {
+                    match requests.ask(document, &ask) {
+                        Some(messages) => messages.iter().for_each(say),
+                        None => {
+                            say(&gap("a request that no message holds").of(document));
+                            of.came(ask.number, Came::Unsent);
+                        }
+                    }
+                }
+                if of.runs {
                     running.push_back(document);
+                } else if of.rests(&waits) {
+                    say(&ToHost::Resting { document, waits });
                 }
             }
         }

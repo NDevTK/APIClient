@@ -7,9 +7,10 @@
 //!   cd renderer_process && cargo test
 
 use apiclient_messages::{
-    Bytes, Document, Finding, Reader, Sink, Source, Str, ToHost, ToRenderer, Waits, frame,
+    Bytes, Cache, Credentials, Destination, Document, Filter, Finding, Mode, Reader, Redirect,
+    Request, Sink, Source, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
-use apiclient_renderer::{Broken, Event, Renderer};
+use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{
     Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel, lockdown,
@@ -99,15 +100,54 @@ impl Heard {
     }
 }
 
+/// What a server that has the pages of testing/findings says to a request, which leaves only where a visit makes it.
+fn server(asked: &Asked) -> Answer {
+    if asked.way.forced || asked.way.pinned {
+        return Answer::Unsent;
+    }
+    let address = asked
+        .address
+        .split(['?', '#'])
+        .next()
+        .expect("a first part");
+    let path = address
+        .splitn(4, '/')
+        .nth(3)
+        .expect("an address has a path");
+    let file = findings_directory().join("pages").join(path);
+    let (status, body) = match std::fs::read(file) {
+        Ok(body) => (200, body),
+        Err(_) => (404, Vec::new()),
+    };
+    Answer::Reply(reply(&asked.address, status, body))
+}
+
+fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
+    Reply {
+        address: address.to_owned(),
+        redirected: false,
+        filter: Filter::Basic,
+        status,
+        status_text: Vec::new(),
+        headers: Vec::new(),
+        body,
+    }
+}
+
 /// What a renderer said of one document until it rested.
 #[derive(Default, Debug)]
 struct Said {
     findings: Vec<Finding>,
     gaps: Vec<String>,
     threw: Vec<String>,
+    asked: Vec<Asked>,
 }
 
 fn solve(heard: &mut Heard, number: u32) -> Said {
+    solve_with(heard, number, server)
+}
+
+fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> Said {
     let mut said = Said::default();
     loop {
         match heard.next() {
@@ -119,6 +159,10 @@ fn solve(heard: &mut Heard, number: u32) -> Said {
             }
             Event::Said(ToHost::Threw { document, what }) if document.0 == number => {
                 said.threw.push(what.to_string());
+            }
+            Event::Asked(asked) if asked.document.0 == number => {
+                heard.renderer.answer(asked.request, server(&asked), 5);
+                said.asked.push(*asked);
             }
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             event => panic!("document {number} is solved, and there came {event:?}"),
@@ -303,11 +347,88 @@ fn a_long_document_is_whole() {
     heard.end();
 }
 
+/// A request crosses with all of its parts, however many messages they take, and its answer comes back so. One that failed and one
+/// that did not leave are told apart, and a path that did not ask first has the answer too.
+fn requests_are_asked_and_answered() {
+    const LONG: usize = 3 * ToRenderer::BODY + 7;
+    const VALUE: usize = ToRenderer::HEADER_VALUE;
+    let page = format!(
+        "<p id=p></p><script>
+        var p = document.getElementById('p');
+        function shown() {{ p.insertAdjacentHTML('beforeend', name); }}
+        async function all() {{
+            var body = new Array({LONG} + 1).join('b');
+            var r = await fetch('/api?q=1#f', {{ method: 'POST', body: body, headers: {{ 'X-One': '\\u00e9', 'x-two': '2' }},
+                credentials: 'include', cache: 'no-store', redirect: 'manual' }});
+            var text = await r.text();
+            if (r.status == 201 && r.statusText == 'Made' && r.headers.get('x-long').length == {VALUE} && r.url.endsWith('/there') && r.redirected
+                && text.length == {LONG} && text[{LONG} - 1] == 'r') p.innerHTML = name;
+            try {{ await fetch('/fails'); }} catch (e) {{ if (name == 'other') await fetch('/other'); }}
+        }}
+        all();
+        </script><img src='/a.png' onload='shown()'><script src='/s.js'></script>",
+    );
+    let server = |asked: &Asked| {
+        if asked.way.forced || asked.way.pinned {
+            return Answer::Unsent;
+        }
+        let made = |body| reply(&asked.address, 200, body);
+        Answer::Reply(match &asked.address[..] {
+            "http://a.test/api?q=1#f" => Reply {
+                status: 201,
+                status_text: b"Made".to_vec(),
+                address: "http://a.test/there".to_owned(),
+                redirected: true,
+                headers: vec![("x-long".to_owned(), vec![b'l'; VALUE])],
+                ..made(vec![b'r'; LONG])
+            },
+            "http://a.test/a.png" => made(PNG.to_vec()),
+            "http://a.test/s.js" => made(b"document.write(name)".to_vec()),
+            _ => return Answer::Failed,
+        })
+    };
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    heard.commit(1, "http://a.test/", "", page.as_bytes());
+    let said = solve_with(&mut heard, 1, server);
+    heard.end();
+    let asked = |address: &str| {
+        let mut of = said.asked.iter();
+        of.find(|asked| asked.address == address)
+            .unwrap_or_else(|| panic!("nothing asked for {address}: {said:?}"))
+    };
+    let api = asked("http://a.test/api?q=1#f");
+    assert_eq!(api.method, "POST");
+    assert_eq!(api.body, Some(vec![b'b'; LONG]));
+    let header = |name: &str, value: &[u8]| (name.to_owned(), value.to_vec());
+    let headers = [
+        header("x-one", b"\xE9"),
+        header("x-two", b"2"),
+        header("content-type", b"text/plain;charset=UTF-8"),
+    ];
+    assert_eq!(api.headers, headers);
+    let how = (&api.mode, &api.credentials, &api.cache, &api.redirect);
+    let stated = (
+        &Mode::Cors,
+        &Credentials::Include,
+        &Cache::NoStore,
+        &Redirect::Manual,
+    );
+    assert_eq!((how, &api.destination), (stated, &Destination::None));
+    let script = asked("http://a.test/s.js");
+    let (mode, destination) = (&script.mode, &script.destination);
+    assert_eq!((mode, destination), (&Mode::NoCors, &Destination::Script));
+    assert!(asked("http://a.test/other").way.pinned, "{said:?}");
+    assert_eq!(said.findings.len(), 3, "{:?}", said.findings);
+}
+
+/// An image of 3 by 2.
+const PNG: &[u8] = b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x00\x03\x00\x00\x00\x02\x08\x00\x00\x00\x00\xB8\x1F9\xC6\x00\x00\x00\x0BIDATx\xDAc`\x80\x00\x00\x00\x08\x00\x01\x24\xFC\x04r\x00\x00\x00\x00IEND\xAEB`\x82";
+
 /// Whether a renderer broke the conversation as it should have.
 type IsExpected = fn(&Broken) -> bool;
 
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
-fn breaks() -> [(&'static str, Option<IsExpected>); 10] {
+fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
     [
         ("honest", None),
@@ -320,6 +441,10 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 10] {
         ("early", Some(|b| *b == Broken::Order(Document(2)))),
         ("twice", Some(|b| *b == Broken::Order(Document(1)))),
         ("cut", Some(|b| *b == Broken::Cut)),
+        ("between", Some(|b| *b == Broken::Request(Request(1)))),
+        ("again", Some(|b| *b == Broken::Request(Request(1)))),
+        ("beyond", Some(|b| *b == Broken::Request(Request(2)))),
+        ("half", Some(|b| *b == Broken::Cut)),
     ]
 }
 
@@ -352,6 +477,32 @@ fn stand_in(mode: &str) -> ! {
             waits: Waits::Nothing,
         })
     };
+    let ask = |request, headers, bytes| {
+        frame(&ToHost::Ask {
+            document: Document(1),
+            request: Request(request),
+            way: Way {
+                forced: false,
+                pinned: false,
+            },
+            method: Str::new("GET").expect("short"),
+            address: Str::new("http://a.test/").expect("short"),
+            mode: Mode::Cors,
+            credentials: Credentials::Omit,
+            cache: Cache::Default,
+            redirect: Redirect::Follow,
+            destination: Destination::None,
+            integrity: Str::new("").expect("short"),
+            headers,
+            bytes,
+        })
+    };
+    let bytes_of = |request| {
+        frame(&ToHost::AskBytes {
+            request: Request(request),
+            bytes: Bytes::new(*b"abc").expect("short"),
+        })
+    };
     let changed = |mut bytes: Vec<u8>, at: usize, byte: u8| {
         bytes[at] = byte;
         bytes
@@ -368,10 +519,21 @@ fn stand_in(mode: &str) -> ! {
         "early" => resting(2),
         "twice" => [resting(1), resting(1)].concat(),
         "cut" => gap(1, "a")[..7].to_vec(),
+        // One of its headers is owed.
+        "between" => [ask(1, 1, None), gap(1, "a")].concat(),
+        "again" => [ask(1, 0, None), ask(1, 0, None)].concat(),
+        "beyond" => [
+            ask(1, 0, Some(3)),
+            bytes_of(1),
+            ask(2, 0, Some(2)),
+            bytes_of(2),
+        ]
+        .concat(),
+        "half" => [ask(1, 0, Some(6)), bytes_of(1)].concat(),
         mode => panic!("no stand-in is {mode}"),
     };
     channel.write_all(&said).expect("the zone's channel writes");
-    if mode == "cut" {
+    if matches!(mode, "cut" | "half") {
         std::process::exit(0);
     }
     // It never ends by itself: the zone ends it.
@@ -415,7 +577,7 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
         };
         loop {
             match heard.next() {
-                Event::Said(_) => {}
+                Event::Said(_) | Event::Asked(_) => {}
                 Event::Broke(broken) => {
                     assert!(is_expected(&broken), "{mode}: {broken:?}");
                     println!("breaks {mode}: {broken:?}");
@@ -503,6 +665,7 @@ fn main() {
     rows_are_as_stated();
     two_documents_are_solved_beside_each_other();
     a_long_document_is_whole();
+    requests_are_asked_and_answered();
     a_renderer_that_breaks_the_conversation_is_ended();
     a_crash_is_stated();
     println!("renderer_process: every test passed");

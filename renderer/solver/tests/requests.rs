@@ -66,6 +66,7 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
     }
     let ended = explorer.ended.iter();
     let mut printed: Vec<_> = ended.map(|end| end.printed.clone()).collect();
+    assert_eq!(explorer.threw(), [""; 0]);
     let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
     assert_eq!(gaps, [""; 0]);
     printed.sort();

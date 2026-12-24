@@ -5,7 +5,7 @@ use apiclient_messages::{
 };
 use renderer_html::Decoder;
 use renderer_js::store::Store;
-use renderer_solver::Explorer;
+use renderer_solver::{Ask, Came, Explorer};
 use std::collections::HashSet;
 
 enum State<'s> {
@@ -27,6 +27,8 @@ pub struct Document<'s> {
     said: usize,
     gaps: HashSet<&'static str>,
     threw: HashSet<Str<256>>,
+    /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
+    pub runs: bool,
 }
 
 /// What is said of a document, before its number.
@@ -34,7 +36,6 @@ pub enum Said {
     Found(Finding),
     Gap(Str<256>),
     Threw(Str<256>),
-    Resting(Waits),
 }
 
 impl Said {
@@ -43,7 +44,6 @@ impl Said {
             Said::Found(finding) => ToHost::Found { document, finding },
             Said::Gap(what) => ToHost::Gap { document, what },
             Said::Threw(what) => ToHost::Threw { document, what },
-            Said::Resting(waits) => ToHost::Resting { document, waits },
         }
     }
 }
@@ -63,6 +63,7 @@ impl<'s> Document<'s> {
             said: 0,
             gaps: HashSet::new(),
             threw: HashSet::new(),
+            runs: false,
         }
     }
 
@@ -85,11 +86,37 @@ impl<'s> Document<'s> {
                 .collect();
             let explorer = Explorer::new(store, markup, &sources);
             self.state = State::Solving(Box::new(explorer));
+            self.runs = true;
         }
     }
 
-    /// Goes on for as much work and says what came of it. Whether it goes on behind that: where not, that was said last.
-    pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> bool {
+    fn solver(&mut self) -> &mut Explorer<'s> {
+        let State::Solving(explorer) = &mut self.state else {
+            panic!("a document runs before all of its bytes came");
+        };
+        explorer
+    }
+
+    /// The document at rest goes on for as much work.
+    pub fn solve(&mut self, work: u32) {
+        self.work = work;
+        self.runs = true;
+    }
+
+    /// The requests that its paths made since this was asked last.
+    pub fn asks(&mut self) -> Vec<Ask> {
+        self.solver().asks()
+    }
+
+    /// Says what came of one of them.
+    pub fn came(&mut self, number: u32, came: Came) {
+        self.solver().came(number, came);
+        // One that did its work has the answer once it goes on.
+        self.runs = self.work > 0;
+    }
+
+    /// Goes on for as much work and says what came of it. What waits behind that.
+    pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
         let State::Solving(explorer) = &mut self.state else {
             panic!("a document runs before all of its bytes came");
         };
@@ -116,16 +143,23 @@ impl<'s> Document<'s> {
                 tried: u32::try_from(tried).expect("texts that were kept in memory"),
             },
             renderer_solver::Waits::Nothing => Waits::Nothing,
+            renderer_solver::Waits::Answers => Waits::Answers,
         };
-        if self.work > 0 && waits != Waits::Nothing {
-            return true;
+        self.runs = self.work > 0 && !matches!(waits, Waits::Nothing | Waits::Answers);
+        waits
+    }
+
+    /// Whether the document rests behind a turn that said this, once all that it asked is on its way.
+    pub fn rests(&mut self, waits: &Waits) -> bool {
+        let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
+        if rests {
+            self.work = 0;
         }
-        say(Said::Resting(waits));
-        false
+        rests
     }
 }
 
-fn gap(what: &str) -> Said {
+pub fn gap(what: &str) -> Said {
     Said::Gap(Str::new(what).expect("a gap is named in a few words"))
 }
 

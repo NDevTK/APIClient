@@ -1,7 +1,8 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
-use apiclient_messages::{Document, Reader, ToHost, ToRenderer, Wrong};
-use std::collections::HashMap;
+use crate::requests::{Asked, Asking};
+use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong};
+use std::collections::{HashMap, HashSet};
 
 /// How a renderer broke the conversation.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -12,6 +13,9 @@ pub enum Broken {
     Unknown(Document),
     /// It spoke of a document that was at rest, or let one rest whose bytes it does not have.
     Order(Document),
+    /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
+    /// or more than a request may have.
+    Request(Request),
     /// It ended its stream inside of a message.
     Cut,
 }
@@ -24,16 +28,38 @@ enum State {
     Resting,
 }
 
+/// What a renderer said, in as many messages as it took.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Heard {
+    /// Any message but those of a request.
+    Said(ToHost),
+    Asked(Box<Asked>),
+}
+
 #[derive(Default)]
 pub struct Conversation {
     reader: Reader<ToHost>,
     documents: HashMap<Document, State>,
+    asking: Option<Asking>,
+    /// The number of the last request, and those that have no answer yet.
+    last: Request,
+    open: HashSet<Request>,
 }
 
 impl Conversation {
     /// Records what the zone is about to say. The zone's own order is checked: it is this program's.
     pub fn say(&mut self, message: &ToRenderer) {
         let (document, from, to) = match message {
+            ToRenderer::Answered { request, .. }
+            | ToRenderer::AnswerHeader { request, .. }
+            | ToRenderer::AnswerBytes { request, .. } => {
+                assert!(self.open.contains(request), "{request:?} has its answer");
+                return;
+            }
+            ToRenderer::Ended { request, .. } => {
+                assert!(self.open.remove(request), "{request:?} has its answer");
+                return;
+            }
             ToRenderer::Commit { document, .. } => (document, None, State::Loading),
             ToRenderer::Body { document, last, .. } => {
                 let to = if *last {
@@ -50,18 +76,16 @@ impl Conversation {
     }
 
     /// The messages that end in these bytes, up to the first that breaks the conversation. Nothing is to be read behind it.
-    pub fn hear(&mut self, bytes: &[u8]) -> (Vec<ToHost>, Result<(), Broken>) {
+    pub fn hear(&mut self, bytes: &[u8]) -> (Vec<Heard>, Result<(), Broken>) {
         self.reader.push(bytes);
         let mut said = Vec::new();
         loop {
             match self.reader.take().map_err(Broken::Bytes) {
                 Ok(None) => return (said, Ok(())),
-                Ok(Some(message)) => {
-                    if let Err(broken) = self.judge(&message) {
-                        return (said, Err(broken));
-                    }
-                    said.push(message);
-                }
+                Ok(Some(message)) => match self.take(message) {
+                    Ok(heard) => said.extend(heard),
+                    Err(broken) => return (said, Err(broken)),
+                },
                 Err(broken) => return (said, Err(broken)),
             }
         }
@@ -69,17 +93,53 @@ impl Conversation {
 
     /// The stream ended.
     pub fn closed(&self) -> Result<(), Broken> {
-        self.reader.is_between().then_some(()).ok_or(Broken::Cut)
+        let is_between = self.reader.is_between() && self.asking.is_none();
+        is_between.then_some(()).ok_or(Broken::Cut)
     }
 
-    fn judge(&mut self, message: &ToHost) -> Result<(), Broken> {
-        let document = match message {
-            ToHost::Found { document, .. }
-            | ToHost::Gap { document, .. }
-            | ToHost::Threw { document, .. }
-            | ToHost::Resting { document, .. } => *document,
-            ToHost::Crashed { .. } => return Ok(()),
+    fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
+        let asking = match (self.asking.take(), &message) {
+            (Some(mut asking), message) => {
+                asking.hear(message)?;
+                asking
+            }
+            (
+                None,
+                ToHost::Ask {
+                    document, request, ..
+                },
+            ) => {
+                self.judge(*document, &message)?;
+                if *request <= self.last {
+                    return Err(Broken::Request(*request));
+                }
+                self.last = *request;
+                Asking::new(message)?
+            }
+            (None, ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. }) => {
+                return Err(Broken::Request(*request));
+            }
+            (None, ToHost::Crashed { .. }) => return Ok(Some(Heard::Said(message))),
+            (
+                None,
+                ToHost::Found { document, .. }
+                | ToHost::Gap { document, .. }
+                | ToHost::Threw { document, .. }
+                | ToHost::Resting { document, .. },
+            ) => {
+                self.judge(*document, &message)?;
+                return Ok(Some(Heard::Said(message)));
+            }
         };
+        if !asking.is_whole() {
+            self.asking = Some(asking);
+            return Ok(None);
+        }
+        self.open.insert(asking.request());
+        Ok(Some(Heard::Asked(Box::new(asking.whole()))))
+    }
+
+    fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
         let state = self
             .documents
             .get_mut(&document)
@@ -94,5 +154,223 @@ impl Conversation {
             }
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_messages::{
+        Bytes, Cache, Credentials, Destination, End, Mode, Redirect, Str, Waits, Way, frame,
+    };
+
+    /// Document 1 has its bytes and document 2 waits for more.
+    fn conversation() -> Conversation {
+        let mut conversation = Conversation::default();
+        for number in [1, 2] {
+            conversation.say(&ToRenderer::Commit {
+                document: Document(number),
+                address: Str::new("https://a.test/").unwrap(),
+                name: Str::new("").unwrap(),
+                work: 1,
+            });
+            conversation.say(&ToRenderer::Body {
+                document: Document(number),
+                bytes: Bytes::new(*b"<p>").unwrap(),
+                last: number == 1,
+            });
+        }
+        conversation
+    }
+
+    fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
+        ToHost::Ask {
+            document: Document(document),
+            request: Request(request),
+            way: Way {
+                forced: false,
+                pinned: true,
+            },
+            method: Str::new("PUT").unwrap(),
+            address: Str::new("https://a.test/x").unwrap(),
+            mode: Mode::Cors,
+            credentials: Credentials::Omit,
+            cache: Cache::Default,
+            redirect: Redirect::Follow,
+            destination: Destination::None,
+            integrity: Str::new("").unwrap(),
+            headers,
+            bytes,
+        }
+    }
+
+    fn header(request: u32, value: usize) -> ToHost {
+        ToHost::AskHeader {
+            request: Request(request),
+            name: Str::new("x-a").unwrap(),
+            value: Bytes::new(vec![b'a'; value]).unwrap(),
+        }
+    }
+
+    fn bytes(request: u32, bytes: &[u8]) -> ToHost {
+        ToHost::AskBytes {
+            request: Request(request),
+            bytes: Bytes::new(bytes).unwrap(),
+        }
+    }
+
+    fn gap(document: u32) -> ToHost {
+        ToHost::Gap {
+            document: Document(document),
+            what: Str::new("a").unwrap(),
+        }
+    }
+
+    fn resting(document: u32) -> ToHost {
+        ToHost::Resting {
+            document: Document(document),
+            waits: Waits::Nothing,
+        }
+    }
+
+    /// What is heard of these messages, however the stream is cut.
+    fn hear(messages: &[ToHost]) -> (Vec<Heard>, Result<(), Broken>) {
+        let stream: Vec<u8> = messages.iter().flat_map(frame).collect();
+        let whole = conversation().hear(&stream);
+        for cut in [1, 7, 1000] {
+            let mut conversation = conversation();
+            let mut heard = Vec::new();
+            let mut result = Ok(());
+            for piece in stream.chunks(cut) {
+                let (said, broken) = conversation.hear(piece);
+                heard.extend(said);
+                result = broken;
+                if result.is_err() {
+                    break;
+                }
+            }
+            assert_eq!((heard, result), whole, "cut every {cut}");
+        }
+        whole
+    }
+
+    #[test]
+    fn a_request_is_heard_whole() {
+        let messages = [
+            gap(1),
+            ask(1, 4, 2, Some(5)),
+            header(4, 1),
+            header(4, 0),
+            bytes(4, b"abc"),
+            bytes(4, b"de"),
+            ask(2, 5, 0, None),
+            ask(2, 9, 0, Some(0)),
+            gap(2),
+        ];
+        let (heard, result) = hear(&messages);
+        assert_eq!(result, Ok(()));
+        let [Heard::Said(_), first, second, third, Heard::Said(_)] = &heard[..] else {
+            panic!("{heard:?}");
+        };
+        let asked = |heard: &Heard| match heard {
+            Heard::Asked(asked) => (**asked).clone(),
+            heard => panic!("{heard:?}"),
+        };
+        let (first, second, third) = (asked(first), asked(second), asked(third));
+        assert_eq!((first.document, first.request), (Document(1), Request(4)));
+        assert_eq!(first.body, Some(b"abcde".to_vec()));
+        let one = |value: &[u8]| ("x-a".to_owned(), value.to_vec());
+        assert_eq!(first.headers, [one(b"a"), one(b"")]);
+        assert!(first.way.pinned && !first.way.forced);
+        assert_eq!((second.document, second.body), (Document(2), None));
+        assert_eq!(third.body, Some(Vec::new()));
+    }
+
+    #[test]
+    fn what_a_renderer_may_not_say_breaks_the_conversation() {
+        let request = |number| Broken::Request(Request(number));
+        let most = Request::BODY as u32;
+        let largest = ToRenderer::HEADER_VALUE;
+        let mut headers = vec![ask(1, 1, 99, None)];
+        headers.extend(vec![header(1, largest); Request::HEADERS / largest + 1]);
+        for (messages, expected) in [
+            (vec![gap(3)], Broken::Unknown(Document(3))),
+            (vec![ask(3, 1, 0, None)], Broken::Unknown(Document(3))),
+            (vec![resting(2)], Broken::Order(Document(2))),
+            (vec![resting(1), gap(1)], Broken::Order(Document(1))),
+            (
+                vec![resting(1), ask(1, 1, 0, None)],
+                Broken::Order(Document(1)),
+            ),
+            // No number is given twice, and none is 0.
+            (vec![ask(1, 0, 0, None)], request(0)),
+            (vec![ask(1, 2, 0, None), ask(1, 2, 0, None)], request(2)),
+            (vec![ask(1, 2, 0, None), ask(2, 1, 0, None)], request(1)),
+            // Nothing comes between the parts of one, and each in its order.
+            (vec![ask(1, 1, 1, None), gap(1)], request(1)),
+            (vec![ask(1, 1, 1, None), ask(1, 2, 0, None)], request(1)),
+            (vec![ask(1, 1, 1, None), header(2, 1)], request(1)),
+            (vec![ask(1, 1, 1, Some(1)), bytes(1, b"a")], request(1)),
+            (vec![ask(1, 1, 0, Some(1)), header(1, 1)], request(1)),
+            (vec![header(1, 1)], request(1)),
+            (vec![bytes(1, b"a")], request(1)),
+            // No more than was stated, and no more than there may be.
+            (vec![ask(1, 1, 0, Some(2)), bytes(1, b"abc")], request(1)),
+            (vec![ask(1, 1, 0, Some(2)), bytes(1, b"")], request(1)),
+            (vec![ask(1, 1, 0, Some(most + 1))], request(1)),
+            (headers, request(1)),
+        ] {
+            let (_, result) = hear(&messages);
+            assert_eq!(result, Err(expected), "{messages:?}");
+        }
+        let mut conversation = conversation();
+        let half = frame(&ask(1, 1, 0, Some(2)));
+        assert_eq!(conversation.hear(&half), (Vec::new(), Ok(())));
+        assert_eq!(conversation.closed(), Err(Broken::Cut));
+    }
+
+    fn ended(request: u32) -> ToRenderer {
+        ToRenderer::Ended {
+            request: Request(request),
+            end: End::Whole,
+            took: 0,
+        }
+    }
+
+    #[test]
+    fn a_request_is_answered_once() {
+        let mut conversation = conversation();
+        let (heard, _) = conversation.hear(&frame(&ask(1, 1, 0, None)));
+        assert_eq!(heard.len(), 1);
+        conversation.say(&ended(1));
+        let again = std::panic::AssertUnwindSafe(|| conversation.say(&ended(1)));
+        assert!(std::panic::catch_unwind(again).is_err());
+    }
+
+    /// The messages of an answer: what no message holds has failed, and is never cut.
+    #[test]
+    fn an_answer_is_whole_or_none() {
+        use crate::requests::{Answer, Reply, messages};
+        let reply = |header: usize, body: usize| {
+            Answer::Reply(Reply {
+                address: "https://a.test/x".to_owned(),
+                redirected: false,
+                filter: apiclient_messages::Filter::Basic,
+                status: 200,
+                status_text: Vec::new(),
+                headers: vec![("x-a".to_owned(), vec![b'a'; header])],
+                body: vec![b'b'; body],
+            })
+        };
+        let end = |messages: &[ToRenderer]| match messages.last() {
+            Some(ToRenderer::Ended { end, took: 3, .. }) => end.clone(),
+            last => panic!("{last:?}"),
+        };
+        let whole = messages(Request(1), reply(1, 2 * ToRenderer::BODY + 1), 3);
+        assert_eq!((whole.len(), end(&whole)), (6, End::Whole));
+        let long = messages(Request(1), reply(ToRenderer::HEADER_VALUE + 1, 1), 3);
+        assert_eq!((long.len(), end(&long)), (1, End::Failed));
+        assert_eq!(end(&messages(Request(1), Answer::Failed, 3)), End::Failed);
+        assert_eq!(end(&messages(Request(1), Answer::Unsent, 3)), End::Unsent);
     }
 }

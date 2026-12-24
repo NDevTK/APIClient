@@ -340,13 +340,15 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
   world it left and how that world came to be (forced, driven, pinned), which is the renderer's claim: egress judges from it whether the
   message goes further than the record, and it permits nothing. An answer reaches every path that asked the same, so the renderer asks
   once for them.
+- **An answer has its moment on each path**: so long after the path asked as the answer took, whichever path ran first, and a path that
+  is made again has each when it had it. A request that did not leave has no answer: its path goes on with its timers and waits.
 
 ### The families
 
 | Family | To the renderer | To the host | In the host |
 |---|---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` | `navigation_controller`, `registry` and `error_page` stay; what seats a document in `session.rs` is written anew |
-| Requests | `Answered`, `Bytes`, `Ended` | `Ask`: method, address, headers, body, mode, credentials, destination, integrity, due point; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` become one reader. Redirects stay in the zone |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` go, and `host/renderer` gathers a request before anything judges it. Redirects stay in the zone |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are new, since the zone keeps none today |
 | Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
 | Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |

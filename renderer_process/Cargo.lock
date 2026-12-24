@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "apiclient-compression"
+version = "0.0.0"
+
+[[package]]
+name = "apiclient-images"
+version = "0.0.0"
+dependencies = [
+ "apiclient-compression",
+ "renderer-unicode",
+]
+
+[[package]]
 name = "apiclient-messages"
 version = "0.0.0"
 
@@ -18,6 +30,7 @@ dependencies = [
 name = "apiclient-renderer-process"
 version = "0.0.0"
 dependencies = [
+ "apiclient-images",
  "apiclient-messages",
  "apiclient-renderer",
  "apiclient-sandbox",

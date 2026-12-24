@@ -1,7 +1,8 @@
-//! The messages, by who reads them. Every one names the document it is about; none states an origin, which the host takes from its
-//! own record of the document.
+//! The messages, by who reads them. Every one names the document it is about, or a request that was made for one; none states an
+//! origin, which the host takes from its own record of the document.
 
 use crate::field::{choice, record};
+use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
@@ -48,6 +49,35 @@ choice! {
             document: Document,
             work: u32,
         } = 3,
+        /// The head of the answer to a request, which so many `AnswerHeader`s follow and then its body in `AnswerBytes`.
+        Answered {
+            request: Request,
+            /// The last of its "URL list".
+            address: Str<{ ToRenderer::ADDRESS }>,
+            /// Whether that has more than one.
+            redirected: bool,
+            filter: Filter,
+            status: u32,
+            /// As the server's bytes are, one unit for each.
+            status_text: Bytes<{ ToRenderer::HEADER_NAME }>,
+            headers: u32,
+        } = 4,
+        AnswerHeader {
+            request: Request,
+            name: Str<{ ToRenderer::HEADER_NAME }>,
+            value: Bytes<{ ToRenderer::HEADER_VALUE }>,
+        } = 5,
+        AnswerBytes {
+            request: Request,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+        } = 6,
+        /// Nothing more comes for the request. Where it failed or did not leave, an answer that began is none.
+        Ended {
+            request: Request,
+            end: End,
+            /// How many milliseconds it took from the first of its messages on.
+            took: u32,
+        } = 7,
     }
 }
 
@@ -55,6 +85,8 @@ impl ToRenderer {
     pub const ADDRESS: usize = 32 * 1024;
     pub const NAME: usize = 16 * 1024;
     pub const BODY: usize = 48 * 1024;
+    pub const HEADER_NAME: usize = 1024;
+    pub const HEADER_VALUE: usize = 48 * 1024;
 }
 
 choice! {
@@ -85,6 +117,33 @@ choice! {
         Crashed {
             what: Str<4096>,
         } = 5,
+        /// A path of the document asks for something, and every path that asks the same has the answer. So many `AskHeader`s and so
+        /// many bytes in `AskBytes` follow, and nothing else before them.
+        Ask {
+            document: Document,
+            request: Request,
+            way: Way,
+            method: Str<256>,
+            address: Str<{ ToRenderer::ADDRESS }>,
+            mode: Mode,
+            credentials: Credentials,
+            cache: Cache,
+            redirect: Redirect,
+            destination: Destination,
+            integrity: Str<{ 8 * 1024 }>,
+            headers: u32,
+            /// None for a request without a body.
+            bytes: Option<u32>,
+        } = 6,
+        AskHeader {
+            request: Request,
+            name: Str<{ ToRenderer::HEADER_NAME }>,
+            value: Bytes<{ ToRenderer::HEADER_VALUE }>,
+        } = 7,
+        AskBytes {
+            request: Request,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+        } = 8,
     }
 }
 
@@ -96,6 +155,8 @@ choice! {
         /// Searches for texts that lead where a path has been already, the next of them given so many texts so far.
         Searches { tried: u32, } = 2,
         Nothing = 3,
+        /// The answers to requests that were asked, and no other path.
+        Answers = 4,
     }
 }
 

@@ -1,0 +1,194 @@
+//! Requests between a renderer and the zone: what a page asks is gathered from its messages before anything judges it, and an
+//! answer is divided into messages. Nothing here decides whether a request leaves.
+
+use crate::Broken;
+use apiclient_messages::{
+    Bytes, Cache, Credentials, Destination, Document, End, Filter, Mode, Redirect, Request, Str,
+    ToHost, ToRenderer, Way,
+};
+
+/// What a page asks for, as its renderer says it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Asked {
+    pub document: Document,
+    pub request: Request,
+    pub way: Way,
+    pub method: String,
+    pub address: String,
+    pub mode: Mode,
+    pub credentials: Credentials,
+    pub cache: Cache,
+    pub redirect: Redirect,
+    pub destination: Destination,
+    pub integrity: String,
+    pub headers: Vec<(String, Vec<u8>)>,
+    pub body: Option<Vec<u8>>,
+}
+
+/// One whose messages are not all there.
+pub(crate) struct Asking {
+    asked: Asked,
+    /// How many of its headers and how many bytes of its body are to come.
+    headers: u32,
+    bytes: usize,
+    /// The bytes of the headers that came.
+    size: usize,
+}
+
+impl Asking {
+    /// The request that a `ToHost::Ask` begins.
+    pub fn new(message: ToHost) -> Result<Asking, Broken> {
+        let ToHost::Ask {
+            document,
+            request,
+            way,
+            method,
+            address,
+            mode,
+            credentials,
+            cache,
+            redirect,
+            destination,
+            integrity,
+            headers,
+            bytes,
+        } = message
+        else {
+            unreachable!("only an Ask begins a request");
+        };
+        let count = bytes.unwrap_or(0) as usize;
+        if count > Request::BODY {
+            return Err(Broken::Request(request));
+        }
+        Ok(Asking {
+            asked: Asked {
+                document,
+                request,
+                way,
+                method: method.to_string(),
+                address: address.to_string(),
+                mode,
+                credentials,
+                cache,
+                redirect,
+                destination,
+                integrity: integrity.to_string(),
+                headers: Vec::new(),
+                body: bytes.map(|_| Vec::new()),
+            },
+            headers,
+            bytes: count,
+            size: 0,
+        })
+    }
+
+    /// Takes the next message, which can only be of this request.
+    pub fn hear(&mut self, message: &ToHost) -> Result<(), Broken> {
+        let wrong = Broken::Request(self.asked.request);
+        match message {
+            ToHost::AskHeader {
+                request,
+                name,
+                value,
+            } if *request == self.asked.request && self.headers > 0 => {
+                self.headers -= 1;
+                self.size += name.len() + value.len();
+                if self.size > Request::HEADERS {
+                    return Err(wrong);
+                }
+                let header = (name.to_string(), value.to_vec());
+                self.asked.headers.push(header);
+                Ok(())
+            }
+            ToHost::AskBytes { request, bytes }
+                if *request == self.asked.request && self.headers == 0 && !bytes.is_empty() =>
+            {
+                self.bytes = self.bytes.checked_sub(bytes.len()).ok_or(wrong)?;
+                let body = self.asked.body.as_mut();
+                body.expect("it has bytes to come").extend_from_slice(bytes);
+                Ok(())
+            }
+            _ => Err(wrong),
+        }
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.headers == 0 && self.bytes == 0
+    }
+
+    pub fn request(&self) -> Request {
+        self.asked.request
+    }
+
+    pub fn whole(self) -> Asked {
+        self.asked
+    }
+}
+
+/// What a request came to, for the renderer that asked.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Answer {
+    Reply(Reply),
+    Failed,
+    Unsent,
+}
+
+/// What the zone lets a page have of a response.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Reply {
+    pub address: String,
+    pub redirected: bool,
+    pub filter: Filter,
+    pub status: u16,
+    pub status_text: Vec<u8>,
+    pub headers: Vec<(String, Vec<u8>)>,
+    pub body: Vec<u8>,
+}
+
+/// The messages of an answer that took so many milliseconds. One that no message holds, by an address, a status text or a header
+/// that is too long, has failed.
+///
+/// Residual: such an answer is one that Chrome takes, which has no limit but that of all headers together. It wants a piece of a
+/// header as a message; until then the page of a server that sends one has an error in its place.
+pub(crate) fn messages(request: Request, answer: Answer, took: u32) -> Vec<ToRenderer> {
+    let end = match answer {
+        Answer::Failed => End::Failed,
+        Answer::Unsent => End::Unsent,
+        Answer::Reply(reply) => match told(request, reply) {
+            Some(mut messages) => {
+                messages.push(ended(request, End::Whole, took));
+                return messages;
+            }
+            None => End::Failed,
+        },
+    };
+    vec![ended(request, end, took)]
+}
+
+fn ended(request: Request, end: End, took: u32) -> ToRenderer {
+    ToRenderer::Ended { request, end, took }
+}
+
+fn told(request: Request, reply: Reply) -> Option<Vec<ToRenderer>> {
+    let mut messages = vec![ToRenderer::Answered {
+        request,
+        address: Str::new(reply.address)?,
+        redirected: reply.redirected,
+        filter: reply.filter,
+        status: reply.status.into(),
+        status_text: Bytes::new(reply.status_text)?,
+        headers: u32::try_from(reply.headers.len()).ok()?,
+    }];
+    for (name, value) in reply.headers {
+        messages.push(ToRenderer::AnswerHeader {
+            request,
+            name: Str::new(name)?,
+            value: Bytes::new(value)?,
+        });
+    }
+    for bytes in reply.body.chunks(ToRenderer::BODY) {
+        let bytes = Bytes::new(bytes).expect("a chunk is no longer");
+        messages.push(ToRenderer::AnswerBytes { request, bytes });
+    }
+    Some(messages)
+}

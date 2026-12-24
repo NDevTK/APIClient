@@ -3,10 +3,12 @@
 #![forbid(unsafe_code)]
 
 mod conversation;
+mod requests;
 
-pub use conversation::{Broken, Conversation};
+pub use conversation::{Broken, Conversation, Heard};
+pub use requests::{Answer, Asked, Reply};
 
-use apiclient_messages::{Document, ToHost, ToRenderer, frame};
+use apiclient_messages::{Document, Request, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 use std::ffi::OsStr;
@@ -18,6 +20,8 @@ use std::time::Duration;
 pub enum Event {
     /// Each names a document that this renderer was given and that was not at rest.
     Said(ToHost),
+    /// A page asks for something: [`Renderer::answer`] is owed.
+    Asked(Box<Asked>),
     /// It said what it must not. It is being ended, and nothing more that it says is read.
     Broke(Broken),
     Ended(Exit),
@@ -86,6 +90,13 @@ impl Renderer {
         }
     }
 
+    /// Answers a request of this renderer, which took so many milliseconds.
+    pub fn answer(&mut self, request: Request, answer: Answer, took: u32) {
+        for message in requests::messages(request, answer, took) {
+            self.say(&message);
+        }
+    }
+
     /// What this event of its peer says.
     pub fn hear(&mut self, event: PeerEvent) -> Vec<Event> {
         let heard = match event {
@@ -95,7 +106,11 @@ impl Renderer {
             PeerEvent::Closed => (Vec::new(), self.conversation.closed()),
         };
         let (said, broken) = heard;
-        let mut events: Vec<_> = said.into_iter().map(Event::Said).collect();
+        let said = said.into_iter().map(|heard| match heard {
+            Heard::Said(message) => Event::Said(message),
+            Heard::Asked(asked) => Event::Asked(asked),
+        });
+        let mut events: Vec<_> = said.collect();
         if let Err(broken) = broken {
             self.is_broken = true;
             self.peer.end(Duration::ZERO);

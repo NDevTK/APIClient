@@ -13,6 +13,7 @@ name = "apiclient-renderer-process"
 path = "src/main.rs"
 
 [dependencies]
+apiclient-images = { path = "../host/images" }
 apiclient-messages = { path = "../messages" }
 apiclient-sandbox = { path = "../host/sandbox" }
 renderer-html = { path = "../renderer/html" }

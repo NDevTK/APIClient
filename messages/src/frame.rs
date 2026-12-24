@@ -83,7 +83,7 @@ impl<M: Field> Reader<M> {
 mod tests {
     use super::*;
     use crate::{
-        Bytes, Document, Finding, List, Sink, Source, Step, Str, ToHost, ToRenderer, Waits,
+        Bytes, Document, Finding, List, Request, Sink, Source, Step, Str, ToHost, ToRenderer, Waits,
     };
 
     fn step(source: Source, text: &str) -> Step {
@@ -197,6 +197,12 @@ mod tests {
             name: Str::new("n".repeat(ToRenderer::NAME)).unwrap(),
             work: 4,
         };
-        assert_eq!(frame(&commit).len() - LENGTH, ToRenderer::MOST);
+        assert!(frame(&commit).len() - LENGTH <= ToRenderer::MOST);
+        let header = ToRenderer::AnswerHeader {
+            request: Request(1),
+            name: Str::new("a".repeat(ToRenderer::HEADER_NAME)).unwrap(),
+            value: Bytes::new(vec![0; ToRenderer::HEADER_VALUE]).unwrap(),
+        };
+        assert_eq!(frame(&header).len() - LENGTH, ToRenderer::MOST);
     }
 }
