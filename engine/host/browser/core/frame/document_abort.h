@@ -34,9 +34,10 @@ int document_abort_run(JSContext *realm, uint32_t doc, DocumentAbortRun *a, JSVa
 
 /* Abort a document and its descendants given the active document of navigable `proxy`, a WindowProxy this agent
    holds: a global task per descendant navigable on the navigation and traversal task source, then the document
-   itself, with document_abort_run's returns. Its caller is §7.4.2.2 "Beginning navigation" step 24.3's queued
-   task (core/frame/navigable.c). */
-int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, JSValue in,
+   itself, with document_abort_run's returns. Its callers are §7.4.2.2 "Beginning navigation" step 24.3's queued
+   task (core/frame/navigable.c) and stop loading. The declarative refresh `proxy`'s document holds ends with it, and a
+   descendant's only where the loading is `stopping`, as in Chrome 159.0.8154.112. */
+int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, bool stopping, JSValue in,
                                        JSValue **out_cb, int *out_argc);
 
 /* window.stop()'s member body, declared by core/frame/window.c. */
