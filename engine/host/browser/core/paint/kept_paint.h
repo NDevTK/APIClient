@@ -56,5 +56,7 @@ bool kept_paint_stands(KeptPaint *k, lxb_dom_element_t *el);
 void kept_paint_index(KeptPaint *k);
 /* Whether an element written is in a box on a plane of its own: that box is laid again, with marks in it that stand. */
 bool kept_paint_written_on_plane(const KeptPaint *k);
+/* Whether one of them is an SVG element, which a `use` elsewhere may draw. */
+bool kept_paint_written_in_svg(const KeptPaint *k);
 
 #endif
