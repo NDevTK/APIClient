@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::test::ecdsa_sign;
+use crypto::ec::EcPrivateKeyP256;
 use crypto::sha::{sha1::sha1, sha256::sha256};
-use p256::ecdsa::SigningKey;
 
 use crate::base::time::{Time, TimeDelta};
 use crate::cert::time_conversions::encode_time_as_generalized_time;
@@ -19,7 +20,7 @@ use crate::pki::encode_values::{encode_generalized_time, encode_utc_time};
 use crate::pki::extended_key_usage::SERVER_AUTH;
 use crate::pki::parse_certificate::*;
 use crate::pki::signature_algorithm::{SignatureAlgorithm, parse_signature_algorithm};
-use crate::ssl::bytestring::*;
+use crypto::bytestring::*;
 
 /// kSimpleChainHostname: the dNSName CreateSimpleChain's leaf carries.
 pub const SIMPLE_CHAIN_HOSTNAME: &str = "www.example.com";
@@ -61,7 +62,7 @@ struct State {
     subject_tlv: Vec<u8>,
     /// By OID, so they are written in OID order as Chrome's std::map writes them.
     extensions: BTreeMap<Vec<u8>, ExtensionValue>,
-    key: Option<SigningKey>,
+    key: Option<EcPrivateKeyP256>,
     cert: Option<Arc<[u8]>>,
 }
 
@@ -428,7 +429,7 @@ impl CertBuilder {
         self.invalidate();
     }
 
-    pub fn set_key(&self, key: SigningKey) {
+    pub fn set_key(&self, key: EcPrivateKeyP256) {
         self.state.borrow_mut().key = Some(key);
         self.invalidate();
     }
@@ -461,10 +462,10 @@ impl CertBuilder {
     }
 
     /// GetKey: a P-256 key, drawn on first use.
-    pub fn get_key(&self) -> SigningKey {
+    pub fn get_key(&self) -> EcPrivateKeyP256 {
         if self.state.borrow().key.is_none() {
             let key = loop {
-                if let Ok(key) = SigningKey::from_slice(&draw(32)) {
+                if let Some(key) = EcPrivateKeyP256::from_bytes(&draw(32)) {
                     break key;
                 }
             };
@@ -479,7 +480,7 @@ impl CertBuilder {
 
     /// The SubjectPublicKeyInfo of this builder's key (EVP_marshal_public_key).
     pub fn spki(&self) -> Vec<u8> {
-        let point = self.get_key().verifying_key().to_sec1_point(false);
+        let point = self.get_key().public_key().to_bytes(false);
         der(|c| {
             c.add_asn1(CBS_ASN1_SEQUENCE, |spki| {
                 spki.add_asn1(CBS_ASN1_SEQUENCE, |alg| {
@@ -493,7 +494,7 @@ impl CertBuilder {
                 })?;
                 spki.add_asn1(CBS_ASN1_BITSTRING, |b| {
                     b.add_u8(0);
-                    b.add_bytes(point.as_bytes());
+                    b.add_bytes(&point);
                 })
             })
         })
@@ -544,7 +545,6 @@ impl CertBuilder {
 
     /// GenerateCertificate: the TBSCertificate signed with the issuer's key.
     fn generate_certificate(&self) -> Arc<[u8]> {
-        use p256::ecdsa::signature::Signer;
         let (signature_algorithm, outer, tbs_alg) = {
             let state = self.state.borrow();
             (
@@ -569,17 +569,8 @@ impl CertBuilder {
         let tbs_cert = self.build_tbs_certificate(&tbs_alg);
         let key = self.issuer_or_self().get_key();
         let signature: Vec<u8> = match signature_algorithm {
-            SignatureAlgorithm::EcdsaSha256 => {
-                let sig: p256::ecdsa::Signature = key.sign(&tbs_cert);
-                sig.to_der().as_bytes().to_vec()
-            }
-            SignatureAlgorithm::EcdsaSha1 => {
-                use p256::ecdsa::signature::hazmat::PrehashSigner;
-                let digest = sha1(&tbs_cert);
-                let sig: p256::ecdsa::Signature =
-                    key.sign_prehash(&digest).expect("a SHA-1 prehash signs");
-                sig.to_der().as_bytes().to_vec()
-            }
+            SignatureAlgorithm::EcdsaSha256 => ecdsa_sign(&key, &sha256(&tbs_cert)),
+            SignatureAlgorithm::EcdsaSha1 => ecdsa_sign(&key, &sha1(&tbs_cert)),
             other => panic!("this builder signs with ECDSA keys, not {other:?}"),
         };
         der(|c| {

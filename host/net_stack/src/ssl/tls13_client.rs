@@ -8,7 +8,6 @@
 
 use crypto::sha::sha256::sha256;
 
-use super::bytestring::Cbs;
 use super::client_hello::{HelloInputs, ext};
 use super::extensions::{
     ssl_ext_key_share_parse_serverhello, ssl_parse_serverhello_tlsext, tls1_check_group_id,
@@ -40,6 +39,7 @@ use super::tls13_enc::{
     RESUMPTION_MASTER, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, session_psk,
     tls13_digest, tls13_set_traffic_key,
 };
+use crypto::bytestring::Cbs;
 
 /// RFC 9849 §7.2: the ECH acceptance signal's length in a HelloRetryRequest's encrypted_client_hello.
 const ECH_CONFIRMATION_SIGNAL_LEN: usize = 8;

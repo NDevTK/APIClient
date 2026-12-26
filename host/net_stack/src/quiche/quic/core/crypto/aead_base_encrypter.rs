@@ -2,7 +2,7 @@
 //! XORed with the packet number left-padded to the IV's length (RFC 9001 §5.3 AEAD Usage). Only the IETF nonce
 //! construction is ported: gQUIC's nonce prefix (SetNoncePrefix, GetNoncePrefix) is not.
 
-use crate::crypto::fipsmodule::cipher::{EvpAead, EvpAeadCtx};
+use crypto::cipher::{EvpAead, EvpAeadCtx};
 
 /// kMaxKeySize and kMaxNonceSize.
 pub const MAX_KEY_SIZE: usize = 32;

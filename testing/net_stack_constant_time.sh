@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The constant-time check of crypto/ and host/net_stack's crypto (docs/net-stack-design.md §2): Valgrind's Memcheck over the release
+# The constant-time check of crypto/ (docs/net-stack-design.md §2): Valgrind's Memcheck over the release
 # build of testing/native/crypto_constant_time.rs, the shipped codegen. The armed control's branch on a secret byte must
 # be reported, and each primitive with its secrets marked must report nothing.
 #
@@ -15,7 +15,7 @@ if [ "$status" -ne 99 ]; then
   echo "the control's branch on a secret byte exited $status, not Memcheck's 99: the marking is not armed" >&2
   exit 1
 fi
-for mode in decap aes; do
+for mode in decap aes chacha ec; do
   valgrind -q --error-exitcode=99 "$bin" "$mode"
   echo "$mode: no branch or address depends on a secret"
 done

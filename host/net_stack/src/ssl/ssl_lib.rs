@@ -4,7 +4,7 @@
 //! connection flushed; resumable sessions (a TLS 1.2 handshake's, TLS 1.3's NewSessionTickets) are handed out
 //! for the zone, which keeps them.
 
-use rand_core::CryptoRng;
+use crate::base::rand_util::CryptoRng;
 
 use super::client_hello::{ClientHello, Platform, client_hello, client_hello_for_renegotiation};
 use super::handshake::{CertVerifyResult, SslHandshake, Wait};
@@ -612,6 +612,7 @@ impl Ssl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::rand_util::{OsRng, rand_bytes};
     use crate::ssl::client_hello::ext;
     use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
     use crate::ssl::key_share::SslKeyShare;
@@ -634,6 +635,7 @@ mod tests {
     use crate::ssl::{ParsedClientHello, test_vector};
     use crate::test::rsa_private::RsaPrivateKey;
     use crypto::digest::EvpMd;
+    use crypto::ec::{EcPrivateKeyP256, EcPublicKey};
     use crypto::sha::sha256::sha256;
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
@@ -664,7 +666,7 @@ mod tests {
     }
 
     fn rng() -> Box<dyn CryptoRng + Send> {
-        Box::new(rand_core::UnwrapErr(getrandom::SysRng))
+        Box::new(OsRng)
     }
 
     /// RFC 8448 §3's ClientHello as this client's first hello, with the RFC's x25519 private key.
@@ -1102,14 +1104,9 @@ mod tests {
             [0, 69, 0, 23, 0, 65],
             "one P-256 share, no GREASE share"
         );
-        let client_point = p256::PublicKey::from_sec1_bytes(&ks[6..]).unwrap();
-
-        use elliptic_curve::Generate;
-        let server =
-            p256::NonZeroScalar::generate_from_rng(&mut rand_core::UnwrapErr(getrandom::SysRng));
-        let shared = p256::ecdh::diffie_hellman(server, client_point.as_affine());
-        use elliptic_curve::sec1::ToSec1Point;
-        let server_point = p256::PublicKey::from_secret_scalar(&server).to_sec1_point(false);
+        let server = EcPrivateKeyP256::generate(rand_bytes);
+        let shared = server.ecdh(&EcPublicKey::from_bytes(&ks[6..]).unwrap());
+        let server_point = server.public_key().to_bytes(false);
         let sh = handshake_message(2, |c| {
             c.add_u16(0x0303);
             c.add_bytes(&[7; 32]);
@@ -1121,7 +1118,7 @@ mod tests {
                 c.add_u16(ext::KEY_SHARE);
                 c.add_u16_length_prefixed(|c| {
                     c.add_u16(23);
-                    c.add_u16_length_prefixed(|c| c.add_bytes(server_point.as_bytes()))
+                    c.add_u16_length_prefixed(|c| c.add_bytes(&server_point))
                         .unwrap();
                 })
                 .unwrap();
@@ -1155,7 +1152,7 @@ mod tests {
                 c.add_u16_length_prefixed(|_| {}).unwrap();
             })
         });
-        let flight = server_flight(t, &shared.raw_secret_bytes()[..], &ee, &client_ee);
+        let flight = server_flight(t, &shared, &ee, &client_ee);
         ssl.provide_input(&record(22, 0x0303, &sh));
         ssl.provide_input(&flight.server_record);
         assert_eq!(ssl.do_handshake_trusting(), Ok(HandshakeStatus::Complete));

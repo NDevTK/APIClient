@@ -14,7 +14,7 @@ use crate::cert::ct_policy_enforcer::CtPolicyEnforcer;
 use crate::cert::ct_policy_status::CtPolicyCompliance;
 use crate::cert::signed_certificate_timestamp::{Origin, SctList, SignedCertificateTimestamp};
 use crate::cert::x509_certificate::X509Certificate;
-use crate::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 /// kExtensionTypeLeafIndex: a Static CT API log's leaf_index SCT extension (C2SP static-ct-api, "SCT
 /// Extension").

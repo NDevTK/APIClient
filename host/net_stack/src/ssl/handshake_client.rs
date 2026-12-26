@@ -10,7 +10,6 @@
 
 use crypto::sha::sha256::sha256;
 
-use super::bytestring::{Cbb, Cbs};
 use super::cipher_suites::{KeyExchange, SslCipher, tls12_cipher};
 use super::client_hello::ext;
 use super::extensions::{
@@ -41,7 +40,8 @@ use super::tls13_both::{
 };
 use super::tls13_client::tls13_client_handshake;
 use super::tls13_enc::Direction;
-use crate::crypto::rsa::rsa_crypt::rsa_encrypt_pkcs1;
+use crypto::bytestring::{Cbb, Cbs};
+use crypto::rsa::rsa_crypt::rsa_encrypt_pkcs1;
 
 /// RFC 8446 §4 HandshakeType server_hello, and TLS 1.2's own types (RFC 5246 §7.4).
 pub const SSL3_MT_SERVER_HELLO: u8 = 2;
@@ -581,7 +581,7 @@ fn do_send_client_key_exchange(
             // hs->client_version: TLS 1.2 whenever TLS 1.2 is offered.
             pms[..2].copy_from_slice(&TLS1_2_VERSION.to_be_bytes());
             hs.rng.fill_bytes(&mut pms[2..]);
-            let encrypted = rsa_encrypt_pkcs1(rsa, &mut *hs.rng, &pms)
+            let encrypted = rsa_encrypt_pkcs1(rsa, |out| hs.rng.fill_bytes(out), &pms)
                 .expect("a key of 512 bits or more holds a 48-byte PKCS#1 v1.5 message");
             body.add_u16_length_prefixed(|c| c.add_bytes(&encrypted))
                 .expect("a ciphertext under a modulus of at most 16384 bits, the key parser's bound, fits a u16 prefix");
@@ -917,6 +917,7 @@ mod tests {
 #[cfg(test)]
 mod tls12_tests {
     use super::*;
+    use crate::base::rand_util::{CryptoRng, OsRng};
     use crate::ssl::client_hello::{Platform, client_hello};
     use crate::ssl::handshake::CertVerifyResult;
     use crate::ssl::ssl_aead_ctx::SslAeadContext;
@@ -930,12 +931,12 @@ mod tls12_tests {
     use crate::test::tls12_server::{
         PRIME256V1, ServerKey, Tls12Server, certificate_der, der, ec_spki, p256_key, record, sealed,
     };
-    use rand_core::CryptoRng;
+    use crypto::ec::EcPrivateKeyP521;
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
 
     fn rng() -> Box<dyn CryptoRng + Send> {
-        Box::new(rand_core::UnwrapErr(getrandom::SysRng))
+        Box::new(OsRng)
     }
 
     /// RFC 8448 §2's server RSA key.
@@ -980,8 +981,8 @@ mod tls12_tests {
     const SECP521R1: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x23];
 
     fn p256_cert(compressed: bool) -> Vec<u8> {
-        let point = p256_key().verifying_key().to_sec1_point(compressed);
-        certificate_der(&ec_spki(PRIME256V1, point.as_bytes()), None)
+        let point = p256_key().public_key().to_bytes(compressed);
+        certificate_der(&ec_spki(PRIME256V1, &point), None)
     }
 
     /// One handshake: the client and its server.
@@ -1765,9 +1766,9 @@ mod tls12_tests {
             );
         }
         let p521 = {
-            let k = p521::ecdsa::SigningKey::from_slice(&[1u8; 66]).unwrap();
-            let point = p521::ecdsa::VerifyingKey::from(&k).to_sec1_point(false);
-            certificate_der(&ec_spki(SECP521R1, point.as_bytes()), None)
+            let key = EcPrivateKeyP521::from_bytes(&[1u8; 66]).unwrap();
+            let point = key.public_key().to_bytes(false);
+            certificate_der(&ec_spki(SECP521R1, &point), None)
         };
         let mut p = Peer::new(false);
         let flight = [p.server_hello(0xc02b, &[]), p.certificate(&[&p521])].concat();

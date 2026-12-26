@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use super::http2_random::{Http2Random, crypto_chacha_20};
+use crypto::chacha::crypto_chacha_20;
+
+use super::http2_random::Http2Random;
 
 #[test]
 fn chacha_20_block_function_test_vector() {

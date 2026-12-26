@@ -3,9 +3,9 @@
 //! bytes, little endian, and whose nonce is the rest (RFC 9001 §5.4.4 ChaCha20-Based Header Protection).
 
 use super::aead_base_encrypter::AeadBaseEncrypter;
-use crate::crypto::chacha::crypto_chacha_20;
-use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
+use crypto::chacha::crypto_chacha_20;
+use crypto::cipher::EvpAead;
 
 /// The sample's length.
 pub const CHACHA_SAMPLE_SIZE: usize = 16;

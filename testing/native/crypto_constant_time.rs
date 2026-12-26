@@ -1,4 +1,4 @@
-//! testing/net_stack_constant_time.sh's driver: a primitive of crypto/ or of host/net_stack's crypto run with its secrets marked
+//! testing/net_stack_constant_time.sh's driver: a primitive of crypto/ run with its secrets marked
 //! undefined to Valgrind's Memcheck, as BoringSSL's constant-time validation marks them (CONSTTIME_SECRET). Memcheck
 //! reports a conditional jump, or a memory address, computed from an undefined value, so a run with no report shows
 //! that the compiled code has no branch or index that depends on a secret. Outside Valgrind the requests are no-ops.
@@ -7,15 +7,20 @@
 //!
 //! `decap` is ML-KEM-768's decapsulation with the whole decapsulation key, and `aes` is AES's key schedule, its CBC
 //! both ways and its GCM with the key and the text, by the CPU's instructions as Valgrind has them and without them.
+//! `chacha` is ChaCha20-Poly1305 with the key and texts of a few lengths, one for each way that a length takes.
+//! `ec` is the public key of a private one, the ECDH with it and a signature, whose nonce is a secret too, on P-256, P-384 and P-521.
 //! `control` branches on a marked byte, which Memcheck must report: the positive control that the marking is
 //! armed.
 
-use apiclient_net_stack::crypto::fipsmodule::mlkem::{
+use crypto::aes::AesKey;
+use crypto::aes::gcm::AesGcm;
+use crypto::cipher::e_chacha20poly1305::ChaCha20Poly1305;
+use crypto::ec::{Curve, EcPrivateKey, P256, P384, P521};
+use crypto::ecdsa::ecdsa_sign_with_nonce;
+use crypto::mlkem::{
     MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey, mlkem768_decap,
     mlkem768_generate_key_external_seed,
 };
-use crypto::aes::AesKey;
-use crypto::aes::gcm::AesGcm;
 
 /// memcheck.h's VG_USERREQ__MAKE_MEM_UNDEFINED and VG_USERREQ__MAKE_MEM_DEFINED: VG_USERREQ_TOOL_BASE('M', 'C')
 /// plus one and two.
@@ -93,6 +98,37 @@ fn aes() {
     }
 }
 
+fn chacha() {
+    let key = [7u8; 32];
+    secret(&key);
+    let key = ChaCha20Poly1305::new(&key);
+    for length in [20, 150, 1350] {
+        let mut text = vec![9u8; length];
+        secret(&text[..]);
+        let tag = key.seal(&[3; 12], b"header", &mut text);
+        declassify(&text[..]);
+        declassify(&tag);
+        println!("chacha {length}: {:02x?} {:02x?}", &text[..8], &tag[..8]);
+    }
+}
+
+fn ec<C: Curve<N>, const N: usize>() {
+    let bytes = vec![1u8; C::BITS.div_ceil(8)];
+    let key = EcPrivateKey::<C, N>::from_bytes(&bytes).expect("a scalar below the order");
+    let peer = key.public_key();
+    // Whether a scalar is below the order is no secret: a key is drawn anew until it is.
+    secret(&key);
+    let public = key.public_key();
+    let shared = key.ecdh(&peer);
+    let signature = ecdsa_sign_with_nonce(&key, &[7; 32], &key);
+    declassify(&signature[0][..]);
+    declassify(&signature[1][..]);
+    declassify(&public);
+    declassify(&shared[..]);
+    assert!(public == peer);
+    println!("ec {}: {:02x?} {signature:02x?}", C::BITS, &shared[..8]);
+}
+
 fn main() {
     let mode = std::env::args()
         .nth(1)
@@ -110,6 +146,12 @@ fn main() {
             println!("decap: {:02x?}", &shared_secret[..8]);
         }
         "aes" => aes(),
+        "chacha" => chacha(),
+        "ec" => {
+            ec::<P256, 4>();
+            ec::<P384, 6>();
+            ec::<P521, 9>();
+        }
         "control" => {
             let mut byte = [seed[0]];
             secret(&byte);

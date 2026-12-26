@@ -11,7 +11,7 @@ use super::signed_certificate_timestamp::{
 };
 use super::signed_tree_head::SignedTreeHead;
 use crate::base::time::{Time, TimeDelta};
-use crate::ssl::bytestring::{Cbb, CbbResult, Cbs};
+use crypto::bytestring::{Cbb, CbbResult, Cbs};
 
 /// kLogIdLength: a log ID is a SHA-256.
 const LOG_ID_LENGTH: usize = 32;

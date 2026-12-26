@@ -9,7 +9,7 @@ use super::cert_error_params::create_cert_error_params_1_size_t;
 use super::cert_errors::CertErrors;
 use super::parse_name::{TYPE_EMAIL_ADDRESS_OID, X509NameAttribute, read_rdn};
 use super::parser::Parser;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_BMPSTRING, CBS_ASN1_IA5STRING, CBS_ASN1_OBJECT, CBS_ASN1_PRINTABLESTRING,
     CBS_ASN1_SEQUENCE, CBS_ASN1_SET, CBS_ASN1_UNIVERSALSTRING, CBS_ASN1_UTF8STRING, Cbb,
 };

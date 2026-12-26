@@ -3,7 +3,7 @@
 //! combinations TLS 1.3 (RFC 8446) can express, and RFC 9881's ML-DSA.
 
 use super::parser::Parser;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_NULL, CBS_ASN1_OBJECT,
     CBS_ASN1_SEQUENCE, Cbs,
 };

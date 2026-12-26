@@ -1,11 +1,9 @@
 //! ParsedCertificate (BoringSSL pki/parsed_certificate.cc): a certificate parsed once into the fields and
 //! extensions verification reads. It owns its DER, as a CRYPTO_BUFFER does, and every parsed view borrows from
-//! it through a yoke, so a ParsedCertificate can be shared and kept across a suspended verification.
+//! it, so a ParsedCertificate can be shared and kept across a suspended verification.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-use yoke::{Yoke, Yokeable};
 
 use super::cert_error_id::CertErrorId;
 use super::cert_errors::CertErrors;
@@ -31,7 +29,7 @@ use super::parse_values::BitString;
 use super::parser::Parser;
 use super::signature_algorithm::{SignatureAlgorithm, parse_signature_algorithm};
 use super::verify_name_match::normalize_name;
-use crate::ssl::bytestring::CBS_ASN1_SEQUENCE;
+use crypto::bytestring::CBS_ASN1_SEQUENCE;
 
 static FAILED_PARSING_CERTIFICATE: CertErrorId = CertErrorId::new("Failed parsing Certificate");
 static FAILED_PARSING_TBS_CERTIFICATE: CertErrorId =
@@ -71,7 +69,6 @@ pub type ParsedCertificateList = Vec<Arc<ParsedCertificate>>;
 
 /// The parsed fields, borrowing the certificate's DER. An extension's entry is present exactly when the
 /// certificate carries it, and then it parsed.
-#[derive(Yokeable)]
 struct Fields<'a> {
     cert: &'a [u8],
     tbs_certificate_tlv: &'a [u8],
@@ -263,7 +260,10 @@ fn parse<'a>(
 }
 
 pub struct ParsedCertificate {
-    fields: Yoke<Fields<'static>, Arc<[u8]>>,
+    /// What `get` gives, for no longer than this lives. It borrows from `cert_data`, so it comes first, to be dropped first.
+    fields: Fields<'static>,
+    /// The CRYPTO_BUFFER.
+    cert_data: Arc<[u8]>,
 }
 
 impl ParsedCertificate {
@@ -274,10 +274,13 @@ impl ParsedCertificate {
         options: &ParseCertificateOptions,
         errors: &mut CertErrors,
     ) -> Option<Arc<Self>> {
-        let fields =
-            Yoke::try_attach_to_cart(cert_data, |cert| parse(cert, options, errors).ok_or(()))
-                .ok()?;
-        Some(Arc::new(Self { fields }))
+        // SAFETY: the bytes are on the heap behind an Arc that this keeps for as long as it lives and never hands out to be changed, so they
+        // neither move nor end before `fields`, whose lifetime `get` cuts down to this one's.
+        let cert: &'static [u8] = unsafe { &*std::ptr::from_ref(&*cert_data) };
+        Some(Arc::new(Self {
+            fields: parse(cert, options, errors)?,
+            cert_data,
+        }))
     }
 
     /// CreateAndAddToVector: create, appending to `chain` on success; `chain` is unchanged otherwise.
@@ -295,7 +298,7 @@ impl ParsedCertificate {
     }
 
     fn get(&self) -> &Fields<'_> {
-        self.fields.get()
+        &self.fields
     }
 
     /// The DER-encoded certificate.
@@ -305,7 +308,7 @@ impl ParsedCertificate {
 
     /// The buffer backing this certificate.
     pub fn cert_buffer(&self) -> &Arc<[u8]> {
-        self.fields.backing_cart()
+        &self.cert_data
     }
 
     pub fn tbs_certificate_tlv(&self) -> &[u8] {

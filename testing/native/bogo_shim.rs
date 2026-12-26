@@ -12,6 +12,7 @@
 //! picks them by default, "no certificate" for a CertificateRequest, and the custom verify callback
 //! bssl_shim.cc installs, under SSL_VERIFY_NONE unless -verify-peer.
 
+use apiclient_net_stack::base::rand_util::OsRng;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::exit;
@@ -779,7 +780,7 @@ fn connect(
         Platform {
             aes_hardware: has_aes_hardware(),
         },
-        Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        Box::new(OsRng),
         Box::new(|| CLOCK.load(Ordering::Relaxed)),
     ) {
         Ok(ssl) => ssl,

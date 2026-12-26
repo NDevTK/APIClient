@@ -4,17 +4,17 @@
 
 use super::parse_values::BitString;
 use super::signature_algorithm::SignatureAlgorithm;
-use crate::crypto::fipsmodule::mldsa::{
-    mldsa44_marshal_public_key, mldsa65_marshal_public_key, mldsa87_marshal_public_key,
-};
-use crate::ssl::bytestring::{
-    CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
-    CbbResult,
-};
 use crate::ssl::ssl_privkey::{
     PeerKey, PointConversion, evp_digest_verify, ssl_parse_peer_subject_public_key_info,
 };
+use crypto::bytestring::{
+    CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
+    CbbResult,
+};
 use crypto::digest::EvpMd;
+use crypto::mldsa::{
+    mldsa44_marshal_public_key, mldsa65_marshal_public_key, mldsa87_marshal_public_key,
+};
 use crypto::sha::sha256::Sha256Ctx;
 
 /// SignatureVerifyCache::Value.
@@ -92,17 +92,17 @@ pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
         PeerKey::EcP256(k, form) => (
             OID_EC_PUBLIC_KEY,
             Some(OID_PRIME256V1),
-            k.to_sec1_point(compress(form)).as_bytes().to_vec(),
+            k.to_bytes(compress(form)),
         ),
         PeerKey::EcP384(k, form) => (
             OID_EC_PUBLIC_KEY,
             Some(OID_SECP384R1),
-            k.to_sec1_point(compress(form)).as_bytes().to_vec(),
+            k.to_bytes(compress(form)),
         ),
         PeerKey::EcP521(k, form) => (
             OID_EC_PUBLIC_KEY,
             Some(OID_SECP521R1),
-            k.to_sec1_point(compress(form)).as_bytes().to_vec(),
+            k.to_bytes(compress(form)),
         ),
         PeerKey::MlDsa44(k) => (OID_ML_DSA_44, None, mldsa44_marshal_public_key(k)),
         PeerKey::MlDsa65(k) => (OID_ML_DSA_65, None, mldsa65_marshal_public_key(k)),

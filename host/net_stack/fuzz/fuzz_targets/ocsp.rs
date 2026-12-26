@@ -20,7 +20,7 @@ use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
 use apiclient_net_stack::pki::simple_path_builder_delegate::{
     DigestPolicy, SimplePathBuilderDelegate,
 };
-use apiclient_net_stack::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 use libfuzzer_sys::fuzz_target;
 

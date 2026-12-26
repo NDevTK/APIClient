@@ -2,7 +2,7 @@
 //! KeyPurposeId OIDs the verifier compares against. Each OID is its DER contents, without tag or length.
 
 use super::parser::Parser;
-use crate::ssl::bytestring::CBS_ASN1_OBJECT;
+use crypto::bytestring::CBS_ASN1_OBJECT;
 
 /// anyExtendedKeyUsage, 2.5.29.37.0.
 pub const ANY_EKU: &[u8] = &[0x55, 0x1d, 0x25, 0x00];

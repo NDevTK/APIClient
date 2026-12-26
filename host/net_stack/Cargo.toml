@@ -16,32 +16,15 @@ path = "src/lib.rs"
 apiclient-check.workspace = true
 # The content codings filter/ decodes, and RFC 8879's compressed certificates.
 apiclient-compression.workspace = true
-# The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares). Used as it
-# is, with no downside: it reaches the OS's own entropy API (getrandom(2), ProcessPrng, getentropy), which no port
-# can replace.
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
-rand_core = "=0.10.1"
-# The record AEAD ChaCha20-Poly1305 (RFC 8439).
-chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
-# A peer's CertificateVerify and ServerKeyExchange signatures, verified with the public key only: ECDSA over
-# P-256, P-384 and P-521 (FIPS 186-5).
-p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
-p521 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
-# The curve-generic ECDSA verification the three curves share, the versions p256/p384/p521 lock.
-ecdsa = { version = "=0.17.0", default-features = false }
-elliptic-curve = { version = "=0.14.3", default-features = false }
-# pki/'s ParsedCertificate owns its DER, as a CRYPTO_BUFFER does, while its parsed views borrow from it. Used as it
-# is, with no downside: without it that self-reference needs hand-written unsafe, offset spans unlike Chrome's
-# der::Input, or copies of bytes Chrome does not copy.
-yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "derive"] }
+# The OS's randomness.
+apiclient-sandbox.workspace = true
 # registry_controlled_domains' GetCanonicalHostRegistry, which X509Certificate::VerifyHostname's wildcard
 # rule reads.
 public_suffix.workspace = true
 # Addresses and their hosts, read as the zone reads them, and NFC (HttpAuthHandlerBasic's realm).
 url.workspace = true
 unicode.workspace = true
-# The hash functions with HMAC and HKDF, which the renderer takes too.
+# BoringSSL's crypto/, which the renderer takes too.
 crypto.workspace = true
 # The errno names MapSystemError's table reads (base/net_errors_posix.rs); on Linux MessagePumpEpoll's epoll(7)
 # and eventfd(2) calls, and on macOS MessagePumpKqueue's kevent64 and mach_task_self (base/message_loop): the

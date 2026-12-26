@@ -4,9 +4,6 @@
 //! loopback socket), so every message it reads back is asserted rather than refused: a malformed client flight
 //! is the test's failure.
 
-use p256::ecdsa::SigningKey;
-
-use crate::crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
 use crate::ssl::cipher_suites::tls12_cipher;
 use crate::ssl::handshake_client::{
     NAMED_CURVE_TYPE, SSL3_MT_CLIENT_KEY_EXCHANGE, SSL3_MT_SERVER_HELLO, SSL3_MT_SERVER_HELLO_DONE,
@@ -18,8 +15,11 @@ use crate::ssl::t1_enc::tls1_prf;
 use crate::ssl::tls13_both::{
     SSL3_MT_CERTIFICATE, SSL3_MT_FINISHED, SSL3_MT_NEW_SESSION_TICKET, handshake_message,
 };
+use crate::test::ecdsa_sign;
 use crate::test::rsa_private::RsaPrivateKey;
+use crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
 use crypto::digest::EvpMd;
+use crypto::ec::EcPrivateKeyP256;
 
 /// A DER TLV: `tag`, the definite length of `body`, and `body`.
 pub fn der(tag: u8, body: &[u8]) -> Vec<u8> {
@@ -78,14 +78,14 @@ pub fn record(content_type: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 /// The tests' P-256 server key, whose scalar is 7 repeated.
-pub fn p256_key() -> SigningKey {
-    SigningKey::from_slice(&[7u8; 32]).expect("a P-256 scalar")
+pub fn p256_key() -> EcPrivateKeyP256 {
+    EcPrivateKeyP256::from_bytes(&[7u8; 32]).expect("a P-256 scalar")
 }
 
 /// What the server signs its ServerKeyExchange with: an RSA key (PKCS #1 v1.5) or a P-256 key (ECDSA).
 pub enum ServerKey {
     Rsa(RsaPrivateKey),
-    P256(SigningKey),
+    P256(EcPrivateKeyP256),
 }
 
 /// One handshake's server: the client's random and session ID, the server's randomness and X25519 share, and
@@ -183,11 +183,7 @@ impl Tls12Server {
         let signed = [&self.client_random[..], &self.server_random, &params].concat();
         let mut signature = match key {
             ServerKey::Rsa(rsa) => rsa.sign_pkcs1(EvpMd::Sha256, &EvpMd::Sha256.digest(&signed)),
-            ServerKey::P256(p256) => {
-                use ecdsa::signature::Signer;
-                let sig: p256::ecdsa::Signature = p256.sign(&signed);
-                sig.to_der().as_bytes().to_vec()
-            }
+            ServerKey::P256(key) => ecdsa_sign(key, &EvpMd::Sha256.digest(&signed)),
         };
         if tamper {
             *signature.last_mut().unwrap() ^= 1;

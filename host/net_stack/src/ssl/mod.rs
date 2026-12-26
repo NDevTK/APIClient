@@ -1,6 +1,5 @@
 //! TLS: net/ssl and net/socket's SSL client, over a port of BoringSSL's client handshake.
 
-pub mod bytestring;
 pub mod cipher_suites;
 pub mod client_hello;
 pub mod extensions;
@@ -72,7 +71,7 @@ pub struct ParsedClientHello {
 #[cfg(test)]
 impl ParsedClientHello {
     pub fn new(message: &[u8]) -> Self {
-        let mut m = bytestring::Cbs::new(message);
+        let mut m = crypto::bytestring::Cbs::new(message);
         assert_eq!(m.get_u8(), Some(1), "msg_type is client_hello");
         let mut body = m.get_u24_length_prefixed().expect("the length");
         assert!(m.is_empty(), "one handshake message");

@@ -4,7 +4,7 @@
 use super::aead_base_encrypter::{AUTH_TAG_SIZE, MAX_NONCE_SIZE};
 use super::chacha_base_decrypter::ChaChaBaseDecrypter;
 use super::quic_decrypter::{TLS1_3_CK_CHACHA20_POLY1305_SHA256, impl_quic_decrypter_via_base};
-use crate::crypto::fipsmodule::cipher::EvpAead;
+use crypto::cipher::EvpAead;
 
 /// kKeySize.
 const KEY_SIZE: usize = 32;

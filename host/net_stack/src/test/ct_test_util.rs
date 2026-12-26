@@ -13,7 +13,7 @@ use crate::cert::signed_certificate_timestamp::{
 };
 use crate::cert::signed_certificate_timestamp_and_status::SignedCertificateTimestampAndStatusList;
 use crate::cert::signed_tree_head::{STH_ROOT_HASH_LENGTH, SignedTreeHead};
-use crate::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 /// HexDecode: `hex`, whose digits must pair up.
 pub fn hex_decode(hex: &str) -> Vec<u8> {

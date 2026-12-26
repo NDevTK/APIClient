@@ -13,6 +13,7 @@ mod trusting;
 
 #[path = "../common/fixed_clock.rs"]
 mod fixed_clock;
+use apiclient_net_stack::base::rand_util::OsRng;
 use crypto::digest::EvpMd;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
@@ -86,7 +87,7 @@ fuzz_target!(|data: &[u8]| {
         SslConfig::https(),
         Platform { aes_hardware: true },
         rfc_hello(),
-        Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        Box::new(OsRng),
         fixed_clock::fixed_clock(),
     );
     ssl.do_handshake().expect("the ClientHello is written");

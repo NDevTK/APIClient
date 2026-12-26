@@ -19,14 +19,6 @@ type Block = [u8; AES_BLOCK_SIZE];
 /// The powers of a hash key from the first to the eighth, each times x as gcm_nohw's `init` has it.
 pub type Powers = gcm_hw::Powers;
 
-/// A call of a function with a `target_feature` list from a method of a value that says the CPU has what it names.
-macro_rules! run {
-    ($call:expr) => {
-        // SAFETY: `detect` alone makes the value that this is a method of, where the CPU has the instructions that the function asks for.
-        unsafe { $call }
-    };
-}
-
 /// That this CPU has the instructions of `aes_hw`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AesHw(());
