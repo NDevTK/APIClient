@@ -153,6 +153,7 @@ dependencies = [
  "apiclient-sandbox",
  "media",
  "raster",
+ "renderer-base",
  "renderer-faces",
  "renderer-html",
  "renderer-js",

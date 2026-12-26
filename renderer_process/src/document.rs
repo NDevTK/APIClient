@@ -259,6 +259,12 @@ impl<'s> Document<'s> {
                 say(Said::Gap(what, on));
             }
         }
+        // A release run goes on behind what a dev build ends at, so the analysis says that it crossed it.
+        for (file, line, message) in renderer_base::check::crossed() {
+            if let Some((what, _)) = self.gaps.of(&format!("{message} ({file}:{line})"), false) {
+                say(Said::Gap(what, On::Page));
+            }
+        }
         let mut threw = std::mem::take(&mut explorer.threw);
         threw.sort_by_key(|(_, is_visits)| !is_visits);
         for (what, is_visits) in threw {
