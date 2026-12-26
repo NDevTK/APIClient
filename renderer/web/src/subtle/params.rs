@@ -1,10 +1,10 @@
 //! Web Cryptography API §18.4 Algorithm Normalization: what a script names as an algorithm, read as Chrome 159 reads it: the name first, and
 //! then the members that the operation has for that algorithm, in its order.
 
+use super::curves::Curve;
+use super::hash_named;
+use super::work::copied;
 use crate::member::web;
-use crate::subtle::hash_named;
-use crate::subtle_pairs::Curve;
-use crate::subtle_work::copied;
 use crate::{encoding, exception, platform};
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
@@ -68,11 +68,15 @@ pub enum Algorithm {
     Ecdsa,
     Ecdh,
     X25519,
+    Ed25519,
+    RsaPkcs1,
+    RsaPss,
+    RsaOaep,
 }
 use Algorithm::*;
 
 /// Those that are built, by their names.
-const BUILT: [(Algorithm, &str); 10] = [
+const BUILT: [(Algorithm, &str); 14] = [
     (AesCbc, "AES-CBC"),
     (AesCtr, "AES-CTR"),
     (AesGcm, "AES-GCM"),
@@ -83,34 +87,14 @@ const BUILT: [(Algorithm, &str); 10] = [
     (Ecdsa, "ECDSA"),
     (Ecdh, "ECDH"),
     (X25519, "X25519"),
+    (Ed25519, "Ed25519"),
+    (RsaPkcs1, "RSASSA-PKCS1-v1_5"),
+    (RsaPss, "RSA-PSS"),
+    (RsaOaep, "RSA-OAEP"),
 ];
 
 /// The others that Chrome 159 knows, with what each does.
-const OTHERS: [(&str, &[Operation]); 10] = [
-    (
-        "RSASSA-PKCS1-v1_5",
-        &[Sign, Verify, GenerateKey, ImportKey, ExportKey],
-    ),
-    (
-        "RSA-OAEP",
-        &[
-            Encrypt,
-            Decrypt,
-            WrapKey,
-            UnwrapKey,
-            GenerateKey,
-            ImportKey,
-            ExportKey,
-        ],
-    ),
-    (
-        "RSA-PSS",
-        &[Sign, Verify, GenerateKey, ImportKey, ExportKey],
-    ),
-    (
-        "Ed25519",
-        &[Sign, Verify, GenerateKey, ImportKey, ExportKey],
-    ),
+const OTHERS: [(&str, &[Operation]); 6] = [
     ("ML-KEM-768", &[GenerateKey, ImportKey, ExportKey]),
     ("ML-KEM-1024", &[GenerateKey, ImportKey, ExportKey]),
     (
@@ -150,6 +134,16 @@ impl Algorithm {
         matches!(self, Pbkdf2 | Hkdf)
     }
 
+    /// Whether its keys are those of `rsa`.
+    pub fn is_rsa(self) -> bool {
+        matches!(self, RsaPkcs1 | RsaPss | RsaOaep)
+    }
+
+    /// Whether they are on a curve.
+    pub fn is_on_curve(self) -> bool {
+        matches!(self, Ecdsa | Ecdh | X25519 | Ed25519)
+    }
+
     pub fn numbered(number: Value) -> Algorithm {
         BUILT[number.as_int().expect("one of them") as usize].0
     }
@@ -160,12 +154,14 @@ impl Algorithm {
 enum Kind {
     /// The bytes of a buffer or a view.
     Bytes,
-    /// The place of a hash in `subtle::HASHES`.
+    /// The place of a hash in `HASHES`.
     Hash,
     /// The number of a NamedCurve.
     Curve,
     /// A CryptoKey.
     Key,
+    /// A BigInteger, as its bytes.
+    Exponent,
     /// "[EnforceRange]" up to this.
     Number(f64),
 }
@@ -216,7 +212,24 @@ fn fields(of: Algorithm, operation: Operation) -> Option<(&'static str, &'static
         (Pbkdf2 | Hkdf, ImportKey | KeyLength) => NONE,
         (Ecdsa | Ecdh, GenerateKey) => ("EcKeyGenParams", &[("namedCurve", Kind::Curve, true)]),
         (Ecdsa | Ecdh, ImportKey) => ("EcKeyImportParams", &[("namedCurve", Kind::Curve, true)]),
-        (X25519, GenerateKey | ImportKey) | (Ecdsa | Ecdh | X25519, ExportKey) => NONE,
+        (X25519 | Ed25519, GenerateKey | ImportKey) | (Ed25519, Sign | Verify) => NONE,
+        (Ecdsa | Ecdh | X25519 | Ed25519, ExportKey) => NONE,
+        (RsaPkcs1 | RsaPss | RsaOaep, GenerateKey) => (
+            "RsaHashedKeyGenParams",
+            &[
+                ("modulusLength", LONG, true),
+                ("publicExponent", Kind::Exponent, true),
+                ("hash", Kind::Hash, true),
+            ],
+        ),
+        (RsaPkcs1 | RsaPss | RsaOaep, ImportKey) => {
+            ("RsaHashedImportParams", &[("hash", Kind::Hash, true)])
+        }
+        (RsaPkcs1 | RsaPss | RsaOaep, ExportKey) | (RsaPkcs1, Sign | Verify) => NONE,
+        (RsaPss, Sign | Verify) => ("RsaPssParams", &[("saltLength", LONG, true)]),
+        (RsaOaep, Encrypt | Decrypt | WrapKey | UnwrapKey) => {
+            ("RsaOaepParams", &[("label", Kind::Bytes, false)])
+        }
         (Ecdsa, Sign | Verify) => ("EcdsaParams", &[("hash", Kind::Hash, true)]),
         (Ecdh | X25519, DeriveBits) => ("EcdhKeyDeriveParams", &[("public", Kind::Key, true)]),
         (Pbkdf2, DeriveBits) => (
@@ -262,10 +275,11 @@ impl Params {
         self.0.get(mem, 1 + place).expect("each member has a place")
     }
 
-    /// The place of an HMAC key's hash, or a hole where the algorithm has none.
+    /// The place of the hash of a key that is imported or generated, or a hole where it has none.
     pub fn hash_place(&self, mem: &Mem) -> Value {
         match self.algorithm(mem) {
             Hmac => self.at(mem, 0),
+            of if of.is_rsa() => self.0.iter(mem).last().expect("the algorithm"),
             _ => Value::HOLE,
         }
     }
@@ -278,6 +292,7 @@ impl Params {
     pub fn curve(&self, mem: &Mem) -> Option<Curve> {
         match self.algorithm(mem) {
             X25519 => Some(Curve::X25519),
+            Ed25519 => Some(Curve::Ed25519),
             Ecdsa | Ecdh => self.at(mem, 0).as_int().map(Curve::numbered),
             _ => None,
         }
@@ -291,8 +306,8 @@ impl Params {
 /// The machine: `A` is an AlgorithmIdentifier, `B` the operation, and `C` the context of the member whose error it is. It gives a `Row`: the
 /// algorithm's number and the members, or for a digest the hash's place.
 ///
-/// Residual. Not covered: the algorithms of `OTHERS`, of which a page is told that they are not supported. The next diff builds: RSA and
-/// Ed25519. Absence shows as: a page that seals a word for its server goes on without.
+/// Residual. Not covered: the algorithms of `OTHERS`, of which a page is told that they are not supported. The next diff builds:
+/// ChaCha20-Poly1305, then ML-KEM and ML-DSA. Absence shows as: a page that agrees on a key against quantum computers goes on without.
 pub fn normalize(s: &mut Step<'_, '_>) -> Next {
     const NAME: usize = OWN;
     const FOUND: usize = OWN + 1;
@@ -342,7 +357,7 @@ pub fn normalize(s: &mut Step<'_, '_>) -> Next {
                 if does {
                     crate::boxes::missed(
                         s.interpreter,
-                        "crypto.subtle with RSA, Ed25519 or a key for after quantum computers",
+                        "crypto.subtle with ChaCha20-Poly1305, ML-KEM or ML-DSA",
                     );
                 }
                 let known = built
@@ -376,6 +391,7 @@ pub fn normalize(s: &mut Step<'_, '_>) -> Next {
         Row::push(s.mem, found, value);
         s.give(AT, Value::int(at as i32 + 1), NEXT)
     };
+    const NO_ARRAY: &str = "Missing or not a Uint8Array";
     const NO_HASH: &str = "Missing or not an AlgorithmIdentifier";
     match s.stage() {
         NEXT => match given.as_object() {
@@ -386,6 +402,7 @@ pub fn normalize(s: &mut Step<'_, '_>) -> Next {
             (true, _) => s.get(given, Key::Name(store.name(name)), NOW, GOT),
             (false, Kind::Hash) => wrong(s, NO_HASH),
             (false, Kind::Curve) => wrong(s, "Missing or not a string"),
+            (false, Kind::Exponent) => wrong(s, NO_ARRAY),
             (false, _) if *is_required => wrong(s, "Missing required property"),
             (false, _) => keep(s, Value::HOLE),
         },
@@ -395,6 +412,11 @@ pub fn normalize(s: &mut Step<'_, '_>) -> Next {
                 keep(s, bytes)
             }
             Kind::Bytes => wrong(s, "Not a BufferSource"),
+            Kind::Exponent if encoding::is_array(s.mem, s.at(NOW)) => {
+                let bytes = copied(s, s.at(NOW));
+                keep(s, bytes)
+            }
+            Kind::Exponent => wrong(s, NO_ARRAY),
             Kind::Number(_) => s.convert(Unary::Number, NOW, COUNTED),
             Kind::Curve => as_text(s, NOW, NOW, CURVE),
             Kind::Key => {
