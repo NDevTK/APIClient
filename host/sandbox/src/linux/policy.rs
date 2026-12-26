@@ -39,6 +39,9 @@ fn common() -> Filter {
         libc::SYS_getpid,
         libc::SYS_exit,
         libc::SYS_exit_group,
+        // Two threads that meet at one place of a channel of Rust's library give way to each other, which no trace of a quiet machine
+        // shows. Chromium allows it to every process (SyscallSets::IsAllowedBasicScheduler).
+        libc::SYS_sched_yield,
     ] {
         f.allow(nr);
     }
@@ -283,6 +286,12 @@ mod tests {
             ),
             ("getpid", libc::SYS_getpid, [0, 0, 0], Under::Answered(0)),
             (
+                "sched_yield",
+                libc::SYS_sched_yield,
+                [0, 0, 0],
+                Under::Answered(0),
+            ),
+            (
                 "openat",
                 libc::SYS_openat,
                 [0, 0, 0],
@@ -325,6 +334,7 @@ mod tests {
                 refused(libc::EPERM),
             ),
             ("getpid", libc::SYS_getpid, [0, 0, 0], refused(0)),
+            ("sched_yield", libc::SYS_sched_yield, [0, 0, 0], refused(0)),
             ("pread64", libc::SYS_pread64, [-1, 0, 0], killed),
             ("recvmsg", libc::SYS_recvmsg, [3, 0, 0], killed),
             ("sendmsg", libc::SYS_sendmsg, [3, 0, 0], killed),
