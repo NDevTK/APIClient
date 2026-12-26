@@ -84,6 +84,8 @@ pub struct Painted {
     pub cuts: Vec<(Ref<Node>, Rect)>,
     /// The boxes that show another document, in the order that they are painted.
     pub holes: Vec<Hole>,
+    /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
+    pub still: Option<u32>,
 }
 
 /// The box of an element that shows another document, as wide and as high as the window of that.
@@ -284,6 +286,19 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
     Some(found.clips.len() as u32 - 1)
 }
 
+/// Where the window's corner is on the page for what is in this transform and stands still in the window.
+fn window(found: &Found, transform: Option<u32>) -> [f32; 2] {
+    let parent = |of: &u32| found.transforms[*of as usize].parent;
+    let mut around = std::iter::successors(transform, parent);
+    match found.still.filter(|still| around.any(|of| of == *still)) {
+        Some(still) => {
+            let [.., [x, y, _]] = found.transforms[still as usize].map.0;
+            [x as f32, y as f32]
+        }
+        None => [0.0; 2],
+    }
+}
+
 impl Painter {
     pub fn new(page: Page<'_>) -> Painter {
         Painter {
@@ -351,7 +366,10 @@ impl Painter {
                     clip.of.shown(page.laid).of,
                     clip.of.fragment(page.laid).size,
                 );
-                (of, pixels(clip.of.at, size))
+                let [x, y] = window(&order.found, clip.of.space.transform);
+                let own = pixels(clip.of.at, size);
+                let own = Rect::new(own.left + x, own.top + y, own.right + x, own.bottom + y);
+                (of, own)
             })
             .collect();
         painted.list.clips = order.found.clips.iter().map(clip).collect();
@@ -372,6 +390,10 @@ impl Painter {
             list::Transform { parent, matrix }
         });
         painted.list.transforms = transforms.collect();
+        painted.still = order.found.still;
+        if let Some(still) = painted.still {
+            painted.list.transforms[still as usize].matrix = Matrix::IDENTITY;
+        }
         let others = [&painted.list.transforms.len(), &painted.list.clips.len()].map(|len| *len);
         let own = drawing.transforms.drain(..).map(|of| list::Transform {
             parent: settled(of.parent, others[0]),

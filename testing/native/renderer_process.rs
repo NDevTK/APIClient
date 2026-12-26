@@ -843,6 +843,7 @@ fn stand_in(mode: &str) -> ! {
             place,
             column: 0,
             row: 0,
+            layer: 0,
         };
         let document = Document(1);
         let frame_of = Frame {
@@ -857,6 +858,7 @@ fn stand_in(mode: &str) -> ! {
             down: 0,
             holds: List::new(Vec::new()).expect("short"),
             ground: 0,
+            stills: 0,
             tiles: List::new(vec![tile]).expect("short"),
         };
         frame(&ToHost::Drawn {
@@ -1010,7 +1012,8 @@ fn a_page_is_drawn_where_it_is_wanted() {
     assert!(frame.at >= 5000, "{}", frame.at);
     heard.renderer.say(&shown(2, 2700, 3200));
     let (frame, pixels) = drawn(&mut heard, &places);
-    assert_eq!((frame.number, pixels), (3, vec![BLUE, BLUE, GREEN]));
+    // And no more than that is kept.
+    assert_eq!((frame.number, pixels), (3, vec![None, None, GREEN]));
     heard.end();
 }
 

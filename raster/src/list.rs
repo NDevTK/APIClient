@@ -18,7 +18,7 @@ use crate::text::Toned;
 use crate::tile::{Ink, Painter, Tile, premultiplied};
 use crate::tiled::{self, Tiled};
 use std::collections::HashMap;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A place in a tree. A node names its parent, which stands before it.
@@ -204,13 +204,24 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     pub fn draw(&self, tile: &mut Tile) {
+        self.draw_items(0..self.bounds.len(), tile);
+    }
+
+    /// Draws no items but these.
+    pub fn draw_items(&self, items: Range<usize>, tile: &mut Tile) {
         for (area, origin) in squares(self.area, tile.area) {
-            self.draw_square(area, origin, tile);
+            self.draw_square(items.clone(), area, origin, tile);
         }
     }
 
+    /// Whether any of these items may show in the area.
+    pub fn is_near(&self, items: Range<usize>, area: Area) -> bool {
+        let is_in = |bounds: &Option<Rect>| bounds.is_none_or(|bounds| is_near(bounds, area));
+        self.bounds[items].iter().any(is_in)
+    }
+
     /// Draws a part of the picture with the origin of its coordinates here.
-    fn draw_square(&self, area: Area, origin: [i32; 2], tile: &mut Tile) {
+    fn draw_square(&self, numbers: Range<usize>, area: Area, origin: [i32; 2], tile: &mut Tile) {
         let [x, y] = origin;
         let seen = tile.area.shifted(-x, -y);
         let shift = Matrix::shift(-x as f32, -y as f32);
@@ -223,8 +234,8 @@ impl<L: Deref<Target = List>> Picture<L> {
             region: &region,
             origin,
         };
-        let items = self.list.items.iter().zip(&self.bounds);
-        for (number, (item, bounds)) in items.enumerate() {
+        for number in numbers {
+            let (item, bounds) = (&self.list.items[number], self.bounds[number]);
             if self.list.reaches_outside(item.group) {
                 layers.of(item.group);
             }

@@ -2,7 +2,7 @@
 
 use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, TILES, Tile, UNSHOWN};
+use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step};
 use apiclient_messages::{
     Destination, Document, End, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
@@ -388,7 +388,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        let is_there = |tile: &Tile| (tile.place as usize) < TILES;
+        let is_there = |tile: &Tile| (tile.place as usize) < TILES && tile.layer < LAYERS;
         if !is_next || !is_in_time || !frame.tiles.iter().all(is_there) {
             return Err(Broken::Frame(frame.number));
         }
@@ -581,6 +581,7 @@ mod tests {
             place,
             column: 0,
             row: 0,
+            layer: 0,
         };
         let frame = Frame {
             number,
@@ -594,6 +595,7 @@ mod tests {
             down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
+            stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
         };
         ToHost::Drawn {

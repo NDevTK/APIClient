@@ -238,8 +238,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **Cookies and storage are read without waiting.** A document has its cookie text and its areas at `Commit` and by `Changed`. A write
   takes effect in the renderer at once and is sent; the zone's jar has the last word, and a write it refuses or changes comes back as
   `Changed`.
-- **The renderer rasters.** A thread reads a finished display list and draws it into tiles of shared memory. `Drawn` names the tiles, of
-  one layer so far; with layers come the transform, clip, opacity, scroll area and damage of each. The host composes them and nothing
+- **The renderer rasters.** A thread reads a finished display list and draws it into tiles of shared memory. `Drawn` names the tiles, by
+  layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
+  transform, clip and opacity. The host composes them and nothing
   more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
@@ -453,7 +454,8 @@ inside the trusted zone.
   so a list drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for
   all systems.
 - A glyph's coverage is kept by its face, size, glyph and quarter of a pixel, without the colour: what a text's brightness changes
-  in it is a table applied when it is blended. A tile that was drawn is kept by its list's name.
+  in it is a table applied when it is blended. A tile that was drawn is kept while the next list is
+  the same, as after a scroll.
 - Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is
   charged.
 

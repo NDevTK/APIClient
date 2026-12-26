@@ -4,6 +4,7 @@
 mod document;
 mod faces;
 mod images;
+mod layers;
 mod raster;
 mod records;
 mod requests;

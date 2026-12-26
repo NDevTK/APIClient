@@ -1,11 +1,10 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
 //!
-//! Residual. Not covered: a list by parts that stay over a change, and layers, so each picture is made of the whole page and a box that
-//! is `fixed` moves with the page where the window scrolls; and the document of a frame that another renderer has. The next diffs build:
-//! the list of a fragment, found by the fragment; the tree of scroll areas; and the box of such a frame in the list, in which who draws it
-//! lays the other renderer's picture. Absence shows as: a page of much text that answers late, a header that leaves the window, and an empty
-//! box where an advertisement stands.
+//! Residual. Not covered: a list by parts that stay over a change, so each picture is made of the whole page; the document of a frame that
+//! another renderer has; and the scroll bars of a frame. The next diffs build: the list of a fragment, found by the fragment; the box of
+//! such a frame in the list, in which who draws it lays the other renderer's picture; and the bars of a hole. Absence shows as: a page of
+//! much text that answers late, an empty box where an advertisement stands, and a frame that scrolls without a bar.
 
 use crate::{Pages, tasks};
 use raster::path::Rect;
@@ -25,8 +24,10 @@ use std::task::Poll;
 /// What a page shows.
 pub struct Picture {
     pub painted: Painted,
-    /// The page's size, which is the window's where it is smaller, and how far its scripts scrolled it, in whole pixels.
+    /// The page's size, which is the window's where it is smaller, that of the window, and how far the page is scrolled in it, in whole
+    /// pixels.
     pub size: [u32; 2],
+    pub window: [u32; 2],
     pub scrolled: [u32; 2],
     /// How wide the window's scroll bar at its right is, and how high the one below.
     pub bars: [u32; 2],
@@ -124,6 +125,7 @@ impl One {
                     holds,
                     painted,
                     size,
+                    window: window.size.map(whole),
                     scrolled: window.at.map(whole),
                     bars: view.laid().run.bars().map(whole),
                 });

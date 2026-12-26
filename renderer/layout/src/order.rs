@@ -62,6 +62,9 @@ pub struct Decoration {
 pub struct Found {
     /// Those of the contexts that were entered.
     pub transforms: Vec<Transform>,
+    /// The one among them, from the window's corner to where it stands on the page, that all is in which stands still as the page goes by:
+    /// css-position-3 §2.1.
+    pub still: Option<u32>,
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
@@ -76,6 +79,7 @@ struct Placed {
     at: Point,
     clip: Option<u32>,
     within: Within,
+    is_still: bool,
 }
 
 /// The box that leaves of what is in it only what is inside of its borders, or of its paddings too, in the clip around it.
@@ -229,7 +233,13 @@ impl Walk {
         };
         let origin = [0, 1].map(|axis: usize| unit.at[axis] - by[axis]);
         let within = unit.within.child(style, fragment, origin, by);
-        found.hold(laid, unit.shown, &fragment.away, |_| origin, (clip, within));
+        found.hold(
+            laid,
+            unit.shown,
+            &fragment.away,
+            |_| (origin, false),
+            (clip, within),
+        );
         let inside =
             |found: &Found, of: BoxId, fragment: Option<FragmentId>, kid: usize, by: Point| {
                 let shown = kids[kid].expect("a box says what it shows");
@@ -243,6 +253,7 @@ impl Walk {
                         },
                         clip,
                         within,
+                        is_still: false,
                     },
                     None => found.away[&shown],
                 };
@@ -253,7 +264,13 @@ impl Walk {
                     at: placed.at,
                     clip: placed.clip,
                     decoration: None,
-                    space: unit.space,
+                    space: Space {
+                        transform: match placed.is_still {
+                            true => found.still,
+                            false => unit.space.transform,
+                        },
+                        ..unit.space
+                    },
                     within: placed.within,
                 }
             };
@@ -375,13 +392,13 @@ impl Walk {
 }
 
 impl Found {
-    /// Notes those that a box holds, or the window by the root, each from a corner of its own.
+    /// Notes those that a box holds, or the window by the root, each from a corner of its own and with whether it stands still.
     pub fn hold(
         &mut self,
         laid: Laid<'_>,
         shown: ShownId,
         all: &[Away],
-        origin: impl Fn(&Away) -> Point,
+        origin: impl Fn(&Away) -> (Point, bool),
         (clip, within): (Option<u32>, Within),
     ) {
         for away in all {
@@ -389,11 +406,21 @@ impl Found {
                 let next = laid.boxes.shown(shown).kids[step as usize];
                 next.expect("a box says what it shows")
             });
+            let (corner, is_still) = origin(away);
+            // Such a one is in the space of the window, whose corner is that of its port.
+            let within = match is_still {
+                true => Within {
+                    port: [Point::default(), within.port[1]],
+                    block: [Point::default(), within.block[1]],
+                },
+                false => within,
+            };
             let placed = Placed {
                 fragment: away.fragment,
-                at: moved(origin(away), away.at),
+                at: moved(corner, away.at),
                 clip,
                 within,
+                is_still,
             };
             self.away.insert(shown, placed);
         }
@@ -501,8 +528,15 @@ impl Order {
         let mut found = Found::default();
         let mut tasks = Vec::new();
         if let Some(root) = root(laid) {
-            let document = laid.mem.get(root.shown(laid).of).owner();
-            let origin = |away: &Away| laid.window(away, document);
+            if laid.run.away.iter().any(|away| away.is_fixed) {
+                let (parent, map) = (
+                    None,
+                    Flat::shift(root.within.port[0].map(LayoutUnit::pixels)),
+                );
+                found.transforms.push(Transform { parent, map });
+                found.still = Some(0);
+            }
+            let origin = |away: &Away| (Point::default(), away.is_fixed);
             let around = (None, root.within);
             found.hold(laid, root.shown, &laid.run.away, origin, around);
             tasks.push(Task::Walk(Box::new(Walk::new(root))));
