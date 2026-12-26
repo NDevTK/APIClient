@@ -15,6 +15,7 @@ use crate::shadow;
 use crate::style::{color, unpainted};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
+use raster::mode::Mode;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
@@ -339,6 +340,8 @@ impl Drawing {
                 parent,
                 opacity,
                 begins_below: false,
+                mode: Mode::SrcOver,
+                clip: None,
             });
             space.group = Some(list.groups.len() as u32 - 1);
             let (place, has) = ((space, unit.clip), Has::Nothing);
@@ -368,6 +371,7 @@ impl Drawing {
             clip,
             shape,
             paint,
+            mode: Mode::SrcOver,
         });
     }
 

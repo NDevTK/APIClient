@@ -6,13 +6,16 @@
 //! - `color r g b a` of 255 parts; `linear x0 y0 x1 y1`, `radial x y r`, `conic turn x y`, each with `n` and as many `at r g b a`;
 //! - `pen width cap join limit` for the lines behind it: `line` with a path, and `frame x y width height`;
 //! - `shadow across down blur r g b a` for the filled shapes behind it, where nothing is mapped;
+//! - `dash n` and as many lengths and a shift for the lines behind it;
+//! - `mode m` as `globalCompositeOperation` takes it;
 //! - `alpha a` for the gradients;
 //! - `rect x y width height`, or `path` with `nonzero` or `evenodd` and its steps as SVG has them, up to `;`: of its arcs `A` alone.
 
 use raster::arc::Arc;
 use raster::gradient::{Gradient, Line, Spread};
-use raster::list::{Clip, Item, List, Paint, Shape, Transform};
+use raster::list::{Clip, Group, Item, List, Paint, Shape, Transform, pen_scale};
 use raster::matrix::Matrix;
+use raster::mode::Mode;
 use raster::path::{Area, Path, Point, Rect, Rule, Step};
 use raster::shadow::Shadow;
 use raster::stroke::{Cap, Join, Pen};
@@ -113,6 +116,8 @@ pub fn read(text: &str) -> (Area, List) {
     let mut alpha = 1.0;
     let mut pen = None;
     let mut shadow: Option<([f32; 3], [u8; 4])> = None;
+    let (mut matrix, mut dash) = (Matrix::IDENTITY, (Vec::new(), 0.0));
+    let mut mode = Mode::SrcOver;
     let mut paint = Paint::Color([0, 0, 0, 255]);
     while let Some(word) = words.0.next() {
         match word {
@@ -132,14 +137,16 @@ pub fn read(text: &str) -> (Area, List) {
                     clip: None,
                     shape: Shape::Rect(area.into()),
                     paint: Paint::Color(color),
+                    mode: Mode::SrcOver,
                 });
             }
             "map" => {
                 let [a, b, c, d, e, f] = words.numbers();
                 is_flat = f64::from(a) * f64::from(d) == f64::from(b) * f64::from(c);
+                matrix = Matrix { a, b, c, d, e, f };
                 list.transforms.push(Transform {
                     parent: None,
-                    matrix: Matrix { a, b, c, d, e, f },
+                    matrix,
                 });
                 transform = Some(list.transforms.len() as u32 - 1);
             }
@@ -185,11 +192,27 @@ pub fn read(text: &str) -> (Area, List) {
                 let place = words.numbers();
                 shadow = Some((place, words.numbers().map(|v| v as u8)));
             }
+            "dash" => {
+                let count = words.number() as usize;
+                let lengths = (0..count).map(|_| words.number()).collect();
+                dash = (lengths, words.number());
+            }
+            "mode" => mode = Mode::named(words.0.next().expect("a mode")).expect("a mode"),
             word => {
+                let dashed = |path: Path| match &dash.0[..] {
+                    [] => path,
+                    lengths => path.dashed(lengths, dash.1, pen_scale(&matrix)),
+                };
                 let shape = match word {
                     "line" => match words.shape("path") {
-                        Shape::Path(path, _) => Shape::Line(path, pen.expect("a pen")),
+                        Shape::Path(path, _) => Shape::Line(dashed(path), pen.expect("a pen")),
                         _ => unreachable!("a path"),
+                    },
+                    "frame" if !dash.0.is_empty() => match words.shape("rect") {
+                        Shape::Rect(rect) => {
+                            Shape::Line(dashed(Path::rect(rect)), pen.expect("a pen"))
+                        }
+                        _ => unreachable!("a rectangle"),
                     },
                     "frame" => match words.shape("rect") {
                         Shape::Rect(rect) => Shape::Frame(rect, pen.expect("a pen")),
@@ -217,14 +240,37 @@ pub fn read(text: &str) -> (Area, List) {
                         clip,
                         shape: Shape::Rect(area.into()),
                         paint: Paint::Shadow(Box::new(shadow)),
+                        mode: Mode::SrcOver,
+                    });
+                }
+                // A copy clears the canvas first, and it draws on a layer where the mode changes what is not covered as well.
+                let of_group = mode.reaches_outside() && mode != Mode::Src;
+                if mode == Mode::Src {
+                    list.items.push(Item {
+                        group: None,
+                        transform: None,
+                        clip,
+                        shape: Shape::Rect(area.into()),
+                        paint: Paint::Color([0; 4]),
+                        mode: Mode::Clear,
+                    });
+                }
+                if of_group {
+                    list.groups.push(Group {
+                        parent: None,
+                        opacity: 1.0,
+                        begins_below: false,
+                        mode,
+                        clip,
                     });
                 }
                 list.items.push(Item {
-                    group: None,
+                    group: of_group.then(|| list.groups.len() as u32 - 1),
                     transform,
-                    clip,
+                    clip: clip.filter(|_| !of_group),
                     shape,
                     paint: paint.clone(),
+                    mode: if of_group { Mode::SrcOver } else { mode },
                 });
             }
         }

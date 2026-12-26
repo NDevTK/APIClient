@@ -88,6 +88,8 @@ const draw = scenes => scenes.map(text => {
         [context.lineCap, context.lineJoin] = [words[at++], words[at++]];
         context.miterLimit = number();
         break;
+      case "dash": context.setLineDash(numbers(number())); context.lineDashOffset = number(); break;
+      case "mode": context.globalCompositeOperation = words[at++]; break;
       case "line":
         context.strokeStyle = paint;
         context.globalAlpha = typeof paint === "string" ? 1 : alpha;

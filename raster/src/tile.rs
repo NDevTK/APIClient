@@ -4,10 +4,12 @@
 use crate::gradient::Shades;
 use crate::image::Made;
 use crate::lanes::{Lanes, Once, lanes};
+use crate::mode::{Laid, Mode, rounded};
 use crate::path::Area;
 use crate::repeat;
 use crate::rows::Sink;
 use crate::shadow;
+use std::ops::Range;
 
 /// Red, green, blue and alpha of eight bits, the first three multiplied by the last.
 pub type Pixel = [u8; 4];
@@ -43,9 +45,14 @@ impl Tile {
 
     /// The pixels of a row between two places, which lie inside.
     fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [Pixel] {
+        let within = self.within(y, left, right);
+        &mut self.pixels[within]
+    }
+
+    fn within(&self, y: i32, left: i32, right: i32) -> Range<usize> {
         let start = (y - self.area.top) as usize * self.area.width() as usize;
         let of = |x: i32| start + (x - self.area.left) as usize;
-        &mut self.pixels[of(left)..of(right)]
+        of(left)..of(right)
     }
 }
 
@@ -59,6 +66,8 @@ pub enum Ink<'s> {
     Image(&'s Made),
     Repeated(&'s repeat::Made),
     Shadow(&'s shadow::Made),
+    /// The picture of a group, with a part of its alpha.
+    Layer(&'s Tile, u8),
 }
 
 /// The product of two numbers of 255 parts, rounded.
@@ -178,6 +187,7 @@ struct Shading<'s> {
     shades: &'s Shades,
     alpha: f32,
     cover: f32,
+    mode: Mode,
 }
 
 impl Shading<'_> {
@@ -200,6 +210,13 @@ impl Shading<'_> {
             *channel = lanes(|i| of[i].min(alpha[i]).max(0.0));
         }
         let color = color.map(|channel| lanes(|i| channel[i].clamp(0.0, 1.0)));
+        if self.mode != Mode::SrcOver {
+            return std::array::from_fn(|i| {
+                let color = [0, 1, 2, 3].map(|of| color[of][i]);
+                let below = pixels[i].map(|v| f32::from(v) * PART);
+                self.mode.lay_floats(color, self.cover, below).map(rounded)
+            });
+        }
         let replaces = self.shades.is_opaque && self.alpha == 1.0;
         let left = lanes(|i| 1.0 - color[3][i] * self.cover);
         let mixed: [Lanes<N>; 4] = std::array::from_fn(|of| {
@@ -252,12 +269,57 @@ pub struct Painter<'t> {
     pub ink: Ink<'t>,
     /// Where the origin of the shape's coordinates is.
     pub origin: [i32; 2],
+    pub mode: Mode,
+    /// The colour of a flat ink before it was one of bytes, which is what some modes are computed with.
+    pub exact: Laid,
 }
 
 impl Painter<'_> {
+    /// The colours of a row, but for a gradient's, which are no bytes.
+    fn colors(&self, y: i32, [left, right]: [i32; 2], first: i32) -> Vec<Pixel> {
+        let mut own = vec![[0; 4]; (right - left) as usize];
+        let [x, down] = [left - self.origin[0], y - self.origin[1]];
+        match self.ink {
+            Ink::Flat(color) | Ink::Glyph(color) => own.fill(color),
+            Ink::Image(made) => made.row([x, down], first, &mut own),
+            Ink::Repeated(made) => made.row([x, down], &mut own),
+            Ink::Shadow(made) => {
+                for (x, pixel) in (x..).zip(&mut own) {
+                    *pixel = made.color.map(|v| product(v, made.at(x, down)));
+                }
+            }
+            Ink::Layer(layer, alpha) => {
+                own.copy_from_slice(&layer.pixels[layer.within(y, left, right)]);
+                if alpha < 255 {
+                    own.iter_mut()
+                        .for_each(|pixel| *pixel = pixel.map(|v| product(v, alpha)));
+                }
+            }
+            Ink::Shades(..) => unreachable!("its colours are laid as they are made"),
+        }
+        own
+    }
+
     fn span(&mut self, y: i32, [left, right]: [i32; 2], first: i32, cover: u8) {
+        let is_layer = matches!(self.ink, Ink::Layer(..));
+        if (self.mode != Mode::SrcOver || is_layer) && !matches!(self.ink, Ink::Shades(..)) {
+            if !self.mode.is_short() && matches!(self.ink, Ink::Flat(_)) {
+                let (mode, exact) = (self.mode, self.exact);
+                for pixel in self.tile.row(y, left, right) {
+                    *pixel = mode.lay_exact(exact, cover, *pixel);
+                }
+                return;
+            }
+            let own = self.colors(y, [left, right], first);
+            let pixels = self.tile.row(y, left, right);
+            for (pixel, own) in pixels.iter_mut().zip(own) {
+                *pixel = self.mode.lay(own, cover, *pixel);
+            }
+            return;
+        }
         let pixels = self.tile.row(y, left, right);
         match self.ink {
+            Ink::Layer(..) => unreachable!("it was laid above"),
             Ink::Flat(color) => cover_with(color, cover, pixels),
             Ink::Glyph(color) => pixels.iter_mut().for_each(|p| mask_one(color, cover, p)),
             Ink::Image(made) => {
@@ -285,6 +347,7 @@ impl Painter<'_> {
                     shades,
                     alpha,
                     cover: f32::from(cover) * PART,
+                    mode: self.mode,
                 };
                 shading.row(left - self.origin[0], y - self.origin[1], pixels);
             }
@@ -324,8 +387,9 @@ impl Sink for Painter<'_> {
     }
 
     fn small(&mut self, x: i32, y: i32, cover: &[u8]) {
-        let Ink::Image(made) = self.ink else {
-            return self.row(x, y, cover);
+        let made = match self.ink {
+            Ink::Image(made) if self.mode == Mode::SrcOver => made,
+            _ => return self.row(x, y, cover),
         };
         if let Some((left, down, cover)) = self.part(x, y, cover) {
             let mut own = vec![[0; 4]; cover.len()];
@@ -352,8 +416,9 @@ impl Sink for Painter<'_> {
     }
 
     fn one(&mut self, x: i32, y: i32, cover: u8) {
-        let Ink::Flat(color) = self.ink else {
-            return self.row(x, y, &[cover]);
+        let color = match self.ink {
+            Ink::Flat(color) if self.mode == Mode::SrcOver => color,
+            _ => return self.row(x, y, &[cover]),
         };
         if let Some((x, y, _)) = self.part(x, y, &[cover]) {
             cover_one(color, cover, &mut self.tile.row(y, x, x + 1)[0]);
