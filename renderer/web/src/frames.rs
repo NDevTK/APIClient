@@ -20,7 +20,7 @@ use crate::given::Given;
 use crate::history;
 use crate::image;
 use crate::javascript;
-use crate::markup;
+use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::mime::Mime;
 use crate::remote;
@@ -515,13 +515,17 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
     process(interpreter, mem, frame, goal);
 }
 
+fn about_srcdoc(interpreter: &Interpreter<'_>) -> Value {
+    Value::name(interpreter.store.name("about:srcdoc").0)
+}
+
 fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, goal: Goal) {
     delays(mem, frame);
     let element = mem.get(frame).element;
     match goal {
         Goal::Text(text) => {
             cancel(interpreter, mem, frame);
-            let address = Value::name(interpreter.store.name("about:srcdoc").0);
+            let address = about_srcdoc(interpreter);
             if is_apart(interpreter, mem, element) {
                 let aim = aim_of(interpreter, mem, element);
                 let r = history::request(interpreter, mem, address, &aim);
@@ -599,7 +603,8 @@ pub fn told(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, or one that is not in this
+/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, of which the host is told where
+/// a script made it for `srcdoc`, or one that is not in this
 /// renderer: the one that is there hears of it first.
 pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let (frame, address, text) = (at(s.at(A)), s.at(B), s.at(C));
@@ -615,7 +620,20 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
         return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, 1);
     }
     if address != Value::HOLE {
-        commit(s.interpreter, s.mem, frame, address, text);
+        const PARSER: usize = OWN;
+        if s.stage() < 2 {
+            let parser = comes_in(s.interpreter, s.mem, frame, address);
+            let is_markups = text::has_parts(s.interpreter.store, s.mem, text);
+            if !is_markups || address != about_srcdoc(s.interpreter) {
+                feed(s.interpreter, s.mem, parser, text);
+                return Next::Return(Value::UNDEFINED);
+            }
+            s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
+            return markup::tell_host(s, Gives::Srcdoc, parser, text, OWN + 1, 2);
+        }
+        let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
+        let parser = parser.expect("made in the stage before");
+        feed(s.interpreter, s.mem, parser, text);
         return Next::Return(Value::UNDEFINED);
     }
     goes_far(s.interpreter, s.mem, frame);
@@ -827,6 +845,17 @@ pub fn commit(
     address: Value,
     text: Value,
 ) {
+    let parser = comes_in(interpreter, mem, frame, address);
+    feed(interpreter, mem, parser, text);
+}
+
+/// The new document of the frame, and its parser before it was given a text.
+fn comes_in(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    address: Value,
+) -> Ref<Parser> {
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
     of.shown = of.comes;
@@ -845,20 +874,25 @@ pub fn commit(
         let start = start(window::document(interpreter, mem));
         let parser = Parser::new(mem, start);
         scan::begin(interpreter, mem, parser, start);
-        // Half of a pair is no character of the bytes that a document comes in.
-        let whole = text::whole(interpreter.store, mem, text);
-        let sent = Text::from(&whole.to_string()[..]);
-        let text = match sent == whole {
-            true => text,
-            false => Value::name(interpreter.store.intern(sent).0),
-        };
-        Parser::feed(mem, parser, text);
-        Parser::close(mem, parser);
         let of = mem.edit(frame);
         (of.parser, of.blocks, of.ended) = (parser, Ref::NONE, Ref::NONE);
         (of.deferred, of.phase) = (0.0, 0);
         (of.is_initial, of.is_far) = (0, 0);
-    });
+        parser
+    })
+}
+
+/// The parser of a document that came gets its whole text.
+fn feed(interpreter: &Interpreter<'_>, mem: &mut Mem, parser: Ref<Parser>, text: Value) {
+    // Half of a pair is no character of the bytes that a document comes in.
+    let whole = text::whole(interpreter.store, mem, text);
+    let sent = Text::from(&whole.to_string()[..]);
+    let text = match sent == whole {
+        true => text,
+        false => Value::name(interpreter.store.intern(sent).0),
+    };
+    Parser::feed(mem, parser, text);
+    Parser::close(mem, parser);
 }
 
 /// `location.reload()` of the frame whose realm runs.

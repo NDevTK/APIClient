@@ -913,7 +913,7 @@ pub fn tables() -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
-    let frame_shows = machine(&mut tables, "frame_shows", 1, crate::frames::shows);
+    let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);

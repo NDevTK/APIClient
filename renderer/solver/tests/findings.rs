@@ -261,6 +261,25 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
     }
 }
 
+/// The text of `srcdoc` is a document of the page's origin, and its scripts run.
+#[test]
+fn an_address_that_becomes_a_frames_document_is_a_finding() {
+    for member in [
+        "f.srcdoc = '<p>' + text",
+        "f.setAttribute('srcdoc', text)",
+        "g = document.createElement('iframe'); g.srcdoc = text; document.body.append(g)",
+    ] {
+        let page = format!(
+            "<iframe id=f></iframe><script>var text = decodeURIComponent(location.hash.slice(1)), g; {member}</script>"
+        );
+        let hash = "#%3Cscript%3Ealert(1)%3C/script%3E";
+        check_at(Sink::Srcdoc, &page, &[("location.hash", hash)]);
+    }
+    // One of an origin of its own is nobody's.
+    let page = "<iframe id=f sandbox=allow-scripts></iframe><script>f.srcdoc = decodeURIComponent(location.hash.slice(1))</script>";
+    assert_eq!(explore(page).0, []);
+}
+
 /// Whether a name is in a `Set` is not asked yet, only looked up for the name at hand. So nobody seeks a name that the page would
 /// write, and the result says that it is not whole.
 #[test]

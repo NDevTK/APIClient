@@ -87,6 +87,7 @@ pub enum Sink {
     InsertAdjacentHtml,
     SetHtmlUnsafe,
     ContextualFragment,
+    Srcdoc,
     /// What `location` and its methods are given: HTML §7.4.2.3.2 The javascript: URL special case.
     Location,
     /// The address of a link that is followed.
@@ -121,6 +122,7 @@ impl Sink {
             Sink::InsertAdjacentHtml => "insertAdjacentHTML",
             Sink::SetHtmlUnsafe => "setHTMLUnsafe",
             Sink::ContextualFragment => "createContextualFragment",
+            Sink::Srcdoc => "iframe.srcdoc",
             Sink::Location => "location",
             Sink::Link => "a.href",
             Sink::Form => "form.action",
@@ -291,6 +293,7 @@ impl Explorer<'_> {
             Gives::Adjacent => Sink::InsertAdjacentHtml,
             Gives::Unsafe => Sink::SetHtmlUnsafe,
             Gives::Contextual => Sink::ContextualFragment,
+            Gives::Srcdoc => Sink::Srcdoc,
         };
         self.reach(here, sink, text, &Takes::Markup(parser));
     }
@@ -525,7 +528,7 @@ impl Explorer<'_> {
                 texts.map(exact).chain([(line, behind(of.at))]).collect()
             }
             Stands::Markup(place) => {
-                let runs = of.sink == Sink::DocumentWrite;
+                let runs = matches!(of.sink, Sink::DocumentWrite | Sink::Srcdoc);
                 let texts = breakouts(self.store, *place, &program, runs).into_iter();
                 texts.map(|text| (text, behind(0))).collect()
             }

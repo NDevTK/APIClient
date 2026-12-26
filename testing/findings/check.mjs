@@ -18,8 +18,8 @@ if (!chrome) throw new Error('usage: check.mjs <chrome> [<row id>...]');
 const rows = JSON.parse(readFileSync(join(here, 'rows.json'), 'utf8')).rows.filter((r) => !only.length || only.includes(r.id));
 if (only.length && rows.length !== new Set(only).size) throw new Error(`an unknown row among: ${only}`);
 
-// The witness names its row, so a late one is never another row's.
-const filled = (value, id) => JSON.parse(JSON.stringify(value).replaceAll('W', `opener.postMessage('${id}','*')`));
+// The witness names its row, so a late one is never another row's. It may run in a frame of the page.
+const filled = (value, id) => JSON.parse(JSON.stringify(value).replaceAll('W', `top.opener.postMessage('${id}','*')`));
 
 async function attacker(rows, wait) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
