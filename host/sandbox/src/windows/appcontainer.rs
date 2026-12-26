@@ -80,8 +80,8 @@ fn named_capability(name: &str) -> Vec<u8> {
         );
         *GetSidSubAuthority(p, 0) = SECURITY_CAPABILITY_BASE_RID as u32;
         *GetSidSubAuthority(p, 1) = CAPABILITY_APP_RID;
-        for (i, w) in digest.chunks_exact(4).enumerate() {
-            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        for (i, w) in digest.as_chunks::<4>().0.iter().enumerate() {
+            *GetSidSubAuthority(p, 2 + i as u32) = u32::from_le_bytes(*w);
         }
     }
     sid
