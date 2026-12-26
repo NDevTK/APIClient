@@ -7,6 +7,7 @@
 //!
 //! `decap` is ML-KEM-768's decapsulation with the whole decapsulation key, and `aes` is AES's key schedule, its CBC
 //! both ways and its GCM with the key and the text, by the CPU's instructions as Valgrind has them and without them.
+//! `chacha` is ChaCha20-Poly1305 with the key and texts of a few lengths, one for each way that a length takes.
 //! `control` branches on a marked byte, which Memcheck must report: the positive control that the marking is
 //! armed.
 
@@ -16,6 +17,7 @@ use apiclient_net_stack::crypto::fipsmodule::mlkem::{
 };
 use crypto::aes::AesKey;
 use crypto::aes::gcm::AesGcm;
+use crypto::cipher::e_chacha20poly1305::ChaCha20Poly1305;
 
 /// memcheck.h's VG_USERREQ__MAKE_MEM_UNDEFINED and VG_USERREQ__MAKE_MEM_DEFINED: VG_USERREQ_TOOL_BASE('M', 'C')
 /// plus one and two.
@@ -93,6 +95,20 @@ fn aes() {
     }
 }
 
+fn chacha() {
+    let key = [7u8; 32];
+    secret(&key);
+    let key = ChaCha20Poly1305::new(&key);
+    for length in [20, 150, 1350] {
+        let mut text = vec![9u8; length];
+        secret(&text[..]);
+        let tag = key.seal(&[3; 12], b"header", &mut text);
+        declassify(&text[..]);
+        declassify(&tag);
+        println!("chacha {length}: {:02x?} {:02x?}", &text[..8], &tag[..8]);
+    }
+}
+
 fn main() {
     let mode = std::env::args()
         .nth(1)
@@ -110,6 +126,7 @@ fn main() {
             println!("decap: {:02x?}", &shared_secret[..8]);
         }
         "aes" => aes(),
+        "chacha" => chacha(),
         "control" => {
             let mut byte = [seed[0]];
             secret(&byte);

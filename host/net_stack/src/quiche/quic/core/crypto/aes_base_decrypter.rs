@@ -3,10 +3,10 @@
 
 use super::aead_base_decrypter::AeadBaseDecrypter;
 use super::aes_base_encrypter::mask;
-use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_data_reader::QuicDataReader;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
 use crypto::aes::{AES_BLOCK_SIZE, AesKey};
+use crypto::cipher::EvpAead;
 
 /// AesBaseDecrypter.
 pub struct AesBaseDecrypter {

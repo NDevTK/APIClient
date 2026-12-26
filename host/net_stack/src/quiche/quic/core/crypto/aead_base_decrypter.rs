@@ -3,7 +3,7 @@
 //! gQUIC's nonce prefix and its preliminary key with the diversification nonce are not.
 
 use super::aead_base_encrypter::{AUTH_TAG_SIZE, MAX_KEY_SIZE, MAX_NONCE_SIZE, packet_nonce};
-use crate::crypto::fipsmodule::cipher::{EvpAead, EvpAeadCtx};
+use crypto::cipher::{EvpAead, EvpAeadCtx};
 
 /// AeadBaseDecrypter: an IETF QUIC decrypter's AEAD, key and IV.
 pub struct AeadBaseDecrypter {

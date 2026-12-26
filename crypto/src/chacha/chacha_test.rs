@@ -1,7 +1,8 @@
-//! BoringSSL's crypto/chacha/chacha_test.cc at 7968531b. Its ABI case is not ported: there is no assembly.
+//! BoringSSL's crypto/chacha/chacha_test.cc at 7968531b. Its ABI case is not ported: there is no assembly. Each case runs by every
+//! implementation that this CPU can run.
 //! CRYPTO_chacha_20 works in place here, so each case's separate-buffer and in-place runs are one.
 
-use super::crypto_chacha_20;
+use super::{Impl, chacha_20_by};
 
 const KEY: [u8; 32] = [
     0x98, 0xbe, 0xf1, 0x46, 0x9b, 0xe7, 0x26, 0x98, 0x37, 0xa4, 0x5b, 0xfb, 0xc9, 0x2a, 0x5a, 0x6a,
@@ -220,9 +221,11 @@ const OVERFLOW_COUNTER: u32 = 0xffffffff;
 fn test_vector() {
     // The test vector at all lengths.
     for len in 0..=INPUT.len() {
-        let mut buf = INPUT[..len].to_vec();
-        crypto_chacha_20(&mut buf, &KEY, &NONCE, COUNTER);
-        assert_eq!(&OUTPUT[..len], &buf[..], "len {len}");
+        for by in Impl::all() {
+            let mut buf = INPUT[..len].to_vec();
+            chacha_20_by(by, &mut buf, &KEY, &NONCE, COUNTER);
+            assert_eq!(&OUTPUT[..len], &buf[..], "{by:?} len {len}");
+        }
     }
 }
 
@@ -230,8 +233,10 @@ fn test_vector() {
 fn counter_overflow() {
     // The test vector at all lengths.
     for len in 0..=INPUT.len() {
-        let mut buf = INPUT[..len].to_vec();
-        crypto_chacha_20(&mut buf, &KEY, &NONCE, OVERFLOW_COUNTER);
-        assert_eq!(&OVERFLOW_OUTPUT[..len], &buf[..], "len {len}");
+        for by in Impl::all() {
+            let mut buf = INPUT[..len].to_vec();
+            chacha_20_by(by, &mut buf, &KEY, &NONCE, OVERFLOW_COUNTER);
+            assert_eq!(&OVERFLOW_OUTPUT[..len], &buf[..], "{by:?} len {len}");
+        }
     }
 }

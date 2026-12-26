@@ -6,7 +6,7 @@
 //! encrypt under a random explicit IV (tls_cbc.rs).
 
 use super::tls_cbc::TlsCbcSha1;
-use crate::crypto::fipsmodule::cipher::{EvpAead, EvpAeadCtx};
+use crypto::cipher::{EvpAead, EvpAeadCtx};
 
 /// RFC 8446 §B.4 cipher suites, with their AEAD key lengths.
 pub const TLS1_3_AES_128_GCM_SHA256: u16 = 0x1301;

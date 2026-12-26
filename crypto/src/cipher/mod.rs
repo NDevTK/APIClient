@@ -1,10 +1,12 @@
 //! BoringSSL's crypto/fipsmodule/cipher/aead.cc.inc: EVP_AEAD_CTX over the AEADs that TLS and QUIC take, each with a nonce of 12 bytes and a
 //! tag of 16, sealing and opening in place.
 
-use chacha20poly1305::ChaCha20Poly1305;
-use chacha20poly1305::aead::{AeadInOut, KeyInit};
+pub mod e_chacha20poly1305;
+#[cfg(test)]
+mod e_chacha20poly1305_test;
 
-use crypto::aes::gcm::AesGcm;
+use crate::aes::gcm::AesGcm;
+use e_chacha20poly1305::ChaCha20Poly1305;
 
 pub const AEAD_NONCE_SIZE: usize = 12;
 pub const AEAD_TAG_SIZE: usize = 16;
@@ -30,7 +32,7 @@ impl EvpAead {
 /// EVP_AEAD_CTX: an AEAD with its key.
 pub enum EvpAeadCtx {
     AesGcm(Box<AesGcm>),
-    ChaCha20Poly1305(Box<ChaCha20Poly1305>),
+    ChaCha20Poly1305(ChaCha20Poly1305),
 }
 
 impl EvpAeadCtx {
@@ -44,7 +46,7 @@ impl EvpAeadCtx {
                 EvpAeadCtx::AesGcm(Box::new(AesGcm::new(key)?))
             }
             EvpAead::ChaCha20Poly1305 => {
-                EvpAeadCtx::ChaCha20Poly1305(Box::new(ChaCha20Poly1305::new_from_slice(key).ok()?))
+                EvpAeadCtx::ChaCha20Poly1305(ChaCha20Poly1305::new(key.try_into().ok()?))
             }
         })
     }
@@ -58,10 +60,7 @@ impl EvpAeadCtx {
     ) -> [u8; AEAD_TAG_SIZE] {
         match self {
             EvpAeadCtx::AesGcm(gcm) => gcm.seal(nonce, ad, inout),
-            EvpAeadCtx::ChaCha20Poly1305(of) => of
-                .encrypt_inout_detached(&(*nonce).into(), ad, inout.into())
-                .expect("a message shorter than 2^38 bytes")
-                .into(),
+            EvpAeadCtx::ChaCha20Poly1305(chacha) => chacha.seal(nonce, ad, inout),
         }
     }
 
@@ -77,14 +76,7 @@ impl EvpAeadCtx {
     ) -> bool {
         match self {
             EvpAeadCtx::AesGcm(gcm) => gcm.open(nonce, ad, inout, tag),
-            EvpAeadCtx::ChaCha20Poly1305(of) => {
-                let (nonce, tag) = ((*nonce).into(), (*tag).into());
-                let opened = of.decrypt_inout_detached(&nonce, ad, (&mut *inout).into(), &tag);
-                if opened.is_err() {
-                    inout.fill(0);
-                }
-                opened.is_ok()
-            }
+            EvpAeadCtx::ChaCha20Poly1305(chacha) => chacha.open(nonce, ad, inout, tag),
         }
     }
 

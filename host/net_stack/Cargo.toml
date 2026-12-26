@@ -21,8 +21,6 @@ apiclient-compression.workspace = true
 # can replace.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
-# The record AEAD ChaCha20-Poly1305 (RFC 8439).
-chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 # A peer's CertificateVerify and ServerKeyExchange signatures, verified with the public key only: ECDSA over
 # P-256, P-384 and P-521 (FIPS 186-5).
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }

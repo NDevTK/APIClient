@@ -3,53 +3,7 @@
 //! sequence, so a failure seen with one key can be replayed. UniformInRange and Skewed are ported with the first
 //! test that draws them.
 
-/// RFC 8439 §2.3 The ChaCha20 Block Function, XORed over `buf` from block `counter` on, as BoringSSL's
-/// CRYPTO_chacha_20 (crypto/chacha/chacha.cc at 7968531b) does, the counter wrapping to zero past 2^32 - 1.
-pub fn crypto_chacha_20(buf: &mut [u8], key: &[u8; 32], nonce: &[u8; 12], mut counter: u32) {
-    let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-    for block in buf.chunks_mut(64) {
-        let mut input = [0u32; 16];
-        for (i, w) in input[..4].iter_mut().enumerate() {
-            *w = word(&b"expand 32-byte k"[4 * i..]);
-        }
-        for i in 0..8 {
-            input[4 + i] = word(&key[4 * i..]);
-        }
-        input[12] = counter;
-        for i in 0..3 {
-            input[13 + i] = word(&nonce[4 * i..]);
-        }
-        let mut x = input;
-        let qr = |x: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize| {
-            x[a] = x[a].wrapping_add(x[b]);
-            x[d] = (x[d] ^ x[a]).rotate_left(16);
-            x[c] = x[c].wrapping_add(x[d]);
-            x[b] = (x[b] ^ x[c]).rotate_left(12);
-            x[a] = x[a].wrapping_add(x[b]);
-            x[d] = (x[d] ^ x[a]).rotate_left(8);
-            x[c] = x[c].wrapping_add(x[d]);
-            x[b] = (x[b] ^ x[c]).rotate_left(7);
-        };
-        for _ in 0..10 {
-            qr(&mut x, 0, 4, 8, 12);
-            qr(&mut x, 1, 5, 9, 13);
-            qr(&mut x, 2, 6, 10, 14);
-            qr(&mut x, 3, 7, 11, 15);
-            qr(&mut x, 0, 5, 10, 15);
-            qr(&mut x, 1, 6, 11, 12);
-            qr(&mut x, 2, 7, 8, 13);
-            qr(&mut x, 3, 4, 9, 14);
-        }
-        let mut stream = [0u8; 64];
-        for i in 0..16 {
-            stream[4 * i..4 * i + 4].copy_from_slice(&x[i].wrapping_add(input[i]).to_le_bytes());
-        }
-        for (o, s) in block.iter_mut().zip(stream) {
-            *o ^= s;
-        }
-        counter = counter.wrapping_add(1);
-    }
-}
+use crypto::chacha::crypto_chacha_20;
 
 pub struct Http2Random {
     key: [u8; 32],

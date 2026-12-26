@@ -15,7 +15,7 @@ if [ "$status" -ne 99 ]; then
   echo "the control's branch on a secret byte exited $status, not Memcheck's 99: the marking is not armed" >&2
   exit 1
 fi
-for mode in decap aes; do
+for mode in decap aes chacha; do
   valgrind -q --error-exitcode=99 "$bin" "$mode"
   echo "$mode: no branch or address depends on a secret"
 done

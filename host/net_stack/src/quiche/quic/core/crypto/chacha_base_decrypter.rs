@@ -3,9 +3,9 @@
 
 use super::aead_base_decrypter::AeadBaseDecrypter;
 use super::chacha_base_encrypter::{CHACHA_SAMPLE_SIZE, chacha_header_protection_mask};
-use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_data_reader::QuicDataReader;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
+use crypto::cipher::EvpAead;
 
 /// ChaChaBaseDecrypter.
 pub struct ChaChaBaseDecrypter {

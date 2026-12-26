@@ -2,9 +2,9 @@
 //! protection, the mask the sample's AES-ECB encryption (RFC 9001 §5.4.3 AES-Based Header Protection).
 
 use super::aead_base_encrypter::AeadBaseEncrypter;
-use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
 use crypto::aes::{AES_BLOCK_SIZE, AesKey};
+use crypto::cipher::EvpAead;
 
 /// The mask of a sample: its encryption by the header protection key, whose schedule is `pne_key`.
 pub(crate) fn mask(pne_key: &AesKey, sample: &[u8; AES_BLOCK_SIZE]) -> Vec<u8> {

@@ -4,7 +4,7 @@
 use super::aead_base_encrypter::{AUTH_TAG_SIZE, MAX_NONCE_SIZE};
 use super::aes_base_encrypter::AesBaseEncrypter;
 use super::quic_encrypter::impl_quic_encrypter_via_base;
-use crate::crypto::fipsmodule::cipher::EvpAead;
+use crypto::cipher::EvpAead;
 
 /// kKeySize.
 const KEY_SIZE: usize = 32;

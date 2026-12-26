@@ -6,12 +6,15 @@
 pub mod aes;
 #[allow(unsafe_code)]
 mod asm;
+pub mod chacha;
+pub mod cipher;
 pub mod digest;
 pub mod file_test;
 pub mod hkdf;
 pub mod hmac;
 pub mod internal;
 pub mod mem;
+pub mod poly1305;
 pub mod sha;
 
 #[cfg(target_arch = "aarch64")]
