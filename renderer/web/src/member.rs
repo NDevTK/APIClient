@@ -198,6 +198,8 @@ pub struct Web {
     pub refocus: Machine,
     pub framed: Machine,
     pub show: Machine,
+    /// That of `fragment`.
+    pub applied: Machine,
     pub removes: Machine,
     /// Those of `range`, and cloneNode().
     pub range_contents: Machine,
@@ -881,6 +883,7 @@ pub fn tables() -> Tables {
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
+    let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
@@ -1072,6 +1075,7 @@ pub fn tables() -> Tables {
         refocus,
         framed,
         show,
+        applied,
         removes,
         range_contents,
         range_insert,

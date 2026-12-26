@@ -1,0 +1,12 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body><script>
+const all = ["#a", "#b", "#nothing", "#", ""];
+function next() {
+  const hash = all.shift();
+  if (hash === undefined) return;
+  const frame = document.createElement("iframe");
+  frame.style = "width:300px;height:200px"; frame.src = "fragment-frame.html" + hash; document.body.append(frame);
+}
+next();
+</script>

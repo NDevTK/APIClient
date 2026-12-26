@@ -8,9 +8,11 @@
 //! `navigation` is absent, and a router that needs it takes its other way.
 
 use crate::address::{self, Resolved};
+use crate::boxes;
 use crate::clone;
 use crate::event;
 use crate::exception;
+use crate::fragment::Why;
 use crate::frames;
 use crate::given::Given;
 use crate::javascript;
@@ -35,24 +37,26 @@ use url::Url;
 record! {
     /// The entries of the session history that are of this document.
         pub struct Past = 63 {
-        gap: u16,
+        /// Whether the document had the place of an entry given back: see `fragment`.
+        has_restored: u16,
         /// How many entries of other documents are before and behind those of this one.
         before: u32,
         behind: u32,
         /// The active one.
         index: u32,
         /// `EACH` values an entry: its address, its serialized state, which is a copy that no script sees, and whether its "scroll
-        /// restoration mode" is `manual`.
+        /// restoration mode" is `manual`, and its "scroll position data", a row of how far the window was scrolled once it was left.
         entries: List<Value>,
         /// History's "state".
         state: Value,
     }
 }
 
-const EACH: u32 = 3;
+const EACH: u32 = 4;
 const ADDRESS: u32 = 0;
 const STATE: u32 = 1;
 const MANUAL: u32 = 2;
+const PLACE: u32 = 3;
 
 /// Makes the entry that a new window is at the one that the visit brings: its state as it is kept and as scripts get it.
 pub fn stands(interpreter: &Interpreter<'_>, mem: &mut Mem, state: [Value; 2], entry: Entry<'_>) {
@@ -65,7 +69,7 @@ pub fn stands(interpreter: &Interpreter<'_>, mem: &mut Mem, state: [Value; 2], e
 
 /// The history of a window that opens at the address.
 pub fn new(mem: &mut Mem, address: Value) -> Ref<Past> {
-    let entries = List::default().extend(mem, [address, Value::NULL, Value::FALSE]);
+    let entries = List::default().extend(mem, [address, Value::NULL, Value::FALSE, Value::NULL]);
     let (r, new) = mem.make::<Past>(0);
     (new.entries, new.state) = (entries, Value::NULL);
     r
@@ -73,6 +77,37 @@ pub fn new(mem: &mut Mem, address: Value) -> Ref<Past> {
 
 fn past(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Past> {
     mem.get(window::window(interpreter, mem)).past
+}
+
+/// "Save persisted state" to the active entry, which another takes the place of.
+fn save(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let r = past(interpreter, mem);
+    let at = boxes::window_at(interpreter, mem).map(|side| Value::number(side.pixels()));
+    let at = List::default().extend(mem, at);
+    let place = Row::of(mem, at);
+    let of = mem.get(r);
+    let (entries, i) = (of.entries, of.index * EACH + PLACE);
+    entries.set(mem, i, Row::value(place));
+}
+
+/// "Restore scroll position data": how far the window was scrolled at the active entry, unless the page sees to that.
+pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[f64; 2]> {
+    let of = mem.get(past(interpreter, mem));
+    if of.part(mem, MANUAL) == Value::TRUE {
+        return None;
+    }
+    let place = Row::at(of.part(mem, PLACE));
+    let cells = mem.get(place).cells;
+    Some([0, 1].map(|axis| {
+        let side = cells.get(mem, axis).and_then(Value::as_number);
+        side.expect("a number for each axis")
+    }))
+}
+
+/// Whether the document had a place given back before, which it has now.
+pub fn has_restored(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
+    let r = past(interpreter, mem);
+    std::mem::replace(&mut mem.edit(r).has_restored, 1) != 0
 }
 
 impl Past {
@@ -99,7 +134,12 @@ impl Past {
         } else {
             Vec::new()
         };
-        let entries = kept.extend(mem, [address, state, manual].into_iter().chain(rest));
+        let entries = kept.extend(
+            mem,
+            [address, state, manual, Value::NULL]
+                .into_iter()
+                .chain(rest),
+        );
         let of = mem.edit(r);
         (of.index, of.entries) = (index, entries);
         of.behind = if replaces { of.behind } else { 0 };
@@ -311,6 +351,7 @@ fn update(s: &mut Step<'_, '_>, replaces: bool) -> Next {
                 }
             };
             let (kept, given) = (s.at(KEPT), s.at(GIVEN));
+            save(s.interpreter, s.mem);
             Past::enter(s.mem, r, to, kept, replaces);
             s.mem.edit(r).state = given;
             if thread(s.interpreter).notes {
@@ -352,6 +393,7 @@ pub fn traverse(s: &mut Step<'_, '_>) -> Next {
                 tasks::leave(s.interpreter, s.mem, delta as i32);
                 return Next::Return(Value::UNDEFINED);
             }
+            save(s.interpreter, s.mem);
             s.mem.edit(r).index = to as u32;
             let of = s.mem.get(r);
             let (address, kept) = (of.part(s.mem, ADDRESS), of.part(s.mem, STATE));
@@ -379,7 +421,7 @@ pub fn traverse(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let (state, before) = (s.at(GIVEN), s.at(BEFORE));
-            tell(s, state, before, crate::target::OUTSIDE)
+            tell(s, state, before, crate::target::OUTSIDE, Why::Traverses)
         }
     }
 }
@@ -398,8 +440,8 @@ pub fn restore(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// "Update document for history step application" behind the change: `popstate` now, and `hashchange` in a task if the fragment is
-/// another. `outside`: that of `target`, for a task.
-fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32) -> Next {
+/// another; and then the place of the document. `outside`: that of `target`, for a task.
+fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32, why: Why) -> Next {
     let store: &Store = s.interpreter.store;
     let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
     let after = window::visited_value(s.interpreter, s.mem, "location.href");
@@ -438,8 +480,12 @@ fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32) -> Next
         0,
         &of,
     );
-    let given = [Value::object(of), global, Value::int(outside)];
-    s.run_last(web(store).dispatch, given)
+    let given = [
+        Value::object(of),
+        Value::int(outside),
+        Value::int(why as i32),
+    ];
+    s.run_last(web(store).applied, given)
 }
 
 const fn part(name: &'static str, get: Act, set: fn(&mut Step<'_, '_>) -> Next) -> Built {
@@ -649,9 +695,10 @@ fn leave_by(s: &mut Step<'_, '_>, to: Value, mut aim: Aim) -> Next {
         s.mem.edit(r).state = Value::NULL;
     }
     window::set_address(s.interpreter, s.mem, to);
+    save(s.interpreter, s.mem);
     Past::enter(s.mem, r, to, Value::NULL, replaces);
     let state = Row::of(s.mem, List::default());
     Row::push(s.mem, state, Value::NULL);
     entered(s, How::of(replaces), state);
-    tell(s, Value::NULL, before, 0)
+    tell(s, Value::NULL, before, 0, Why::Navigates)
 }

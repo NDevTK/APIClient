@@ -18,12 +18,13 @@ use renderer_dom::shadow;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::List;
 use renderer_heap::{Mem, Ref, Value};
-use renderer_js::machine::{A, Early, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::style::{Overflow, word, words};
+use renderer_layout::fragment::Point;
+use renderer_layout::style::{Overflow, length, word, words};
 use renderer_layout::unit::LayoutUnit;
 
 /// What the boxes of the document say of an element, once they are made: none where the document has none, or the element is not in it.
@@ -225,6 +226,16 @@ fn finite(v: f64) -> f64 {
 
 /// Where a scroll goes, each axis or none for one that stays.
 type Goal = [Option<f64>; 2];
+
+/// Scrolls the window to a place, or to its beginning.
+pub fn go_to(s: &mut Step<'_, '_>, to: [f64; 2], behavior: &str) -> Early<()> {
+    let document = window::document(s.interpreter, s.mem);
+    if to == [0.0; 2] && !boxes::is_scrolled(s.interpreter, s.mem, document) {
+        return Ok(());
+    }
+    scroll(s, document, |_| to.map(Some), behavior)?;
+    Ok(())
+}
 
 /// §3.1 "perform a scroll" of what an element scrolls, or of the window for the document: whether there is somewhere to go.
 fn scroll(
@@ -573,10 +584,24 @@ pub const SCOPE: &[Built] = &[
     }),
 ];
 
-/// Scrolls the element in `A` into view, as one that gets the focus is.
+/// Scrolls the element in `A` into view, as one that gets the focus is, or with true in `B` as the target of a fragment is.
 pub fn show(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
-    bring(s, r, "auto", ["if-needed"; 2], false)
+    let how = match s.at(B) == Value::TRUE {
+        true => ["nearest", "start"],
+        false => ["if-needed"; 2],
+    };
+    bring(s, r, "auto", how, false)
+}
+
+/// css-scroll-snap-1 §4.2 `scroll-padding` and §6.1 `scroll-margin`: that of each side of an element's box, a share being of `whole`.
+fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: Point) -> Rect {
+    let style = view.style(r);
+    let of = |(side, axis): (&str, usize)| {
+        let length = length(style.named(&format!("{name}-{side}")));
+        length.map_or(0.0, |length| length.get(whole[axis]).pixels())
+    };
+    [("left", 0), ("top", 1), ("right", 0), ("bottom", 1)].map(of)
 }
 
 /// §6.1 "scroll a target into view": how along each axis, and whether only the nearest box that scrolls does. The machine has two cells for it.
@@ -608,6 +633,11 @@ fn bring(
     let document = window::document(s.interpreter, s.mem);
     let found = need!(asked(s, r, |view| {
         let own = view.rect(r);
+        let margin = edges(view, r, "scroll-margin", Point::default());
+        let own = [0, 1].map(|axis: usize| {
+            let from = own[axis] - margin[axis];
+            [from, own[axis] + own[axis + 2] + margin[axis + 2]]
+        });
         let corner = match scroller == document {
             true => [0.0; 2],
             false => {
@@ -616,14 +646,23 @@ fn bring(
                 [at[0] + border[0].pixels(), at[1] + border[1].pixels()]
             }
         };
-        (own, corner)
+        let (of, size) = match scroller == document {
+            true => (
+                node::document_element(view.mem(), document),
+                view.window().size,
+            ),
+            false => (scroller, view.scroller(scroller).expect("it scrolls").size),
+        };
+        (own, corner, edges(view, of, "scroll-padding", size))
     }));
-    let (own, corner) = found.expect("it had a box");
+    let (own, corner, padding) = found.expect("it had a box");
     let goal = |port: &Port| {
         [0, 1].map(|axis: usize| {
-            let how = how[axis];
-            let own = [own[axis], own[axis] + own[axis + 2]];
-            let seen = [corner[axis], corner[axis] + port.size[axis].pixels()];
+            let (how, own) = (how[axis], own[axis]);
+            let seen = [
+                corner[axis] + padding[axis],
+                corner[axis] + port.size[axis].pixels() - padding[axis + 2],
+            ];
             Some(port.at[axis].pixels() + aligned(how, own, seen))
         })
     };

@@ -2,6 +2,7 @@
 //! events; here is what the tree says of it.
 
 use crate::attributes;
+use crate::fragment;
 use crate::name::QName;
 use crate::node::{self, Changes, Kind, Node, Tree};
 use crate::shadow;
@@ -74,6 +75,9 @@ pub fn focused(mem: &Mem, document: Ref<Node>) -> Option<Ref<Node>> {
 /// Designates the focused area of the document. The styles of both elements and of what is around them may change by it.
 pub fn set(mem: &mut Mem, document: Ref<Node>, new: Ref<Node>, is_visible: bool) {
     let old = std::mem::replace(&mut edit(mem, document).node, new);
+    if !new.is_none() {
+        fragment::set_start(mem, document, new);
+    }
     let of = edit(mem, document);
     of.flags = of.flags & !flag::VISIBLE | if is_visible { flag::VISIBLE } else { 0 };
     for r in [old, new] {
