@@ -5,8 +5,8 @@
 //! A text is laid out once [`FaceTable::has`] says that its faces are there, and from then on nothing of it waits.
 //!
 //! Residual. Not covered: the language of a text, which a style does not have yet, so a character that no family has is asked for
-//! without one; a bold or slanted text whose family has no such face, for which Chrome makes one; and of a page's own face all axes of a
-//! variable font but the weight, `size-adjust` and the like. The next diffs build: the language in `TextStyle`; outlines that are made bold or slanted;
+//! without one; a bold or slanted text whose family has no such face, for which Chrome makes one; and of a page's own face the axes
+//! of its width and its slant, `size-adjust` and the like. The next diffs build: the language in `TextStyle`; outlines that are made bold or slanted;
 //! and what its rule says of them. Absence shows as: Chinese glyphs in a Japanese page, and a bold text of a page's own font that
 //! looks as the others do.
 #![forbid(unsafe_code)]
@@ -16,7 +16,7 @@ mod cluster;
 use fonts::{Face, Placed, Run};
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Drawn, Faces, Metrics, There};
-use renderer_layout::style::{Family, Font as Asked, PageFace, TextStyle};
+use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -40,12 +40,15 @@ pub enum Question {
     Character(char, bool),
 }
 
+/// Values of a variable font's axes, of which the last of a tag counts.
+type Axes = Vec<([u8; 4], Float)>;
+
 /// What a character is looked for in.
 #[derive(Clone, PartialEq, Debug)]
 enum Source {
     Machine(Font),
-    /// With the weight that a font with such an axis is taken at.
-    Page(PageFace, u16),
+    /// With the values of its axes, if it is a variable font.
+    Page(PageFace, Axes),
 }
 
 /// A font of the machine: a number that stands for its bytes, and which named instance of a variable font it is, from 1 on, or 0.
@@ -79,8 +82,8 @@ pub struct FaceTable {
     faces: HashMap<Font, Option<Arc<Face>>, Seeded>,
     /// Those of pages, by numbers that their bytes have, so that no page has another's.
     own: HashMap<u64, Option<Arc<Face>>, Seeded>,
-    /// The same at a weight.
-    weighed: HashMap<(u64, u16), Arc<Face>, Seeded>,
+    /// The same at these values.
+    placed: HashMap<(u64, Axes), Arc<Face>, Seeded>,
     asks: Vec<Ask>,
 }
 
@@ -224,7 +227,11 @@ impl FaceTable {
                     fonts.extend(faces.iter().map(|face| {
                         let [least, most] = face.weight.map(|weight| weight.get() as u16);
                         let weight = look.weight.clamp(least, most.max(least));
-                        Source::Page(face.clone(), weight)
+                        // css-fonts-4 §7.2 Feature and variation precedence: the style's own settings come last.
+                        let mut axes = vec![(*b"wght", Float::of(weight.into()))];
+                        axes.extend(font.is_optical.then_some((*b"opsz", font.size)));
+                        axes.extend(&font.axes);
+                        Source::Page(face.clone(), axes)
                     }));
                     continue;
                 }
@@ -245,15 +252,21 @@ impl FaceTable {
     fn face_of(&mut self, font: &Source, c: char) -> Result<Option<Arc<Face>>, Waits> {
         match font {
             Source::Machine(font) => self.face(*font),
-            Source::Page(face, weight) => {
+            Source::Page(face, axes) => {
                 let Some(file) = face.file.filter(|_| face.is_for(c)) else {
                     return Ok(None);
                 };
                 let own = self.own.get(&file).cloned().flatten();
                 Ok(own.map(|own| {
-                    let at = || Arc::new(own.instance(&[(*b"wght", f32::from(*weight))]));
-                    let weighed = self.weighed.entry((file, *weight));
-                    weighed.or_insert_with(at).clone()
+                    // Those that it does not have make no other face of it.
+                    let axes = axes.iter().filter(|(tag, _)| own.has_axis(*tag));
+                    let axes: Axes = axes.copied().collect();
+                    let at = || {
+                        let axes: Vec<_> = axes.iter().map(|(tag, v)| (*tag, v.get())).collect();
+                        Arc::new(own.instance(&axes))
+                    };
+                    let placed = self.placed.entry((file, axes.clone()));
+                    placed.or_insert_with(at).clone()
                 }))
             }
         }

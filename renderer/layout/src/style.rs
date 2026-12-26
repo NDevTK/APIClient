@@ -346,6 +346,10 @@ pub struct Font {
     /// In percent.
     pub stretch: Float,
     pub is_italic: bool,
+    /// css-fonts-4 §8.2 `font-optical-sizing`: whether a font with the axis `opsz` is taken at the text's size.
+    pub is_optical: bool,
+    /// §8.3 `font-variation-settings`: axes and their values.
+    pub axes: Vec<([u8; 4], Float)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -1005,6 +1009,20 @@ impl TextStyle {
     }
 }
 
+fn axes(style: &Style) -> Vec<([u8; 4], Float)> {
+    let all = style.named("font-variation-settings");
+    let axis = |of: &[Item]| {
+        let [Item::String(tag), value] = of else {
+            return None;
+        };
+        let tag: Vec<u8> = all.values().texts[*tag as usize].to_string().into();
+        let (value, _) = all.values().number(*value)?;
+        Some((tag.try_into().ok()?, Float::of(value)))
+    };
+    let each = all.items().split(|item| *item == Item::Comma);
+    each.filter_map(axis).collect()
+}
+
 impl Font {
     fn of(store: &Store, style: &Style, faces: &PageFaces) -> Font {
         let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
@@ -1024,6 +1042,8 @@ impl Font {
             weight: Float::of(number("font-weight")),
             stretch: Float::of(number("font-stretch")),
             is_italic: word(style, "font-style") != "normal",
+            is_optical: word(style, "font-optical-sizing") == "auto",
+            axes: axes(style),
         };
         let own = font.families.iter().map(|family| match family {
             Family::Named(name) => faces.matching(name, &font),
