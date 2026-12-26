@@ -3,7 +3,7 @@
  *   node testing/sites.mjs <programs> <out> [--seconds 60] [--at-once 2] [--chrome <binary>] [<name>=<address>]...
  *
  * <programs> is a directory of the three (out/, or what tools/getbuild.mjs fetched). Without addresses it takes those of
- * testing/sites.json. <out> has for each site <name>.log, what the host wrote, and <name>.json; <out>/sites.md is the table:
+ * testing/sites.json. <out> has for each site <name>.log, what the host wrote, and <name>.result.json; <out>/sites.md is the table:
  *   calls      the endpoints that the page's own code asked on the visit
  *   learned    those that no request of the visit was for: other paths of the page compose them, and they are not sent
  *   found      the attacks proven; gone, a process that ended before its time, with why; threw and gaps, what stops scripts and what
@@ -30,7 +30,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else usage();
 }
 const [programs, out, ...named] = rest;
-if (!programs || !out || !existsSync(join(programs, 'apiclient-host')) || !named.every((n) => /^[a-z0-9-]+=https?:\/\//.test(n))) usage();
+if (!programs || !out || !existsSync(join(programs, 'apiclient-host')) || !named.every((n) => /^[A-Za-z0-9-]+=https?:\/\//.test(n))) usage();
 const sites = named.length ? named.map((n) => ({ name: n.slice(0, n.indexOf('=')), url: n.slice(n.indexOf('=') + 1) }))
                            : JSON.parse(readFileSync(new URL('sites.json', import.meta.url), 'utf8')).sites;
 mkdirSync(out, { recursive: true });
@@ -65,7 +65,7 @@ async function visit({ name, url }) {
   rmSync(profile, { recursive: true, force: true });
   const said = solver.document();
   const learned = new Set(said.records.filter((r) => r.kind === 'Call' && r.provenance !== 'Observed').map((r) => `${r.method} ${r.address}`));
-  return { name, url, code, refused, calls: [...calls].sort(), learned: [...learned].sort(), sent: [...sent].sort(), found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
+  return { name, url, code, refused, calls: [...calls].sort(), learned: [...learned].sort(), sent: [...sent].sort(), solving: said.solving, found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
 }
 
 /* What Chrome asks for on two loads, each in a context of its own. A person's Chrome says that it has a head and is not driven. */
@@ -96,7 +96,7 @@ async function lane() {
       s.missing = [...loads[0]].filter((r) => loads[1].has(r) && !ours.has(r)).sort();
       s.more = s.sent.filter((r) => !loads[0].has(r) && !loads[1].has(r));
     }
-    writeFileSync(join(out, site.name + '.json'), JSON.stringify(s, null, 1));
+    writeFileSync(join(out, site.name + '.result.json'), JSON.stringify(s, null, 1));
     done.push(s);
     console.log(`${s.name}: ${s.calls.length} calls, ${s.learned.length} learned, ${s.found.length} found, ${s.gone.length} gone, ${s.threw.length} threw, ${s.gaps.length} gaps` +
                 (loads ? `, ${s.missing.length} missing, ${s.more.length} more` : '') + (s.refused ? `, answered ${s.refused}` : ''));

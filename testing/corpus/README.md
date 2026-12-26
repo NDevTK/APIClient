@@ -1,7 +1,7 @@
 # Known-bad libraries
 
-The repository carries no copy of anybody else's site. The real-site census is `testing/census` (testing/README.md), which
-runs the native host over its own seed list.
+The repository carries no copy of anybody else's site. Real sites are read with `testing/sites.mjs`
+(testing/README.md).
 
 ## Known-vulnerability corpus
 
