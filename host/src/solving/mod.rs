@@ -2,9 +2,8 @@
 //! person sees, and whose words alone act for the person; the other runs all paths, that of the visit too, and says what it found. So
 //! solving delays no frame, and neither ends with the other.
 //!
-//! Residual. Not covered: a visit runs ahead of the real clock within one slice of work, and what it does then waits for its moment.
-//! The next diff, which gives the page the person's input, says how far its clock may go. Absence shows as: a click that comes to the
-//! page as it is some seconds later.
+//! The clock of a visit goes with the real one. It stands while the page computes for longer than it had until its next timer, so a page
+//! that was slow does not make up for the frames it missed.
 
 mod posted;
 mod replay;
@@ -17,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Did, Opens};
+use apiclient_messages::visit::{Did, Input, Opens};
 use apiclient_messages::{Document, Field, On, Paths, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
@@ -133,8 +132,9 @@ pub struct Gone {
 struct Worker {
     renderer: Renderer,
     state: State,
-    /// How many slices of work it was given.
+    /// How many slices of work it was given, and how many inputs of the person.
     slices: u64,
+    inputs: u32,
     /// How many requests of it have no answer, and questions about fonts.
     open: usize,
     crashed: Option<String>,
@@ -151,8 +151,6 @@ struct Visited {
     visit: Option<Worker>,
     solver: Option<Worker>,
     replay: Replay,
-    /// How far the visit is, in milliseconds on the page's clock.
-    at: u32,
     /// What it did whose moment on that clock has not come, in its order.
     acts: VecDeque<(u32, Did, DocumentRecord)>,
     /// How many bytes these are.
@@ -283,18 +281,20 @@ impl Worker {
             renderer,
             state: State::Runs,
             slices: 1,
+            inputs: 0,
             open: 0,
             crashed: None,
         })
     }
 
-    /// Gives it the next slice of work.
-    fn runs(&mut self) {
+    /// Gives it the next slice of work, so many milliseconds after its page began.
+    fn runs(&mut self, at: u32) {
         self.slices += 1;
         self.state = State::Runs;
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
             work: SLICE,
+            at,
         });
     }
 
@@ -332,10 +332,18 @@ impl Worker {
         }
     }
 
+    /// When it would go on with more work, in milliseconds since its page began.
+    fn due(&self) -> Option<u32> {
+        match self.state {
+            State::Rests(Waits::Time { at }) => Some(at),
+            _ => self.has_more().then_some(0),
+        }
+    }
+
     /// Whether it rests and would go on with more work.
     fn has_more(&self) -> bool {
         match self.state {
-            State::Rests(Waits::Paths) => true,
+            State::Rests(Waits::Paths | Waits::Time { .. }) => true,
             State::Rests(Waits::Searches { tried }) => tried < TRIES,
             State::Rests(Waits::Acts { behind }) => behind < ACTS,
             _ => false,
@@ -402,7 +410,6 @@ impl Solving {
             visit: Some(visit),
             solver: solver.map_err(|why| crate::refused(&why)).ok(),
             replay: Replay::default(),
-            at: 0,
             acts: VecDeque::new(),
             acts_size: 0,
             frames: VecDeque::new(),
@@ -472,6 +479,26 @@ impl Solving {
                 frame: sees.frame,
                 wants: sees.area(),
             });
+        }
+    }
+
+    /// The person does this to a page, now.
+    pub fn person(&mut self, id: PageId, input: Input) {
+        let Some(page) = self.pages.get_mut(&id) else {
+            return;
+        };
+        let at = page.at(Instant::now());
+        let visit = page.visit.as_mut();
+        if let Some(visit) = visit.filter(|visit| visit.state != State::Ends) {
+            visit.inputs += 1;
+            visit.renderer.say(&ToRenderer::Input {
+                document: DOCUMENT,
+                at,
+                input,
+            });
+            if let State::Rests(_) = visit.state {
+                visit.state = State::Rests(Waits::Paths);
+            }
         }
     }
 
@@ -570,21 +597,22 @@ impl Solving {
         Some(Gone { is_visits, why })
     }
 
-    /// Gives each visit that would go on its next slice of work, once the real clock is where it is. When the next one's is.
-    pub fn run_visits(&mut self, now: Instant) -> Option<Instant> {
-        let mut next: Option<Instant> = None;
+    /// Gives each visit that has something to do now its next slice of work.
+    pub fn run_visits(&mut self, now: Instant) {
         for page in self.pages.values_mut() {
-            let due = page.moment(page.at);
-            let has_room = page.acts.len() < AHEAD && page.acts_size < AHEAD_BYTES / 2;
-            match &mut page.visit {
-                Some(visit) if visit.has_more() && has_room => match due <= now {
-                    true => visit.runs(),
-                    false => next = next.into_iter().chain([due]).min(),
-                },
-                _ => {}
+            let (at, due) = (page.at(now), page.due());
+            if let (Some(due), Some(visit)) = (due, &mut page.visit)
+                && due <= at
+            {
+                visit.runs(at);
             }
         }
-        next
+    }
+
+    /// When the next of them has something to do.
+    pub fn next_run(&self) -> Option<Instant> {
+        let all = self.pages.values();
+        all.filter_map(|page| Some(page.moment(page.due()?))).min()
     }
 
     /// The pages whose solvers would go on with more work, each with the slices it had.
@@ -598,7 +626,7 @@ impl Solving {
     pub fn solve(&mut self, page: PageId) {
         let page = self.pages.get_mut(&page);
         let solver = page.and_then(|page| page.solver.as_mut());
-        solver.expect("a page that is ready").runs();
+        solver.expect("a page that is ready").runs(u32::MAX);
     }
 
     fn solvers(&self) -> impl Iterator<Item = (PageId, &Worker)> {
@@ -717,10 +745,17 @@ impl Visited {
             Event::Said(ToHost::Threw { what, on: at, .. }) => {
                 Said::Threw(what.to_string(), on(at))
             }
-            Event::Said(ToHost::Resting { waits, at, .. }) => {
-                worker.state = State::Rests(waits);
+            Event::Said(ToHost::Resting {
+                waits, at, inputs, ..
+            }) => {
+                if is_visits && let Waits::Time { at } = waits {
+                    // It took longer than that already.
+                    self.began += Instant::now().saturating_duration_since(self.moment(at));
+                }
+                let worker = self.worker(is_visits).as_mut().expect("just seen");
+                let has_all = inputs == worker.inputs;
+                worker.state = State::Rests(if has_all { waits } else { Waits::Paths });
                 if is_visits {
-                    self.at = self.at.max(at);
                     self.replay.passes(at);
                 }
                 return None;
@@ -787,9 +822,21 @@ impl Visited {
         self.worker(is_visits).as_mut()?.breaks(why)
     }
 
+    /// When the visit would go on with more work, by the page's clock, where the zone has room for what it does.
+    fn due(&self) -> Option<u32> {
+        let has_room = self.acts.len() < AHEAD && self.acts_size < AHEAD_BYTES / 2;
+        self.visit.as_ref().filter(|_| has_room)?.due()
+    }
+
     /// When the page's own clock has so many milliseconds.
     fn moment(&self, at: u32) -> Instant {
         self.began + Duration::from_millis(at.into())
+    }
+
+    /// How many milliseconds the page's own clock may have now.
+    fn at(&self, now: Instant) -> u32 {
+        let since = now.saturating_duration_since(self.began).as_millis();
+        u32::try_from(since).unwrap_or(u32::MAX)
     }
 
     /// The visit did something at that moment, which is now at the soonest.

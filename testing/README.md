@@ -21,7 +21,7 @@ window, over two sessions that share a profile, and keeps pictures of the window
 node testing/window_native.mjs --host out/apiclient-host
 ```
 
-`testing/page_alone_native.mjs` kills the process of the page and that of its solver in turn, on Linux, and looks whether the other
+`testing/page_alone_native.mjs` kills the process of the page and that of its solver in turn, and looks whether the other
 goes on.
 
 `testing/saved_pages_native.mjs` serves pages kept on disk and says of each what the solver found, what it came to that is not

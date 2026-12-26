@@ -88,6 +88,21 @@ impl Heard {
         self.waiting.remove(0)
     }
 
+    /// Whether a visit waits for a moment of its clock, which it has at once.
+    fn gives_time(&mut self, event: &Event) -> bool {
+        let &Event::Said(ToHost::Resting {
+            document,
+            waits: Waits::Time { at },
+            ..
+        }) = event
+        else {
+            return false;
+        };
+        let work = WORK;
+        self.renderer.say(&ToRenderer::Solve { document, work, at });
+        true
+    }
+
     /// Whether it asks for a font. This machine has one.
     fn gives_font(&mut self, event: &Event) -> bool {
         match event {
@@ -203,6 +218,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Sighting { .. } => {}
             },
             event if heard.gives_font(&event) => {}
+            event if heard.gives_time(&event) => {}
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             // a_page_is_drawn_where_it_is_wanted has the pictures. A page that rests is still painted, and its picture lacks something.
             Event::Said(ToHost::Drawn { .. } | ToHost::Gap { .. }) => {}
@@ -694,7 +710,7 @@ fn a_visit_finds_what_another_left() {
 }
 
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
-fn breaks() -> [(&'static str, Option<IsExpected>); 21] {
+fn breaks() -> [(&'static str, Option<IsExpected>); 22] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
     let paths = |broken: &Broken| *broken == Broken::Paths(Document(1));
     [
@@ -720,6 +736,10 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 21] {
         ("draws", Some(paths)),
         ("forces", Some(paths)),
         ("finds", Some(paths)),
+        (
+            "unopened",
+            Some(|broken| *broken == Broken::Attack(Document(1))),
+        ),
     ]
 }
 
@@ -765,6 +785,7 @@ fn stand_in(mode: &str) -> ! {
             document: Document(document),
             waits: Waits::Nothing,
             at: 0,
+            inputs: 0,
         })
     };
     let part = |long: Long| {
@@ -896,6 +917,14 @@ fn stand_in(mode: &str) -> ! {
                 held: List::new(Vec::new()).expect("short"),
             },
         }),
+        "unopened" => part(Long::Finding {
+            finding: Finding {
+                sink: Str::new("eval").expect("short"),
+                sources: List::new(Vec::new()).expect("short"),
+                steps: List::new(Vec::new()).expect("short"),
+                not_asked: false,
+            },
+        }),
         mode => panic!("no stand-in is {mode}"),
     };
     channel.write_all(&said).expect("the zone's channel writes");
@@ -914,9 +943,10 @@ fn stand_in(mode: &str) -> ! {
 /// The next picture of the page, with its pixel at each of these places, or none where no tile of it is there.
 fn drawn(heard: &mut Heard, places: &[[u32; 2]]) -> (Frame, Vec<Option<[u8; 3]>>) {
     let frame = loop {
-        if let Event::Said(ToHost::Drawn { frame, .. }) = heard.next() {
-            break frame;
-        }
+        match heard.next() {
+            Event::Said(ToHost::Drawn { frame, .. }) => break frame,
+            event => heard.gives_time(&event),
+        };
     };
     let pixel = |[x, y]: &[u32; 2]| {
         let is_there = |tile: &&Tile| [tile.column, tile.row] == [x / TILE, y / TILE];

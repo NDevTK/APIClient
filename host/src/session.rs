@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{
-    Area, Brand, Browser, Did, Hints, How, Opens, Size, Target, Window,
+    Area, Brand, Browser, Did, Hints, How, Input, Opens, Size, Target, Window,
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
@@ -80,6 +80,8 @@ struct View {
     /// The size of the page's area, in the window's pixels.
     area: [u32; 2],
     display: Option<Display>,
+    /// The window as the page was told of it last.
+    told: Window,
     /// The address that loads.
     loads: String,
     /// `document.title` of the page.
@@ -110,24 +112,22 @@ pub struct Session {
 }
 
 impl View {
-    /// The window as a page is told of it, which is the common one before it has a size.
+    /// The window as a page is told of it, or none while it has no size.
     ///
-    /// Residual. Not covered: a window that gets another size, and more than one pixel of the screen to a CSS pixel. The next diffs
-    /// build: the size as an input of the open page, with its event `resize`, and the scale with it. Absence shows as: a page that keeps its width as the person drags the window's edge.
-    fn window(&self) -> Window {
+    /// Residual. Not covered: more than one pixel of the screen to a CSS pixel. The next diff builds: the scale beside the sizes, and
+    /// tiles of that many pixels. Absence shows as: a page whose letters are small on a screen of many pixels.
+    fn window(&self) -> Option<Window> {
         let [width, height] = self.area;
-        let Some(display) = self.display.filter(|_| width > 0 && height > 0) else {
-            return Window::COMMON;
-        };
+        let display = self.display.filter(|_| width > 0 && height > 0)?;
         let size = |of: Rect| Size {
             width: of.width.round() as u32,
             height: of.height.round() as u32,
         };
-        Window {
+        Some(Window {
             page: Size { width, height },
             whole: size(display.outer),
             screen: size(display.monitor),
-        }
+        })
     }
 }
 
@@ -249,6 +249,7 @@ impl Session {
             panel_width,
             area: [0; 2],
             display: None,
+            told: Window::COMMON,
             loads: String::new(),
             title: String::new(),
             changed: true,
@@ -412,6 +413,11 @@ impl Session {
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
+        let window = self.view.as_ref().and_then(View::window);
+        let window = window.unwrap_or(Window::COMMON);
+        if let Some(view) = &mut self.view {
+            view.told = window.clone();
+        }
         Some(Opens {
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
@@ -421,7 +427,7 @@ impl Session {
             before: count(before),
             behind: count(behind),
             browser: browser()?,
-            window: self.view.as_ref().map_or(Window::COMMON, View::window),
+            window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
             seed: solving::random(),
@@ -694,11 +700,9 @@ impl Session {
             self.take_second_starts();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
-            let next_send = self.zone.start_due(&mut self.net, Instant::now());
+            self.zone.start_due(&mut self.net, Instant::now());
             let next_picture = self.take_pictures();
-            let next_run = self.solving.run_visits(Instant::now());
-            let due = [next_act, next_send, next_picture, next_run];
-            let due = due.into_iter().flatten().min();
+            self.solving.run_visits(Instant::now());
             self.settle();
             let answers: Vec<_> = self.fonts.answers().collect();
             for (who, answer) in answers {
@@ -717,6 +721,10 @@ impl Session {
             self.fold();
             self.take_person();
             self.give_work();
+            // What each of these left to another is due at once.
+            let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
+            let due = [next_act, next_picture, next_send, next_run];
+            let due = due.into_iter().flatten().min();
             if self.view.is_none() && self.waiting.is_empty() && !self.solving.is_busy() {
                 break;
             }
@@ -831,7 +839,20 @@ impl Session {
             self.navigate(&address);
         }
         self.settle();
+        self.resize();
         self.show_state();
+    }
+
+    /// Tells the page of the window's size where it is another.
+    fn resize(&mut self) {
+        let window = self.view.as_mut().and_then(|view| {
+            let window = view.window().filter(|window| *window != view.told)?;
+            view.told = window.clone();
+            Some(window)
+        });
+        if let (Some(page), Some(window)) = (self.solved, window) {
+            self.solving.person(page, Input::Window { window });
+        }
     }
 
     fn act(&mut self, act: PersonAct) {

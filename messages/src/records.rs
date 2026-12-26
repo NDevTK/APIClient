@@ -234,7 +234,7 @@ record! {
         pub sink: Str<256>,
         /// The names of the sources that the attacker sets, in the order the page reads them.
         pub sources: List<Text, 1024>,
-        /// How that is done.
+        /// How that is done: one of them at least opens the page.
         pub steps: List<Step, 1024>,
         /// Whether one of them is an address that the server was not asked for, which may answer another document there.
         pub not_asked: bool,

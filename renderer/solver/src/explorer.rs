@@ -9,6 +9,7 @@ use crate::act::Next;
 use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
+use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::record::{Record, Sighting};
@@ -267,9 +268,11 @@ pub struct Counts {
 }
 
 /// What still waits.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Waits {
     Nothing,
+    /// The moment at which the visit goes on by itself, in milliseconds since the page began: see [`Explorer::clock`].
+    Time(f64),
     /// Nothing but searches for arms that ran with their answers given, after so many texts that led elsewhere.
     Again(usize),
     /// The answers to requests that were said, or what all paths share, and what waits beside these is no more than searches.
@@ -332,9 +335,9 @@ pub struct Explorer<'s> {
     pub(crate) recorder: Recorder,
     pub(crate) pictures: Option<Pictures>,
     /// When the visit rested last.
-    visit_at: f64,
-    /// Whether the visit is the one path, and nobody but the person does anything to the page.
-    pub(crate) is_alone: bool,
+    pub(crate) visit_at: f64,
+    /// Where the visit is the one path: who has it before them, and nobody else does anything to the page.
+    pub(crate) person: Option<Person>,
 }
 
 impl<'s> Explorer<'s> {
@@ -409,7 +412,7 @@ impl<'s> Explorer<'s> {
             recorder: Recorder::default(),
             pictures: None,
             visit_at: 0.0,
-            is_alone: visit.is_plain,
+            person: visit.is_plain.then(Person::default),
         }
     }
 
@@ -487,6 +490,9 @@ impl<'s> Explorer<'s> {
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         self.listens.extend(self.pages.listens());
+        if let Some(waits) = self.person_waits() {
+            return waits;
+        }
         match self.again.front() {
             _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
             // The first act of a path is as much a part of the page as its scripts are.
@@ -1005,6 +1011,12 @@ impl<'s> Explorer<'s> {
                         self.visit_at = self.since();
                         self.visit_rests();
                     }
+                    if self.person.is_some() {
+                        match self.goes_on_alone(&mut here, time) {
+                            true => continue,
+                            false => return self.sleeps(here),
+                        }
+                    }
                     if let Then::Rests(entry) = self.waits(&mut here, time) {
                         // One that rests for good stands as one that has nothing left.
                         let next = match self.is_unsent(entry) {
@@ -1027,6 +1039,12 @@ impl<'s> Explorer<'s> {
                 Rest::Done => {
                     if is_visit {
                         self.visit_rests();
+                    }
+                    if self.person.is_some() {
+                        match self.goes_on_alone(&mut here, None) {
+                            true => continue,
+                            false => return self.sleeps(here),
+                        }
                     }
                     match self.acts(&mut here) {
                         Next::Done => {}
@@ -1099,7 +1117,7 @@ impl<'s> Explorer<'s> {
         self.rest_for(entry, path);
     }
 
-    fn end(&mut self, here: &Here, thrown: u32, waits: bool) {
+    pub(crate) fn end(&mut self, here: &Here, thrown: u32, waits: bool) {
         let way = &here.way;
         let name = |name: &Name| self.store.text(*name).to_string();
         self.ended.push(End {

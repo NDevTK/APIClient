@@ -82,7 +82,7 @@ record! {
 }
 
 record! {
-    /// What the person has the page in, in CSS pixels, as it opens.
+    /// What the person has the page in, in CSS pixels.
     pub struct Window {
         /// `innerWidth` and `innerHeight`.
         pub page: Size,
@@ -122,6 +122,14 @@ record! {
     pub struct Item {
         pub key: Text,
         pub value: Text,
+    }
+}
+
+choice! {
+    /// What the person does to the page that they have before them.
+    pub enum Input {
+        /// The window that the page is in has these sizes from now on.
+        Window { window: Window, } = 1,
     }
 }
 

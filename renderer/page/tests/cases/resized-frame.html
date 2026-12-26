@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- window 500x720 1000x400 -->
+<style>
+body { margin: 0; }
+iframe { width: 50%; height: 100px; border: 0; }
+</style>
+<iframe id="frame"></iframe>
+<script>/*print*/
+const inner = frame.contentWindow;
+inner.document.body.style.margin = 0;
+const box = inner.document.body.appendChild(inner.document.createElement("div"));
+box.style.width = "50%";
+const list = inner.matchMedia("(max-width: 300px)");
+const sizes = () => [inner.innerWidth, inner.innerHeight, box.offsetWidth, list.matches, inner.outerWidth === outerWidth,
+  inner.screen.width === screen.width].join(" ");
+print(sizes());
+inner.addEventListener("resize", event => print("in the frame", event.target === inner, sizes()));
+list.addEventListener("change", event => print("the frame's list", event.matches, sizes()));
+addEventListener("resize", () => print("the page", innerWidth, sizes()));
+</script>

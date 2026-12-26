@@ -7,7 +7,7 @@
 //! text without them.
 
 use crate::boxes::{Layouts, Making};
-use crate::member::{thread, window_of};
+use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
 use crate::state::States;
@@ -75,7 +75,6 @@ const TREES: usize = 1 << 12;
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
     document: Ref<Node>,
-    window: Window,
     seen: u32,
     rules: Arc<Rules>,
     /// Those with the rules of the shadow trees.
@@ -87,6 +86,8 @@ pub struct Styled {
     /// The address that those of the sheets of `style` elements are relative to.
     base: Option<Arc<Url>>,
     is_quirky: bool,
+    /// The window that its media queries were asked of.
+    sizes: Window,
     /// The elements that have or may have a sheet.
     owners: Arc<[Ref<Node>]>,
     /// The sheets that the document has adopted, whose array a script writes without a change of the document.
@@ -142,7 +143,7 @@ pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     };
     let text = text::whole(store, mem, media);
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
-    media.matches(&media::machine(window_of(interpreter, mem)))
+    media.matches(&media::machine(window::sizes(interpreter, mem)))
 }
 
 /// What a link asks for that is read ahead, and how: one whose `media` does not hold is asked for behind it, as in Chrome 159.
@@ -425,16 +426,14 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let adopted = stylesheet::adopted(interpreter.store, mem, document);
-    let window = window_of(interpreter, mem);
+    let sizes = window::sizes(interpreter, mem);
     let is_now = |old: &Arc<Styled>| {
         let is_same = |of: &Within| {
             let adopted = stylesheet::adopted(interpreter.store, mem, of.root);
             of.adopted == adopted
         };
-        old.window == window
-            && old.seen == seen
-            && old.adopted == adopted
-            && old.trees.iter().all(is_same)
+        let is_so = (old.seen, old.sizes) == (seen, sizes) && old.adopted == adopted;
+        is_so && old.trees.iter().all(is_same)
     };
     if let Some(all) = mem.derived::<All>()
         && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
@@ -452,7 +451,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let sound = old
         .as_ref()
-        .filter(|old| old.window == window && !old.boxes.took_examples());
+        .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
     let changed = sound.and_then(|old| Changes::since(mem, document, old.seen));
     let base = address::base_of(interpreter, mem, document);
     let base = Url::parse(&text::whole(interpreter.store, mem, base).to_string(), None);
@@ -473,7 +472,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         None => {
             let base = base.map(Arc::new);
             let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
-            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky), window);
+            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky), sizes);
             (rules, maker, base, owners.into())
         }
     };
@@ -491,7 +490,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         true => {
             let from = (document, base.as_ref());
             let old = changed.as_deref().zip(old.as_deref());
-            within(interpreter, mem, from, window, old)
+            within(interpreter, mem, from, sizes, old)
         }
         false => Vec::new(),
     };
@@ -534,7 +533,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let new = Arc::new(Styled {
         document,
-        window,
+        sizes,
         seen,
         rules,
         scopes,
@@ -557,7 +556,7 @@ fn within(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     (document, base): (Ref<Node>, Option<&Arc<Url>>),
-    window: Window,
+    sizes: Window,
     old: Option<(&[Ref<Node>], &Styled)>,
 ) -> Vec<Within> {
     if thread(interpreter).sheets.browser.is_none() {
@@ -567,7 +566,7 @@ fn within(
             sheet,
             base: None,
         };
-        let rules = Rules::new(vec![used], &media::machine(window));
+        let rules = Rules::new(vec![used], &media::machine(sizes));
         thread(interpreter).sheets.browser = Some(Arc::new(rules));
     }
     // Each root with what is known of it.
@@ -605,7 +604,7 @@ fn within(
             used.remove(0);
             Within {
                 root,
-                rules: tree_rules(interpreter, used, window),
+                rules: tree_rules(interpreter, used, sizes),
                 owners: owners.into(),
                 adopted: stylesheet::adopted(interpreter.store, mem, root),
             }
@@ -638,10 +637,10 @@ fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
     (base, quirks): (Option<Arc<Url>>, bool),
-    window: Window,
+    sizes: Window,
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
     let environment = Environment {
-        viewport: window.view.map(f64::from),
+        viewport: sizes.view.map(f64::from),
         quirks,
         base,
         ..Environment::default()
@@ -654,7 +653,7 @@ fn set(
         Some(at) => sets.remove(at),
         None => {
             sets.truncate(SETS - 1);
-            let rules = Arc::new(Rules::new(used, &media::machine(window)));
+            let rules = Arc::new(Rules::new(used, &media::machine(sizes)));
             let maker = Maker::new(store, &rules, environment.clone());
             Set {
                 sheets,

@@ -8,6 +8,7 @@ use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::indexed_db;
+use crate::media;
 use crate::member::{Built, NEW, does, steps, thread, web};
 use crate::module;
 use crate::platform;
@@ -253,6 +254,7 @@ fn find(
 
 /// Notes for who runs the page that it listens for this. A `message` is one of another page only at the window.
 pub fn noted(interpreter: &mut Interpreter<'_>, mem: &mut Mem, target: Ref<Object>, kind: Name) {
+    media::heeds(interpreter, mem, target, kind);
     let is_window = target == interpreter.intrinsic(mem, Intrinsic::Global);
     if is_window || kind != interpreter.store.name("message") {
         thread(interpreter).listens.push(kind);

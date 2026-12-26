@@ -5,6 +5,7 @@ use crate::field::choice;
 use crate::fonts::{File, Font, Question};
 use crate::picture::{Area, Frame};
 use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
+use crate::visit::Input;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
@@ -50,6 +51,8 @@ choice! {
         Solve {
             document: Document,
             work: u32,
+            /// How many milliseconds are gone since the page began: the clock of a visit goes no further.
+            at: u32,
         } = 3,
         /// The head of the answer to a request, which so many `AnswerHeader`s follow and then its body in `AnswerBytes`.
         Answered {
@@ -98,6 +101,13 @@ choice! {
             frame: u32,
             wants: Area,
         } = 11,
+        /// The person does this to the document, which is a visit, now: so many milliseconds after the page began. One that rests goes on
+        /// with it once it has work again.
+        Input {
+            document: Document,
+            at: u32,
+            input: Input,
+        } = 12,
     }
 }
 
@@ -131,6 +141,8 @@ choice! {
             waits: Waits,
             /// How far the visit is, in milliseconds since the page began, by its own clock: what it did before was said.
             at: u32,
+            /// How many `Input`s of the document it had by then.
+            inputs: u32,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {
@@ -231,5 +243,7 @@ choice! {
         Answers = 4,
         /// Paths that do one more thing to the page from outside, the next of them behind so many.
         Acts { behind: u32, } = 5,
+        /// The moment at which the visit does something by itself, in milliseconds since the page began.
+        Time { at: u32, } = 6,
     }
 }

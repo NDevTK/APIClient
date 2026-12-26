@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, TILES, Tile, UNSHOWN};
-use apiclient_messages::records::Long;
+use apiclient_messages::records::{Finding, Long, Step};
 use apiclient_messages::{Document, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame};
 use std::collections::{HashMap, HashSet};
 
@@ -15,10 +15,12 @@ pub enum Broken {
     /// It named a document that it was not given.
     Unknown(Document),
     /// It spoke of a document that was at rest, or let one rest whose bytes it does not have, or broke off what it said of it in
-    /// parts, or said more than there may be.
+    /// parts, or said more than there may be, or had inputs that it was not given.
     Order(Document),
     /// It said of a document what only a renderer of its other paths says.
     Paths(Document),
+    /// An attack that it found opens no page.
+    Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
     /// or more than a request may have.
     Request(Request),
@@ -84,6 +86,8 @@ pub struct Conversation {
     files: HashMap<File, Asks>,
     /// The number of the last frame of each document, and of the last that was shown.
     frames: HashMap<Document, [u32; 2]>,
+    /// How many inputs each document was given.
+    inputs: HashMap<Document, u32>,
 }
 
 /// What a renderer did with a font file that it knows.
@@ -130,6 +134,14 @@ impl Conversation {
                     "frame {frame} was not drawn, or one behind it was shown"
                 );
                 *shown = *frame;
+                return;
+            }
+            ToRenderer::Input { document, .. } => {
+                let state = self.documents.get(document);
+                let stands = matches!(state, Some(State::Solving | State::Resting));
+                let is_visit = self.paths.get(document) == Some(&Paths::Visit);
+                assert!(stands && is_visit, "{document:?} has no person before it");
+                *self.inputs.entry(*document).or_default() += 1;
                 return;
             }
             ToRenderer::Commit {
@@ -297,6 +309,15 @@ impl Conversation {
         if is_visits {
             self.kept = self.kept.saturating_sub(whole.len());
         }
+        let opens = |finding: &Finding| {
+            finding
+                .steps
+                .iter()
+                .any(|of| matches!(of, Step::Open { .. }))
+        };
+        if matches!(&long, Long::Finding { finding } if !opens(finding)) {
+            return Err(Broken::Attack(document));
+        }
         Ok(Some(Heard::Long(document, Box::new(long))))
     }
 
@@ -336,7 +357,11 @@ impl Conversation {
             (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
-            (State::Solving, ToHost::Resting { .. }) => {
+            (State::Solving, ToHost::Resting { inputs, .. }) => {
+                let given = self.inputs.get(&document).copied().unwrap_or(0);
+                if *inputs > given {
+                    return Err(Broken::Order(document));
+                }
                 *state = State::Resting;
                 Ok(())
             }
@@ -461,6 +486,7 @@ mod tests {
             document: Document(document),
             waits: Waits::Nothing,
             at: 0,
+            inputs: 0,
         }
     }
 
@@ -558,6 +584,15 @@ mod tests {
             (vec![gap(3)], Broken::Unknown(Document(3))),
             (vec![ask(3, 1, 0, None)], Broken::Unknown(Document(3))),
             (vec![resting(2)], Broken::Order(Document(2))),
+            (
+                vec![ToHost::Resting {
+                    document: Document(1),
+                    waits: Waits::Nothing,
+                    at: 0,
+                    inputs: 1,
+                }],
+                Broken::Order(Document(1)),
+            ),
             (vec![resting(1), threw(1)], Broken::Order(Document(1))),
             // A frame has the next number and a place that there is, and two wait at most.
             (vec![drawn(3, 1, 0)], Broken::Unknown(Document(3))),

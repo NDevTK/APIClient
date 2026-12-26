@@ -7,7 +7,7 @@
 
 use crate::animation::{self, css};
 use crate::frames;
-use crate::member::{thread, window_of};
+use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::state::States;
@@ -400,7 +400,7 @@ fn go_on(
     work: &mut Work,
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
-    let view = window_of(interpreter, mem).view;
+    let view = window::sizes(interpreter, mem).view;
     let of = thread(interpreter);
     let image = of.image;
     let mut faces = of.faces.take();

@@ -194,6 +194,8 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
+    /// The person made the window larger or smaller, or what is around the page in it.
+    Window(Window),
 }
 
 /// Lets the page find what changed.
@@ -206,6 +208,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             value,
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
+        Changed::Window(sizes) => window::resize(interpreter, mem, sizes),
     }
 }
 
@@ -225,10 +228,15 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.time = visit.time.unwrap_or(of.time);
     of.draws = visit.seed.unwrap_or(of.draws);
     of.secret = visit.secret.unwrap_or(of.secret);
-    thread(interpreter).window = visit.window;
     let language = visit.browser.languages.first().unwrap_or(&"en-US");
     interpreter.person = Person::of(language, visit.browser.time_zone);
-    let document = window::open(interpreter, mem, visit.sources, &visit.browser);
+    let document = window::open(
+        interpreter,
+        mem,
+        visit.sources,
+        &visit.browser,
+        visit.window,
+    );
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
     storage::fill(interpreter, mem, Kind::Session, visit.session);

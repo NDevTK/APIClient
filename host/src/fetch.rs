@@ -1352,16 +1352,19 @@ impl ZoneFetch {
 
     /// Starts each exchange whose asking moment real time reached by `now`, the earliest first, and answers when the
     /// next one's is.
-    pub fn start_due(&mut self, net: &mut NetProcess, now: Instant) -> Option<Instant> {
-        while let Some(e) = self.early.first_entry() {
-            let at = e.key().0;
-            if at > now {
-                return Some(at);
-            }
+    pub fn start_due(&mut self, net: &mut NetProcess, now: Instant) {
+        while let Some(e) = self.early.first_entry().filter(|e| e.key().0 <= now) {
             let p = e.remove();
             self.start(net, p.fetch, p.leg, p.x);
         }
-        None
+    }
+
+    /// When the next one leaves, or a time that is past where one ended that nobody has taken.
+    pub fn next_due(&self) -> Option<Instant> {
+        match self.finished.is_empty() {
+            true => self.early.first_key_value().map(|(at, _)| at.0),
+            false => Some(Instant::now()),
+        }
     }
 
     /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. The person's top

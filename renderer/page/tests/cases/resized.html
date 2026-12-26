@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- window 500x720 500x400 1000x400 1280x720 -->
+<style>
+body { margin: 0; font: 10px/1 Ahem; }
+#half { width: 50%; height: 10vh; }
+@media (max-width: 600px) { #half { width: 7px; } }
+@media (orientation: portrait) { #half { color: red; } }
+</style>
+<div id="half"></div>
+<p id="text">aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg</p>
+<div id="host"></div>
+<script>/*print*/
+host.attachShadow({ mode: "open" }).innerHTML = "<style>p { margin: 0; height: 3px } @media (max-width: 600px) { p { height: 5px } }</style><p></p>";
+const root = document.documentElement;
+const sizes = () => [innerWidth, innerHeight, root.clientWidth, visualViewport.width, half.offsetWidth, half.offsetHeight,
+  text.offsetHeight, getComputedStyle(half).color, root.scrollHeight, host.offsetHeight].join(" ");
+print(sizes());
+const lists = { narrow: matchMedia("(max-width: 600px)"), tall: matchMedia("(orientation: portrait)"), any: matchMedia("(min-width: 1px)"),
+  wide: matchMedia("(min-width:1100px)"), left: matchMedia("(max-width: 600px)") };
+for (const [name, list] of Object.entries(lists)) {
+  list.addEventListener("change", event => print("change", name, event.constructor.name, event.matches, event.media, event.target === list,
+    event.bubbles, event.cancelable, event.isTrusted, sizes()));
+}
+lists.narrow.onchange = () => print("onchange", lists.narrow.matches);
+lists.narrow.addListener(() => print("listener"));
+const gone = () => print("nobody hears this");
+lists.left.addEventListener("change", gone);
+lists.left.removeEventListener("change", gone);
+matchMedia("(max-width: 600px)").onchange = () => print("a list that nobody has");
+addEventListener("resize", event => {
+  print("resize", event.constructor.name, event.target === window, event.eventPhase, event.bubbles, event.cancelable, event.isTrusted,
+    lists.narrow.matches, sizes());
+  requestAnimationFrame(() => print("a frame asked for by it"));
+});
+document.addEventListener("resize", () => print("not at the document"), true);
+document.body.onresize = () => print("the body's handler");
+visualViewport.addEventListener("resize", event => print("the viewport", event.target === visualViewport, event.bubbles));
+visualViewport.onresize = () => print("the viewport's handler");
+new ResizeObserver(all => print("observed", all.map(one => one.contentRect.width + "x" + one.contentRect.height).join())).observe(half);
+new IntersectionObserver(all => print("crossed", all.map(one => one.rootBounds.width + "x" + one.rootBounds.height).join())).observe(text);
+</script>

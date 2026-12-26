@@ -1,6 +1,7 @@
 // Loads each page of cases/ in real Chrome and writes what its scripts print until a while after the load event: what
 // `cargo test -p renderer-page` then expects of this crate. A page's scripts print by the line that stands for /*print*/, and a
-// request answers with the file of its name after as many milliseconds as its query says, and one for `echo` with what it was asked.
+// request answers with the file of its name after as many milliseconds as its query says, and one for `echo` with what it was asked. The
+// window of a page that names sizes (`<!-- window 500x720 -->`) has each of them, a second after the other.
 //
 //   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
 import { execFileSync, spawn } from "node:child_process";
@@ -23,6 +24,34 @@ const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.pars
 const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
   fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
 const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml" };
+
+// Has the page's window take the sizes, by Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
+async function resize(browser, sizes) {
+  const waiting = new Map();
+  let rest = Buffer.alloc(0), last = 0;
+  browser.stdio[4].on("data", part => {
+    rest = Buffer.concat([rest, part]);
+    for (let end; (end = rest.indexOf(0)) >= 0; rest = rest.subarray(end + 1)) {
+      const { id, result } = JSON.parse(rest.subarray(0, end));
+      waiting.get(id)?.(result);
+    }
+  });
+  const send = (method, params = {}, sessionId) => new Promise(resolve => {
+    waiting.set(++last, resolve);
+    browser.stdio[3].write(`${JSON.stringify({ id: last, method, params, sessionId })}\0`);
+  });
+  const wait = () => new Promise(resolve => setTimeout(resolve, 1000));
+  const page = async () => (await send("Target.getTargets")).targetInfos.find(target => target.type === "page");
+  while (!(await page())?.url.startsWith("http")) await wait();
+  const { sessionId } = await send("Target.attachToTarget", { targetId: (await page()).targetId, flatten: true });
+  const state = () => send("Runtime.evaluate", { expression: "document.readyState" }, sessionId);
+  while ((await state()).result.value !== "complete") await wait();
+  await wait();
+  for (const [width, height] of sizes) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await wait();
+  }
+}
 
 async function load(name) {
   let answered;
@@ -54,10 +83,13 @@ async function load(name) {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const profile = mkdtempSync(join(tmpdir(), "renderer-page-"));
   writeFileSync(join(profile, "fonts.conf"), FONTS);
+  const named = /<!-- window ([^>]*) -->/.exec(readFileSync(join(cases, `${name}.html`), "utf8"));
+  const sizes = named?.[1].split(" ").map(size => size.split("x").map(Number));
   const browser = spawn(chrome, ["--headless=new", "--window-size=1280,807", "--disable-infobars", "--no-sandbox", "--no-proxy-server", "--host-resolver-rules=MAP * 127.0.0.1",
-    `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
-    { stdio: "ignore", env: { ...process.env, FONTCONFIG_FILE: join(profile, "fonts.conf") } });
+    ...sizes ? ["--remote-debugging-pipe"] : [], `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, FONTCONFIG_FILE: join(profile, "fonts.conf") } });
   const ended = new Promise((_, reject) => browser.on("exit", () => reject(new Error("Chrome ended without an answer"))));
+  if (sizes) resize(browser, sizes);
   const lines = await Promise.race([answer, ended]);
   const exit = ended.catch(() => {});
   browser.kill();

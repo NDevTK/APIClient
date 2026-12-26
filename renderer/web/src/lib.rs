@@ -131,6 +131,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<window::Window>(),
     Kind::of::<window::Site>(),
     Kind::of::<frames::Frame>(),
+    Kind::of::<window::Extent>(),
     Kind::of::<event::Occurrence>(),
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
