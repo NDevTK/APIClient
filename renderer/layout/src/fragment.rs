@@ -1,6 +1,7 @@
 //! What layout gives: where the parts of a box are, each from the corner of the box's own border. It is written once, and boxes that are
 //! alike in one space have one (docs/renderer-design.md §15).
 
+use crate::grid::Drawn;
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
 use crate::unit::LayoutUnit;
@@ -69,6 +70,8 @@ pub struct Fragment {
     pub loose: Vec<Loose>,
     /// Those that it holds, or that an inline box in its lines does.
     pub away: Vec<Away>,
+    /// The tracks of a grid container.
+    pub drawn: Option<Arc<Drawn>>,
 }
 
 /// An edge of a box, or its middle, as it stands in what is around it.

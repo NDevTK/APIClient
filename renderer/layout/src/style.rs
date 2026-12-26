@@ -1,6 +1,7 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::grid::style::{Grid, GridLine, Lines};
 use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
@@ -160,12 +161,16 @@ pub struct BoxStyle {
     pub bar: LayoutUnit,
     pub ratio: Option<(Float, bool)>,
     pub align: VerticalAlign,
+    /// css-inline-3 §4.2.1 `baseline-source`: which baseline it has as a box in a line, the first or the last. None: its lower edge.
+    pub source: Option<usize>,
     /// It is the root or its body in quirks mode, which are as high as what is around them where nothing says how high.
     pub fills: bool,
     /// CSS 2 §9.2.1.1: percentages in it are of the box around it.
     pub is_anonymous: bool,
     /// How it lays out its items, of a flex container, and what it says as an item itself.
     pub flex: Option<Flex>,
+    /// The same of a grid container.
+    pub grid: Option<Arc<Grid>>,
     pub item: ItemStyle,
 }
 
@@ -177,6 +182,9 @@ pub enum Align {
     Stretch,
     Start,
     End,
+    /// Those of the item, whose text may go another way than its container's: see `Align::of_item`.
+    SelfStart,
+    SelfEnd,
     /// The start and the end of the flex container's own axis.
     FlexStart,
     FlexEnd,
@@ -188,6 +196,21 @@ pub enum Align {
     SpaceBetween,
     SpaceAround,
     SpaceEvenly,
+}
+
+impl Align {
+    /// css-align-3 §4.1 `self-start` and `self-end` of an item, along the axis 0 across or 1 down.
+    pub(crate) fn of_item(self, axis: usize, is_rtl: bool) -> Align {
+        match (self, axis) {
+            (Align::SelfStart, 1) => Align::Start,
+            (Align::SelfEnd, 1) => Align::End,
+            (Align::SelfStart, _) if is_rtl => Align::Right,
+            (Align::SelfStart, _) => Align::Left,
+            (Align::SelfEnd, _) if is_rtl => Align::Left,
+            (Align::SelfEnd, _) => Align::Right,
+            _ => self,
+        }
+    }
 }
 
 /// An alignment, and whether it is `safe`: what is larger than its place begins with it.
@@ -215,8 +238,11 @@ pub struct ItemStyle {
     pub grow: Float,
     pub shrink: Float,
     pub basis: Basis,
-    /// None for `auto`.
+    /// None for `auto`: `justify-self` and `align-self`.
+    pub justify: Option<Aligned>,
     pub align: Option<Aligned>,
+    /// css-grid-2 §8.3: between which lines it stands, where it says any.
+    pub lines: Option<Arc<Lines>>,
 }
 
 impl Default for ItemStyle {
@@ -226,7 +252,9 @@ impl Default for ItemStyle {
             grow: Float::of(0.0),
             shrink: Float::of(1.0),
             basis: Basis::Of(Size::Auto),
+            justify: None,
             align: None,
+            lines: None,
         }
     }
 }
@@ -343,6 +371,10 @@ impl Styles {
         }
         let mut own = BoxStyle::of(style);
         own.holds = Holds::of(store, style);
+        own.grid = (own.inner == Inner::Grid).then(|| Arc::new(Grid::of(store, style)));
+        let lines = crate::grid::style::lines(store, style);
+        let says = lines.iter().flatten().any(|line| *line != GridLine::Auto);
+        own.item.lines = says.then(|| Arc::new(lines));
         let styled = Styled {
             own: self.boxes.put(own),
             text: self.texts.put(TextStyle::of(store, style)),
@@ -398,7 +430,7 @@ pub fn word(style: &Style, name: &str) -> &'static str {
     words(style.named(name)).first().copied().unwrap_or("")
 }
 
-fn length(value: &Computed) -> Option<Length> {
+pub(crate) fn length(value: &Computed) -> Option<Length> {
     match value.number() {
         Some((number, Unit::Percent)) => Some(Length::Percent(Float::of(number))),
         Some((number, _)) => Some(Length::Of(LayoutUnit::of(number as f32))),
@@ -531,8 +563,22 @@ impl BoxStyle {
             fills: false,
             is_anonymous: false,
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
+            grid: None,
             item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
+            source: match word(style, "baseline-source") {
+                "first" => Some(0),
+                "last" => Some(1),
+                _ if matches!(inner, Inner::Flex | Inner::Grid | Inner::Table) => Some(0),
+                // CSS 2 §10.8.1: an inline-block has that of its last line, unless it scrolls.
+                _ if overflow
+                    .iter()
+                    .any(|own| !matches!(*own, "visible" | "clip")) =>
+                {
+                    None
+                }
+                _ => Some(1),
+            },
         }
     }
 
@@ -560,8 +606,10 @@ impl BoxStyle {
             fills: false,
             is_anonymous: true,
             flex: None,
+            grid: None,
             item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
+            source: Some(1),
         }
     }
 
@@ -583,7 +631,8 @@ impl BoxStyle {
 
     /// Whether it is a scroll container.
     pub fn scrolls(&self) -> bool {
-        !matches!(self.overflow[0], Overflow::Visible | Overflow::Clip)
+        let is_fixed = |own: &Overflow| matches!(own, Overflow::Visible | Overflow::Clip);
+        !self.overflow.iter().all(is_fixed)
     }
 
     pub fn is_out_of_flow(&self) -> bool {
@@ -637,15 +686,17 @@ impl Holds {
     }
 }
 
-fn aligned(style: &Style, name: &str) -> Option<Aligned> {
+pub(crate) fn aligned(style: &Style, name: &str) -> Option<Aligned> {
     let words = words(style.named(name));
     let is_safe = words.contains(&"safe");
     let align = words.iter().find_map(|word| {
         Some(match *word {
             "normal" => Align::Normal,
             "stretch" => Align::Stretch,
-            "start" | "self-start" => Align::Start,
-            "end" | "self-end" => Align::End,
+            "start" => Align::Start,
+            "end" => Align::End,
+            "self-start" => Align::SelfStart,
+            "self-end" => Align::SelfEnd,
             "flex-start" | "flow-start" => Align::FlexStart,
             "flex-end" | "flow-end" => Align::FlexEnd,
             "center" => Align::Center,
@@ -699,7 +750,9 @@ impl ItemStyle {
                 "content" => Basis::Content,
                 _ => Basis::Of(size(style.named("flex-basis"))),
             },
+            justify: aligned(style, "justify-self"),
             align: aligned(style, "align-self"),
+            lines: None,
         }
     }
 }

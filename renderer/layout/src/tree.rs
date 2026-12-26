@@ -42,6 +42,7 @@ pub enum Content {
     Blocks(Vec<BoxId>),
     /// The items of a flex container, in the order of the document: css-flexbox-1 §4.
     Flex(Vec<BoxId>),
+    Grid(Vec<BoxId>),
     /// An inline formatting context: css-inline-3 §2.
     Lines(Inline),
     Replaced(Natural),
@@ -218,7 +219,9 @@ impl Boxes {
         let mut seen: HashSet<Ref<Node>, Seeded> = HashSet::default();
         for r in told {
             self.clear(*r);
-            let above = std::iter::successors(Some(*r), |r| shadow::around(store, mem, *r));
+            // One that is gone was taken out of its parent, which is told of as well.
+            let own = Some(*r).filter(|r| mem.stands(*r));
+            let above = std::iter::successors(own, |r| shadow::around(store, mem, *r));
             for r in above.take_while(|r| seen.insert(*r)) {
                 self.kept.remove(r);
             }
@@ -687,11 +690,14 @@ impl Builder {
                     false if filled.styled.own.flex.is_some() => {
                         (Content::Flex(filled.kids), filled.shown)
                     }
+                    false if filled.styled.own.grid.is_some() => {
+                        (Content::Grid(filled.kids), filled.shown)
+                    }
                     false => (Content::Blocks(filled.kids), filled.shown),
                 };
                 let count = match &content {
                     Content::Lines(inline) => inline.items.len(),
-                    Content::Blocks(kids) | Content::Flex(kids) => kids.len(),
+                    Content::Blocks(kids) | Content::Flex(kids) | Content::Grid(kids) => kids.len(),
                     Content::Replaced(_) => 0,
                 };
                 debug_assert_eq!(count, kids.len(), "each child says what it shows");
@@ -853,7 +859,11 @@ impl Filled {
     fn new(styled: &Styled, gaps: &mut BTreeSet<&'static str>) -> Filled {
         let gap = match styled.own.inner {
             Inner::Flow | Inner::FlowRoot | Inner::Flex => None,
-            Inner::Grid => Some("css-grid-2 §12 Grid Layout Algorithm"),
+            Inner::Grid => {
+                let grid = styled.own.grid.as_ref();
+                let is_subgrid = grid.is_some_and(|grid| grid.is_subgrid);
+                is_subgrid.then_some("css-grid-2 §9 Subgrids")
+            }
             Inner::Table | Inner::Part => Some("css-tables-3 §3 Table layout"),
             Inner::Other => Some("MathML layout"),
         };

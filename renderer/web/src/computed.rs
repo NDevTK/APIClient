@@ -216,14 +216,17 @@ impl Asked<'_> {
             && self.around().all(|style| !style.hides());
         let of = self.subject;
         let (mut used, mut in_lines) = (None, false);
-        if let Some(found) = self.laid.filter(|_| has_box && of.pseudo.is_none()) {
-            (used, has_box, in_lines) = (found, found.is_some(), found.is_none());
+        if let Some(found) = self.laid.take().filter(|_| has_box && of.pseudo.is_none()) {
+            (has_box, in_lines) = (found.is_some(), found.is_none());
+            used = found;
         }
         let resolved = Resolved {
             store: self.store,
             style: &style,
             registered: &self.styled.rules().registered,
-            is_item: self.around().next().is_some_and(|style| style.blockifies),
+            is_item: !style.hides()
+                && self.around().next().is_some_and(|style| style.blockifies)
+                && self.around().all(|style| !style.hides()),
             has_box,
             used,
             in_lines,

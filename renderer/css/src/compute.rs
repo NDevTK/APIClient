@@ -155,6 +155,8 @@ struct Holds {
     share: bool,
     /// A calculation is rounded.
     whole: bool,
+    /// Each calculation in it is within that, and not one alone which is the whole value.
+    each: bool,
     /// SVG 2 §2.1: a number is one of pixels.
     pixels: bool,
 }
@@ -182,6 +184,8 @@ fn holds(longhand: u16) -> Holds {
         let types: Vec<String> = types.map(|(name, _)| format!("<{name}>")).collect();
         let of = |one: &crate::properties::Longhand| Holds {
             positive: one.syntax.contains(POSITIVE)
+                || one.name.starts_with("grid-auto-")
+                || one.name.starts_with("grid-template-")
                 || types.iter().any(|name| one.syntax.contains(name)),
             share: one.syntax.contains("alpha-value")
                 || matches!(
@@ -193,7 +197,10 @@ fn holds(longhand: u16) -> Holds {
                         | "stop-opacity"
                         | "stroke-opacity"
                 ),
-            whole: one.syntax.contains("<integer"),
+            whole: ["<integer", "<grid-line>"]
+                .iter()
+                .any(|own| one.syntax.contains(own)),
+            each: one.name.starts_with("grid-"),
             pixels: PIXELS.contains(&one.name),
             colors: [
                 "color", "image", "shadow", "paint", "filter", "mask", "reflect",
@@ -386,6 +393,10 @@ impl Computing<'_> {
         let mut out: Vec<Item> = Vec::with_capacity(items.len());
         // What is open: where it ends here, and its place there.
         let mut open: Vec<(usize, usize)> = Vec::new();
+        let span = Grammar::get().keywords.find("span");
+        let spans = holds.whole
+            && holds.each
+            && span.is_some_and(|span| items.contains(&Item::Keyword(span)));
         let mut at = 0;
         loop {
             while let Some((_, place)) = open.pop_if(|(end, _)| *end == at) {
@@ -439,10 +450,13 @@ impl Computing<'_> {
                     }
                     if let Part::Sum(terms) = &mut part
                         && let [(_, value)] = &mut terms[..]
-                        && behind == items.len()
-                        && out.is_empty()
+                        && (holds.each || behind == items.len() && out.is_empty())
                     {
                         *value = holds.within(*value);
+                        // css-grid-2 §8.3: "span <integer [1,∞]>".
+                        if spans {
+                            *value = value.max(1.0);
+                        }
                     }
                     if holds.pixels
                         && let Part::Sum(terms) = &mut part

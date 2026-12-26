@@ -588,6 +588,22 @@ fn transforms_move_boxes_as_in_chrome() {
 }
 
 #[test]
+fn grids_are_laid_out_as_in_chrome() {
+    check("grid");
+    check("grid-items");
+}
+
+#[test]
+fn boxes_are_aligned_by_their_baselines_as_in_chrome() {
+    check("baselines");
+}
+
+#[test]
+fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
+    check("ratio");
+}
+
+#[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
 }

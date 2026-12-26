@@ -8,6 +8,7 @@
 use crate::flow::{
     Frame, Layouter, Set, Space, State, bordered, edges, reach, said_height, shifted,
 };
+use crate::form;
 use crate::fragment::{Edge, FragmentId, Loose, Point, Stand, Way};
 use crate::store::{BoxId, Contents};
 use crate::style::{
@@ -73,7 +74,7 @@ impl Item<'_> {
 }
 
 /// How large the border box is along an axis, where the style says a length for it that is known.
-fn said(
+pub(crate) fn said(
     style: &BoxStyle,
     size: &Size,
     axis: usize,
@@ -99,20 +100,20 @@ fn said(
 
 /// css-align-3 §4 and §5, along an axis: how far the first of what is aligned stands from the start, and what is added between two.
 #[derive(Clone, Copy, Default)]
-struct Shifts {
+pub(crate) struct Shifts {
     first: f64,
     between: f64,
 }
 
 impl Shifts {
     /// Where the one of this number goes beside the sizes of those before it, rounded as Chrome 159 does it.
-    fn at(self, number: usize) -> LayoutUnit {
+    pub(crate) fn at(self, number: usize) -> LayoutUnit {
         LayoutUnit::of(self.first as f32) + LayoutUnit::nearest(self.between * number as f64)
     }
 }
 
 /// `is_reversed`: the axis begins at its end; and `is_left`: its start is at the left.
-fn distributed(
+pub(crate) fn distributed(
     (align, is_safe): Aligned,
     free: LayoutUnit,
     count: usize,
@@ -138,7 +139,7 @@ fn distributed(
 }
 
 /// The edge that something alone on an axis stands at, as `distributed` places it.
-fn edge(align: Align, is_reversed: bool, is_left: bool) -> Edge {
+pub(crate) fn edge(align: Align, is_reversed: bool, is_left: bool) -> Edge {
     let free = LayoutUnit::whole(2);
     let shift = distributed((align, false), free, 1, is_reversed, is_left).first;
     match () {
@@ -265,7 +266,12 @@ struct Axes<'a> {
 
 impl Layouter {
     /// The fragment of a box in a space, or none and a frame that finds it.
-    fn wanted(&self, waits: &mut Vec<Frame>, id: BoxId, space: Space) -> Option<FragmentId> {
+    pub(crate) fn wanted(
+        &self,
+        waits: &mut Vec<Frame>,
+        id: BoxId,
+        space: Space,
+    ) -> Option<FragmentId> {
         let known = self.known(id, space);
         if known.is_none() {
             waits.push(Frame::layout(id, space));
@@ -496,7 +502,10 @@ impl Layouter {
                     0 => match baseline(item, *id) {
                         Some((0, [above, _])) => groups[0] - above,
                         Some((_, [_, below])) => free - (groups[1] - below),
-                        None => distributed(item.align, free, 1, flex.is_wrap_reversed, true).at(0),
+                        None => {
+                            let is_left = cross == 1 || !is_turned[0];
+                            distributed(item.align, free, 1, flex.is_wrap_reversed, is_left).at(0)
+                        }
                     },
                     count if free > LayoutUnit::ZERO && item.margin[sides(cross)[0]].is_none() => {
                         free.over(count)
@@ -526,10 +535,11 @@ impl Layouter {
         for (at, id, style) in aside {
             let corner = STARTS.map(|side| state.edges[side]);
             let align = style.item.align.unwrap_or(flex.items).0;
+            let align = align.of_item(cross, contents.get(id).text.is_rtl);
             let mut ends = [Edge::Start; 2];
             let is_left = main == 1 || !is_turned[0];
             ends[main] = edge(flex.justify.0, flex.is_reversed, is_left);
-            ends[cross] = edge(align, flex.is_wrap_reversed, true);
+            ends[cross] = edge(align, flex.is_wrap_reversed, cross == 1 || !is_turned[0]);
             for axis in 0..2 {
                 if is_turned[axis] {
                     ends[axis] = match ends[axis] {
@@ -651,28 +661,39 @@ impl Layouter {
         Ok(found)
     }
 
-    /// §8.5 Flex Container Baselines.
+    /// §8.5 Flex Container Baselines. As in Chrome 159 the lines and the items of each come as they are seen, whatever is reversed, and
+    /// the first of them counts even if its baseline is made of its edge.
     fn baselines(
         &self,
         state: &State,
         items: &[Item<'_>],
         lines: &[Range<usize>],
     ) -> [Option<LayoutUnit>; 2] {
-        let is_row = !state.style.flex.as_ref().is_some_and(|flex| flex.is_column);
-        let of = |line: &[Item<'_>], which: usize| {
-            let align = [Align::Baseline, Align::LastBaseline][which];
-            let shared = line.iter().find(|item| is_row && item.align.0 == align);
-            let item = shared.or(if which == 0 || is_row {
-                line.first()
-            } else {
-                line.last()
-            })?;
+        let flex = state.style.flex.as_ref().expect("it is a flex container");
+        let of = |which: usize| {
+            let line = match (which == 0) != flex.is_wrap_reversed {
+                true => lines.first(),
+                false => lines.last(),
+            };
+            let line = &items[line?.clone()];
+            let shares = |item: &Item<'_>, which: usize| {
+                let align = [Align::Baseline, Align::LastBaseline][which];
+                !flex.is_column && item.align.0 == align
+            };
+            let shared = [which, 1 - which].into_iter().find_map(|which| {
+                let item = line.iter().find(|item| shares(item, which))?;
+                Some((item, which))
+            });
+            let end = match (which == 0) != flex.is_reversed {
+                true => line.first(),
+                false => line.last(),
+            };
+            let (item, which) = shared.or(end.map(|end| (end, which)))?;
             let (at, id) = &state.kids[item.at];
             let fragment = self.get(id.expect("an item is in the flow"));
             Some(at[1] + fragment.baselines[which].unwrap_or(fragment.size[1]))
         };
-        let line = |line: Option<&Range<usize>>| line.map_or(&[][..], |line| &items[line.clone()]);
-        [of(line(lines.first()), 0), of(line(lines.last()), 1)]
+        [of(0), of(1)]
     }
 
     /// §9.2 step 3 "determine the flex base size and hypothetical main size", and §4.5 Automatic Minimum Size of Flex Items. None where
@@ -702,7 +723,7 @@ impl Layouter {
         });
         let align = match style.item.align.unwrap_or(flex.items) {
             (Align::Normal, _) => (Align::Stretch, false),
-            align => align,
+            (align, is_safe) => (align.of_item(cross, node.text.is_rtl), is_safe),
         };
         let is_auto = [STARTS[cross], ENDS[cross]]
             .iter()
@@ -766,18 +787,11 @@ impl Layouter {
             Basis::Content => None,
         };
         let by_ratio = || {
-            let (ratio, _) = style.ratio.filter(|_| !is_replaced)?;
             let over = match item.cross {
                 Set::To(size) => Some(size),
                 _ => self::said(style, &style.size[cross], cross, space, &sides),
             }?;
-            let over = (over - own[cross]).float();
-            let size = if main == 0 {
-                over * ratio.get()
-            } else {
-                over / ratio.get()
-            };
-            Some(LayoutUnit::of(size) + own[main])
+            form::by_ratio(style, &sides, main, over).filter(|_| !is_replaced)
         };
         item.base = basis.or_else(by_ratio).unwrap_or(content[1]);
         item.most = of(&style.most[main]).unwrap_or(LayoutUnit::MAX);

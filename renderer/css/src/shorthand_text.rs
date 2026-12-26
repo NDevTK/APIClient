@@ -687,6 +687,10 @@ impl Longhands<'_> {
                 format!("{rows} / {columns}")
             });
         }
+        // Each string stands beside the size of a row.
+        if rows == "none" {
+            return None;
+        }
         let mut strings = self.items[2].iter();
         let mut text = String::new();
         let mut at = 0;

@@ -89,6 +89,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Basic User Interface Module Level 4, <https://drafts.csswg.org/css-ui-4/> (fetched 2026-10-11)
 - CSS Box Alignment Module Level 3, <https://drafts.csswg.org/css-align-3/> (fetched 2026-10-31)
 - CSS Box Sizing Module Level 3, <https://drafts.csswg.org/css-sizing-3/> (fetched 2026-10-11)
+- CSS Box Sizing Module Level 4, <https://drafts.csswg.org/css-sizing-4/> (fetched 2026-12-26)
 - CSS Cascading and Inheritance Level 5, <https://drafts.csswg.org/css-cascade-5/> (fetched 2026-09-03)
 - CSS Color Adjustment Module Level 1, <https://drafts.csswg.org/css-color-adjust-1/> (fetched 2026-09-07)
 - CSS Color Module Level 4, <https://drafts.csswg.org/css-color-4/> (fetched 2026-11-15)
