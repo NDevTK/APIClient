@@ -164,7 +164,7 @@ fn cut(at: Rect, size: [u32; 2]) -> [u32; 4] {
 }
 
 impl Pages<'_> {
-    /// What a picture of the page would be of, or none while a style sheet that it waits for holds its picture up.
+    /// What a picture of the page would be of, or none while it is render-blocked.
     pub fn shows(&self, world: &World) -> Option<Shows> {
         let mem = &world.mem;
         let interpreter = &self.interpreter;
