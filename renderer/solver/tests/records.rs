@@ -168,6 +168,18 @@ fn a_request_behind_a_condition_says_what_it_needs() {
     );
 }
 
+/// What a group holds of a match that the path was given and nobody found: the rest of the address is the page's all the same.
+#[test]
+fn a_part_that_no_text_is_known_of_says_so() {
+    let script = r"var m = /^(a+)b\1c$/.exec(name); if (m) fetch('u/' + m[1]);";
+    let (records, _) = records(script, "");
+    let [record] = &records[..] else {
+        panic!("one request: {records:?}")
+    };
+    let address = spelled(record, &record.address);
+    assert_eq!(address, "https://a.test/p/u/{?: window.name 0..1!}");
+}
+
 /// One request, whose key the page compares with two texts.
 #[test]
 fn another_value_that_the_page_asks_for_is_a_sighting() {

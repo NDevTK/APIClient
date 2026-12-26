@@ -10,6 +10,7 @@ use renderer_js::object::tag;
 use renderer_js::origin::{ALL, Cutting, Split};
 use renderer_js::pattern;
 use renderer_js::reads;
+use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Question, as_unknown};
@@ -91,7 +92,9 @@ pub fn answer(s: &Step<'_, '_>, question: Question) -> Result<bool, Next> {
 /// and needs a character that is encoded there.
 pub fn remade(mem: &mut Mem, of: &[Value], text: &str) -> Value {
     let example = text::of_str(mem, text);
-    unknown::derived(mem, of, example)
+    let v = unknown::derived(mem, of, example);
+    unknown::always(mem, v, Sort::Text);
+    v
 }
 
 /// A part of an address or of a form, as the characters that stay as they are in it.
@@ -822,7 +825,9 @@ fn from_outside(s: &Step<'_, '_>, v: Value, made: Ref<Address>) -> Vec<(Written,
     };
     // Up to what ends the host behind the slashes, or behind the scheme of one that has none.
     let is_any = |unit: &u16, of: &str| of.encode_utf16().any(|other| other == *unit);
-    let slashes = units.windows(2).position(|two| two == [b'/'.into(); 2]);
+    let slashes = units[..query]
+        .windows(2)
+        .position(|two| two == [b'/'.into(); 2]);
     let colon =
         place(b':', query).filter(|at| !units[..*at].iter().any(|unit| is_any(unit, "/\\")));
     let front = slashes.map_or(colon.unwrap_or(0), |at| {

@@ -945,6 +945,23 @@ fn an_address_made_of_an_unknown_is_solved() {
             ("new?a#", "new a.test search"),
         ],
     );
+    // Two slashes behind a `?` are none that a host stands behind.
+    leads(
+        "var u = new URL('/?' + unknown('at', '//x'), 'https://a.test/'); print(u.host, u.search ? 'search' : 'none');",
+        &[
+            ("", "a.test none"),
+            (" ", "a.test none"),
+            ("#", "a.test none"),
+            ("//x", "a.test search"),
+            ("a#", "a.test search"),
+        ],
+    );
+    // What is encoded stays a text, whatever the page asks of it.
+    leads(
+        "var u = new URL('/' + unknown('id', '\u{e9}'), 'https://a.test/');
+        print(u.pathname === undefined ? 'none' : typeof u.pathname, u.origin);",
+        &["", "#", "?", "?#", "\u{e9}"].map(|id| (id, "string https://a.test")),
+    );
     leads(
         "var u = new URL('https://a.test/?q=1' + unknown('hash', '#k'));
         print(u.pathname, u.hash === '#new' ? 'new' : 'some');",
