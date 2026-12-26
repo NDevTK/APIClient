@@ -4,10 +4,10 @@
 # $2; the result file is $1 (testing/ci/report.sh).
 set -u
 out="$1" dest="$2"
-cd "$(dirname "$0")/../../host" || exit 2
-. ../testing/ci/report.sh
+cd "$(dirname "$0")/../.." || exit 2
+. testing/ci/report.sh
 report_open "$out" "$(uname -s) host build"
-APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)" || exit 2
+APICLIENT_REVISION="$(node tools/host_build.mjs --revision)" || exit 2
 export APICLIENT_REVISION
 exe=""
 [ "${RUNNER_OS:-}" = "Windows" ] && exe=".exe"
@@ -17,20 +17,16 @@ step "toolchain" rustc -vV
 # A runner that restricts unprivileged user namespaces gets the AppArmor profile a person's install carries
 # (host/sandbox/apparmor), for the copies that the selftest starts.
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
-  step "apparmor profile" sudo bash sandbox/apparmor/install.sh "$(cd "$dest" && pwd)/*"
+  step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh "$(cd "$dest" && pwd)/*"
 fi
-step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process
+step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process -p apiclient-renderer-process
 # The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
-step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host -p apiclient-net-process \
+step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host \
+  -p apiclient-net-process -p apiclient-renderer-process \
   -i apiclient-sandbox)" && ! grep -F "feature \"probe\"" <<< "$t"'
-# A workspace of its own, whose lock a crate of renderer/ may change.
-RENDERER_REVISION="$(node ../tools/host_build.mjs --revision renderer)" || exit 2
-step "build of the renderer process" env -C ../renderer_process APICLIENT_REVISION="$RENDERER_REVISION" cargo build --release
 step "copy" cp "target/release/apiclient-host$exe" "target/release/apiclient-net-process$exe" \
-  "../renderer_process/target/release/apiclient-renderer-process$exe" "$dest/"
-step "apiclient-renderer-process --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "apiclient-renderer-process $2" ]' - \
-  "$dest/apiclient-renderer-process$exe" "$RENDERER_REVISION"
-for b in apiclient-host apiclient-net-process; do
+  "target/release/apiclient-renderer-process$exe" "$dest/"
+for b in apiclient-host apiclient-net-process apiclient-renderer-process; do
   step "$b --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "$2 $3" ]' - "$dest/$b$exe" "$b" \
     "$APICLIENT_REVISION"
 done

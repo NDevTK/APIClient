@@ -5,7 +5,6 @@ name = "apiclient-zone"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-build = "../build_revision.rs"
 
 [dependencies]
 # net::RequestPriority, which a composed request carries to the network process.
@@ -13,8 +12,8 @@ apiclient-net-stack.workspace = true
 apiclient-view.workspace = true
 url.workspace = true
 sha.workspace = true
-fetch_metadata = { path = "../modules/fetch_metadata" }
-mime_sniff = { path = "../modules/mime_sniff" }
+fetch_metadata.workspace = true
+mime_sniff.workspace = true
 
 [dev-dependencies]
 url.workspace = true

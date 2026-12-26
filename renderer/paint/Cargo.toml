@@ -9,14 +9,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fonts = { path = "../../fonts" }
-math = { path = "../../math" }
-raster = { path = "../../raster" }
+fonts.workspace = true
+math.workspace = true
+raster.workspace = true
 renderer-base.workspace = true
 renderer-css.workspace = true
-renderer-layout = { path = "../layout" }
+renderer-layout.workspace = true
 renderer-dom.workspace = true
-renderer-faces = { path = "../faces" }
+renderer-faces.workspace = true
 renderer-heap.workspace = true
 
 [dev-dependencies]

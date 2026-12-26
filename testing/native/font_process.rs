@@ -5,7 +5,7 @@
 //! message too long, a record of another form, a part of one, a range of another file, asking without end, an end, a kill or silence:
 //! that file is lost and no other. The stand-ins are this binary, started in the font role.
 //!
-//!   cargo test --profile host-dev -p apiclient-fonts --test font_process
+//!   cargo test -p apiclient-fonts --test font_process
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

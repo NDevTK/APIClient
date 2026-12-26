@@ -6,9 +6,7 @@
 #   testing/net_stack_constant_time.sh
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
-cd "$here/../host"
-APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)"
-export APICLIENT_REVISION
+cd "$here/.."
 cargo build --locked --release -p apiclient-net-stack --example mlkem_constant_time
 bin="${CARGO_TARGET_DIR:-target}/release/examples/mlkem_constant_time"
 status=0

@@ -98,9 +98,9 @@ async function renderer() {
     if (!reason) die(`renderer/recursion.txt names ${l} without its reason`);
     return { name, reason, met: false };
   });
-  const test = (cwd) => execFileSync('cargo', ['test', '--no-run', '--quiet', '--message-format=json'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
   /* The renderer's tests link the crates beside it that it uses; the rasterizer has only its own. */
-  const built = test(root) + test(fileURLToPath(new URL('../raster/', import.meta.url)));
+  const built = execFileSync('cargo', ['test', '-p', 'renderer-*', '-p', 'raster', '--no-run', '--quiet', '--message-format=json'],
+                             { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   const programs = built.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => m.executable).filter(Boolean);
   if (!programs.length) die('cargo named no test program');
   const bad = new Set();

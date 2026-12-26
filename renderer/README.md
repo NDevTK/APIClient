@@ -3,10 +3,10 @@
 The page engine, the JavaScript engine and the solver in Rust, on one heap made for many worlds. `docs/renderer-design.md` is
 the design and holds its marks; this page says what lies where.
 
-    cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
+    cargo test -p 'renderer-*' && cargo clippy -p 'renderer-*' --all-targets -- -D warnings && cargo fmt --all --check
     node tools/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
-    cargo run --release --example bench -- js/bench/*.js          # the processor time of small scripts, one a line
-    cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
+    cargo run --release -p renderer-js --example bench -- renderer/js/bench/*.js       # the processor time of small scripts, one a line
+    cargo run -p renderer-js --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
                                                                   # with --rests also at every rest, on forks
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
@@ -14,7 +14,7 @@ the design and holds its marks; this page says what lies where.
     node renderer/idl/idl.mjs --check                             # the tables of the interfaces are what the Web IDL files say
     node renderer/idl/idl.mjs --ask <chrome>                      # which members Chrome lacks, asked anew for a new version
     node renderer/web/tests/chrome.mjs <chrome> [<case>]...       # what Chrome prints for the cases `cargo test -p renderer-web` runs
-    cargo run --release --example parse -- <page.html>...         # the processor time of a page's parse
+    cargo run --release -p renderer-html --example parse -- <page.html>...         # the processor time of a page's parse
     node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
     node renderer/locale/cldr.mjs <packages> <chrome>             # the table of the locales and the time zones, from the npm packages of CLDR
     node renderer/locale/tests/chrome.mjs <chrome> <numbers|dates> <file> [<count> <seed>]      # what Chrome writes in formats at random; the file of NUMBERS or of DATES is what the crate's tests read
@@ -31,11 +31,10 @@ outside this directory, because the zone and the host read the same with them: `
 the URL Standard's addresses, percent-encoding and forms; `unicode`, the Unicode Character Database's properties, case
 mappings, normalization forms and UTS #46; and `math`, the functions of ECMAScript's Math object that give approximations, the same on
 every system. `fonts`, which reads a font's bytes, and `raster`, which draws a display list, lie there too, since the window's own
-drawing uses them. Each has its own workspace, so its tests run there:
+drawing uses them. Their own checks beside Chrome:
 
-    cargo test --manifest-path url/Cargo.toml && cargo test --manifest-path unicode/Cargo.toml && cargo test --manifest-path math/Cargo.toml
-    node math/tests/chrome.mjs <chrome> <file> <count> <seed>     # results of Chrome's Math, which `CASES=<file> cargo test` compares
-    cargo build --manifest-path url/Cargo.toml --example rows
+    node math/tests/chrome.mjs <chrome> <file> <count> <seed>     # results of Chrome's Math, which `CASES=<file> cargo test -p math` compares
+    cargo build -p url --example rows
     node url/wpt.mjs <wpt> <the rows example> <chrome>            # the web platform tests' addresses and random ones, as Chrome has them
 
 | Crate | Holds | Uses |

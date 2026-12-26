@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fonts = { path = "../../fonts" }
+fonts.workspace = true
 renderer-base.workspace = true
 renderer-layout.workspace = true
 unicode.workspace = true

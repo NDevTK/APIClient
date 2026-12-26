@@ -192,6 +192,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-renderer-process"
+version = "0.0.0"
+dependencies = [
+ "apiclient-images",
+ "apiclient-messages",
+ "apiclient-renderer",
+ "apiclient-sandbox",
+ "raster",
+ "renderer-faces",
+ "renderer-html",
+ "renderer-js",
+ "renderer-page",
+ "renderer-solver",
+ "serde_json",
+]
+
+[[package]]
 name = "apiclient-sandbox"
 version = "0.0.0"
 dependencies = [
@@ -693,6 +710,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
+name = "fonts"
+version = "0.0.0"
+
+[[package]]
 name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -981,6 +1002,10 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "math"
+version = "0.0.0"
 
 [[package]]
 name = "memchr"
@@ -1546,6 +1571,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "raster"
+version = "0.0.0"
+dependencies = [
+ "math",
+]
+
+[[package]]
 name = "raw-window-handle"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1576,6 +1608,220 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "renderer-base"
+version = "0.0.0"
+dependencies = [
+ "math",
+]
+
+[[package]]
+name = "renderer-compile"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-regexp",
+ "unicode",
+]
+
+[[package]]
+name = "renderer-content"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-heap",
+ "renderer-regexp",
+]
+
+[[package]]
+name = "renderer-css"
+version = "0.0.0"
+dependencies = [
+ "math",
+ "renderer-base",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "url",
+]
+
+[[package]]
+name = "renderer-dom"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-idl",
+ "renderer-js",
+]
+
+[[package]]
+name = "renderer-faces"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-layout",
+ "unicode",
+]
+
+[[package]]
+name = "renderer-heap"
+version = "0.0.0"
+
+[[package]]
+name = "renderer-html"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-js",
+]
+
+[[package]]
+name = "renderer-idl"
+version = "0.0.0"
+
+[[package]]
+name = "renderer-js"
+version = "0.0.0"
+dependencies = [
+ "math",
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-locale",
+ "renderer-regexp",
+ "unicode",
+]
+
+[[package]]
+name = "renderer-layout"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "unicode",
+ "url",
+]
+
+[[package]]
+name = "renderer-locale"
+version = "0.0.0"
+dependencies = [
+ "unicode",
+]
+
+[[package]]
+name = "renderer-page"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "raster",
+ "renderer-base",
+ "renderer-compile",
+ "renderer-dom",
+ "renderer-faces",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "renderer-layout",
+ "renderer-paint",
+ "renderer-web",
+]
+
+[[package]]
+name = "renderer-paint"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "math",
+ "raster",
+ "renderer-base",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-faces",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "renderer-layout",
+ "url",
+]
+
+[[package]]
+name = "renderer-regexp"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "unicode",
+]
+
+[[package]]
+name = "renderer-solver"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-faces",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "renderer-layout",
+ "renderer-page",
+ "renderer-regexp",
+ "renderer-string-domain",
+ "url",
+]
+
+[[package]]
+name = "renderer-string-domain"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-regexp",
+]
+
+[[package]]
+name = "renderer-web"
+version = "0.0.0"
+dependencies = [
+ "cookies",
+ "fonts",
+ "math",
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-idl",
+ "renderer-js",
+ "renderer-layout",
+ "sha",
+ "unicode",
+ "url",
 ]
 
 [[package]]

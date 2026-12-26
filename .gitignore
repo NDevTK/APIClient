@@ -1,14 +1,7 @@
 node_modules
 
 # Build output.
-/host/target/
-/renderer/target/
-/renderer_process/target/
-/messages/target/
-/cookies/target/
-/raster/target/
-/unicode/target/
-/url/target/
+/target/
 /out/
 
 # What test runs write.

@@ -74,10 +74,10 @@ fn net_process() -> PathBuf {
 }
 
 fn main() {
-    // The source revision this binary was compiled from (build_revision.rs), which tools/host_build.mjs reads
-    // back after installing it.
+    // The source revision that tools/host_build.mjs built this program from, and reads back of it.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("apiclient-host {}", env!("APICLIENT_REVISION"));
+        let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
+        println!("apiclient-host {revision}");
         return;
     }
     apiclient_sandbox::enter_reaper_if_requested();

@@ -2,8 +2,6 @@
 # `document.cookie` (renderer/web), which must agree. Both take it by path; it has no dependency.
 [package]
 name = "cookies"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[workspace]
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
