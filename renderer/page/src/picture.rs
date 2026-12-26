@@ -82,7 +82,7 @@ impl Pages<'_> {
             frames.scrolled,
             frames.wheels,
         ];
-        (tasks.blocking == 0).then_some(shows)
+        (!tasks::is_render_blocked(&self.interpreter, mem)).then_some(shows)
     }
 
     /// Goes on with the picture. Ready with none where a font comes first, or where there is none at all.

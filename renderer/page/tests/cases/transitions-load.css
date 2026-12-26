@@ -1,0 +1,4 @@
+button, a, input { transition: border-color 100ms, color 100ms, opacity 100ms; border: 1px solid transparent; color: rgb(1, 2, 3) }
+input { opacity: 0 }
+#fifth { color: rgb(9, 9, 9) }
+.on { color: rgb(7, 8, 9) }

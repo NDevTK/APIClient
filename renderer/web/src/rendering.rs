@@ -42,7 +42,8 @@ record! {
         crossed: u32,
         /// How many it had when animations and transitions were last begun by its styles.
         pub settled: u32,
-        gap: u32,
+        /// Whether a frame was due while the document was render-blocked, which comes once it is not.
+        is_held: u32,
         /// The number of the last callback.
         pub last: u32,
         /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
@@ -140,7 +141,8 @@ pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
 }
 
 /// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes, its styles
-/// may have something move or an element has the focus, and one where an element asks for it and no sheet is waited for.
+/// may have something move or an element has the focus, one where an element asks for it and
+/// no sheet is waited for, and the one that was held.
 pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let (all, document) = (
         tasks::of(interpreter, mem),
@@ -152,10 +154,13 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         return;
     }
     let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
-    let is_open = mem.get(all).blocking == 0;
+    let is_open = !tasks::is_render_blocked(interpreter, mem);
+    if of.is_held != 0 && is_open {
+        return ask(interpreter, mem);
+    }
     let is_changed = Changes::count(mem, document) != of.seen
         && (is_watched || is_open && (of.anchored != 0 || animation::may_begin(interpreter, mem)));
-    let is_asked = is_open && kept::has_candidates(mem, document);
+    let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
     if is_changed || is_asked || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
     }
@@ -210,8 +215,7 @@ fn anchor(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Node>> {
         mem.edit(r).anchored = 0;
         return None;
     }
-    let is_open = mem.get(tasks::of(interpreter, mem)).blocking == 0;
-    found.filter(|_| is_open)
+    found
 }
 
 /// "A non-interrupted scroll result".
@@ -271,7 +275,13 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         // "Flush autofocus candidates".
         0 => {
-            s.mem.edit(all).is_framed = 0;
+            // §8.1.7.3: a document that is render-blocked is none of those that are updated.
+            let is_held = tasks::is_render_blocked(s.interpreter, s.mem);
+            let of = s.mem.edit(all);
+            (of.is_framed, of.is_held) = (0, is_held.into());
+            if is_held {
+                return Next::Return(Value::UNDEFINED);
+            }
             let document = window::document(s.interpreter, s.mem);
             match kept::has_candidates(s.mem, document) {
                 true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, RESIZES),
