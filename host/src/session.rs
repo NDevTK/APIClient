@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Brand, Browser, Did, Hints, How, Input, Key as OfKey, Keys, Opens,
-    Size, Target, Window,
+    Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
+    Opens, Size, Target, Window,
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
@@ -571,6 +571,7 @@ impl Session {
                 ..document
             }),
             is_posted: to.body.is_some(),
+            document: None,
         };
         self.load(entry, CacheMode::Default, navigation, false, Some(form));
     }
@@ -921,6 +922,11 @@ impl Session {
     fn toolbar(&mut self, act: Act) {
         let view = self.view.as_mut().expect("the person acts in a window");
         let traverse = |session: &mut Session, by| {
+            let page = session.solved.filter(|_| session.history.is_within(by));
+            let goes = Input::Goes { delta: Delta(by) };
+            if page.is_some_and(|page| session.solving.person(page, goes)) {
+                return;
+            }
             if let Some((navigation, entry)) = session.history.traverse_by_delta(by, true) {
                 session.load(entry, CacheMode::Default, navigation, true, None);
             }

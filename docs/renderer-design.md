@@ -381,7 +381,7 @@ this list in the commit that brings it back.
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
 | Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
-| Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
+| The scroll place of an entry whose document loads again, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
 | The tab strip and toolbar in real type | `chrome.rs`, `chrome_document.rs` | the host's own drawing (`docs/spec/host.md`) |
 | The panel in real type | `panel_document.rs` | a renderer for the zone's own documents |

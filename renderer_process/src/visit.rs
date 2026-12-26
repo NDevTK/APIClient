@@ -104,6 +104,7 @@ pub fn done(input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(sizes(window)),
         Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Goes { delta } => Input::Goes(delta.0),
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
             key: key.key.to_string(),

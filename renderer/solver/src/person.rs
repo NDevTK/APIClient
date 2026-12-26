@@ -15,6 +15,8 @@ pub enum Input {
     Window(Window),
     Pointer(Pointer),
     Key(Typed),
+    /// So many entries on in the session history.
+    Goes(i32),
 }
 
 /// A `Key` with its texts.
@@ -46,8 +48,9 @@ impl Input {
         true
     }
 
-    fn changes(&self) -> Changed<'_> {
-        match self {
+    /// What of the page's window or its person changes, or how far it goes on in the session history.
+    fn changes(&self) -> Result<Changed<'_>, i32> {
+        Ok(match self {
             Input::Window(window) => Changed::Window(*window),
             Input::Pointer(pointer) => Changed::Pointer(*pointer),
             Input::Key(of) => Changed::Key(Key {
@@ -60,7 +63,8 @@ impl Input {
                 text: &of.text,
                 keys: of.keys,
             }),
-        }
+            Input::Goes(delta) => return Err(*delta),
+        })
     }
 }
 
@@ -138,7 +142,10 @@ impl Explorer<'_> {
             Next::Input => {
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");
                 self.pages.pass(&mut self.world, at - now);
-                self.pages.changed(&mut self.world, &input.changes());
+                match input.changes() {
+                    Ok(changed) => self.pages.changed(&mut self.world, &changed),
+                    Err(delta) => self.pages.go(&mut self.world, delta),
+                }
             }
         }
         true

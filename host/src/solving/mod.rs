@@ -525,14 +525,16 @@ impl Solving {
         }
     }
 
-    /// The person does this to a page, now.
-    pub fn person(&mut self, id: PageId, input: Input) {
+    /// The person does this to a page, now. Whether there is a visit that takes it.
+    pub fn person(&mut self, id: PageId, input: Input) -> bool {
         let Some(page) = self.pages.get_mut(&id) else {
-            return;
+            return false;
         };
         let at = page.at(Instant::now());
         let visit = page.visit.as_mut();
-        if let Some(visit) = visit.filter(|visit| visit.state != State::Ends) {
+        let visit = visit.filter(|visit| visit.state != State::Ends);
+        let is_taken = visit.is_some();
+        if let Some(visit) = visit {
             visit.inputs += 1;
             visit.renderer.say(&ToRenderer::Input {
                 document: DOCUMENT,
@@ -543,6 +545,7 @@ impl Solving {
                 visit.state = State::Rests(Waits::Paths);
             }
         }
+        is_taken
     }
 
     /// Whose renderer is this peer of the pump.
