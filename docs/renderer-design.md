@@ -493,22 +493,12 @@ which writes down what no one could make again. A world's maps go with its last 
 | All elements of a saved page | the same, beside Chrome's style recalculation of that page |
 | Correct styles | every longhand of every element of the saved pages is what Chrome 159's `getComputedStyle` gives, and each difference is settled |
 
-## 14. What of the host was made for the C engine
+## 14. What the person had and has not got back
 
-About a third of the host's own code (`host/src`, `host/zone`, `host/engine`) exists because of the C engine's form. It goes with the
-step that ends its reason, and is not carried over as it is:
-
-| Today | Why it is so | Instead |
-|---|---|---|
-| `host/engine`: wasmtime, the module cache, the linear memory, the spill store, paint ahead | an instance of WebAssembly is stepped | a program in the sandbox; its own heap, ceiling and tiles |
-| `session.rs`, one file of 9,000 lines: step an instance, then pull its lines, requests and notices | the engine answers calls | one handler for each kind of message, in the file of its family |
-| `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
-| `serde_json` in the host | convenience | gone with the text forms, or our own where a log line or a proof needs one |
-
-What was designed for the browser and not for that engine is kept: the sandbox, the network stack, the egress decision, the history,
-the record store's rules, the confirmations and the window. Some of it left with the C engine, because nothing drew a page or took
-an act on one, and it comes back from the history at `a76bbe4347`, not written anew, each with the message of section 12 that it works
-on. A row leaves this list in the commit that brings it back.
+The sandbox, the network stack, the egress decision, the history, the record store's rules, the confirmations and the window were
+designed for the browser and stand. Some of what they had left with the C engine, because nothing drew a page or took an act on one,
+and it comes back from the history at `a76bbe4347`, not written anew, each with the message of section 12 that it works on. A row leaves
+this list in the commit that brings it back.
 
 | What the person had | Its file there | Comes back with |
 |---|---|---|
