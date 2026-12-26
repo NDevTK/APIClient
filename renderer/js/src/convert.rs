@@ -1275,10 +1275,11 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// The text of the value `is` that `of` has, whose units say that they came from an unknown if it is one.
-fn said_of(store: &Store, mem: &mut Mem, of: Value, is: Value) -> Result<Value, Fault> {
+/// The text of the value `is` that `of` has, whose units say that they came from an unknown if it is one: what the path settled it to be may
+/// be no text at all, as the `undefined` of a member that is not there, and a reader is to see that nobody wrote those words.
+pub fn said_of(store: &Store, mem: &mut Mem, of: Value, is: Value) -> Result<Value, Fault> {
     let text = operate::text_of(mem, is)?;
-    match as_unknown(of).filter(|_| unknown::known(mem, of).is_none()) {
+    match as_unknown(of) {
         Some(of) if !text::has_parts(store, mem, text) => {
             Ok(text::in_place_of(store, mem, of, text))
         }

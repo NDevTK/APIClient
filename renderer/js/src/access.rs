@@ -107,6 +107,11 @@ impl Interpreter<'_> {
             return Ok(unknown::known(mem, a).unwrap_or(a));
         }
         let store = self.store;
+        if how == Unary::Text
+            && let Some(is) = unknown::known(mem, a)
+        {
+            return convert::said_of(store, mem, a, is);
+        }
         let v = unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))?;
         match how {
             Unary::Text => unknown::always(mem, v, Sort::Text),
