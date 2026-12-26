@@ -2,8 +2,9 @@
 //! ChaCha20-based header protection, the mask five bytes of keystream whose counter is the sample's first four
 //! bytes, little endian, and whose nonce is the rest (RFC 9001 §5.4.4 ChaCha20-Based Header Protection).
 
-use super::aead_base_encrypter::{AeadAlgorithm, AeadBaseEncrypter};
+use super::aead_base_encrypter::AeadBaseEncrypter;
 use crate::crypto::chacha::crypto_chacha_20;
+use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
 
 /// The sample's length.
@@ -29,7 +30,7 @@ pub struct ChaChaBaseEncrypter {
 
 impl ChaChaBaseEncrypter {
     pub fn new(
-        algorithm: AeadAlgorithm,
+        algorithm: EvpAead,
         key_size: usize,
         auth_tag_size: usize,
         nonce_size: usize,

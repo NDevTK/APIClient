@@ -1,11 +1,12 @@
-//! testing/net_stack_constant_time.sh's driver: the ML-KEM-768 port's decapsulation run with the whole
-//! decapsulation key marked undefined to Valgrind's Memcheck, as BoringSSL's constant-time validation marks a
-//! secret (CONSTTIME_SECRET). Memcheck reports a conditional jump, or a memory address, computed from an
-//! undefined value, so a run with no report shows the compiled decapsulation has no branch or index that
-//! depends on the key. Outside Valgrind the requests are no-ops.
+//! testing/net_stack_constant_time.sh's driver: a primitive of crypto/ or of host/net_stack's crypto run with its secrets marked
+//! undefined to Valgrind's Memcheck, as BoringSSL's constant-time validation marks them (CONSTTIME_SECRET). Memcheck
+//! reports a conditional jump, or a memory address, computed from an undefined value, so a run with no report shows
+//! that the compiled code has no branch or index that depends on a secret. Outside Valgrind the requests are no-ops.
 //!
-//!   mlkem_constant_time decap | control
+//!   crypto_constant_time <mode>
 //!
+//! `decap` is ML-KEM-768's decapsulation with the whole decapsulation key, and `aes` is AES's key schedule, its CBC
+//! both ways and its GCM with the key and the text, by the CPU's instructions as Valgrind has them and without them.
 //! `control` branches on a marked byte, which Memcheck must report: the positive control that the marking is
 //! armed.
 
@@ -13,6 +14,8 @@ use apiclient_net_stack::crypto::fipsmodule::mlkem::{
     MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey, mlkem768_decap,
     mlkem768_generate_key_external_seed,
 };
+use crypto::aes::AesKey;
+use crypto::aes::gcm::AesGcm;
 
 /// memcheck.h's VG_USERREQ__MAKE_MEM_UNDEFINED and VG_USERREQ__MAKE_MEM_DEFINED: VG_USERREQ_TOOL_BASE('M', 'C')
 /// plus one and two.
@@ -63,10 +66,37 @@ fn declassify<T: ?Sized>(value: &T) {
     );
 }
 
+fn aes() {
+    let (nonce, ivec) = ([3u8; 12], [5u8; 16]);
+    for size in [16, 32] {
+        let key: Vec<u8> = (0..size).collect();
+        secret(&key[..]);
+        for make in [AesKey::new, AesKey::portable] {
+            let key = make(&key).expect("a key of AES");
+            let mut blocks = [[7u8; 16]; 11];
+            secret(&blocks);
+            key.cbc_encrypt(&ivec, &mut blocks);
+            key.cbc_decrypt(&ivec, &mut blocks);
+            key.encrypt(&mut blocks[0]);
+            declassify(&blocks);
+            println!("aes {size}: {:02x?}", &blocks[0][..8]);
+        }
+        for make in [AesGcm::new, AesGcm::portable] {
+            let gcm = make(&key).expect("a key of AES");
+            let mut text = [9u8; 300];
+            secret(&text);
+            let tag = gcm.seal(&nonce, b"header", &mut text);
+            declassify(&text);
+            declassify(&tag);
+            println!("gcm {size}: {:02x?} {:02x?}", &text[..8], &tag[..8]);
+        }
+    }
+}
+
 fn main() {
     let mode = std::env::args()
         .nth(1)
-        .expect("usage: mlkem_constant_time decap | control");
+        .expect("usage: crypto_constant_time <mode>");
     let seed: [u8; 64] = std::array::from_fn(|i| i as u8);
     let mut public_key = [0u8; MLKEM768_PUBLIC_KEY_BYTES];
     let key: Box<Mlkem768PrivateKey> = mlkem768_generate_key_external_seed(&mut public_key, &seed);
@@ -79,6 +109,7 @@ fn main() {
             declassify(&*key);
             println!("decap: {:02x?}", &shared_secret[..8]);
         }
+        "aes" => aes(),
         "control" => {
             let mut byte = [seed[0]];
             secret(&byte);

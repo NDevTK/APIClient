@@ -11,6 +11,13 @@ pub fn crypto_memcmp(a: &[u8], b: &[u8]) -> i32 {
     i32::from(x)
 }
 
+/// OPENSSL_cleanse (crypto/mem.cc): zeros that the compiler does not leave out though nobody reads them. BoringSSL's empty asm statement is
+/// unsafe code, and black_box is Rust's safe equivalent, as in `internal`.
+pub fn openssl_cleanse(bytes: &mut [u8]) {
+    bytes.fill(0);
+    core::hint::black_box(bytes);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,55 +1,27 @@
 //! quiche/quic/core/crypto/aes_base_encrypter.cc at ac027f30: an AES-GCM encrypter with AES-based header
 //! protection, the mask the sample's AES-ECB encryption (RFC 9001 §5.4.3 AES-Based Header Protection).
 
-use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
-use aes::{Aes128, Aes256};
-
-use super::aead_base_encrypter::{AeadAlgorithm, AeadBaseEncrypter};
+use super::aead_base_encrypter::AeadBaseEncrypter;
+use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
+use crypto::aes::{AES_BLOCK_SIZE, AesKey};
 
-/// AES_BLOCK_SIZE, the sample's length.
-pub const AES_BLOCK_SIZE: usize = 16;
-
-/// The header protection key's AES key schedule (pne_key_).
-pub(crate) enum AesHeaderProtectionKey {
-    Aes128(Box<Aes128>),
-    Aes256(Box<Aes256>),
-}
-
-impl AesHeaderProtectionKey {
-    /// AES_set_encrypt_key: None for a key of neither 16 nor 32 bytes.
-    pub(crate) fn new(key: &[u8]) -> Option<Self> {
-        match key.len() {
-            16 => Aes128::new_from_slice(key)
-                .ok()
-                .map(|k| Self::Aes128(Box::new(k))),
-            32 => Aes256::new_from_slice(key)
-                .ok()
-                .map(|k| Self::Aes256(Box::new(k))),
-            _ => None,
-        }
-    }
-
-    /// AES_encrypt of one block: the mask of `sample`.
-    pub(crate) fn mask(&self, sample: &[u8; AES_BLOCK_SIZE]) -> Vec<u8> {
-        let mut block = Array::from(*sample);
-        match self {
-            Self::Aes128(k) => k.encrypt_block(&mut block),
-            Self::Aes256(k) => k.encrypt_block(&mut block),
-        }
-        block.to_vec()
-    }
+/// The mask of a sample: its encryption by the header protection key, whose schedule is `pne_key`.
+pub(crate) fn mask(pne_key: &AesKey, sample: &[u8; AES_BLOCK_SIZE]) -> Vec<u8> {
+    let mut block = *sample;
+    pne_key.encrypt(&mut block);
+    block.to_vec()
 }
 
 /// AesBaseEncrypter.
 pub struct AesBaseEncrypter {
     pub(crate) aead: AeadBaseEncrypter,
-    pne_key: Option<AesHeaderProtectionKey>,
+    pne_key: Option<AesKey>,
 }
 
 impl AesBaseEncrypter {
     pub fn new(
-        algorithm: AeadAlgorithm,
+        algorithm: EvpAead,
         key_size: usize,
         auth_tag_size: usize,
         nonce_size: usize,
@@ -69,7 +41,7 @@ impl AesBaseEncrypter {
             ));
             return false;
         }
-        self.pne_key = AesHeaderProtectionKey::new(key);
+        self.pne_key = AesKey::new(key);
         self.pne_key.is_some()
     }
 
@@ -77,7 +49,7 @@ impl AesBaseEncrypter {
     /// the header protection key is set.
     pub fn generate_header_protection_mask(&self, sample: &[u8]) -> Vec<u8> {
         match (<&[u8; AES_BLOCK_SIZE]>::try_from(sample), &self.pne_key) {
-            (Ok(sample), Some(pne_key)) => pne_key.mask(sample),
+            (Ok(sample), Some(pne_key)) => mask(pne_key, sample),
             _ => Vec::new(),
         }
     }

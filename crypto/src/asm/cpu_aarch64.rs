@@ -19,3 +19,13 @@ pub fn crypto_is_armv8_sha256_capable() -> bool {
 pub fn crypto_is_armv8_sha512_capable() -> bool {
     cfg!(target_feature = "sha3") || std::arch::is_aarch64_feature_detected!("sha3")
 }
+
+/// CRYPTO_is_ARMv8_AES_capable. Rust names one feature for FEAT_AES and FEAT_PMULL.
+pub fn crypto_is_armv8_aes_capable() -> bool {
+    cfg!(target_feature = "aes") || std::arch::is_aarch64_feature_detected!("aes")
+}
+
+/// CRYPTO_is_ARMv8_PMULL_capable.
+pub fn crypto_is_armv8_pmull_capable() -> bool {
+    crypto_is_armv8_aes_capable()
+}

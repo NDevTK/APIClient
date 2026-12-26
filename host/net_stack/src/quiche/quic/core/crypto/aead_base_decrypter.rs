@@ -2,13 +2,12 @@
 //! nonce made as the encrypter makes it (RFC 9001 §5.3 AEAD Usage). Only the IETF nonce construction is ported:
 //! gQUIC's nonce prefix and its preliminary key with the diversification nonce are not.
 
-use super::aead_base_encrypter::{
-    AUTH_TAG_SIZE, AeadAlgorithm, EvpAeadCtx, MAX_KEY_SIZE, MAX_NONCE_SIZE, packet_nonce,
-};
+use super::aead_base_encrypter::{AUTH_TAG_SIZE, MAX_KEY_SIZE, MAX_NONCE_SIZE, packet_nonce};
+use crate::crypto::fipsmodule::cipher::{EvpAead, EvpAeadCtx};
 
 /// AeadBaseDecrypter: an IETF QUIC decrypter's AEAD, key and IV.
 pub struct AeadBaseDecrypter {
-    algorithm: AeadAlgorithm,
+    algorithm: EvpAead,
     key_size: usize,
     auth_tag_size: usize,
     nonce_size: usize,
@@ -19,7 +18,7 @@ pub struct AeadBaseDecrypter {
 
 impl AeadBaseDecrypter {
     pub fn new(
-        algorithm: AeadAlgorithm,
+        algorithm: EvpAead,
         key_size: usize,
         auth_tag_size: usize,
         nonce_size: usize,
@@ -78,9 +77,12 @@ impl AeadBaseDecrypter {
             return None;
         }
         let nonce = packet_nonce(&self.iv, packet_number);
-        self.ctx
-            .as_ref()?
-            .open(&nonce, associated_data, ciphertext, output)
+        let (sealed, tag) = ciphertext.split_last_chunk::<AUTH_TAG_SIZE>()?;
+        let plaintext = output.get_mut(..sealed.len())?;
+        plaintext.copy_from_slice(sealed);
+        let ctx = self.ctx.as_ref()?;
+        ctx.open(&nonce, associated_data, plaintext, tag)
+            .then_some(sealed.len())
     }
 
     pub fn get_key_size(&self) -> usize {

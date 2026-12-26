@@ -135,3 +135,23 @@ pub fn crypto_is_bmi2_capable() -> bool {
 pub fn crypto_is_x86_sha_capable() -> bool {
     cfg!(target_feature = "sha") || openssl_get_ia32cap(2) & (1 << 29) != 0
 }
+
+/// CRYPTO_is_PCLMUL_capable.
+pub fn crypto_is_pclmul_capable() -> bool {
+    cfg!(target_feature = "pclmulqdq") || openssl_get_ia32cap(1) & (1 << 1) != 0
+}
+
+/// CRYPTO_is_AESNI_capable.
+pub fn crypto_is_aesni_capable() -> bool {
+    cfg!(target_feature = "aes") || openssl_get_ia32cap(1) & (1 << 25) != 0
+}
+
+/// CRYPTO_is_VAES_capable.
+pub fn crypto_is_vaes_capable() -> bool {
+    cfg!(target_feature = "vaes") || openssl_get_ia32cap(3) & (1 << 9) != 0
+}
+
+/// CRYPTO_is_VPCLMULQDQ_capable.
+pub fn crypto_is_vpclmulqdq_capable() -> bool {
+    cfg!(target_feature = "vpclmulqdq") || openssl_get_ia32cap(3) & (1 << 10) != 0
+}

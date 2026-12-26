@@ -3,6 +3,7 @@
 //! between two of them that is plain bytes: who computes can stop behind any block, keep the state with everything else it keeps, and go on
 //! later, on another machine as well, since each path of `asm` gives the same bytes as the portable one.
 
+pub mod aes;
 #[allow(unsafe_code)]
 mod asm;
 pub mod digest;
