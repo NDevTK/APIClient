@@ -23,7 +23,7 @@ const REPOS = {
   boringssl: { url: "https://boringssl.googlesource.com/boringssl/+/", pin: "boringssl_revision" },
 };
 /* Tracked files that name upstream sources without following them: vendored text, spec indexes and history. */
-const NOT_OURS = /^(tools\/specindex\/|testing\/test262\/|docs\/claude-record\.md|testing\/(corpus|tree_construction)\/)/;
+const NOT_OURS = /^(tools\/specindex\/|testing\/test262\/|testing\/(corpus|tree_construction)\/)/;
 /* Whose ports sit in which directory, for a name two repositories both hold. */
 const BORINGSSL_PORTS = /^host\/net_stack\/src\/(crypto|pki|ssl|third_party\/fiat)\//;
 

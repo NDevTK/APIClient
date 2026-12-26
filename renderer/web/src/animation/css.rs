@@ -4,11 +4,9 @@
 //! Such an event is wherever the styles are brought up for a frame or for who asks. What changed since the last one is what
 //! `Resolver` has made again.
 //!
-//! Residual. Not covered: transitions of custom properties and by the names of logical longhands; `@starting-style`; keyframes that a
-//! rule changes while they run; and the styles before a change in a world that is parked between the change and the next event. The
-//! next diffs build: a transition of a registered name; the style before the first one; the animations that a name's rule is in; and
-//! a park that has the old styles, as docs/renderer-design.md §13 has it. Absence shows as: a panel that opens at once where another
-//! browser has it slide, and a path that waits for `transitionend` behind a park.
+//! Residual. Not covered: transitions of custom properties and by the names of logical longhands; `@starting-style`; and keyframes that a
+//! rule changes while they run. The next diffs build: a transition of a registered name; the style before the first one; and the
+//! animations that a name's rule is in. Absence shows as: a panel that opens at once where another browser has it slide.
 
 use super::members::part;
 use super::timing::{Fill, Phase, Timing};

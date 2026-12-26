@@ -251,13 +251,15 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Missed(_) if ["focus", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
+        let beside = parks.then(|| pages.beside(&mut world));
         let other = world.fork();
         let stands = world.switch(other);
-        if parks {
+        if let Some(beside) = beside {
             let parked = stands.park(&opened);
             drop((stands, world.switch(opened)));
             let resumed = world.resume(&parked);
             opened = world.switch(resumed);
+            pages.back(&mut world, &beside);
         }
         world.collect_all();
     }
@@ -267,10 +269,6 @@ fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
-        // A park leaves the styles of before a change behind: see the residual in web/src/animation/css.rs.
-        if parks && name.starts_with("animations") {
-            continue;
-        }
         // What is made of the page's address prints as one from outside.
         let found = run(name, quantum, parks).into_iter();
         let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();

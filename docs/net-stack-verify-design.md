@@ -1,21 +1,20 @@
-# G2 design — certificate verification as Chrome 155.0.8059.84 runs it
+# Certificate verification, as Chrome runs it
 
-Base: origin/main 5ae51dc84. How each claim was obtained:
-- **fetched**: read from bytes fetched with curl. Approved by the coordinator after net7's first draft, with its notes on AIA egress and the revocation default folded in.
+How each claim was obtained:
+- **fetched**: read from bytes fetched with curl.
   - Chromium sources are at tag 155.0.8059.84, where these readings were taken; the port follows `tools/followed_chromium.json`, and each file's header names its tag.
   - BoringSSL sources are at b780f192ce515ed8ed358f6c0947bd7acce438b9, the boringssl_revision in that tag's DEPS. The pki/ sources likewise.
-- **crate**: read in the rustls-webpki 0.103.17 .crate from static.crates.io.
 - **inferred**: stated as inferred.
 
 
-## 0. What already exists (5ae51dc84)
+## 0. Where the handshake asks
 
 - The stack asks for a verdict. Every handshake pauses at `Wait::CertificateVerify`, and Ssl::do_handshake answers `HandshakeStatus::WantCertificateVerify`.
   - Where it pauses: TLS 1.2 after Certificate/CertificateStatus, again on resumption, and TLS 1.3 before CertificateVerify.
   - The caller reads `certificate_verify_session()` (the chain, the stapled OCSP response, the SCT list) and answers with `set_certificate_verify_result(Ok | Invalid { net_error })`.
   - This is SSL_CTX_set_custom_verify + ssl_verify_retry as Chrome uses them (SSLClientSocketImpl::VerifyCert / HandleVerifyResult, fetched).
   - An invalid answer is CERTIFICATE_VERIFY_FAILED with certificate_unknown, after the //net error.
-- What G2 builds is the thing that answers. The coordinator's rule applies: the network process's path to the verdict has no default "valid". The switch commit asserts that every WantCertificateVerify is answered by this verifier's result.
+- The verifier answers. The path to the verdict has no default "valid": every WantCertificateVerify is answered by its result.
 - tools/chrome_root_store.mjs writes the store's TLS anchors as one PEM. It drops every per-root constraint. A PEM cannot carry them, so the verifier reads root_store.textproto's data instead (section 2).
 
 ## 1. CertVerifyProcBuiltin semantics to reproduce (net/cert/cert_verify_proc_builtin.cc, fetched)
@@ -119,7 +118,7 @@ The verifier needs each anchor with everything listed above, so tools/chrome_roo
 - trust_anchor_id;
 - the enforce flags.
 
-The PEM bundle went with curl in the switch commit; a test's or an intercepting proxy's root reaches the verifier as
+A test's or an intercepting proxy's root reaches the verifier as
 InstanceParams.additional_trust_anchors (the zone's Configure, host/net/src/protocol.rs).
 
 How a constraint is evaluated:
@@ -138,55 +137,12 @@ Here:
 - **What a verification is given.** The zone gives a session the newest installed set, and BuiltinCRLSet until one is installed, as Chrome holds it until its component arrives. Each flow records the digest it verified with (section 4), so a replayed flow verifies with the same set.
 - The network process parses the file (CRLSet::Parse, with base::JSONReader for its header), as the bytes are a parser's input wherever they came from.
 
-## 3. Fork rustls-webpki or port BoringSSL pki/: port pki/
+## 3. A port of BoringSSL's pki/
 
-Design §3 proposed a rustls-webpki fork. The evidence goes the other way:
-
-### What rustls-webpki 0.103.17 lacks (crate)
-- **No certificate-policy processing.** A grep for certificatePolicies, policy mapping and inhibit over src/ finds nothing.
-  - A chain whose intermediate carries requireExplicitPolicy with no valid policy, or a mapping-inhibited one, is accepted there and refused by Chrome's verify_certificate_chain.cc (RFC 5280 §6.1.3–6.1.5).
-  - That is a server Chrome refuses and we would talk to: the MITM class G2 exists for.
-  - EV and QWAC also need the policy tree.
-- **No anchor constraints or anchor-expiry enforcement**, no AIA and no OCSP.
-- **No best-invalid-path selection.** It returns the first error, so Chrome's cert_status bits, and the net error the error page shows, cannot be derived.
-- **No MTC anchors.**
-- **Path building is different.** It recurses with a budget (Budget: build_chain_calls and signatures). Chrome's is BoringSSL's iterative builder: iteration limit 20, issuer prioritization by key ID/name/serial (path_builder_unittest/key_id_prioritization), and a deadline. Which path is found first decides which error is reported, and whether a valid path is found before the limit.
-
-A fork would replace the parser's model, the path builder, the chain verifier and the error model, which is nearly all of it.
-
-### What the port is
-- pki/ at b780f192, without tests, is 70 files and 17,274 lines (`wc -l` over the fetched .cc/.h).
-- The size is dominated by:
-  - verify_certificate_chain.cc 2250
-  - ocsp.cc 1138
-  - parse_certificate.cc 1034
-  - name_constraints.cc 720
-  - crl.cc 690
-  - signature_algorithm.cc 496
-  - parse_values.cc 485
-  - verify_name_match.cc 448
-  - certificate_policies.cc 401
-  - merkle_tree.cc 399
-- This is the same choice the stack made for TLS (docs/net-stack-design.md §2: port the code Chrome runs, cite each site).
-- The DER reader is the stack's Cbs (bytestring.rs), already shaped as CBS.
-- Signature verification reuses ssl_privkey's PeerKey verifiers, whose primitives G3's vectors cover.
-
-### Placement
-- The port is `host/net_stack/src/pki/`, one file per BoringSSL file, named as in BoringSSL.
-- Chrome's net/cert layer goes in `host/net_stack/src/cert/`: cert_verify_proc_builtin.rs, trust_store_chrome.rs (generated table), ct_policy_enforcer.rs, crl_set.rs, cert_issuer_source_aia.rs.
-- There is no third_party fork, so design §3's rustls-webpki line is withdrawn.
-
-### Order: biggest mechanism first, each step against its oracle
-1. pki parse layer: input/parser, parse_values, parse_certificate, parsed_certificate, general_names, signature_algorithm, verify_signed_data over PeerKey.
-2. verify_certificate_chain + name_constraints + certificate_policies + extended_key_usage + verify_name_match.
-3. path_builder + trust_store(_in_memory/_collection) + cert_issuer_source_static + simple_path_builder_delegate.
-4. net/cert: CertVerifyProcBuiltin's delegate, AssignVerifyResult, cert_status, net errors, VerifyNameMatch on the hostname.
-5. TrustStoreChrome from the generated table, with CheckChromeRootConstraints.
-6. CT: SCT parsing, log list, ChromeCTPolicyEnforcer.
-7. CRLSet; ocsp.cc for stapled results; AIA via the zone (section 4).
-8. MTC (merkle_tree.cc, plants07 anchors).
-
-Each step is a residual at the verifier's entry until built. The entry DFAILs (debug_assert) on a construct it does not handle. It never answers "valid" for one.
+The verifier is `host/net_stack/src/pki`, ported file by file from BoringSSL's pki/, with Chromium's net/cert above it. A library for the
+job (rustls-webpki 0.103.17 was read) has no certificate policies, no constraints of an anchor and no enforcement of its expiry, no AIA, no
+OCSP, no Merkle tree certificates, another way of building paths, and answers with its first error, where Chrome's status and the error it
+shows come from the best path that failed.
 
 ## 4. Where it runs and where its state lives
 
@@ -238,13 +194,7 @@ Each step is a residual at the verifier's entry until built. The entry DFAILs (d
 | Differential against Chrome 155 | testing/tls_server_oracle-style rows, a local server per chain, with Chrome for Testing as the reference | Compares the net error Chrome shows with ours per chain: expired, wrong host, SHA-1 intermediate, name-constrained, policy-constrained, CT-missing on a known root (via a test root marked known), AIA-missing intermediate. Real sites come last, as wire_native readings. |
 | Gate G4 | A cargo-fuzz target per parser: parse_certificate, parse_name, general_names, name_constraints, certificate_policies, ocsp, crl, SCT list, CRLSet | Added as each lands. |
 
-G2 holds when:
+It holds when:
 - every pki/testdata case and net/data case the ported scope covers agrees;
 - excluded cases are listed with reasons (for example, client-auth-only cases);
 - the differential rows read 0 differences.
-
-## 6. Push-back on the brief and on the earlier design
-
-- **rustls-webpki fork:** replaced by the pki/ port. Evidence in section 3.
-- **"Revocation as Chrome does it":** online OCSP/CRL is off in default Chrome (rev_checking_enabled is managed-only and false otherwise; bytes fetched and pasted in section 1). Building online checking first would be work no swept page reaches. The CRLSet and the stapled-OCSP parse come first.
-- **"AIA fetching as a zone-decided send":** agreed. It needs no new process state, because verification is already a suspended handshake wait. Its egress discriminator is inherited from the request it serves (section 4).
