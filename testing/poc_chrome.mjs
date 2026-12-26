@@ -81,11 +81,11 @@ function unperformable(f) {
   if (!/^https?:/.test(open.address)) return `the record opens ${open.address.slice(0, 40)}, which is no page of the victim's`;
   if (open.referrer) {
     const at = new URL(open.referrer);
-    if (!('.' + at.hostname).endsWith('.' + ATTACKER_SITE)) return `an attacker's page at ${at.origin}, which is not served here`;
+    if (HOSTS.includes(at.hostname)) return `an attacker's page at ${at.origin}, which is a target's`;
   }
   const posts = f.attack.filter((s) => s.step === 'post');
   for (const p of posts) {
-    if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
+    if (p.origin && HOSTS.includes(new URL(p.origin).hostname)) return `a message from ${p.origin}, which is a target's`;
     if (p.origin !== posts[0].origin) return 'messages from two origins';
   }
   for (const s of f.attack) if (!['open', 'post', 'serve', 'file', 'act'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
@@ -318,18 +318,20 @@ async function perform(o, attacker, [secure, plain], row, id) {
   if (no) return { fired: false, performed: false, why: no };
   const shows = shownBy(f), posts = f.attack.filter((s) => s.step === 'post');
   const page = open.referrer ?? (posts.length && posts[0].origin ? posts[0].origin + '/' : `https://${ATTACKER_SITE}/start`);
+  // Another host than the usual one is a name that the record says somebody has to register.
+  const hosts = [ATTACKER_SITE, `*.${ATTACKER_SITE}`, new URL(page).hostname];
   const plan = { id, page: new URL(page).href, address: open.address, name: open.name, referrer: !!open.referrer, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
                  serves: f.attack.filter((s) => s.step === 'serve'),
                  opens: personActs(f).filter((a) => a.kind === 'open').map(({ address, window }) => ({ address, window })) };
   attacker.start(plan);
   const port = await freePort();
   const proxy = process.env.HTTPS_PROXY ? [`--proxy-server=${new URL(process.env.HTTPS_PROXY).host}`,
-    `--proxy-bypass-list=${ATTACKER_SITE};*.${ATTACKER_SITE}`] : [];
+    `--proxy-bypass-list=${hosts.join(';')}`] : [];
   const chrome = launchChrome(o.chrome, 'about:blank', [`--remote-debugging-port=${port}`, ...proxy,
     `--ignore-certificate-errors-spki-list=${attacker.spki}`,
     // The attacker's server is a public one, which Local Network Access would not take a loopback address for.
     `--ip-address-space-overrides=127.0.0.1:${secure}=public,127.0.0.1:${plain}=public`,
-    `--host-resolver-rules=${[ATTACKER_SITE, `*.${ATTACKER_SITE}`].flatMap((h) => [`MAP ${h}:443 127.0.0.1:${secure}`, `MAP ${h}:80 127.0.0.1:${plain}`]).join(',')}`]);
+    `--host-resolver-rules=${hosts.flatMap((h) => [`MAP ${h}:443 127.0.0.1:${secure}`, `MAP ${h}:80 127.0.0.1:${plain}`]).join(',')}`]);
   try {
     const devtools = await Devtools.connect(port);
     const blank = await devtools.page((t) => t.url === 'about:blank');
