@@ -11,13 +11,14 @@ use crate::form;
 use crate::fragment::{Away, Fragment, FragmentId, Line, Loose, Parts, Piece, Point, Shows, Strut};
 use crate::grid::{self, Drawn};
 use crate::lines::{Boxed, Breaker, Breaking, Faces, Measured, aligned, intrinsic, line_height};
+use crate::lists;
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT, Side, Sides,
     Size, TOP, TextStyle,
 };
-use crate::tree::{Content, Inline, Item, Natural};
+use crate::tree::{BoxNode, Content, Inline, Item, Natural};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
@@ -226,6 +227,8 @@ pub(crate) struct State {
     pub(crate) drawn: Option<Arc<Drawn>>,
     /// What is a share of its height is one of the height around it.
     passes: bool,
+    /// Its text goes from the right.
+    is_rtl: bool,
 }
 
 /// A place for a child, by which floats are beside it.
@@ -643,17 +646,22 @@ impl Layouter {
             Content::Blocks(kids) => {
                 if let Some(done) = run.done.take().filter(|_| state.at > 0) {
                     let id = kids[state.at - 1];
-                    let style = &contents.get(id).style;
+                    let own = contents.get(id);
                     let kid = self.get(done).clone();
                     let tried = state.tried.take();
-                    match state.stands(style, &kid, None, tried) {
-                        Stands::There(at) => state.place(style, done, &kid, at),
-                        Stands::Again(tried) => {
-                            let space = self.space_at(state, style, &kid, tried);
-                            state.tried = Some(tried);
-                            run.stack.push(Frame::Layout(layout));
-                            self.lay(run, id, space);
-                            return;
+                    if own.style.is_marker {
+                        let start = beside(own, faces, kid.size[0]);
+                        state.put_beside(done, &kid, start);
+                    } else {
+                        match state.stands(&own.style, &kid, None, tried) {
+                            Stands::There(at) => state.place(&own.style, done, &kid, at),
+                            Stands::Again(tried) => {
+                                let space = self.space_at(state, &own.style, &kid, tried);
+                                state.tried = Some(tried);
+                                run.stack.push(Frame::Layout(layout));
+                                self.lay(run, id, space);
+                                return;
+                            }
                         }
                     }
                 }
@@ -665,7 +673,7 @@ impl Layouter {
                         continue;
                     }
                     let space = Space {
-                        fits: style.is_floating(),
+                        fits: style.is_floating() || style.is_marker,
                         ..state.inner
                     };
                     run.stack.push(Frame::Layout(layout));
@@ -765,6 +773,16 @@ impl Layouter {
                         piece.at[0] += corner[0];
                         piece.at[1] += corner[1];
                     }
+                }
+                let last = inline.items.last();
+                if let Some(Item::Aside(marker)) = last
+                    && contents.get(*marker).style.is_marker
+                {
+                    let kid = state.boxes.last().and_then(Option::as_ref);
+                    let kid = kid.expect("it is laid out").fragment.clone();
+                    let start = beside(contents.get(*marker), faces, kid.size[0]);
+                    let item = inline.items.len() as u32 - 1;
+                    broken.height += state.beside_lines(&mut broken.lines, item, &kid, start);
                 }
                 let shifts = shifts(contents, inline, state.inner);
                 for piece in broken.lines.iter_mut().flat_map(|line| &mut line.pieces) {
@@ -1029,6 +1047,7 @@ impl Layouter {
             settled: None,
             drawn: None,
             passes,
+            is_rtl: node.text.is_rtl,
         };
         state.edges[TOP] += space.above;
         state.down += space.above;
@@ -1106,7 +1125,7 @@ impl Layouter {
                     .or(kids.get(measure.at))
                 {
                     let style = &contents.get(*kid).style;
-                    if !style.is_out_of_flow() {
+                    if !style.is_out_of_flow() && !style.is_marker {
                         let place = run.stack.len();
                         let widths = self.contribution(&mut run.stack, contents, *kid);
                         let Some(widths) = widths else {
@@ -1598,6 +1617,76 @@ impl State {
         self.kids.push((at, Some(id)));
     }
 
+    /// The marker of a list item stands on the first line in it, wherever that is, and what is there goes down where the marker is higher.
+    /// Without any it stands at the top, and the item is as high at least. As in Chrome 159.
+    fn put_beside(&mut self, id: FragmentId, kid: &Fragment, start: LayoutUnit) {
+        let own = kid.baselines[0].unwrap_or(kid.size[1]);
+        let mut top = LayoutUnit::ZERO;
+        if let Some(first) = self.baselines[0] {
+            let more = (own - first).or_zero();
+            top = first + more - own;
+            self.lower(more);
+            for (at, _) in &mut self.kids {
+                at[1] += more;
+            }
+        } else {
+            if self.is_through && !kid.size[1].is_zero() {
+                // The margins that stand before it stand behind it once more.
+                (self.is_through, self.open) = (false, self.before);
+            }
+            self.down = self.down.max(kid.size[1] - self.edges[BOTTOM]);
+        }
+        self.kids
+            .push(([self.left_from(start, kid.size[0]), top], Some(id)));
+    }
+
+    /// The same on lines, whose last piece is the marker's. How much higher they are together.
+    fn beside_lines(
+        &mut self,
+        lines: &mut [Line],
+        item: u32,
+        kid: &Fragment,
+        start: LayoutUnit,
+    ) -> LayoutUnit {
+        let own = kid.baselines[0].unwrap_or(kid.size[1]);
+        let first = lines.iter().find(|line| !line.height.is_zero());
+        let first = first.map_or(own, |line| line.baseline - self.edges[TOP]);
+        let more = (own - first).or_zero();
+        let at = [
+            self.left_from(start, kid.size[0]),
+            self.edges[TOP] + first + more - own,
+        ];
+        for line in lines {
+            line.top += more;
+            line.baseline += more;
+            for piece in &mut line.pieces {
+                match piece.item == item {
+                    true => piece.at = at,
+                    false => piece.at[1] += more,
+                }
+            }
+        }
+        more
+    }
+
+    /// What is there of the box goes so far down.
+    fn lower(&mut self, by: LayoutUnit) {
+        self.down += by;
+        self.reach[1] += by;
+        self.baselines = self.baselines.map(|of| of.map(|of| of + by));
+        for loose in &mut self.loose {
+            *loose = loose.moved([LayoutUnit::ZERO, by]);
+        }
+    }
+
+    /// The left of a box that is so wide and begins so far from where the border box does, whose text goes from there.
+    fn left_from(&self, start: LayoutUnit, width: LayoutUnit) -> LayoutUnit {
+        match self.is_rtl {
+            true => self.width - start - width,
+            false => start,
+        }
+    }
+
     /// Where a child that is out of the flow would stand: below what is there, or in a line there if it was inline.
     fn leave(&mut self, style: &BoxStyle, id: BoxId, text: &TextStyle) {
         // Of a box that is empty so far it is not known where it stands, and so nothing of its margins.
@@ -1859,6 +1948,19 @@ fn inline_area(style: &BoxStyle, [first, last]: [&Piece; 2]) -> Area {
         (end - start[axis]).or_zero()
     });
     [start, size]
+}
+
+/// How far from the start of its item a marker stands.
+fn beside(node: &BoxNode, faces: &mut dyn Faces, width: LayoutUnit) -> LayoutUnit {
+    let Content::Lines(inline) = &node.content else {
+        unreachable!("a marker has one line");
+    };
+    let mark = match &inline.items[..] {
+        [Item::Mark(mark, _)] => Some(*mark),
+        _ => None,
+    };
+    let size = node.text.font.size.get();
+    lists::start(mark, faces.metrics(&node.text), size, width)
 }
 
 /// css-overflow-3 §2.2 Scrollable Overflow: how far a box goes with one more in it, at a place, of a size and with what goes further.

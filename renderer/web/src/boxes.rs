@@ -17,6 +17,7 @@ use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, window};
 use renderer_base::Work;
+use renderer_css::counter_style::CounterStyles;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
@@ -303,6 +304,10 @@ impl Source for Sized<'_> {
 
     fn faces(&self) -> &Arc<PageFaces> {
         self.styled.faces()
+    }
+
+    fn counters(&self) -> &CounterStyles {
+        self.styled.counters()
     }
 
     fn value(&mut self, element: Ref<Node>) -> Vec<u16> {

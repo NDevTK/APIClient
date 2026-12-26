@@ -409,6 +409,11 @@ fn a_sheet_in_the_body_holds_the_parser_as_in_chrome() {
 }
 
 #[test]
+fn lists_are_numbered_and_change_as_in_chrome() {
+    check("lists");
+}
+
+#[test]
 fn sheets_import_others_as_in_chrome() {
     check("imports");
 }

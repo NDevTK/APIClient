@@ -306,7 +306,8 @@ impl Walk {
                     let kid = inside(found, *of, *fragment, kid, *by);
                     let style = kid.style(laid);
                     // Not to what floats or is out of the flow.
-                    let is_in_flow = !style.is_floating() && !style.is_out_of_flow();
+                    let is_in_flow =
+                        !style.is_floating() && !style.is_out_of_flow() && !style.is_marker;
                     let decoration = decoration.filter(|_| is_in_flow);
                     (Unit { decoration, ..kid }, Of::Child(group))
                 }));
