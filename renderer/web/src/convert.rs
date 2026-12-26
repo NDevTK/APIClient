@@ -493,6 +493,27 @@ fn defaults(store: &Store, mem: &mut Mem, of: &'static Dictionary) -> Value {
     Row::value(Row::of(mem, cells))
 }
 
+/// Web IDL §3.2.10 DOMString, of a cell of a machine, which goes on at the stage with a text there: that of an unknown is one whose units say
+/// so, as everywhere in the DOM.
+pub fn text_in(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
+    match now(s.interpreter, s.mem, renderer_idl::TEXT, s.at(cell)) {
+        Now::Is(v) => s.give(cell, v, then),
+        Now::Wrong(why) => s.type_error(&why),
+        Now::Gap(gap) => Next::Gap(gap),
+        Now::Asks(question) => Next::Ask(question),
+        Now::Runs => {
+            let again = s.stage();
+            text_by_page(s, cell, again)
+        }
+    }
+}
+
+/// The text that an object in a cell gives by the page's own code, which may be an unknown.
+fn text_by_page(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
+    let given = [s.at(cell), Value::int(Unary::Text as i32), Value::TRUE];
+    s.run(Machine::Unary, given, cell, then)
+}
+
 /// Converts the first cell to the type of the number in the second, for what the number in the third says (`Context`).
 pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
@@ -520,7 +541,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     match of {
         Type::Nullable(inner) => become_type(s, inner),
         Type::Text(_) | Type::Enumeration(..) => match stage {
-            1 => s.text_of(A, 0),
+            1 => text_by_page(s, A, 0),
             _ => unreachable!("a text is converted by the first stage"),
         },
         Type::Integer(..) | Type::Double(..) => {

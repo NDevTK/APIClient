@@ -7,6 +7,7 @@
 //! texts, and the animations, whose `animVal` is the base value. The diffs of the layout of SVG build them; until then such a member
 //! is absent, and a path that asks for a relative length ends by that name.
 
+use crate::convert;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does};
@@ -1556,7 +1557,7 @@ pub fn put(s: &mut Step<'_, '_>, list: Ref<Object>, index: u32) -> Next {
         return s.type_error(&why);
     }
     if of.is_none() && !text::is_text(given) {
-        return s.text_of(C, 1);
+        return convert::text_in(s, C, 1);
     }
     let arguments = [given];
     let mut call = Call {

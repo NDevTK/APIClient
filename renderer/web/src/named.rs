@@ -323,7 +323,7 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
         if s.at(C).as_symbol().is_some() {
             return s.type_error(&says("Cannot convert a Symbol value to a string"));
         }
-        return s.text_of(C, 1);
+        return convert::text_in(s, C, 1);
     }
     let value = s.at(C);
     let done = match of {
