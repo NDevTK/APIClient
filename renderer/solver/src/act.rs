@@ -157,7 +157,11 @@ impl Explorer<'_> {
 
     /// The page stands on this path. Another goes on from here for each thing that may be done to it.
     pub(crate) fn invites(&mut self, here: &Here) {
-        if here.aim.is_none() && !here.is_made_again() && !self.taken(here).is_empty() {
+        if here.aim.is_some() || here.is_made_again() {
+            return;
+        }
+        self.frames(here);
+        if !self.taken(here).is_empty() {
             self.waits_for(here, 0);
         }
     }

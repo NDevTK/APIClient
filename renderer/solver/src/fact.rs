@@ -169,6 +169,20 @@ pub(crate) struct Fact {
 }
 
 impl Fact {
+    /// That what the steps make has this text there, which is sought and no page asked.
+    pub fn holding(text: Text, place: Place, steps: Vec<Step>) -> Fact {
+        Fact {
+            test: Test::Holds { text, place },
+            yes: true,
+            given: true,
+            holds: Holds::AtHand,
+            steps,
+            number: None,
+            pattern: None,
+            held: Vec::new(),
+        }
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = Name> {
         sources(&self.steps)
     }

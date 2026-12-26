@@ -74,6 +74,8 @@ pub(crate) struct Aim {
     mark: Mark,
     /// The path is to run this program instead of coming to a question.
     attack: Option<Attack>,
+    /// The path is only to find the text, and is one like any other with it, whose questions are new behind so many.
+    fills: Option<u32>,
 }
 
 impl Seek {
@@ -99,6 +101,24 @@ impl Aim {
             first: None,
             mark: Mark::default(),
             attack: Some(attack),
+            fills: None,
+        }
+    }
+
+    /// To go on with the text from there.
+    pub fn fill(questions: u32) -> Aim {
+        Aim {
+            question: u32::MAX,
+            before: Trail::default(),
+            answer: true,
+            free: true,
+            tried: Vec::new(),
+            led: 0,
+            arm: None,
+            first: None,
+            mark: Mark::default(),
+            attack: None,
+            fills: Some(questions),
         }
     }
 
@@ -520,7 +540,9 @@ impl<'s> Explorer<'s> {
                 }
             }
             // Where a path took something for the example's sake, what it was asked is not all that led it there.
-            Answer::None if seek.plan.proves && seek.of.assumed == 0 => {
+            Answer::None
+                if seek.plan.proves && seek.of.assumed == 0 && seek.aim.fills.is_none() =>
+            {
                 if let Some(attack) = seek.aim.attack.take() {
                     let next = attack.next(true);
                     self.queue.push_back(Item::Attack(next.into()));
@@ -608,6 +630,15 @@ impl<'s> Explorer<'s> {
         }
         aim.led += 1;
         let stand = self.back(&of, source, held);
+        if let Some(from) = aim.fills {
+            self.queue.push_back(Item::World(Box::new(Waiting {
+                stand,
+                from,
+                others: Vec::new(),
+                aim: None,
+            })));
+            return;
+        }
         let from = aim.question.saturating_add(1);
         let others = of.places(from);
         self.queue.push_back(Item::World(Box::new(Waiting {
@@ -1283,6 +1314,7 @@ impl<'s> Explorer<'s> {
             first: None,
             mark,
             attack: None,
+            fills: None,
         }
     }
 
@@ -1310,7 +1342,7 @@ impl<'s> Explorer<'s> {
         };
         let plans = last.map(|last| Plan::all(last, &way.sources));
         let mut otherwise = plans.unwrap_or_default();
-        if aim.attack.is_some() {
+        if aim.attack.is_some() || aim.fills.is_some() {
             let is_set = |of: &Source| of.class.is_attackers();
             otherwise.retain(|plan| from.source(plan.source).is_some_and(is_set));
         }

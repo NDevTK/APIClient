@@ -217,6 +217,8 @@ pub enum Step {
 pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
     enum Next {
         Text(Value),
+        /// The units of a text from one place to another.
+        Inside(Value, i64, i64),
         Step(Step),
     }
     let mut steps = Vec::new();
@@ -227,7 +229,51 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
                 steps.push(step);
                 continue;
             }
-            Next::Text(v) => v,
+            Next::Text(v) => match text::cut_by_hand(store, mem, v) {
+                Some((of, start)) => {
+                    let start = i64::from(start);
+                    let end = start + i64::from(text::len(store, mem, v));
+                    next.push(Next::Inside(of, start, end));
+                    continue;
+                }
+                None => v,
+            },
+            Next::Inside(v, from, to) => {
+                let length = i64::from(text::len(store, mem, v));
+                if from > length || to < 0 {
+                    steps.push(Step::Known(Text::from("")));
+                    continue;
+                }
+                // What lies whole inside is there whatever its text is, an empty one at the edge too.
+                if from <= 0 && to >= length {
+                    next.push(Next::Text(v));
+                    continue;
+                }
+                let [start, end] = [from, to].map(|at| at.clamp(0, length) as u32);
+                match text::pieces(store, mem, v) {
+                    text::Made::Known => {
+                        let units = text::units(store, mem, v);
+                        let units = &units[start as usize..end as usize];
+                        steps.push(Step::Known(Text::from_units(units)));
+                    }
+                    text::Made::Join(left, right) => {
+                        let middle = i64::from(text::len(store, mem, left));
+                        let first = Next::Inside(left, from, to);
+                        let second = Next::Inside(right, from - middle, to - middle);
+                        next.extend([Next::Step(Step::Join), second, first]);
+                    }
+                    _ => {
+                        let to = match to >= length {
+                            true => Bound::End(0),
+                            false => Bound::Start(end),
+                        };
+                        let places = Places::between(Bound::Start(start), to);
+                        let cut = Next::Step(Step::Cut(Cutting::Places(places)));
+                        next.extend([cut, Next::Text(v)]);
+                    }
+                }
+                continue;
+            }
         };
         match text::pieces(store, mem, v) {
             text::Made::Known => steps.push(Step::Known(text::whole(store, mem, v))),

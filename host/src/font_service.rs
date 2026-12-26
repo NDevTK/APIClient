@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use apiclient_fonts::{FontTable, Refused};
 use apiclient_messages::fonts::{File, Font, Question};
+use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Waker;
 
 use crate::solving::PageId;
@@ -75,13 +76,13 @@ fn list(kept: &std::path::Path) -> Option<FontTable> {
             let made = &table.made;
             eprintln!(
                 "[host] @FONTS {}",
-                serde_json::json!({"files": made.files, "read": made.read, "skipped": made.skipped, 
-                                   "fonts": made.fonts, "refused": made.refused})
+                json_object!("files": made.files, "read": made.read, "skipped": made.skipped,
+                             "fonts": made.fonts, "refused": made.refused.clone())
             );
             Some(table)
         }
         Err(why) => {
-            eprintln!("[host] @FONTS {}", serde_json::json!({"none": why}));
+            eprintln!("[host] @FONTS {}", json_object!("none": why));
             None
         }
     }
