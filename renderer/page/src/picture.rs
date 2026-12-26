@@ -11,9 +11,11 @@ use renderer_dom::Changes;
 use renderer_faces::Shared;
 use renderer_heap::World;
 use renderer_layout::lines::There;
+use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 use renderer_paint::{Page, Painted, Painter};
-use renderer_web::{boxes, document, sheets};
+use renderer_web::boxes::{self, View};
+use renderer_web::{document, sheets};
 use std::task::Poll;
 
 /// What a page shows.
@@ -22,7 +24,15 @@ pub struct Picture {
     /// The page's size, which is the window's where it is smaller, and how far its scripts scrolled it, in whole pixels.
     pub size: [u32; 2],
     pub scrolled: [u32; 2],
+    /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
+    /// window: left, top, right and bottom of each part.
+    pub wheels: u32,
+    pub holds: Vec<[u32; 4]>,
 }
+
+/// What a picture is of: another one is needed where one of these is another. How often the document changed and something in it was
+/// scrolled, and how many turns of the wheel it had.
+pub type Shows = [u32; 3];
 
 /// A page that is being painted, in a world forked from the page's for that alone.
 #[derive(Default)]
@@ -35,14 +45,44 @@ fn whole(of: LayoutUnit) -> u32 {
     of.round().pixels().max(0.0) as u32
 }
 
+/// The parts of the page whose boxes a wheel scrolls.
+fn holding(view: &View<'_>, painted: &Painted, size: [u32; 2]) -> Vec<[u32; 4]> {
+    let scrolls = |r| {
+        let style = view.style(r);
+        let is_open = ["overflow-x", "overflow-y"].map(|axis| {
+            let axis = word(&style, axis);
+            matches!(axis, "auto" | "scroll")
+        });
+        let most = view.scroller(r).map(|port| port.most());
+        most.is_some_and(|most| (0..2).any(|axis| is_open[axis] && most[axis] > LayoutUnit::ZERO))
+    };
+    let cuts = painted.cuts.iter().filter(|(r, _)| scrolls(*r));
+    let side = |of: f32, most: u32| (of.max(0.0) as u32).min(most);
+    cuts.map(|(_, at)| {
+        [
+            side(at.left, size[0]),
+            side(at.top, size[1]),
+            side(at.right, size[0]),
+            side(at.bottom, size[1]),
+        ]
+    })
+    .collect()
+}
+
 impl Pages<'_> {
     /// The number of the last change of what the page shows, or none while a style sheet that it waits for holds its picture up:
     /// HTML §4.2.4 "render-blocking".
-    pub fn shows(&self, world: &World) -> Option<u32> {
+    pub fn shows(&self, world: &World) -> Option<Shows> {
         let mem = &world.mem;
-        let is_held = mem.get(tasks::of(&self.interpreter, mem)).blocking != 0;
+        let tasks = mem.get(tasks::of(&self.interpreter, mem));
+        let frames = mem.get(tasks.frames);
         let document = mem.get(world.anchor::<crate::Page>()).document;
-        (!is_held).then(|| Changes::count(mem, document))
+        let shows = [
+            Changes::count(mem, document),
+            frames.scrolled,
+            frames.wheels,
+        ];
+        (tasks.blocking == 0).then_some(shows)
     }
 
     /// Goes on with the picture. Ready with none where a font comes first, or where there is none at all.
@@ -66,6 +106,7 @@ impl Pages<'_> {
         let styled = sheets::styled(interpreter, &mut world.mem);
         let mem = &world.mem;
         let of = mem.get(world.anchor::<crate::Page>()).document;
+        let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(None);
@@ -80,7 +121,13 @@ impl Pages<'_> {
             let painter = painting.painter.get_or_insert_with(|| Painter::new(page));
             let step = painter.step(page, &mut faces.table(), work);
             step.map(|painted| {
+                let holds = match frames.heeds_wheels {
+                    0 => holding(&view, &painted, size),
+                    _ => vec![[0, 0, size[0], size[1]]],
+                };
                 Some(Picture {
+                    wheels: frames.wheels,
+                    holds,
                     painted,
                     size,
                     scrolled: window.at.map(whole),

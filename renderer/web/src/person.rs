@@ -11,7 +11,7 @@ use crate::document;
 use crate::event;
 use crate::focus;
 use crate::member::web;
-use crate::state::{self, States};
+use crate::state::{self, States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
 use crate::view::{self, Struck};
 use crate::window;
@@ -102,6 +102,23 @@ fn pressed(states: States<'_>, r: Ref<Node>) -> Option<&'static [Option<Pressed>
     }
     let is_link = states.is_one(r, &["a", "area"]) && states.has(r, "href");
     is_link.then_some(LINK)
+}
+
+/// How the keys click an element, where they do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Presses {
+    Link,
+    Button,
+    Box,
+}
+
+pub fn key_of(states: States<'_>, r: Ref<Node>) -> Option<Presses> {
+    let plan = pressed(states, r).filter(|_| !is_disabled_control(states.store, states.mem, r))?;
+    Some(match plan {
+        LINK => Presses::Link,
+        BUTTON => Presses::Button,
+        _ => Presses::Box,
+    })
 }
 
 /// The key that clicks the element where Tab comes to it.

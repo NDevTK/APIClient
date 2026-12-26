@@ -3,6 +3,7 @@
 //! Residual. Not covered: the round corner of a box, `clip-path`, and the areas of an image's map. The next diff builds: the shape of a box
 //! in this crate, which the painter has of its own. Absence shows as: an element found at the point beside its round corner.
 
+use crate::fragment::Shows;
 use crate::order::{Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::style::{LEFT, TOP};
@@ -28,8 +29,9 @@ struct At {
     point: [f64; 2],
     /// Where that is in the space of each transform, or none for one that shows the plane from its side.
     points: Vec<Option<[f64; 2]>>,
-    /// What it lies in, the one on top last.
+    /// What it lies in, the one on top last, and whether it is a text of that.
     found: Vec<Ref<Node>>,
+    is_text: bool,
 }
 
 struct Looks<'a> {
@@ -45,6 +47,7 @@ impl Hit {
                 point,
                 points: Vec::new(),
                 found: Vec::new(),
+                is_text: false,
             },
         }
     }
@@ -69,6 +72,13 @@ impl Hit {
             }
         }
         Poll::Ready(found)
+    }
+}
+
+impl Hit {
+    /// Whether the point lies in a text of the one on top, and not only in its box.
+    pub fn is_text(&self) -> bool {
+        self.at.is_text
     }
 }
 
@@ -131,6 +141,7 @@ impl Eye for Looks<'_> {
             && self.at.is_seen(laid, found, unit)
         {
             self.at.found.push(shown.of);
+            self.at.is_text = false;
         }
     }
 
@@ -148,6 +159,7 @@ impl Eye for Looks<'_> {
             && self.at.is_seen(laid, found, unit)
         {
             self.at.found.push(element);
+            self.at.is_text = matches!(piece.shows, Shows::Text(..));
         }
     }
 }

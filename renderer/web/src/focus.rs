@@ -4,11 +4,10 @@
 //! `blur` and `focusin` behind `focus`, each with the older name behind it, and an element that is about to leave the document loses the
 //! focus while it is still there.
 //!
-//! Residual. Not covered: what a person does, which is the change of a field that is left (§6.6.4 "focus update steps", step 2) and
-//! sequential focus navigation (§6.6.5); an address with a fragment, which moves the focus to its target (§7.4.2.3.3); and a tabindex that is
-//! taken away, which Chrome looks at at once and this with the next frame. The next diffs build: the first two with the messages of a
-//! person's keys, the third with `:target`. Absence shows as: no `change` from a field that was typed in, and `document.activeElement`
-//! that is still the body behind a link to a part of the page.
+//! Residual. Not covered: an address with a fragment, which moves the focus to its target (§7.4.2.3.3); a radio button of a group that Tab
+//! goes past; and a tabindex that is taken away, which Chrome looks at at once and this with the next frame. The next diffs build: the
+//! first with `:target`, the second with the arrows of a group. Absence shows as: `document.activeElement` that is still the body behind a
+//! link to a part of the page, and Tab that stops at each button of a group.
 
 use crate::computed;
 use crate::event;
@@ -20,6 +19,7 @@ use crate::sheets;
 use crate::state::States;
 use crate::tasks;
 use crate::tree::is_connected;
+use crate::typing;
 use crate::{boxes, document, window};
 use renderer_content::store::Name;
 use renderer_css::style::Style;
@@ -380,6 +380,55 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
     Next::More
 }
 
+/// Whether the person types into the element once it has the focus, so that this is to be seen however it came to that.
+pub fn takes_text(states: States<'_>, r: Ref<Node>) -> bool {
+    const OTHERS: [&str; 10] = [
+        "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset",
+        "submit",
+    ];
+    let is_field = states.is_one(r, &["input"]) && !states.is_input(r, &OTHERS);
+    is_field || states.is_one(r, &["textarea"]) || states.is_edited(r)
+}
+
+/// §6.6.5 "sequential navigation search algorithm": where Tab goes from what has the focus, or none behind the last, which is what of the
+/// browser is around the page. Those with a `tabindex` over 0 come first, by that, and the others in the order of the tree.
+pub fn next_stop(s: &mut Step<'_, '_>, is_on: bool) -> Early<Option<Ref<Node>>> {
+    let page = window::document(s.interpreter, s.mem);
+    let store: &Store = s.interpreter.store;
+    let now = kept::focused(s.mem, page);
+    let states = States { store, mem: s.mem };
+    let mut stops: Vec<(i32, Ref<Node>)> = Vec::new();
+    let mut open = vec![page];
+    while let Some(r) = open.pop() {
+        s.work.charge(1);
+        let is_element = s.mem.get(r).is_a(Kind::Element);
+        // What is not to have the focus is kept where it is what has it, since the next is found from there.
+        let is_one = is_element && states.is_a_stop(r) && states.able(r) != Able::No;
+        if is_one || Some(r) == now {
+            let index = states.tab_index(r).filter(|index| *index > 0);
+            stops.push((index.unwrap_or(i32::MAX), r));
+        }
+        let mut below: Vec<_> = node::children(s.mem, r).collect();
+        let shadow = is_element.then(|| node::shadow(s.mem, r).some()).flatten();
+        below.splice(0..0, shadow);
+        open.extend(below.into_iter().rev());
+    }
+    stops.sort_by_key(|(index, _)| *index);
+    let at = now.and_then(|now| stops.iter().position(|(_, r)| *r == now));
+    let rest: Vec<Ref<Node>> = match (at, is_on) {
+        (Some(at), true) => stops[at + 1..].iter().map(|of| of.1).collect(),
+        (Some(at), false) => stops[..at].iter().rev().map(|of| of.1).collect(),
+        (None, true) => stops.iter().map(|of| of.1).collect(),
+        (None, false) => stops.iter().rev().map(|of| of.1).collect(),
+    };
+    for r in rest {
+        if is_focusable(s, r)? {
+            return Ok(Some(r));
+        }
+    }
+    Ok(None)
+}
+
 /// What `refocus` is asked beside the element, a bit each: that the focus is not to be shown, and that the element is scrolled into view.
 pub const UNSEEN: i32 = 1;
 pub const SCROLLS: i32 = 2;
@@ -427,6 +476,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     const HAS: i32 = 5;
     const HAS_OLD: i32 = 6;
     const LAST: i32 = 7;
+    const CHANGED: i32 = 8;
     let page = window::document(s.interpreter, s.mem);
     let (new, old) = (node::of_value(s.at(A)), node::of_value(s.at(OLD)));
     let flags = s.at(B).as_int().expect("what `refocus` is asked");
@@ -453,8 +503,19 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             };
             s.set(OLD, Value::object(old));
             kept::set(s.mem, page, Ref::NONE, false);
-            tell(s, old, "blur", new, GOT, LOST)
+            // §6.6.4 "focus update steps", step 2: what the person typed is committed.
+            let store: &Store = s.interpreter.store;
+            let is_changed = typing::is_changed(store, s.mem, page, old);
+            kept::note_before(s.mem, page, None);
+            if !is_changed {
+                return s.to(CHANGED);
+            }
+            let flags = event::flag::BUBBLES;
+            let new = event::create(s.interpreter, s.mem, Home::Event, "change", flags, &[]);
+            let given = [Value::object(new), Value::object(old), Value::int(0)];
+            s.run(web(store).dispatch, given, GOT, CHANGED)
         }
+        CHANGED => tell(s, old_of(s, OLD), "blur", new, GOT, LOST),
         LOST => tell(s, old_of(s, OLD), "focusout", related, GOT, LOST_OLD),
         LOST_OLD => tell(s, old_of(s, OLD), "DOMFocusOut", related, GOT, TAKES),
         TAKES => {

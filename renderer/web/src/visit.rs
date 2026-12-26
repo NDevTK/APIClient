@@ -4,7 +4,9 @@
 use crate::cookie;
 use crate::history;
 use crate::kept;
+use crate::keys;
 use crate::member::thread;
+use crate::pointer;
 use crate::refresh;
 use crate::storage::{self, Kind};
 use crate::window;
@@ -120,6 +122,55 @@ impl Default for Window {
     }
 }
 
+/// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pointer {
+    pub act: Act,
+    pub at: [f64; 2],
+    pub screen: [f64; 2],
+    /// How far it came since the last one.
+    pub moved: [f64; 2],
+    /// `buttons` behind the act.
+    pub buttons: u32,
+    pub keys: Keys,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    Move,
+    /// It went out of the window.
+    Leave,
+    /// `button`, and how many presses there were in a row with this one.
+    Press(u32, u32),
+    Release(u32, u32),
+    /// `deltaX` and `deltaY`, in pixels.
+    Wheel([f64; 2]),
+}
+
+/// The keys that change what another one or the pointer does, which are down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Keys {
+    pub alt: bool,
+    pub control: bool,
+    pub meta: bool,
+    pub shift: bool,
+}
+
+/// UI Events §3.5.1 Interface KeyboardEvent, of a key that the person presses or lets go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Key<'a> {
+    pub is_down: bool,
+    pub key: &'a str,
+    pub code: &'a str,
+    /// `keyCode` and `location`.
+    pub number: u32,
+    pub location: u32,
+    pub repeats: bool,
+    /// What it types, a carriage return for Enter, or nothing.
+    pub text: &'a str,
+    pub keys: Keys,
+}
+
 /// HTML §7.4.1.1: the "session history entry" that the page is opened at.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Entry<'a> {
@@ -171,6 +222,8 @@ pub enum Happened {
     /// Its DOMContentLoaded event and its load event were fired.
     ContentLoaded,
     Loaded,
+    /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
+    Cursor(&'static str),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
@@ -194,6 +247,9 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
+    /// The person did something with the pointer, or with a key.
+    Pointer(Pointer),
+    Key(Key<'a>),
     /// The person made the window larger or smaller, or what is around the page in it.
     Window(Window),
 }
@@ -208,6 +264,8 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             value,
             by,
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
+        Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
+        Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(sizes) => window::resize(interpreter, mem, sizes),
     }
 }

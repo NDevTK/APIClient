@@ -5,14 +5,63 @@
 use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
-use renderer_page::{Changed, Pages, Window};
+use renderer_page::{Act, Changed, Key, Keys, Pages, Pointer, Window};
 use std::collections::VecDeque;
 
 /// What the person does.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Input {
     /// The page's window has these sizes now.
     Window(Window),
+    Pointer(Pointer),
+    Key(Typed),
+}
+
+/// A `Key` with its texts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Typed {
+    pub is_down: bool,
+    pub key: String,
+    pub code: String,
+    pub number: u32,
+    pub location: u32,
+    pub repeats: bool,
+    pub text: String,
+    pub keys: Keys,
+}
+
+impl Input {
+    /// Takes a move of the pointer into the one before it, which the page has not come to: Pointer Events §10 "coalesced events".
+    fn goes_on_with(&mut self, next: &Input) -> bool {
+        let (Input::Pointer(own), Input::Pointer(next)) = (self, next) else {
+            return false;
+        };
+        let is_move = |of: &Pointer| of.act == Act::Move;
+        let is_one = is_move(own) && is_move(next) && own.buttons == next.buttons;
+        if !is_one || own.keys != next.keys {
+            return false;
+        }
+        let moved = [0, 1].map(|axis: usize| own.moved[axis] + next.moved[axis]);
+        *own = Pointer { moved, ..*next };
+        true
+    }
+
+    fn changes(&self) -> Changed<'_> {
+        match self {
+            Input::Window(window) => Changed::Window(*window),
+            Input::Pointer(pointer) => Changed::Pointer(*pointer),
+            Input::Key(of) => Changed::Key(Key {
+                is_down: of.is_down,
+                key: &of.key,
+                code: &of.code,
+                number: of.number,
+                location: of.location,
+                repeats: of.repeats,
+                text: &of.text,
+                keys: of.keys,
+            }),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -48,7 +97,13 @@ impl Explorer<'_> {
     pub fn does(&mut self, at: f64, input: Input) {
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
-        person.inputs.push_back((at, input));
+        let is_told = person
+            .inputs
+            .back_mut()
+            .is_some_and(|(_, last)| last.goes_on_with(&input));
+        if !is_told {
+            person.inputs.push_back((at, input));
+        }
         self.clock(at);
     }
 
@@ -83,12 +138,7 @@ impl Explorer<'_> {
             Next::Input => {
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");
                 self.pages.pass(&mut self.world, at - now);
-                match input {
-                    Input::Window(window) => {
-                        let changed = Changed::Window(window);
-                        self.pages.changed(&mut self.world, &changed);
-                    }
-                }
+                self.pages.changed(&mut self.world, &input.changes());
             }
         }
         true

@@ -104,7 +104,7 @@ pub const MEMBERS: &[Built] = &[
         flags |= if is_passive { flag::PASSIVE } else { 0 };
         let list = listeners(call.interpreter, call.mem, target);
         if find(call.mem, list, kind, callback, flags & flag::CAPTURE).is_none() {
-            noted(call.interpreter, call.mem, target, kind);
+            noted(call.interpreter, call.mem, target, kind, is_passive);
             let new = add(call.mem, list, kind, callback, flags);
             abort::removes(call.mem, signal, list, new);
         }
@@ -253,8 +253,23 @@ fn find(
 }
 
 /// Notes for who runs the page that it listens for this. A `message` is one of another page only at the window.
-pub fn noted(interpreter: &mut Interpreter<'_>, mem: &mut Mem, target: Ref<Object>, kind: Name) {
+pub fn noted(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Object>,
+    kind: Name,
+    is_passive: bool,
+) {
     media::heeds(interpreter, mem, target, kind);
+    let is_wheel = || {
+        ["wheel", "mousewheel"]
+            .map(|of| interpreter.store.name(of))
+            .contains(&kind)
+    };
+    if !is_passive && is_wheel() {
+        let frames = rendering::of(interpreter, mem);
+        mem.edit(frames).heeds_wheels = 1;
+    }
     let is_window = target == interpreter.intrinsic(mem, Intrinsic::Global);
     if is_window || kind != interpreter.store.name("message") {
         thread(interpreter).listens.push(kind);
@@ -322,7 +337,12 @@ pub fn unlisten(
 }
 
 /// DOM §2.7 "default passive value".
-fn is_passive(interpreter: &Interpreter<'_>, mem: &Mem, kind: Name, target: Ref<Object>) -> bool {
+pub fn is_passive(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    kind: Name,
+    target: Ref<Object>,
+) -> bool {
     let kind = interpreter.store.text(kind).to_string();
     if !["touchstart", "touchmove", "wheel", "mousewheel"].contains(&kind.as_str()) {
         return false;

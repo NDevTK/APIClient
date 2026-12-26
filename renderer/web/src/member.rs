@@ -249,6 +249,8 @@ pub struct Web {
     pub deliver: Machine,
     pub message: Machine,
     pub clicked: Machine,
+    pub points: Machine,
+    pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -807,6 +809,8 @@ pub fn tables() -> Tables {
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
+    let points = machine(&mut tables, "points", 4, crate::pointer::points);
+    let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -1104,6 +1108,8 @@ pub fn tables() -> Tables {
         deliver,
         message,
         clicked,
+        points,
+        types,
         notify,
         observe,
         arrived,

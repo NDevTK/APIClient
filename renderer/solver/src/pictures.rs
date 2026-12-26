@@ -8,7 +8,7 @@ use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::Root;
-use renderer_page::picture::{Painting, Picture};
+use renderer_page::picture::{Painting, Picture, Shows};
 use std::task::Poll;
 
 /// The page as it stood at a moment, in milliseconds since it began, by its own clock.
@@ -22,8 +22,8 @@ pub(crate) struct Pictures {
     now: Option<(Moment, Painting)>,
     /// The last one behind it: those between are not painted.
     next: Option<Moment>,
-    /// The number of the change that the last one shows.
-    seen: Option<u32>,
+    /// What the last one shows.
+    seen: Option<Shows>,
     /// Whether it needs a font that comes.
     waits: bool,
 }

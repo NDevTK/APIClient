@@ -27,10 +27,10 @@ pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
-pub use person::Input;
+pub use person::{Input, Typed};
 pub use renderer_page::picture::Picture;
 pub use renderer_page::{
-    Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Reply, Sent,
-    Visit, Window,
+    Act, Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Keys,
+    Pointer, Reply, Sent, Visit, Window,
 };
 pub use step::{Key, Step};

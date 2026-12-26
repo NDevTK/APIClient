@@ -10,6 +10,7 @@ pub mod iterators;
 pub mod name;
 pub mod node;
 pub mod observe;
+pub mod pointed;
 pub mod ranges;
 pub mod shadow;
 
@@ -29,6 +30,7 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<custom::Definition>(),
     renderer_heap::Kind::of::<custom::Custom>(),
     renderer_heap::Kind::of::<focus::Focus>(),
+    renderer_heap::Kind::of::<pointed::Pointed>(),
     renderer_heap::Kind::of::<shadow::Root>(),
     renderer_heap::Kind::of::<shadow::Slot>(),
     renderer_heap::Kind::of::<Changes>(),

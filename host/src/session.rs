@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{
-    Area, Brand, Browser, Did, Hints, How, Input, Opens, Size, Target, Window,
+    Act as OfPointer, Area, Brand, Browser, Did, Hints, How, Input, Key as OfKey, Keys, Opens,
+    Size, Target, Window,
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
@@ -18,7 +19,7 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
-use apiclient_window::{Display, Key, Rect};
+use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -76,6 +77,8 @@ struct View {
     /// Why what the person asked for last was not done.
     refused: Option<String>,
     is_panel_open: bool,
+    /// The person clicked in the page last, and it has the keys.
+    is_in_page: bool,
     panel_width: PanelWidth,
     /// The size of the page's area, in the window's pixels.
     area: [u32; 2],
@@ -246,6 +249,7 @@ impl Session {
             refused: None,
             // Until pages are drawn the panel is what there is to see.
             is_panel_open: true,
+            is_in_page: false,
             panel_width,
             area: [0; 2],
             display: None,
@@ -479,6 +483,12 @@ impl Session {
             // Residual. Not covered: the icon of a page. The next diff builds: its request by the zone, a sandbox that decodes it, and its
             // place on the tab. Absence shows as: a tab with a title alone.
             Did::ContentLoaded | Did::Icon { .. } => {}
+            Did::Cursor { name } => {
+                let cursor = solving::cursor(&name).expect("no other was heard");
+                if let Some(view) = &self.view {
+                    (view.link.point)(cursor);
+                }
+            }
             Did::Loaded => eprintln!("[host] @LOADED {}", json_object!("url": &document.url)),
             Did::Cookie { cookie } => self.zone.document_sets_cookie(&document, &cookie),
             Did::Stored { area, key, value } => {
@@ -854,7 +864,8 @@ impl Session {
 
     fn act(&mut self, act: PersonAct) {
         let view = self.view.as_mut().expect("the person acts in a window");
-        view.changed = true;
+        // What they do to the page is seen in its next picture.
+        view.changed |= !matches!(act, PersonAct::Page(..) | PersonAct::Sees(_));
         match act {
             PersonAct::Room(room) => view.panel.room = room,
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
@@ -862,19 +873,35 @@ impl Session {
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Area(size) => view.area = size,
             PersonAct::Sees(sees) => self.solving.sees(&sees),
+            PersonAct::Page(page, pointer) => {
+                if matches!(pointer.act, OfPointer::Press { .. }) {
+                    view.editing = None;
+                    view.panel.leave_field();
+                    (view.changed, view.is_in_page) = (true, true);
+                }
+                self.solving.person(page, Input::Pointer { pointer });
+            }
             // Chromium binds F12 to the developer tools' toggle before the page or the omnibox gets the key
             // (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112); the panel stands where
             // they dock.
-            PersonAct::Key(key) if key.key == "F12" => view.is_panel_open ^= true,
-            PersonAct::Key(key) => match view.editing.is_some() {
-                true => self.edit(&key),
-                false if view.is_panel_open => {
+            PersonAct::Key(key) if key.key == "F12" => view.is_panel_open ^= key.pressed,
+            PersonAct::Key(key) if view.editing.is_some() => {
+                if key.pressed {
+                    self.edit(&key);
+                }
+            }
+            PersonAct::Key(key) if view.is_in_page || !view.is_panel_open => {
+                if let (Some(page), Some(key)) = (self.solved, keyed(&key)) {
+                    self.solving.person(page, Input::Key { key });
+                }
+            }
+            PersonAct::Key(key) => {
+                if key.pressed {
                     view.panel.key(&key);
                 }
-                false => {}
-            },
+            }
             PersonAct::On(Act::Panel(intent), seen) => {
-                view.editing = None;
+                (view.editing, view.is_in_page) = (None, false);
                 if let Err(why) = view.panel.act(intent, &seen.panel) {
                     eprintln!(
                         "[host] @PANELREFUSED {}",
@@ -883,6 +910,7 @@ impl Session {
                 }
             }
             PersonAct::On(act, _) => {
+                view.is_in_page = false;
                 view.panel.leave_field();
                 self.toolbar(act);
             }
@@ -969,6 +997,32 @@ impl Session {
             panel,
         }));
     }
+}
+
+/// The key as the page is told it, or none for one whose names are longer than there are any.
+fn keyed(key: &Key) -> Option<OfKey> {
+    let Modifiers {
+        alt,
+        control,
+        meta,
+        shift,
+        ..
+    } = key.modifiers;
+    Some(OfKey {
+        is_down: key.pressed,
+        key: Str::new(&key.key[..])?,
+        code: Str::new(&key.code[..])?,
+        number: key.key_code,
+        location: key.location,
+        repeats: key.repeat,
+        text: Str::new(&key.text[..])?,
+        keys: Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        },
+    })
 }
 
 /// What a page can ask of this browser, which is what its requests say too.

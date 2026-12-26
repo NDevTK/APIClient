@@ -29,7 +29,9 @@ use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit, Window};
+pub use renderer_web::visit::{
+    Act, Browser, Changed, Entry, Happened, Hints, How, Key, Keys, Pointer, Visit, Window,
+};
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
     person, rendering, reopen, scan, target, visit, window,

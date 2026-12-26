@@ -23,6 +23,7 @@ mod person_send;
 mod plain_words;
 mod poc_page;
 mod poc_steps;
+mod pointer;
 mod process_singleton;
 mod profile;
 mod quit_watch;

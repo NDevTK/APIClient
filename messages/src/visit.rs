@@ -130,6 +130,87 @@ choice! {
     pub enum Input {
         /// The window that the page is in has these sizes from now on.
         Window { window: Window, } = 1,
+        Pointer { pointer: Pointer, } = 2,
+        Key { key: Key, } = 3,
+    }
+}
+
+record! {
+    /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
+    pub struct Pointer {
+        pub act: Act,
+        /// Where it is in the page's window, and on the screen.
+        pub at: Place,
+        pub screen: Place,
+        /// How far it came since the act before.
+        pub moved: Place,
+        /// `buttons` behind the act.
+        pub buttons: u32,
+        pub keys: Keys,
+    }
+}
+
+choice! {
+    pub enum Act {
+        Move = 1,
+        /// It went out of the page.
+        Leave = 2,
+        /// `button`, and how many presses there were in a row with this one.
+        Press { button: u32, clicks: u32, } = 3,
+        Release { button: u32, clicks: u32, } = 4,
+        /// How far the wheel turns, to the right and down.
+        Wheel { by: Place, } = 5,
+    }
+}
+
+record! {
+    /// UI Events §3.5.1 Interface KeyboardEvent.
+    pub struct Key {
+        pub is_down: bool,
+        pub key: Str<32>,
+        pub code: Str<32>,
+        /// `keyCode` and `location`.
+        pub number: u32,
+        pub location: u32,
+        pub repeats: bool,
+        /// What it types, a carriage return for Enter, or nothing.
+        pub text: Str<32>,
+        pub keys: Keys,
+    }
+}
+
+record! {
+    /// The keys that are down and change what another key or the pointer does.
+    pub struct Keys {
+        pub alt: bool,
+        pub control: bool,
+        pub meta: bool,
+        pub shift: bool,
+    }
+}
+
+/// So far to the right and down, or so much further where it is a way: in pixels of any size, so either may have a fraction or be less
+/// than none.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Place(pub f64, pub f64);
+
+// No place that is read is a NaN.
+impl Eq for Place {}
+
+impl Field for Place {
+    const MOST: usize = 2 * u64::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.to_bits().write(to);
+        self.1.to_bits().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Place, Wrong> {
+        let mut side = || {
+            let side = f64::from_bits(u64::read(from)?);
+            side.is_finite().then_some(side).ok_or(Wrong::Infinite)
+        };
+        Ok(Place(side()?, side()?))
     }
 }
 
@@ -155,6 +236,8 @@ choice! {
         Goes { delta: Delta, } = 9,
         /// The page's icon is another, or it has none where the address is empty.
         Icon { address: Text, } = 10,
+        /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
+        Cursor { name: Str<16>, } = 11,
     }
 }
 
@@ -308,6 +391,19 @@ mod tests {
         assert_eq!(Long::of(&bytes), Ok(title(LONGEST - 100)));
         assert_eq!(title(LONGEST).bytes(), None);
         assert!(Long::most(1) < Long::most(3));
+    }
+
+    #[test]
+    fn a_place_is_somewhere() {
+        let read = |place: Place| {
+            let mut bytes = Vec::new();
+            place.write(&mut bytes);
+            Piece::whole::<Place>(&bytes)
+        };
+        assert_eq!(read(Place(-1.5, 40.0)), Ok(Place(-1.5, 40.0)));
+        for nowhere in [f64::NAN, f64::INFINITY] {
+            assert_eq!(read(Place(0.0, nowhere)), Err(Wrong::Infinite));
+        }
     }
 
     #[test]

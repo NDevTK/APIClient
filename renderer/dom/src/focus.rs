@@ -22,6 +22,8 @@ record! {
         going: Ref<Node>,
         /// §6.6.7 "autofocus candidates".
         candidates: List<Value>,
+        /// The value that a field had when the person first typed into it since it has the focus, or a hole.
+        pub before: Value,
     }
 }
 
@@ -38,11 +40,28 @@ fn of(mem: &Mem, document: Ref<Node>) -> Option<&Focus> {
 
 fn edit(mem: &mut Mem, document: Ref<Node>) -> &mut Focus {
     let r = node::focus(mem, document).some().unwrap_or_else(|| {
-        let r = mem.make::<Focus>(0).0;
+        let (r, new) = mem.make::<Focus>(0);
+        new.before = Value::HOLE;
         node::set_focus(mem, document, r);
         r
     });
     mem.edit(r)
+}
+
+/// What a field had before the person typed into it, which it is forgotten for with `None`.
+pub fn note_before(mem: &mut Mem, document: Ref<Node>, before: Option<Value>) {
+    let is_known = of(mem, document).is_some_and(|of| of.before != Value::HOLE);
+    match before {
+        Some(_) if is_known => {}
+        None if !is_known => {}
+        _ => edit(mem, document).before = before.unwrap_or(Value::HOLE),
+    }
+}
+
+/// The value that the field that has the focus had before, if the person typed into it.
+pub fn before(mem: &Mem, document: Ref<Node>) -> Option<Value> {
+    let before = of(mem, document)?.before;
+    (before != Value::HOLE).then_some(before)
 }
 
 /// The element that has the focus. One that a parser took from its place without a word has it no more.

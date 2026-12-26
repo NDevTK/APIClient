@@ -2,14 +2,14 @@
 //! PointerEvent interface. The other members are those of the dictionaries.
 //!
 //! Residual: `layerX` and `layerY` count from the layer that Chrome paints the target in, and are absent; the diff that builds layers brings
-//! them, and until then a page finds no such member. `pageX` is `clientX` in a page that is scrolled too; the messages of a person's
-//! pointer bring how far it is. The coordinates that a script gives a PointerEvent lose their
+//! them, and until then a page finds no such member. `pageX` counts with how far the page is scrolled as it is asked, where
+//! Chrome has what it was as the event was made. The coordinates that a script gives a PointerEvent lose their
 //! fractions as those of a MouseEvent do, where Chrome 159 keeps them; they need a type of their own in the table of the interfaces.
 
 use crate::event::{self, field, fill, member};
 use crate::keyboard;
 use crate::member::{Built, does, steps};
-use crate::view;
+use crate::{platform, view};
 use renderer_content::store::Name;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{Mem, Ref, Value};
@@ -19,6 +19,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, Step};
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue};
+use renderer_js::store::Store;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 fn this(call: &Call<'_, '_>) -> Ref<Object> {
@@ -38,8 +39,8 @@ fn whole(v: Value) -> Value {
 pub const MOUSE: &[Built] = &[
     does("x", |call| Ok(mouse(call, "clientX"))),
     does("y", |call| Ok(mouse(call, "clientY"))),
-    does("pageX", |call| Ok(mouse(call, "clientX"))),
-    does("pageY", |call| Ok(mouse(call, "clientY"))),
+    steps("pageX", 0, page::<0>),
+    steps("pageY", 0, page::<1>),
     does("movementX", |call| Ok(whole(mouse(call, "movementX")))),
     does("movementY", |call| Ok(whole(mouse(call, "movementY")))),
     does("getModifierState", |call| {
@@ -67,6 +68,14 @@ pub const MOUSE: &[Built] = &[
         fill(call, Home::MouseEvent, &names)
     }),
 ];
+
+/// CSSOM View §8 `pageX` and `pageY`: from the corner of the page.
+fn page<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let scrolled = need!(view::window_at(s))[AXIS];
+    let this = s.object(B);
+    let own = member(s.mem, this, Home::MouseEvent, ["clientX", "clientY"][AXIS]);
+    Next::Return(Value::number(own.as_number().expect("a number") + scrolled))
+}
 
 /// Where a person's pointer comes from, or goes to with `goes`: of an event that leaves, the target is the former.
 fn beside(call: &Call<'_, '_>, goes: bool) -> Value {
@@ -206,14 +215,27 @@ pub const POINTER: &[Built] = &[
     does("getPredictedEvents", |call| events(call, "predictedEvents")),
 ];
 
-/// Gives a click that another event made the place and the keys of that one, as Chrome 159 does for the control of a label.
-pub fn follow(mem: &mut Mem, click: Ref<Object>, other: Ref<Object>) {
-    let names = [
+/// Gives a click that another event made the place, the keys and the pointer of that one, as Chrome 159 does for the control of a label.
+pub fn follow(store: &Store, mem: &mut Mem, click: Ref<Object>, other: Ref<Object>) {
+    let of_mouse = [
         "screenX", "screenY", "clientX", "clientY", "ctrlKey", "shiftKey", "altKey", "metaKey",
     ];
-    for name in names {
-        let value = member(mem, other, Home::MouseEvent, name);
+    let of_pointer = ["detail", "pointerId", "pointerType", "isPrimary"];
+    let is_pointer = platform::implements(store, mem, other, Home::PointerEvent);
+    let home = if is_pointer {
+        Home::PointerEvent
+    } else {
+        Home::MouseEvent
+    };
+    let more = if is_pointer { &of_pointer[..] } else { &[] };
+    for name in of_mouse.iter().chain(more) {
+        let value = member(mem, other, home, name);
         event::set_member(mem, click, Home::PointerEvent, name, value);
+    }
+    let is_trusted = mem.get(event::of(mem, other)).flags & event::flag::TRUSTED != 0;
+    if is_trusted {
+        let click = event::of(mem, click);
+        mem.edit(click).flags |= event::flag::TRUSTED;
     }
 }
 

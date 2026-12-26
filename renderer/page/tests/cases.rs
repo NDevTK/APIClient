@@ -8,7 +8,10 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Changed, Leaves, Pages, Reply, Rest, Sent, Use, Visit, Window};
+use renderer_page::{
+    Act, Answer, Asked, Changed, Key, Keys, Leaves, Pages, Pointer, Reply, Rest, Sent, Use, Visit,
+    Window,
+};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -100,16 +103,116 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     }
 }
 
-/// The sizes that the page's window takes one after the other, once it has nothing left to do, as `chrome.mjs` has them.
-fn sizes(markup: &str) -> Vec<[u32; 2]> {
-    let named = markup.split_once("<!-- window ");
-    let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
-    let side = |side: &str| side.parse().expect("a number of pixels");
-    let size = |size: &str| {
-        let (width, height) = size.split_once('x').expect("two sides");
-        [side(width), side(height)]
+/// The key of this name, as chrome.mjs presses it.
+fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
+    let one = name.chars().next().expect("a key");
+    let (number, code) = match name {
+        "Backspace" => (8, name),
+        "Tab" => (9, name),
+        "Enter" => (13, name),
+        "Shift" => (16, "ShiftLeft"),
+        "Control" => (17, "ControlLeft"),
+        "Space" => (32, name),
+        "End" => (35, name),
+        "Home" => (36, name),
+        "ArrowLeft" => (37, name),
+        "ArrowUp" => (38, name),
+        "ArrowRight" => (39, name),
+        "ArrowDown" => (40, name),
+        "Delete" => (46, name),
+        _ if one.is_ascii_digit() => (
+            one as u32,
+            ["Digit0", "Digit1", "Digit2", "Digit3"][one as usize - 48],
+        ),
+        _ => {
+            let code = "KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ";
+            let place = one.to_ascii_uppercase() as usize - 65;
+            (place as u32 + 65, &code[place * 5..place * 5 + 4])
+        }
     };
-    named.map_or(Vec::new(), |(all, _)| all.split(' ').map(size).collect())
+    match name {
+        "Shift" => keys.shift = is_down,
+        "Control" => keys.control = is_down,
+        _ => {}
+    }
+    let types = is_down && !keys.control;
+    Changed::Key(Key {
+        is_down,
+        key: if name == "Space" { " " } else { name },
+        code,
+        number,
+        location: 0,
+        repeats: false,
+        text: match name {
+            _ if !types => "",
+            "Enter" => "\r",
+            "Space" => " ",
+            _ if name.len() == 1 => name,
+            _ => "",
+        },
+        keys: *keys,
+    })
+}
+
+/// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it.
+fn acts(markup: &str) -> Vec<Changed<'_>> {
+    let named = markup.split_once("<!-- person ");
+    let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
+    let number = |of: &str| of.parse::<f64>().expect("a number");
+    // `button` and `buttons` of each: UI Events §3.4.3.
+    let button = |name: Option<&&str>| match name {
+        None | Some(&"left") => (0, 1),
+        Some(&"middle") => (1, 4),
+        Some(&"right") => (2, 2),
+        name => panic!("no button is {name:?}"),
+    };
+    let mut pointer = Pointer {
+        act: Act::Move,
+        at: [0.0; 2],
+        screen: [0.0; 2],
+        moved: [0.0; 2],
+        buttons: 0,
+        keys: Keys::default(),
+    };
+    let mut was = None;
+    let mut act = |act| {
+        let act: &str = act;
+        let words: Vec<&str> = act.split_whitespace().collect();
+        let clicks = words.get(2).map_or(1, |clicks| number(clicks) as u32);
+        pointer.act = match words[0] {
+            "size" => {
+                let (width, height) = words[1].split_once('x').expect("two sides");
+                let view = [width, height].map(|side| number(side) as u32);
+                return Changed::Window(Window {
+                    view,
+                    ..Window::default()
+                });
+            }
+            "move" => {
+                let at = [number(words[1]), number(words[2])];
+                let from: [f64; 2] = was.replace(at).unwrap_or(at);
+                (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                Act::Move
+            }
+            "press" => {
+                let (button, bit) = button(words.get(1));
+                pointer.buttons |= bit;
+                Act::Press(button, clicks)
+            }
+            "release" => {
+                let (button, bit) = button(words.get(1));
+                pointer.buttons &= !bit;
+                Act::Release(button, clicks)
+            }
+            "wheel" => Act::Wheel([number(words[1]), number(words[2])]),
+            "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
+            name => panic!("nobody does {name}"),
+        };
+        Changed::Pointer(pointer)
+    };
+    named.map_or(Vec::new(), |(all, _)| {
+        all.split(';').map(&mut act).collect()
+    })
 }
 
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
@@ -117,7 +220,7 @@ fn sizes(markup: &str) -> Vec<[u32; 2]> {
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
-    let mut sizes = sizes(&markup).into_iter();
+    let mut acts = acts(&markup).into_iter();
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
@@ -237,18 +340,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
-                if let Some(view) = sizes.next() {
-                    let window = Window {
-                        view,
-                        ..Window::default()
-                    };
-                    pages.changed(&mut world, &Changed::Window(window));
+                if let Some(act) = acts.next() {
+                    pages.changed(&mut world, &act);
                     continue;
                 }
                 return pages.interpreter.printed;
             }
             // These print no place of what layout does not build.
-            Rest::Missed(_) if ["focus", "submits"].contains(&name) => {}
+            Rest::Missed(_) if ["focus", "keys", "pointer", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let beside = parks.then(|| pages.beside(&mut world));
@@ -283,6 +382,16 @@ fn check(name: &str) {
         );
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
+}
+
+#[test]
+fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
+    check("pointer");
+}
+
+#[test]
+fn the_keys_do_to_a_page_what_they_do_in_chrome() {
+    check("keys");
 }
 
 #[test]
