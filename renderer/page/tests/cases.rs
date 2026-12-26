@@ -589,6 +589,11 @@ fn a_part_of_a_text_has_the_place_that_it_has_in_chrome() {
 }
 
 #[test]
+fn texts_have_the_direction_that_they_have_in_chrome() {
+    check("directions");
+}
+
+#[test]
 fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
     check("caret");
 }

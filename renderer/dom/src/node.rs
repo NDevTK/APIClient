@@ -1138,9 +1138,14 @@ pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
 /// The node behind `at` in the order of a walk over `root` and what is in it, children before siblings, and how many levels it
 /// lies deeper (at most one) or higher.
 pub fn after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
-    if let Some(first) = mem.get(at).first().some() {
-        return Some((first, 1));
+    match mem.get(at).first().some() {
+        Some(first) => Some((first, 1)),
+        None => behind(mem, root, at),
     }
+}
+
+/// The same behind all that is in `at`.
+pub fn behind(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
     let (mut at, mut up) = (at, 0);
     while at != root {
         let node = mem.get(at);

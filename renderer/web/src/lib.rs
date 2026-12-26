@@ -28,6 +28,7 @@ pub mod crypto;
 pub mod css;
 pub mod custom_elements;
 pub mod details;
+mod direction;
 pub mod devices;
 pub mod document;
 pub mod element;

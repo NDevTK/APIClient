@@ -1,0 +1,38 @@
+# Google Chrome for Testing 159.0.8154.112
+words p ltr/ltr/ltr, p rtl/rtl/rtl, p rtl/rtl/rtl, p ltr/ltr/ltr, p ltr/ltr/ltr, p rtl/rtl/rtl, p ltr/ltr/ltr, p ltr/ltr/ltr
+marks p ltr/ltr/ltr, p rtl/rtl/rtl, p rtl/rtl/rtl, p ltr/ltr/ltr, p rtl/rtl/rtl, p rtl/rtl/rtl, p rtl/rtl/rtl
+bdi bdi rtl/rtl/rtl, bdi ltr/ltr/ltr, bdi ltr/ltr/ltr, bdi ltr/ltr/ltr, bdi rtl/rtl/rtl, div rtl/rtl/rtl, bdi ltr/ltr/ltr, bdi ltr/ltr/ltr, i rtl/rtl/rtl
+apart div ltr/ltr/ltr, bdi rtl/rtl/rtl, div ltr/ltr/ltr, b rtl/rtl/rtl, div rtl/rtl/rtl, b ltr/ltr/ltr, div rtl/rtl/rtl, b rtl/rtl/rtl, div ltr/ltr/ltr, textarea ltr/ltr/ltr, div ltr/ltr/ltr, script ltr/ltr/ltr, div ltr/ltr/ltr, style ltr/ltr/ltr, div ltr/ltr/ltr, div rtl/rtl/rtl, b rtl/rtl/rtl, i rtl/rtl/rtl, u rtl/rtl/rtl, div ltr/ltr/ltr, input ltr/ltr/ltr, div rtl/rtl/rtl, title rtl/rtl/rtl
+fields input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr
+in a right one div rtl/rtl/rtl, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, input rtl/rtl/rtl, input ltr/ltr/ltr, input ltr/ltr/ltr, input ltr/ltr/ltr, textarea rtl/rtl/rtl, textarea ltr/ltr/ltr, textarea ltr/ltr/ltr, textarea rtl/rtl/rtl, p ltr/ltr/ltr, p ltr/ltr/ltr
+svg svg ltr/ltr/ltr, text ltr/ltr/ltr, math ltr/ltr/rtl, mi ltr/ltr/rtl, p rtl/rtl/rtl, svg rtl/rtl/rtl, text rtl/rtl/rtl
+begins ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+a text rtl/rtl/rtl rtl/rtl/rtl rgb(1, 2, 3)
+one before it ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+away rtl/rtl/rtl rtl/rtl/rtl rgb(1, 2, 3)
+a node before ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+gone rtl/rtl/rtl rtl/rtl/rtl rgb(1, 2, 3)
+apart ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+again rtl/rtl/rtl rtl/rtl/rtl rgb(1, 2, 3)
+left ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+right rtl/rtl/rtl rtl/rtl/rtl rgb(1, 2, 3)
+auto ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+none ltr/ltr/ltr ltr/ltr/ltr rgb(0, 0, 0)
+ltr/ltr/ltr ltr/ltr/ltr
+rtl/rtl/rtl rtl/rtl/rtl
+rtl/rtl/rtl
+ltr/ltr/ltr ltr/ltr/ltr
+ltr/ltr/ltr
+div rtl/rtl/rtl, p rtl/rtl/rtl, p ltr/rtl/ltr, slot rtl/rtl/rtl, p rtl/rtl/rtl, slot rtl/rtl/rtl, bdi rtl/rtl/rtl, slot rtl/rtl/rtl
+div ltr/ltr/ltr, slot rtl/ltr/rtl, slot ltr/ltr/ltr, slot rtl/ltr/rtl, p ltr/ltr/ltr, slot ltr/ltr/ltr
+div ltr/ltr/ltr, b ltr/ltr/ltr, i ltr/ltr/rtl, slot rtl/ltr/rtl
+div ltr/ltr/ltr, bdi ltr/ltr/ltr, i ltr/ltr/rtl, u ltr/ltr/rtl, slot rtl/ltr/rtl, p rtl//
+div rtl/rtl/rtl, p rtl/rtl/rtl, p rtl/rtl/rtl, b rtl/rtl/rtl, slot rtl/rtl/rtl
+div ltr/ltr/ltr, slot ltr/ltr/ltr
+rtl/ltr/rtl
+ltr/ltr/ltr
+a=אב&a.d=rtl&b=1&b.d=ltr&c=اب&c.d=rtl&d=1&d.d=ltr&e=אב&e.d=rtl&f=&f.d=rtl&g.d=ltr
+a=אב&a.d=rtl&b=1&b.d=ltr&c=اب&c.d=rtl&d=1&d.d=ltr&e=אב&e.d=rtl&f=&f.d=rtl&g.d=ltr&g=x
+a=1&b=on&e=2&=ltr&=ltr
+auto ltr/ltr/ltr ltr/ltr/ltr
+rtl/rtl/rtl rtl/rtl/rtl

@@ -196,6 +196,10 @@ marquee { display: inline-block; text-align: initial; overflow: hidden !importan
 meter { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 5em; vertical-align: -0.2em; }
 progress { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }
 
+/* MathML Core §2.1.4 */
+math|*[dir=ltr i] { direction: ltr; }
+math|*[dir=rtl i] { direction: rtl; }
+
 /* SVG 2, appendix on the user agent style sheet, and css-transforms-1 §6 Reference box */
 svg|svg:not(:root), svg|image, svg|marker, svg|pattern, svg|symbol, svg|foreignObject { overflow: hidden; }
 svg|svg { overflow-clip-margin: content-box; }

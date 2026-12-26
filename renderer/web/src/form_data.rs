@@ -223,6 +223,21 @@ fn fields(
     let is_button =
         states.is_one(r, &["button"]) || is_input(&["submit", "image", "button", "reset"]);
     let is_box = is_input(&["checkbox", "radio"]);
+    let name = states.value(r, "name");
+    let name = name.filter(|name| text::len(store, mem, *name) > 0);
+    // §4.10.19.2 "submitting element directionality". Chrome 159 says that of a submit button that did not submit too, and before its value.
+    let has_way = states.is_one(r, &["textarea"])
+        || is_input(&[
+            "hidden", "text", "search", "tel", "url", "email", "password", "submit",
+        ]);
+    let given = states.text(r, "dirname").filter(|_| has_way && name.is_some());
+    let way = given.filter(|_| !states.is_disabled(r)).map(|given| {
+        let way = if states.goes_left(r) { "rtl" } else { "ltr" };
+        [named(&given), named(way)]
+    });
+    if is_input(&["submit"]) {
+        list.extend(way);
+    }
     if states.is_disabled(r)
         || is_button && !is_submitter
         || is_box && !states.is_checked(r)
@@ -230,8 +245,6 @@ fn fields(
     {
         return;
     }
-    let name = states.value(r, "name");
-    let name = name.filter(|name| text::len(store, mem, *name) > 0);
     if is_input(&["image"]) {
         let prefix = name.map(|name| format!("{}.", text::whole(store, mem, name)));
         let prefix = prefix.unwrap_or_default();
@@ -272,28 +285,9 @@ fn fields(
         control::value(store, mem, r)
     };
     list.push([name, value]);
-    let states = States { store, mem };
-    // §4.10.19.2 "submitting element directionality", which the buttons and the boxes of input do not have.
-    let has_way = states.is_one(r, &["textarea"])
-        || states.is_one(r, &["input"]) && !is_box && !is_button && !states.is_input(r, &["file"]);
-    let given = states.text(r, "dirname").filter(|name| !name.is_empty());
-    if let Some(given) = given.filter(|_| has_way) {
-        list.push([named(&given), named(way(states, r))]);
+    if !is_button {
+        list.extend(way);
     }
-}
-
-/// HTML §3.2.6.4 "directionality" as far as the attributes `dir` say it.
-///
-/// Residual: `dir=auto`, whose text says it. The diff that lays text out reads the directions of characters; until then such a
-/// control says `ltr`.
-fn way(states: States<'_>, r: Ref<Node>) -> &'static str {
-    let mut all = [r].into_iter().chain(states.ancestors(r));
-    let found = all.find_map(|r| match &states.keyword(r, "dir")[..] {
-        "ltr" | "auto" => Some("ltr"),
-        "rtl" => Some("rtl"),
-        _ => None,
-    });
-    found.unwrap_or("ltr")
 }
 
 /// "Normalize newlines" as a form sends them: each is a carriage return and a line feed.

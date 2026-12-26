@@ -463,6 +463,10 @@ impl Resolver {
                 self.round.gone.extend(children(of.mem, host).iter());
             }
         } else if let Some(parent) = of.element(node.parent()) {
+            // A slot may have the direction of a text that it shows.
+            if let Some(slot) = shadow::assigned_slot(of.store, of.mem, r) {
+                self.look_above(rules, of, slot);
+            }
             self.look_at(rules, of, parent);
         }
     }
