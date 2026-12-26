@@ -7,6 +7,7 @@ use crate::element;
 use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::image;
+use crate::imports;
 use crate::links;
 use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
@@ -391,9 +392,14 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
 /// The task of an image or a style sheet that was answered: its event, behind which it no longer delays the load event.
 pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let r = request(s.at(A));
-    if s.stage() == 0 && image::is_content(s.interpreter, s.mem, r) {
+    let is_sheet = s.mem.get(r).purpose().is_style();
+    // Of its sheet an element hears where it stands in a document alone, as Chrome 159 has it.
+    let hears = !is_sheet || crate::tree::is_connected(s.mem, s.mem.get(r).element);
+    if s.stage() == 0 && hears && image::is_content(s.interpreter, s.mem, r) {
         let of = s.mem.get(r);
-        let (is_good, element) = (of.answer != Value::NULL, Value::object(of.element));
+        let (is_there, node) = (of.answer != Value::NULL, of.element);
+        let is_good = is_there && (!is_sheet || imports::are_good(s.interpreter, s.mem, node));
+        let element = Value::object(node);
         let kind = if is_good { "load" } else { "error" };
         let kind = Value::name(s.interpreter.store.name(kind).0);
         let fire = web(s.interpreter.store).fire;

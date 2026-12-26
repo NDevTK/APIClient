@@ -9,6 +9,7 @@ use crate::frames::{self, Frame};
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::image;
+use crate::imports;
 use crate::links;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
@@ -16,6 +17,7 @@ use crate::player;
 use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
+use crate::sheets;
 use crate::tokens;
 use crate::tree::{self, Mode};
 use crate::window;
@@ -257,6 +259,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> O
             player::inserted(interpreter, mem, mem.get(r).parent(), r);
         }
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
+        _ if sheets::is_style(mem, r) => imports::update(interpreter, mem, r, true),
         // One that a script took away meanwhile loads where it goes in again.
         _ if links::may_load(mem, r) && tree::is_connected(mem, r) => {
             links::load(interpreter, mem, r, true);

@@ -169,7 +169,7 @@ impl Renderer {
         };
         let (said, broken) = heard;
         let said = said.into_iter().map(|heard| match heard {
-            Heard::Said(message) => Event::Said(message),
+            Heard::Said(message) => Event::Said(*message),
             Heard::Asked(asked) => Event::Asked(asked),
             Heard::Long(document, long) => Event::Long(document, long),
         });

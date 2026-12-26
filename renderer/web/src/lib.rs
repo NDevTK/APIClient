@@ -54,6 +54,7 @@ pub mod html_element;
 pub mod hyperlink;
 pub mod image;
 pub mod import_map;
+pub mod imports;
 mod indexed_db;
 mod inner_text;
 pub mod intersection;

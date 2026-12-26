@@ -127,6 +127,31 @@ pub struct Used {
     pub origin: Origin,
     pub sheet: Arc<Sheet>,
     pub base: Option<Arc<Url>>,
+    /// Those of its rules that stand here, by their numbers: what names layers ahead of its imports stands before their sheets.
+    pub rules: Range<u32>,
+    /// The layers that the imports which led to it put it in, the outer one first.
+    pub layers: Arc<[InLayer]>,
+}
+
+impl Used {
+    /// A sheet by itself.
+    pub fn whole(origin: Origin, sheet: Arc<Sheet>, base: Option<Arc<Url>>) -> Used {
+        Used {
+            origin,
+            rules: 0..sheet.rules.len() as u32,
+            sheet,
+            base,
+            layers: Arc::new([]),
+        }
+    }
+}
+
+/// A layer that an import puts a sheet in.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum InLayer {
+    Named(Box<[Name]>),
+    /// One without a name, by the number that the import has among those of its document.
+    Alone(u32),
 }
 
 /// Where a rule stands: its sheet, its number in it, and what the cascade asks of it.
@@ -140,16 +165,37 @@ pub struct Placed {
 
 /// css-cascade-5 §6.4 Cascade Layers while the rules are read: a tree whose names stand in the order in which they come first.
 ///
-/// Residual: the layers of `@import`, and more than 65,000 of them, whose rules count as in none.
+/// Residual: more than 65,000 of them, whose rules count as in none.
 #[derive(Default)]
 struct Layers {
     /// Each with its name, none for one that nothing else can be put in, and the layers in it. The first is what holds them all.
     nodes: Vec<(Option<Name>, Vec<u16>)>,
     /// The layers that the rule stands in, each with the index behind it.
     around: Vec<(u32, u16)>,
+    /// Those of imports that have no name.
+    alone: HashMap<u32, u16, Seeded>,
 }
 
 impl Layers {
+    /// Goes into the layers that a sheet stands in, for all of it.
+    fn enter(&mut self, layers: &[InLayer]) {
+        self.around.clear();
+        for layer in layers {
+            let node = match layer {
+                InLayer::Named(name) => self.node(Some(name)),
+                InLayer::Alone(number) => match self.alone.get(number) {
+                    Some(node) => *node,
+                    None => {
+                        let node = self.node(None);
+                        self.alone.insert(*number, node);
+                        node
+                    }
+                },
+            };
+            self.around.push((u32::MAX, node));
+        }
+    }
+
     fn node(&mut self, name: Option<&[Name]>) -> u16 {
         if self.nodes.is_empty() {
             self.nodes.push((None, Vec::new()));
@@ -393,17 +439,23 @@ impl Rules {
         let mut keyed = Keyed::default();
         let mut layers = Layers::default();
         let mut registered = Registry::default();
-        for (number, Used { origin, sheet, .. }) in sheets.iter().enumerate() {
+        for (number, used) in sheets.iter().enumerate() {
+            let Used {
+                origin,
+                sheet,
+                rules: range,
+                ..
+            } = used;
             let lists = Wants::of_lists(&sheet.selectors);
             let parts = &sheet.selectors.parts;
             let is_asked = parts.iter().any(|part| matches!(part, Simple::HostIs(_)));
             let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
             rules.asks_context |= parts.iter().any(is_context);
             rules.asks_host |= is_asked;
-            let mut at = 0;
-            layers.around.clear();
+            let mut at = range.start;
+            layers.enter(&used.layers);
             rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
-            while let Some(rule) = sheet.rules.get(at as usize) {
+            while let Some(rule) = sheet.rules.get(at as usize).filter(|_| at < range.end) {
                 layers.around.retain(|(behind, _)| at < *behind);
                 let goes_in = match &rule.kind {
                     RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {

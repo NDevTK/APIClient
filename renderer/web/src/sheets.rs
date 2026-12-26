@@ -2,12 +2,10 @@
 //! and §4.2.6 The style element. A link's request is a record; which sheets hold is found in the tree at each change, and with it all
 //! that follows is derived, and goes on from what stood before the change (docs/renderer-design.md §13).
 //!
-//! Residual. Not covered: what `@import` names, and alternative sheets by their title. The next diffs build: a request for each import,
-//! which its sheet waits for, and the sets of sheets by their titles. Absence shows as: a page that imports its fonts' sheet measures
-//! text without them.
+//! Residual. Not covered: alternative sheets by their title. The next diff builds: the sets of sheets by their titles. Absence shows as: a
+//! page with a sheet that the person may choose is styled by it at once.
 
 use crate::boxes::{Layouts, Making};
-use crate::document;
 use crate::frames;
 use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};
@@ -16,7 +14,7 @@ use crate::state::States;
 use crate::style::tokenized;
 use crate::tree::is_connected;
 use crate::visit::Window;
-use crate::{address, body, media, platform, script, stylesheet, tasks, window};
+use crate::{address, body, document, imports, media, platform, script, stylesheet, tasks, window};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
@@ -28,7 +26,7 @@ use renderer_css::motion;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::recalc::{Moved, Past};
 use renderer_css::resolver::{Maker, Resolver};
-use renderer_css::rules::{Rules, Used};
+use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
@@ -42,12 +40,13 @@ use renderer_js::object::{Object, Row, tag};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::Poll;
 use url::Url;
 
-/// The place in memory of a sheet, which its rules keep, and the text of what its addresses are relative to.
-type Place = (usize, Option<String>);
+/// The place in memory of a sheet, which its rules keep, the text of what its addresses are relative to, and where its rules stand.
+type Place = (usize, Option<String>, Range<u32>, Arc<[InLayer]>);
 
 /// The rules of a document, with what makes styles of them, by the sheets that they are of.
 struct Set {
@@ -177,9 +176,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
 
 /// "Fetch and process the linked resource" of a link element that is connected. `by_parser`: the parser made it, so scripts that the
 /// parser meets behind it wait for its sheet.
-///
-/// Residual. Not covered: Chrome 159 reads no further behind a link that stands in the body until its sheet is there. The next diff has
-/// the parser rest at one. Absence shows as: what stands behind such a link is seen without its styles, and moves into them.
 pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_parser: bool) {
     if mem.get(r).owner() != window::document(interpreter, mem) {
         return;
@@ -187,10 +183,12 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     let key = thread(interpreter).request;
     if let Some(old) = interpreter.own_name(mem, r, key) {
         let old = request(old.value);
-        if mem.get(old).answer == Value::HOLE {
-            let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
+        let is_out = mem.get(old).answer == Value::HOLE;
+        if is_out {
             request::cancel(interpreter, mem, old);
-            mem.edit(all).sheet_ends(purpose);
+        }
+        if imports::leaves(interpreter, mem, old) || is_out {
+            goes(interpreter, mem, old);
         }
         // What came for the element before holds no longer.
         mem.edit(old).answer = Value::FALSE;
@@ -202,20 +200,68 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     let store: &Store = interpreter.store;
     let href = attributes::get(mem, r, QName::plain(store.name("href")));
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
-    let document = window::document(interpreter, mem);
-    let purpose = match by_parser && applies(interpreter, mem, r) {
-        false => Use::Style,
-        true if document::body(mem, document).is_none() => Use::RenderBlockingStyle,
-        true => Use::BlockingStyle,
-    };
+    let blocks = by_parser && applies(interpreter, mem, r);
+    let purpose = purpose(interpreter, mem, blocks);
     let href = href.expect("it names a sheet");
     let Some(new) = request::ask_for(interpreter, mem, purpose, r, href, how) else {
         return script::fail(interpreter, mem, r);
     };
 
-    let all = tasks::of(interpreter, mem);
-    mem.edit(all).sheet_begins(purpose);
+    waits(interpreter, mem, new);
+    if !request::is_known(interpreter, mem, new) {
+        halts(interpreter, mem, new);
+    }
     platform::keep(interpreter, mem, r, key, request::value(new));
+    if how == How::of_element(None) {
+        let address = text::whole(store, mem, mem.get(new).address).to_string();
+        imports::list(interpreter, mem, &address, new);
+    }
+}
+
+/// The document waits for the sheet of this request, with its load event and, for one of the parser's, with its scripts.
+pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let (all, purpose) = (tasks::of(interpreter, mem), mem.get(r).purpose());
+    mem.edit(all).sheet_begins(purpose);
+}
+
+/// That of a sheet that an element is there for, by whether scripts of the parser wait for it.
+pub fn purpose(interpreter: &Interpreter<'_>, mem: &Mem, blocks: bool) -> Use {
+    let document = window::document(interpreter, mem);
+    match blocks {
+        false => Use::Style,
+        true if document::body(mem, document).is_none() => Use::RenderBlockingStyle,
+        true => Use::BlockingStyle,
+    }
+}
+
+/// Behind a sheet that stands in the body, and does not come at once, the parser reads nothing until no script would wait: HTML §4.2.7
+/// "Interactions of styling and scripting" has the scripts alone wait, and Chrome 159 the parser too, which the page sees in a timer
+/// meanwhile and in the event of the sheet, which comes before what follows.
+///
+/// Residual: what `document.write` writes behind such a sheet is read at once. The diff that lets a parser rest inside a write ends that;
+/// until then a script finds elements there that Chrome has not made yet.
+pub fn halts(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    if mem.get(r).purpose() == Use::BlockingStyle {
+        let all = tasks::of(interpreter, mem);
+        mem.edit(all).halts = 1;
+    }
+}
+
+/// It does no longer.
+pub fn goes(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let (all, purpose) = (tasks::of(interpreter, mem), mem.get(r).purpose());
+    mem.edit(all).sheet_ends(purpose);
+}
+
+/// The sheet is there with all that it imports, or is not to come: scripts run again, and the load event waits until the element has heard.
+/// A parser that waits itself goes on behind that event too.
+pub fn holds_no_script(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let (all, purpose) = (tasks::of(interpreter, mem), mem.get(r).purpose());
+    if purpose != Use::Style && mem.get(all).halts == 0 {
+        mem.edit(all).sheet_ends(purpose);
+        mem.edit(all).sheet_begins(Use::Style);
+        mem.edit(r).set_purpose(Use::Style);
+    }
 }
 
 /// The request of a link was answered: the sheet holds from now on, and the element hears of it in a task.
@@ -271,6 +317,11 @@ fn is_text_css(
     mem.get(document).has(flag::QUIRKS) && rest.is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Whether its text is a sheet.
+pub fn is_style(mem: &Mem, r: Ref<Node>) -> bool {
+    is_owner(mem, r) && !is_link(mem, r)
+}
+
 /// Whether the element may have a sheet.
 pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
@@ -304,6 +355,33 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     let sheet = answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(sheet).cells;
     Some([0, 1].map(|i| cells.get(mem, i).expect("a text and an address")))
+}
+
+/// Where the imports of an element's sheet begin. `address`: that of `own`.
+pub fn from(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    address: Value,
+) -> imports::From<'static> {
+    let store: &Store = interpreter.store;
+    let key = thread(interpreter).request;
+    let by = interpreter
+        .own_name(mem, r, key)
+        .filter(|_| is_link(mem, r))
+        .map(|kept| request(kept.value));
+    let base = match address {
+        Value::HOLE => address::base_of(interpreter, mem, mem.get(r).owner()),
+        address => address,
+    };
+    let of = |v| text::whole(store, mem, v).to_string();
+    imports::From {
+        texts: &[],
+        quirks: false,
+        base: Url::parse(&of(base), None).map(Arc::new),
+        address: by.map(|by| of(mem.get(by).address)),
+        by: by.unwrap_or(Ref::NONE),
+    }
 }
 
 /// What a text says as a sheet, read once by a thread.
@@ -341,14 +419,11 @@ fn sheets(
         false => mem.get(scope).owner(),
     };
     let quirks = mem.get(document).has(flag::QUIRKS);
-    let mut used = vec![Used {
-        origin: Origin::Browser,
-        sheet: browsers(interpreter),
-        base: None,
-    }];
+    let browser = browsers(interpreter);
+    let mut used = vec![Used::whole(Origin::Browser, browser, None)];
+    let machine = media::machine(window::sizes(interpreter, mem));
+    let mut alone = 0;
     let owners = owners(mem, scope);
-    // The texts of each, and what they are relative to.
-    let mut all: Vec<(Vec<Text>, Value, bool)> = Vec::new();
     for r in &owners {
         let Some([text, address]) =
             own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
@@ -361,7 +436,13 @@ fn sheets(
         }
         let pieces = object.and_then(|object| stylesheet::pieces(store, mem, object));
         let texts = pieces.unwrap_or_else(|| vec![text::whole(store, mem, text)]);
-        all.push((texts, address, quirks));
+        let from = imports::From {
+            texts: &texts,
+            quirks,
+            ..from(interpreter, mem, *r, address)
+        };
+        let whole = imports::follow(interpreter, mem, from, &machine, (None, &mut alone));
+        used.extend(whole.used);
     }
     for r in stylesheet::adopted(store, mem, scope) {
         if stylesheet::is_disabled(mem, r) {
@@ -370,9 +451,7 @@ fn sheets(
         let [text, address] = stylesheet::source(mem, r);
         let pieces = stylesheet::pieces(store, mem, r);
         let texts = pieces.unwrap_or_else(|| vec![text::whole(store, mem, text)]);
-        all.push((texts, address, false));
-    }
-    for (texts, address, quirks) in all {
+        // Its imports are left out.
         let base = match address {
             Value::HOLE => base.cloned(),
             address => {
@@ -381,11 +460,8 @@ fn sheets(
             }
         };
         for text in texts {
-            used.push(Used {
-                origin: Origin::Author,
-                sheet: parsed(interpreter, &text, quirks),
-                base: base.clone(),
-            });
+            let sheet = parsed(interpreter, &text, false);
+            used.push(Used::whole(Origin::Author, sheet, base.clone()));
         }
     }
     (used, owners)
@@ -618,11 +694,7 @@ fn within(
 ) -> Vec<Within> {
     if thread(interpreter).sheets.browser.is_none() {
         let sheet = browsers(interpreter);
-        let used = Used {
-            origin: Origin::Browser,
-            sheet,
-            base: None,
-        };
+        let used = Used::whole(Origin::Browser, sheet, None);
         let rules = Rules::new(vec![used], &media::machine(sizes));
         thread(interpreter).sheets.browser = Some(Arc::new(rules));
     }
@@ -672,7 +744,8 @@ fn within(
 
 fn place(used: &Used) -> Place {
     let base = used.base.as_deref().map(Url::to_string);
-    (Arc::as_ptr(&used.sheet) as usize, base)
+    let sheet = Arc::as_ptr(&used.sheet) as usize;
+    (sheet, base, used.rules.clone(), used.layers.clone())
 }
 
 /// The rules of the sheets of a shadow tree, which many trees may share.

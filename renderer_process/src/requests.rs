@@ -84,8 +84,12 @@ impl Requests {
             };
         }
         let request = Request(self.last + 1);
+        let sheet = ask.sent.sheet.map(|number| {
+            let sheet = self.number(page, number);
+            sheet.expect("a style sheet was asked for ahead of what it names")
+        });
         let document = self.document(page, ask.sent.document);
-        let Some(messages) = asking(document, request, ask) else {
+        let Some(messages) = asking(document, (request, sheet), ask) else {
             return Asks::Unsaid;
         };
         self.last += 1;
@@ -235,7 +239,11 @@ fn bytes(text: &str) -> Vec<u8> {
 
 /// Residual: a request that no message holds, by an address or a header beyond its limit or a body beyond `Request::BODY`, does not
 /// leave. Shared memory that the zone makes takes its body, once a page is seen that sends one. Its document has a gap that says so.
-fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>> {
+fn asking(
+    document: Document,
+    (request, sheet): (Request, Option<Request>),
+    ask: &Ask,
+) -> Option<Vec<ToHost>> {
     let Sent {
         method,
         address,
@@ -247,6 +255,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
         redirect,
         integrity,
         destination,
+        sheet: _,
         is_prefetch,
         // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
         // end; until then what a page sends as it is left may not arrive.
@@ -321,6 +330,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Video => Destination::Video,
             For::Document => unreachable!("a page leaves for a document"),
         },
+        sheet,
         is_prefetch: *is_prefetch,
         frame,
         integrity: Str::new(integrity)?,

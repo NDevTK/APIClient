@@ -80,11 +80,7 @@ fn main() {
     let sheet = Arc::new(sheet);
     let begun = processor();
     let rules = Rules::new(
-        vec![Used {
-            origin: Origin::Author,
-            sheet: sheet.clone(),
-            base: None,
-        }],
+        vec![Used::whole(Origin::Author, sheet.clone(), None)],
         &Machine::default(),
     );
     let made = processor() - begun;

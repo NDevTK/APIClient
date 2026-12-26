@@ -171,6 +171,8 @@ choice! {
             cache: Cache,
             redirect: Redirect,
             destination: Destination,
+            /// The document's earlier request that brought the style sheet which names this one. The zone has its address.
+            sheet: Option<Request>,
             /// Fetch §2.2.5 "initiator" is "prefetch".
             is_prefetch: bool,
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.

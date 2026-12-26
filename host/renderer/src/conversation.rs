@@ -51,7 +51,7 @@ enum State {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Heard {
     /// Any message but those of a request.
-    Said(ToHost),
+    Said(Box<ToHost>),
     Asked(Box<Asked>),
     Long(Document, Box<Long>),
 }
@@ -252,7 +252,7 @@ impl Conversation {
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
         if let ToHost::Drawn { document, frame } = &message {
             self.judge_frame(*document, frame)?;
-            return Ok(Some(Heard::Said(message)));
+            return Ok(Some(Heard::Said(Box::new(message))));
         }
         let half = match (self.half.take(), message) {
             (Some(Half::Asking(mut asking)), message) => {
@@ -293,20 +293,20 @@ impl Conversation {
                 ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. } => {
                     return Err(Broken::Request(request));
                 }
-                ToHost::Crashed { .. } => return Ok(Some(Heard::Said(message))),
+                ToHost::Crashed { .. } => return Ok(Some(Heard::Said(Box::new(message)))),
                 ToHost::AskFace { ask, .. } => {
                     if ask <= self.last_ask {
                         return Err(Broken::Font(ask));
                     }
                     self.last_ask = ask;
                     self.asks.insert(ask);
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::AskFont { file } => {
                     let was = self.files.get_mut(&file);
                     let was = was.filter(|was| **was == Asks::Nothing);
                     *was.ok_or(Broken::Font(file.0))? = Asks::Asked;
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Part { document, .. } => {
                     self.judge(document, &message)?;
@@ -318,14 +318,14 @@ impl Conversation {
                     if self.far.remove(&request) != Some(document) {
                         return Err(Broken::Request(request));
                     }
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
                     self.judge(document, &message)?;
-                    return Ok(Some(Heard::Said(message)));
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
             },
         };
@@ -488,6 +488,7 @@ mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
+            sheet: None,
             is_prefetch: false,
             frame: None,
             integrity: Str::new("").unwrap(),
@@ -529,6 +530,7 @@ mod tests {
             cache,
             redirect,
             destination: Destination::Frame,
+            sheet: None,
             is_prefetch,
             frame: Some(FrameOf {
                 name: Str::new("").unwrap(),

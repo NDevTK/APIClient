@@ -88,7 +88,11 @@ record! {
         pub blocking: u32,
         /// HTML §3.1.6 "render-blocking element set": how many of those also stand before the body.
         rendering: u32,
-        gap: u32,
+        /// Whether a sheet that a script of the parser waits for stands in the body, for which the parser itself waits: see `sheets::halts`.
+        pub halts: u32,
+        /// The requests of sheets by their addresses, once there is one, and those of elements whose sheets import others: see `imports`.
+        pub imports: Ref<Map>,
+        pub importers: List<Value>,
         /// HTML §8.4.3 "ignore-destructive-writes counter".
         pub keeps: u32,
         /// HTML §3.1.3 "document readiness", a `Ready`.

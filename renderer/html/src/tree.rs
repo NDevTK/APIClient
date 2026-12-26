@@ -738,8 +738,20 @@ impl Step<'_> {
         if is_told && count > 0 || name == IFRAME {
             self.made = self.made.push(self.mem, Value::object(node));
         }
-        if name == IFRAME && !self.has(flag::AHEAD) {
+        let rests = name == IFRAME || name == LINK && count > 0;
+        if rests && !self.has(flag::AHEAD) {
             self.stopped = Some(Rest::Quantum);
+        }
+    }
+
+    /// Notes a style element that has its text for `Parser::take_made`: HTML §4.2.6, "popped off the stack".
+    pub fn tell_style(&mut self, node: Ref<Node>) {
+        let name = self.mem.get(node).name();
+        if [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name) {
+            self.made = self.made.push(self.mem, Value::object(node));
+            if !self.has(flag::AHEAD) {
+                self.stopped = self.stopped.or(Some(Rest::Quantum));
+            }
         }
     }
 

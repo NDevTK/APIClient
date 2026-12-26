@@ -22,6 +22,8 @@ pub struct Asked {
     pub cache: Cache,
     pub redirect: Redirect,
     pub destination: Destination,
+    /// The request of the style sheet that names it, by the renderer's word.
+    pub sheet: Option<Request>,
     pub is_prefetch: bool,
     /// Of a request for a frame's document alone, which has the mode "navigate".
     pub frame: Option<FrameOf>,
@@ -55,6 +57,7 @@ impl Asking {
             cache,
             redirect,
             destination,
+            sheet,
             is_prefetch,
             frame,
             integrity,
@@ -83,6 +86,7 @@ impl Asking {
                 cache,
                 redirect,
                 destination,
+                sheet,
                 is_prefetch,
                 frame,
                 integrity: integrity.to_string(),

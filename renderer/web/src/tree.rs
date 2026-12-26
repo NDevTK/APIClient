@@ -7,6 +7,7 @@ use crate::exception;
 use crate::focus;
 use crate::frames;
 use crate::image;
+use crate::imports;
 use crate::links;
 use crate::member::web;
 use crate::node::name_of;
@@ -455,6 +456,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             if script::may_start(s.mem, parent) && !is(Mode::Move) {
                 Row::push(s.mem, scripts, Value::object(parent));
             }
+            if sheets::is_style(s.mem, parent) {
+                imports::update(s.interpreter, s.mem, parent, false);
+            }
             s.set(SCRIPTS, Row::value(scripts));
             s.set_number(PLACE, 0.0);
             s.set(AT, Value::HOLE);
@@ -486,6 +490,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         }
                         if sheets::is_owner(s.mem, next) {
                             stylesheet::forget(s.interpreter.store, s.mem, next);
+                        }
+                        if sheets::is_style(s.mem, next) {
+                            imports::update(s.interpreter, s.mem, next, false);
                         }
                         if script::may_start(s.mem, next) || frames::is_container(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));

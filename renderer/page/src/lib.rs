@@ -803,11 +803,17 @@ impl<'s> Pages<'s> {
         let all = tasks::of(&self.interpreter, &world.mem);
         let web = web(self.store);
         if phase == Phase::Parses as u32 {
-            if blocks.is_none() {
+            let of = world.mem.get(all);
+            let halts = of.halts != 0 && of.blocking != 0;
+            if blocks.is_none() && !halts {
+                world.mem.edit(all).halts = 0;
                 return self.parse(world, work);
             }
             if let Some(rest) = self.scout(world, work, parser) {
                 return Went::Rest(rest);
+            }
+            if blocks.is_none() {
+                return Went::Waits;
             }
             if world.mem.get(blocks).answer != Value::HOLE && world.mem.get(all).blocking == 0 {
                 world.mem.edit(frame).blocks = Ref::NONE;

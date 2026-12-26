@@ -50,6 +50,7 @@ impl<'a> Declared<'a> {
             origin,
             sheet,
             base,
+            ..
         } = of;
         let rule = &sheet.rules[rule as usize];
         let own = rule.declarations.start as usize..rule.declarations.end as usize;

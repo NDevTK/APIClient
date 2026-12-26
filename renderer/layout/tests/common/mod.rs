@@ -52,11 +52,7 @@ pub fn rules(page: &Page, css: &str) -> Scopes {
     let Poll::Ready(sheet) = reader.step(&css, &page.store, &mut Work::new(u32::MAX)) else {
         panic!("it rests with work left");
     };
-    let used = |origin, sheet| Used {
-        origin,
-        sheet,
-        base: None,
-    };
+    let used = |origin, sheet| Used::whole(origin, sheet, None);
     let browser = renderer_css::browser_sheet::read(&page.store);
     let sheets = vec![
         used(Origin::Browser, browser),

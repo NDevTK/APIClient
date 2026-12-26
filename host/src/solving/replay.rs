@@ -1,13 +1,14 @@
 //! The requests of a visit, for the solver's own run of the same path in another renderer: a request that the visit made too has the
 //! visit's answer, which took as long, so the two paths go on alike (renderer/solver/src/network.rs). Nothing leaves a second time.
 
+use super::requests::Sheet;
 use apiclient_renderer::{Answer, Asked};
 
 /// One that the visit made.
 struct Made {
     asked: Asked,
-    /// With how many milliseconds it took.
-    answer: Option<(Answer, u32)>,
+    /// With how many milliseconds it took, and the style sheet that it brought.
+    answer: Option<(Answer, u32, Option<Sheet>)>,
     /// Whether the solver's path made it too.
     is_taken: bool,
 }
@@ -15,8 +16,8 @@ struct Made {
 /// What a request of the solver's path has.
 #[derive(PartialEq, Eq, Debug)]
 pub enum Has {
-    /// The answer to the visit's, and how long it took.
-    Answer(Answer, u32),
+    /// The answer to the visit's, how long it took, and the style sheet that it is.
+    Answer(Answer, u32, Option<Sheet>),
     /// No visit made it, so it is the solver's own.
     Nothing,
 }
@@ -40,6 +41,7 @@ fn is_same(a: &Asked, b: &Asked) -> bool {
         request: b.request,
         way: b.way.clone(),
         at: b.at,
+        sheet: b.sheet,
         ..a.clone()
     };
     a.address == b.address && as_b() == *b
@@ -57,8 +59,8 @@ impl Replay {
         self.made.len() - 1
     }
 
-    pub fn answered(&mut self, place: usize, answer: Answer, took: u32) {
-        let was = self.made[place].answer.replace((answer, took));
+    pub fn answered(&mut self, place: usize, answer: Answer, took: u32, sheet: Option<Sheet>) {
+        let was = self.made[place].answer.replace((answer, took, sheet));
         debug_assert!(was.is_none(), "a request of the visit was answered twice");
     }
 
@@ -93,7 +95,9 @@ impl Replay {
             // A visit that is past the moment without it will not make it any more.
             let is_past = place.is_none() && self.at > asked.at;
             match answer {
-                Some((answer, took)) => known.push((asked, Has::Answer(answer, took))),
+                Some((answer, took, sheet)) => {
+                    known.push((asked, Has::Answer(answer, took, sheet)));
+                }
                 None if self.is_over || is_past => known.push((asked, Has::Nothing)),
                 None => waits.push((asked, place)),
             }
@@ -137,14 +141,14 @@ mod tests {
         replay.asks(ask(8, 3, "https://a.test/1"));
         assert_eq!(replay.known(), []);
         let second = replay.makes(at(3, "https://a.test/1"));
-        replay.answered(second, Answer::Failed, 9);
+        replay.answered(second, Answer::Failed, 9, None);
         let known = replay.known();
         assert_eq!(known.len(), 1);
         assert_eq!(
             (known[0].0.request, &known[0].1),
-            (Request(8), &Has::Answer(Answer::Failed, 9))
+            (Request(8), &Has::Answer(Answer::Failed, 9, None))
         );
-        replay.answered(first, Answer::Unsent, 0);
+        replay.answered(first, Answer::Unsent, 0, None);
         assert_eq!(numbers(&replay.known()), [(7, true)]);
     }
 

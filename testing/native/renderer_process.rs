@@ -809,6 +809,7 @@ fn stand_in(mode: &str) -> ! {
     };
     let asks = |forced, request, headers, bytes| {
         frame(&ToHost::Ask {
+            sheet: None,
             document: Document(1),
             request: Request(request),
             at: 0,

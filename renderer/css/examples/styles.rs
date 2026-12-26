@@ -46,16 +46,12 @@ fn main() {
     };
     let base = Url::parse("http://a.test/", None).map(Arc::new);
     let sheets = vec![
-        Used {
-            origin: Origin::Browser,
-            sheet: renderer_css::browser_sheet::read(&page.store),
-            base: None,
-        },
-        Used {
-            origin: Origin::Author,
-            sheet: Arc::new(sheet),
-            base: base.clone(),
-        },
+        Used::whole(
+            Origin::Browser,
+            renderer_css::browser_sheet::read(&page.store),
+            None,
+        ),
+        Used::whole(Origin::Author, Arc::new(sheet), base.clone()),
     ];
     // Chrome without a window has no mouse.
     let words = ["any-hover", "any-pointer", "hover", "pointer"].map(|feature| (feature, "none"));

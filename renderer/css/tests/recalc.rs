@@ -147,11 +147,7 @@ fn styles_follow_changes() {
         let Poll::Ready(sheet) = read else {
             unreachable!("it rests with work left");
         };
-        let used = |origin, sheet| Used {
-            origin,
-            sheet,
-            base: None,
-        };
+        let used = |origin, sheet| Used::whole(origin, sheet, None);
         let sheets = vec![
             used(
                 Origin::Browser,
@@ -220,11 +216,7 @@ fn a_change_costs_what_it_reaches() {
     let Poll::Ready(sheet) = read else {
         unreachable!("it rests with work left");
     };
-    let sheets = vec![Used {
-        origin: Origin::Author,
-        sheet: Arc::new(sheet),
-        base: None,
-    }];
+    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
     let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
     let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);

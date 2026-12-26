@@ -123,6 +123,8 @@ pub(crate) struct Given {
 pub(crate) struct Requests {
     /// How many it asked of each equal one, by `Equal::number`.
     counts: Table<u32>,
+    /// The place among the requests of all paths of each that asked for a style sheet, by its number in the page.
+    sheets: Table<u32>,
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
@@ -230,7 +232,13 @@ impl Explorer<'_> {
 
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
-        let sent = self.pages.sent(&self.world, asked);
+        let mut sent = self.pages.sent(&self.world, asked);
+        // Paths that ask the same number their requests each in its own way.
+        sent.sheet = sent.sheet.map(|id| {
+            let known = here.way.requests.sheets.get(id).copied();
+            known.expect("a style sheet was asked for ahead of what it names")
+        });
+        let is_sheet = sent.destination == Destination::Style;
         if !leaves(&sent) {
             self.pages
                 .answer(&mut self.world, asked.id, 0, Answer::Failed);
@@ -262,6 +270,9 @@ impl Explorer<'_> {
             self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
+            if is_sheet {
+                here.way.requests.sheets.set(asked.id, entry);
+            }
             here.way.requests.open.push(Open {
                 id: asked.id,
                 entry,
