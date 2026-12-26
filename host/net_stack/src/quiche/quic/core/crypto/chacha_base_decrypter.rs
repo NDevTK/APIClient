@@ -2,8 +2,8 @@
 //! ChaCha20-based header protection (RFC 9001 §5.4.4 ChaCha20-Based Header Protection).
 
 use super::aead_base_decrypter::AeadBaseDecrypter;
-use super::aead_base_encrypter::AeadAlgorithm;
 use super::chacha_base_encrypter::{CHACHA_SAMPLE_SIZE, chacha_header_protection_mask};
+use crate::crypto::fipsmodule::cipher::EvpAead;
 use crate::quiche::quic::core::quic_data_reader::QuicDataReader;
 use crate::quiche::quic::core::quic_types::QuicPacketCount;
 
@@ -15,7 +15,7 @@ pub struct ChaChaBaseDecrypter {
 
 impl ChaChaBaseDecrypter {
     pub fn new(
-        algorithm: AeadAlgorithm,
+        algorithm: EvpAead,
         key_size: usize,
         auth_tag_size: usize,
         nonce_size: usize,

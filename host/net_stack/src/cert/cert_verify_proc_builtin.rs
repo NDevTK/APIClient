@@ -48,7 +48,6 @@ use crate::base::features;
 use crate::base::net_errors::*;
 use crate::base::time::Time;
 use crate::base::version_info;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_error_id::CertErrorId;
 use crate::pki::cert_errors::{CertErrors, CertPathErrors, Severity};
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
@@ -73,6 +72,7 @@ use crate::pki::verify_certificate_chain::{
     MtcCosigner, VerifyCertificateChainDelegate,
 };
 use crate::pki::verify_signed_data::{PublicKey, SignatureVerifyCache};
+use crypto::sha::sha256::sha256;
 
 /// kPathBuilderIterationLimit: path building is potentially exponential without one.
 const PATH_BUILDER_ITERATION_LIMIT: u32 = 20;

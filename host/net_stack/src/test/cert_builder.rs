@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::crypto::fipsmodule::sha::{sha1::sha1, sha256::sha256};
+use crypto::sha::{sha1::sha1, sha256::sha256};
 use p256::ecdsa::SigningKey;
 
 use crate::base::time::{Time, TimeDelta};

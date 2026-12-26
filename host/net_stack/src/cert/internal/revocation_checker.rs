@@ -8,13 +8,13 @@
 
 use crate::base::time::{Time, TimeDelta};
 use crate::cert::crl_set::{CrlSet, CrlSetResult};
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_error_id::CertErrorId;
 use crate::pki::cert_errors::{CertErrors, CertPathErrors, Severity};
 use crate::pki::common_cert_errors as cert_errors;
 use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResult, check_ocsp};
 use crate::pki::parsed_certificate::ParsedCertificateList;
 use crate::pki::verify_certificate_chain::VerifyCertificateChainDelegate;
+use crypto::sha::sha256::sha256;
 
 /// The release arm's error where the residual above is reached; Chrome has no such error.
 pub static REVOCATION_CHECK_NOT_BUILT: CertErrorId =

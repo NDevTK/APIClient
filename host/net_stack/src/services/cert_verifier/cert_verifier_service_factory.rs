@@ -15,7 +15,7 @@ use crate::components::certificate_transparency::chrome_ct_policy_enforcer::{
 use crate::components::certificate_transparency::ct_known_logs::{
     LogType, get_disqualified_logs, get_known_logs,
 };
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
 /// network::mojom::CTLogInfo: one log as the browser hands it to the verifier, without the merge delay, which the
 /// verifier does not read.

@@ -36,13 +36,13 @@ use super::verify_signed_data::{
     PublicKey, SignatureVerifyCache, parse_public_key, verify_signed_data,
     verify_signed_data_with_key,
 };
-use crate::crypto::fipsmodule::digest::{EvpMd, EvpMdCtx};
-use crate::crypto::fipsmodule::sha::sha256::sha256;
-use crate::crypto::mem::crypto_memcmp;
 use crate::ssl::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult, Cbs,
 };
+use crypto::digest::{EvpMd, EvpMdCtx};
+use crypto::mem::crypto_memcmp;
+use crypto::sha::sha256::sha256;
 
 /// KeyPurpose: the extended key usage the target must be valid for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

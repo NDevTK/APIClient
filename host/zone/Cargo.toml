@@ -11,7 +11,7 @@ publish.workspace = true
 apiclient-net-stack.workspace = true
 apiclient-view.workspace = true
 url.workspace = true
-sha.workspace = true
+crypto.workspace = true
 fetch_metadata.workspace = true
 mime_sniff.workspace = true
 

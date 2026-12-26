@@ -11,7 +11,6 @@ use super::crypto_utils::{
 };
 use super::quic_crypter::QuicCrypter;
 use super::quic_encrypter::QuicEncrypter;
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::quiche::quic::core::quic_connection_id::QuicConnectionId;
 use crate::quiche::quic::core::quic_constants::RETRY_INTEGRITY_TAG_LENGTH;
 use crate::quiche::quic::core::quic_types::Perspective;
@@ -19,6 +18,7 @@ use crate::quiche::quic::core::quic_versions::{
     ParsedQuicVersion, all_supported_versions_with_tls,
 };
 use crate::quiche::quic::test_tools::quic_test_utils::hex_string_to_bytes;
+use crypto::digest::EvpMd;
 
 #[test]
 fn validate_crypto_labels() {

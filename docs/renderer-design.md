@@ -75,6 +75,9 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
   gives back memory, and `mem.rs`, where bytes become records. Everything else, the table, packing, the trace and the stack, reads and
   writes rows of atomic words, which no mistake turns into undefined behaviour. Any bytes are a record once their kind and size were
   seen to fit their block. No change of the crate goes in without Miri, over many orders of threads (`.github/workflows/heap.yml`).
+  Of the crates beside `renderer/` that it takes, `crypto/` alone has some, in its module `asm`: the CPU's instructions for hashes and
+  ciphers, which are up to a hundred times as fast as the portable code that every machine tests too. What calls them asks the CPU first,
+  inside the module, so that no caller writes `unsafe`. A step's work counts the input's length and not the path, which gives the same bytes.
 - A handle of the wrong kind or to a freed record is a check, fatal in every build, never a read of other memory. One of a sister
   world may name a record of its kind here. In a dev build the sides of a fork hand out places far apart, so it names nothing; which
   of the two its build does stands in every park, and a build reads only parks of its own way.
@@ -287,8 +290,8 @@ deleted. The web platform tests need a runner over the messages of section 12, w
 ## 11. One sandbox
 
 The new renderer is a native program in the OS sandbox and in no other. WebAssembly was the second wall of an engine written in C,
-where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate, and the second wall costs 1.5 to
-2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
+where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate and in the module of `crypto/` that
+section 2 names, and the second wall costs 1.5 to 2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
 WebAssembly is gone with the C engine that needed it.
 
 What is lost with it: a fault in the heap crate reads and writes the whole process, and tries the system calls the sandbox still

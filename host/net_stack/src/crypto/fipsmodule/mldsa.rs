@@ -6,7 +6,7 @@
 //! matrix as the one-way path ported here.
 
 use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
-use crate::crypto::internal::{CryptoWord, constant_time_select_32};
+use crypto::internal::{CryptoWord, constant_time_select_32};
 
 const DEGREE: usize = 256;
 const RHO_BYTES: usize = 32;
@@ -807,7 +807,7 @@ pub fn mldsa87_verify(
 /// power2_round: Power2Round (FIPS 204 Algorithm 35), r = r1·2^d + r0 with r0 centered, as (r1, r0), by masks.
 #[cfg(test)]
 fn power2_round(r: u32) -> (u32, u32) {
-    use crate::crypto::internal::{CryptoWord, constant_time_lt_w, constant_time_select_32};
+    use crypto::internal::{CryptoWord, constant_time_lt_w, constant_time_select_32};
     let r1 = r >> DROPPED_BITS;
     let r0 = r - (r1 << DROPPED_BITS);
     let r0_adjusted = mod_sub(r0, 1 << DROPPED_BITS);

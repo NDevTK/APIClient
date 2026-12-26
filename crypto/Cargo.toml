@@ -1,0 +1,15 @@
+# The cryptography of the whole product, as BoringSSL has it: the network stack, the trusted zone and the renderer's crypto.subtle take it by
+# path. What a secret can reach takes the same time whatever the secret is. It has no dependency.
+[package]
+name = "crypto"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+# asm alone allows it, and says why at each place.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

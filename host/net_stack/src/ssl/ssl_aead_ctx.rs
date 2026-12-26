@@ -5,11 +5,8 @@
 //! record (RFC 5288 §3), ChaCha20-Poly1305 XORs as TLS 1.3 does (RFC 7905 §2), and the CBC suites MAC then
 //! encrypt under a random explicit IV (tls_cbc.rs).
 
-use aes_gcm::aead::{AeadInOut, KeyInit};
-use aes_gcm::{Aes128Gcm, Aes256Gcm};
-use chacha20poly1305::ChaCha20Poly1305;
-
 use super::tls_cbc::TlsCbcSha1;
+use crate::crypto::fipsmodule::cipher::{EvpAead, EvpAeadCtx};
 
 /// RFC 8446 §B.4 cipher suites, with their AEAD key lengths.
 pub const TLS1_3_AES_128_GCM_SHA256: u16 = 0x1301;
@@ -20,9 +17,7 @@ pub const TLS1_3_CHACHA20_POLY1305_SHA256: u16 = 0x1303;
 pub const TAG_LEN: usize = 16;
 
 enum Aead {
-    Aes128Gcm(Box<Aes128Gcm>),
-    Aes256Gcm(Box<Aes256Gcm>),
-    ChaCha20Poly1305(Box<ChaCha20Poly1305>),
+    Evp(EvpAeadCtx),
     CbcSha1(Box<TlsCbcSha1>),
 }
 
@@ -80,16 +75,11 @@ impl SslAeadContext {
             "the traffic key is the suite's key length"
         );
         let aead = match suite {
-            TLS1_3_AES_128_GCM_SHA256 => Aead::Aes128Gcm(Box::new(
-                Aes128Gcm::new_from_slice(key).expect("16-byte key"),
-            )),
-            TLS1_3_AES_256_GCM_SHA384 => Aead::Aes256Gcm(Box::new(
-                Aes256Gcm::new_from_slice(key).expect("32-byte key"),
-            )),
-            _ => Aead::ChaCha20Poly1305(Box::new(
-                ChaCha20Poly1305::new_from_slice(key).expect("32-byte key"),
-            )),
+            TLS1_3_AES_128_GCM_SHA256 => EvpAead::Aes128Gcm,
+            TLS1_3_AES_256_GCM_SHA384 => EvpAead::Aes256Gcm,
+            _ => EvpAead::ChaCha20Poly1305,
         };
+        let aead = Aead::Evp(EvpAeadCtx::new(aead, key).expect("a key of the suite's length"));
         assert_eq!(iv.len(), 12, "a TLS 1.3 IV is 12 bytes");
         Self {
             aead,
@@ -120,32 +110,19 @@ impl SslAeadContext {
             Self::tls12_key_lengths(suite),
             "the key block's parts are the suite's lengths"
         );
+        let evp =
+            |aead| Aead::Evp(EvpAeadCtx::new(aead, key).expect("a key of the suite's length"));
         let (aead, nonce) = if tls12_is_cbc(suite) {
             (
                 Aead::CbcSha1(Box::new(TlsCbcSha1::new(mac_key, key))),
                 Nonce::RandomIv,
             )
         } else if tls12_is_chacha20_poly1305(suite) {
-            (
-                Aead::ChaCha20Poly1305(Box::new(
-                    ChaCha20Poly1305::new_from_slice(key).expect("32-byte key"),
-                )),
-                Nonce::XorFixed,
-            )
+            (evp(EvpAead::ChaCha20Poly1305), Nonce::XorFixed)
         } else if key.len() == 16 {
-            (
-                Aead::Aes128Gcm(Box::new(
-                    Aes128Gcm::new_from_slice(key).expect("16-byte key"),
-                )),
-                Nonce::ExplicitGcm,
-            )
+            (evp(EvpAead::Aes128Gcm), Nonce::ExplicitGcm)
         } else {
-            (
-                Aead::Aes256Gcm(Box::new(
-                    Aes256Gcm::new_from_slice(key).expect("32-byte key"),
-                )),
-                Nonce::ExplicitGcm,
-            )
+            (evp(EvpAead::Aes256Gcm), Nonce::ExplicitGcm)
         };
         Self {
             aead,
@@ -217,14 +194,7 @@ impl SslAeadContext {
             let explicit = self.sequence.to_be_bytes();
             let nonce = self.aead_nonce(&explicit);
             let ad = self.tls12_ad(content_type, version, Some(plaintext.len()));
-            let mut buf = plaintext.to_vec();
-            let sealed = match &self.aead {
-                Aead::Aes128Gcm(a) => a.encrypt_in_place(&nonce.into(), &ad, &mut buf),
-                Aead::Aes256Gcm(a) => a.encrypt_in_place(&nonce.into(), &ad, &mut buf),
-                Aead::ChaCha20Poly1305(a) => a.encrypt_in_place(&nonce.into(), &ad, &mut buf),
-                Aead::CbcSha1(_) => unreachable!("handled above"),
-            };
-            sealed.expect("a record no longer than 2^14 bytes seals");
+            let buf = self.evp().seal_vec(&nonce, &ad, plaintext);
             if self.nonce == Nonce::ExplicitGcm {
                 [&explicit[..], &buf].concat()
             } else {
@@ -268,18 +238,20 @@ impl SslAeadContext {
             let (explicit, ciphertext) = body.split_at(explicit_len);
             let nonce = self.aead_nonce(explicit);
             let ad = self.tls12_ad(content_type, version, Some(ciphertext.len() - TAG_LEN));
-            let mut buf = ciphertext.to_vec();
-            let opened = match &self.aead {
-                Aead::Aes128Gcm(a) => a.decrypt_in_place(&nonce.into(), &ad, &mut buf),
-                Aead::Aes256Gcm(a) => a.decrypt_in_place(&nonce.into(), &ad, &mut buf),
-                Aead::ChaCha20Poly1305(a) => a.decrypt_in_place(&nonce.into(), &ad, &mut buf),
-                Aead::CbcSha1(_) => unreachable!("handled above"),
-            };
-            opened.map_err(|_| OpenError::BadDecrypt)?;
-            buf
+            let opened = self.evp().open_vec(&nonce, &ad, ciphertext);
+            opened.ok_or(OpenError::BadDecrypt)?
         };
         self.sequence += 1;
         Ok(opened)
+    }
+
+    fn evp(&self) -> &EvpAeadCtx {
+        match &self.aead {
+            Aead::Evp(ctx) => ctx,
+            Aead::CbcSha1(_) => {
+                unreachable!("a CBC suite's record is sealed and opened by tls_cbc")
+            }
+        }
     }
 
     pub fn sequence(&self) -> u64 {
@@ -311,14 +283,7 @@ impl SslAeadContext {
         );
         self.check_sequence()?;
         let nonce = self.nonce();
-        let mut buf = inner.to_vec();
-        let sealed = match &self.aead {
-            Aead::Aes128Gcm(a) => a.encrypt_in_place(&nonce.into(), header, &mut buf),
-            Aead::Aes256Gcm(a) => a.encrypt_in_place(&nonce.into(), header, &mut buf),
-            Aead::ChaCha20Poly1305(a) => a.encrypt_in_place(&nonce.into(), header, &mut buf),
-            Aead::CbcSha1(_) => unreachable!("TLS 1.3 has no CBC suite"),
-        };
-        sealed.expect("a record no longer than 2^14 + 256 bytes seals");
+        let buf = self.evp().seal_vec(&nonce, header, inner);
         self.sequence += 1;
         Ok(buf)
     }
@@ -332,14 +297,8 @@ impl SslAeadContext {
             return Err(OpenError::BadPacketLength);
         }
         let nonce = self.nonce();
-        let mut buf = body.to_vec();
-        let opened = match &self.aead {
-            Aead::Aes128Gcm(a) => a.decrypt_in_place(&nonce.into(), header, &mut buf),
-            Aead::Aes256Gcm(a) => a.decrypt_in_place(&nonce.into(), header, &mut buf),
-            Aead::ChaCha20Poly1305(a) => a.decrypt_in_place(&nonce.into(), header, &mut buf),
-            Aead::CbcSha1(_) => unreachable!("TLS 1.3 has no CBC suite"),
-        };
-        opened.map_err(|_| OpenError::BadDecrypt)?;
+        let opened = self.evp().open_vec(&nonce, header, body);
+        let buf = opened.ok_or(OpenError::BadDecrypt)?;
         self.sequence += 1;
         Ok(buf)
     }
@@ -358,8 +317,8 @@ pub enum OpenError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::fipsmodule::digest::EvpMd;
     use crate::ssl::tls13_enc::traffic_key;
+    use crypto::digest::EvpMd;
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -476,14 +435,10 @@ mod tests {
         ctx.sequence = 7;
         let body = ctx.seal_tls12(23, 0x0303, b"hello").unwrap();
         assert_eq!(body[..8], 7u64.to_be_bytes());
-        let mut buf = body[8..].to_vec();
         let nonce = [1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 7];
         let ad = [0, 0, 0, 0, 0, 0, 0, 7, 23, 3, 3, 0, 5];
-        Aes128Gcm::new_from_slice(&key)
-            .unwrap()
-            .decrypt_in_place(&nonce.into(), &ad, &mut buf)
-            .unwrap();
-        assert_eq!(buf, b"hello");
+        let gcm = EvpAeadCtx::new(EvpAead::Aes128Gcm, &key).unwrap();
+        assert_eq!(gcm.open_vec(&nonce, &ad, &body[8..]).unwrap(), b"hello");
         let mut opener = SslAeadContext::tls12(0xc02f, &key, &[], &[1, 2, 3, 4]);
         opener.sequence = 7;
         assert_eq!(opener.open_tls12(23, 0x0303, &body).unwrap(), b"hello");
@@ -501,16 +456,9 @@ mod tests {
         assert_eq!(body.len(), 3 + TAG_LEN);
         let mut nonce = iv;
         nonce[11] ^= 1;
-        let mut buf = body.clone();
-        ChaCha20Poly1305::new_from_slice(&key)
-            .unwrap()
-            .decrypt_in_place(
-                &nonce.into(),
-                &[0, 0, 0, 0, 0, 0, 0, 1, 22, 3, 3, 0, 3],
-                &mut buf,
-            )
-            .unwrap();
-        assert_eq!(buf, b"abc");
+        let ad = [0, 0, 0, 0, 0, 0, 0, 1, 22, 3, 3, 0, 3];
+        let chacha = EvpAeadCtx::new(EvpAead::ChaCha20Poly1305, &key).unwrap();
+        assert_eq!(chacha.open_vec(&nonce, &ad, &body).unwrap(), b"abc");
     }
 
     /// Every TLS 1.2 suite seals and opens at its lengths; a flipped bit, a truncated body or a wrong type fails.

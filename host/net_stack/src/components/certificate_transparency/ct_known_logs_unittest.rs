@@ -4,7 +4,7 @@
 use super::ct_known_logs::{get_disqualified_logs, get_known_logs};
 use super::data::log_list_inc::DISQUALIFIED_CT_LOG_LIST;
 use crate::cert::ct_log_verifier::CtLogVerifier;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
 /// CTKnownLogsTest.DisallowedLogsAreSortedByLogID.
 #[test]

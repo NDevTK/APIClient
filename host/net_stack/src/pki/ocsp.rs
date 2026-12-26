@@ -28,12 +28,12 @@ use super::verify_certificate_chain::{
 };
 use super::verify_name_match::verify_name_match;
 use super::verify_signed_data::verify_signed_data;
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_ENUMERATED,
     CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult, Cbs,
 };
+use crypto::digest::EvpMd;
 
 /// id-pkix-ocsp-basic, 1.3.6.1.5.5.7.48.1.1.
 pub const BASIC_OCSP_RESPONSE_OID: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01];

@@ -16,7 +16,7 @@ mod bn_test;
 
 use std::cmp::Ordering;
 
-use crate::crypto::internal::{
+use crypto::internal::{
     CryptoWord, constant_time_eq_w, constant_time_is_zero_w, constant_time_lt_w,
     constant_time_select_int,
 };

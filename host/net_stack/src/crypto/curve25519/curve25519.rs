@@ -6,16 +6,16 @@
 use rand_core::CryptoRng;
 
 use super::curve25519_tables::K25519_PRECOMP;
-use crate::crypto::internal::{
-    constant_time_conditional_memxor, constant_time_eq_w, constant_time_is_zero_w,
-    constant_time_msb_w,
-};
-use crate::crypto::mem::crypto_memcmp;
 use crate::third_party::fiat::curve25519_64::{
     fiat_25519_add, fiat_25519_carry, fiat_25519_carry_mul, fiat_25519_carry_scmul_121666,
     fiat_25519_carry_square, fiat_25519_from_bytes, fiat_25519_opp, fiat_25519_sub,
     fiat_25519_to_bytes,
 };
+use crypto::internal::{
+    constant_time_conditional_memxor, constant_time_eq_w, constant_time_is_zero_w,
+    constant_time_msb_w,
+};
+use crypto::mem::crypto_memcmp;
 
 /// curve25519.h's sizes: a private key, a public value and a shared key are each 32 bytes.
 pub const X25519_PRIVATE_KEY_LEN: usize = 32;

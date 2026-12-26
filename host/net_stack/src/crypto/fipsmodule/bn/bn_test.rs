@@ -12,7 +12,7 @@ use super::montgomery::BnMontCtx;
 use super::mul::{bn_mul_consttime, bn_sqr_consttime};
 use super::shift::{bn_lshift, bn_rshift};
 use super::{Bignum, ucmp};
-use crate::test::file_test::FileTest;
+use crypto::file_test::FileTest;
 
 /// BIGNUMFileTest::GetBIGNUM: BN_hex2bn's sign and magnitude.
 fn get_bignum(t: &FileTest, key: &str) -> (bool, Bignum) {

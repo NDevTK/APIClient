@@ -17,9 +17,9 @@ use super::signed_certificate_timestamp::{
     DigitallySigned, HashAlgorithm, SignatureAlgorithm, SignedCertificateTimestamp, SignedEntryData,
 };
 use super::signed_tree_head::SignedTreeHead;
-use crate::crypto::fipsmodule::digest::EvpMd;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::ssl::ssl_privkey::{PeerKey, evp_digest_verify, ssl_parse_peer_subject_public_key_info};
+use crypto::digest::EvpMd;
+use crypto::sha::sha256::sha256;
 
 /// kSHA256EmptyStringHash.
 const SHA256_EMPTY_STRING_HASH: [u8; 32] = [

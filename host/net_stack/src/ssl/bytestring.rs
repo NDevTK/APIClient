@@ -28,7 +28,7 @@ impl<'a> Cbs<'a> {
     /// CBS_mem_equal: whether the remaining bytes equal `data`, compared in constant time (CRYPTO_memcmp) once
     /// the lengths, which are public, agree.
     pub fn mem_equal(&self, data: &[u8]) -> bool {
-        self.data.len() == data.len() && crate::crypto::mem::crypto_memcmp(self.data, data) == 0
+        self.data.len() == data.len() && crypto::mem::crypto_memcmp(self.data, data) == 0
     }
 
     pub fn get_bytes(&mut self, n: usize) -> Option<&'a [u8]> {

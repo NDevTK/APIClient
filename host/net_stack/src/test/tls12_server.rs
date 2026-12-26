@@ -7,7 +7,6 @@
 use p256::ecdsa::SigningKey;
 
 use crate::crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::ssl::cipher_suites::tls12_cipher;
 use crate::ssl::handshake_client::{
     NAMED_CURVE_TYPE, SSL3_MT_CLIENT_KEY_EXCHANGE, SSL3_MT_SERVER_HELLO, SSL3_MT_SERVER_HELLO_DONE,
@@ -20,6 +19,7 @@ use crate::ssl::tls13_both::{
     SSL3_MT_CERTIFICATE, SSL3_MT_FINISHED, SSL3_MT_NEW_SESSION_TICKET, handshake_message,
 };
 use crate::test::rsa_private::RsaPrivateKey;
+use crypto::digest::EvpMd;
 
 /// A DER TLV: `tag`, the definite length of `body`, and `body`.
 pub fn der(tag: u8, body: &[u8]) -> Vec<u8> {

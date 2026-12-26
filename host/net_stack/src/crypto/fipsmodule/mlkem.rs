@@ -13,10 +13,10 @@
 //! whole decapsulation key secret.
 
 use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
-use crate::crypto::internal::{
+use crypto::internal::{
     CryptoWord, constant_time_eq_int_8, constant_time_lt_w, constant_time_select_8,
 };
-use crate::crypto::mem::crypto_memcmp;
+use crypto::mem::crypto_memcmp;
 
 /// FIPS 203 §8 Parameter Sets, ML-KEM-768: the encapsulation key, ciphertext, shared key and key-generation
 /// seed (d ‖ z) lengths.

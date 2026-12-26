@@ -8,7 +8,7 @@
 //! The server's chain is verified by the caller's verifier (handshake.rs ssl_verify_peer_cert), and again on
 //! resumption, as Chrome's SSL_CTX_set_reverify_on_resume asks.
 
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
 use super::bytestring::{Cbb, Cbs};
 use super::cipher_suites::{KeyExchange, SslCipher, tls12_cipher};

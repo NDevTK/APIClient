@@ -15,10 +15,9 @@
 
 use std::collections::BTreeMap;
 
-use aes_gcm::aead::{AeadInOut, KeyInit};
 use serde_json::Value;
 
-use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::cipher::{EvpAead, EvpAeadCtx};
 use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
 use crate::crypto::fipsmodule::mldsa::{
     InternalInput, mldsa_verify_internal, mldsa44_parse_public_key, mldsa44_public_key_from_seed,
@@ -42,7 +41,8 @@ use crate::ssl::tls13_enc::{
     CLIENT_APPLICATION_TRAFFIC, CLIENT_HANDSHAKE_TRAFFIC, EXPORTER_MASTER, KeySchedule,
     RESUMPTION_MASTER, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC,
 };
-use crate::test::file_test::FileTest;
+use crypto::digest::EvpMd;
+use crypto::file_test::FileTest;
 
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "{s}");
@@ -85,7 +85,7 @@ fn cavp_sha_records(file: &str) -> Vec<(String, String)> {
 
 /// crypto/fipsmodule/sha's hash `md` over `parts`, one update per part.
 fn sha_parts(md: &str, parts: &[&[u8]]) -> Vec<u8> {
-    use crate::crypto::fipsmodule::sha::{sha1::ShaCtx, sha256::Sha256Ctx, sha512::Sha512Ctx};
+    use crypto::sha::{sha1::ShaCtx, sha256::Sha256Ctx, sha512::Sha512Ctx};
     match md {
         "SHA1" => {
             let mut c = ShaCtx::sha1_init();
@@ -269,22 +269,6 @@ fn wycheproof_tests(file: &str) -> Vec<(Value, Value)> {
 /// The record AEADs as ssl_aead_ctx.rs keys them: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305 with 96-bit
 /// nonces and 128-bit tags, sealed and opened in place.
 fn aead(file: &str) {
-    fn run<A: KeyInit + AeadInOut>(
-        key: &[u8],
-        iv: &[u8],
-        aad: &[u8],
-        msg: &[u8],
-        ct: &[u8],
-    ) -> bool {
-        let a = A::new_from_slice(key).expect("the key length was checked");
-        let mut sealed = msg.to_vec();
-        let encrypted = a
-            .encrypt_in_place(iv.try_into().expect("96 bits"), aad, &mut sealed)
-            .is_ok();
-        let mut opened = ct.to_vec();
-        let decrypted = a.decrypt_in_place(iv.try_into().expect("96 bits"), aad, &mut opened);
-        encrypted && sealed == ct && decrypted.is_ok() && opened == msg
-    }
     let mut c = Census::new(file);
     for (g, t) in wycheproof_tests(file) {
         let (key_bits, iv_bits, tag_bits) = (
@@ -305,16 +289,20 @@ fn aead(file: &str) {
             field(&t, "aad"),
             field(&t, "msg"),
         );
-        let ct = [field(&t, "ct"), field(&t, "tag")].concat();
-        let ok = match (file, key_bits) {
-            ("aes_gcm_test.json", 128) => run::<aes_gcm::Aes128Gcm>(&key, &iv, &aad, &msg, &ct),
-            ("aes_gcm_test.json", 256) => run::<aes_gcm::Aes256Gcm>(&key, &iv, &aad, &msg, &ct),
+        let sealed = [field(&t, "ct"), field(&t, "tag")].concat();
+        let aead = match (file, key_bits) {
+            ("aes_gcm_test.json", 128) => EvpAead::Aes128Gcm,
+            ("aes_gcm_test.json", 256) => EvpAead::Aes256Gcm,
             ("aes_gcm_test.json", _) => {
                 c.exclude("AES-192, which no TLS suite uses", 1);
                 continue;
             }
-            _ => run::<chacha20poly1305::ChaCha20Poly1305>(&key, &iv, &aad, &msg, &ct),
+            _ => EvpAead::ChaCha20Poly1305,
         };
+        let ctx = EvpAeadCtx::new(aead, &key).expect("the key length was checked");
+        let iv = iv[..].try_into().expect("96 bits");
+        let ok = ctx.seal_vec(iv, &aad, &msg) == sealed
+            && ctx.open_vec(iv, &aad, &sealed).as_ref() == Some(&msg);
         c.record(&t, ok);
     }
     c.finish();
@@ -374,7 +362,7 @@ fn hmac(file: &str, md: EvpMd) {
     let mut c = Census::new(file);
     for (_, t) in wycheproof_tests(file) {
         let (key, msg, tag) = (field(&t, "key"), field(&t, "msg"), field(&t, "tag"));
-        let mac = crate::crypto::fipsmodule::hmac::hmac(md, &key, &msg);
+        let mac = crypto::hmac::hmac(md, &key, &msg);
         assert!(tag.len() <= mac.len(), "a tag is at most the MAC");
         c.record(&t, mac[..tag.len()] == tag[..]);
     }
@@ -395,7 +383,7 @@ fn wycheproof_hmac() {
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_hkdf() {
-    use crate::crypto::fipsmodule::hkdf::hkdf;
+    use crypto::hkdf::hkdf;
     for (file, md) in [
         ("hkdf_sha256_test.json", EvpMd::Sha256),
         ("hkdf_sha384_test.json", EvpMd::Sha384),

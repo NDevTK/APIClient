@@ -1,13 +1,7 @@
-//! BoringSSL's crypto/ library at 7968531b, the primitives ssl/ and pki/ compute with: one module per
-//! component, named after its directory there.
+//! BoringSSL's crypto/ library at 7968531b, what of it only ssl/ and pki/ compute with yet; the rest is the
+//! crate `crypto`. One module per component, named after its directory there.
 
 pub mod chacha;
-#[cfg(target_arch = "aarch64")]
-pub mod cpu_aarch64;
-#[cfg(target_arch = "x86_64")]
-pub mod cpu_intel;
 pub mod curve25519;
 pub mod fipsmodule;
-pub mod internal;
-pub mod mem;
 pub mod rsa;

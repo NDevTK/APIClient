@@ -13,7 +13,7 @@ mod trusting;
 
 #[path = "../common/fixed_clock.rs"]
 mod fixed_clock;
-use apiclient_net_stack::crypto::fipsmodule::digest::EvpMd;
+use crypto::digest::EvpMd;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
 use apiclient_net_stack::ssl::key_share::SslKeyShare;
