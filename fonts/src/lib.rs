@@ -46,6 +46,9 @@ pub struct Metrics {
     pub line_gap: f32,
     pub x_height: Option<f32>,
     pub cap_height: Option<f32>,
+    /// How wide its characters are on the average, 0 where it does not say, and from the leftmost point of any glyph to the rightmost.
+    pub average: f32,
+    pub span: f32,
 }
 
 /// A text of one face, size, direction, script and language.
@@ -142,6 +145,7 @@ impl Face {
             let height = is_new.then(|| os2.i16(at))??;
             (height != 0).then(|| f32::from(height) + moved(tag))
         };
+        let side = |at| self.tables.get(b"head").i16(at).map_or(0.0, f32::from);
         Metrics {
             units_per_em: self.units_per_em.into(),
             // Some fonts have a sign wrong.
@@ -150,6 +154,8 @@ impl Face {
             line_gap: line_gap + moved(b"hlgp"),
             x_height: height(86, b"xhgt"),
             cap_height: height(88, b"cpht"),
+            average: os2.i16(2).map_or(0.0, f32::from),
+            span: side(40) - side(36),
         }
     }
 

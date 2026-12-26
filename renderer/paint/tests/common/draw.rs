@@ -34,6 +34,8 @@ pub fn draw(
         let page = Page {
             laid,
             body: page.body,
+            caret: None,
+            look: &|_| None,
             canvas: Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32),
         };
         let mut painter = Painter::new(page);

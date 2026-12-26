@@ -158,14 +158,17 @@ input[type=color i] {
   padding: 1px 2px; cursor: default;
 }
 textarea {
-  white-space: pre-wrap; border: 1px solid light-dark(#767676, #858585); background-color: Field; cursor: text; padding: 2px; resize: auto;
-  column-count: initial; flex-direction: column; vertical-align: text-bottom; overflow-wrap: break-word; font-family: monospace; margin: 0;
+  white-space: pre-wrap; border: 1px solid light-dark(#767676, #858585); background-color: Field; cursor: text; padding: 2px;
+  column-count: initial; flex-direction: column; overflow-wrap: break-word; font-family: monospace; margin: 0;
 }
+/* Chrome 159 says so in place of the section's `vertical-align: text-bottom; resize: auto`. */
+textarea { overflow: auto; resize: both; }
 textarea { font-family: monospace; }
 select {
-  align-items: center; white-space: pre; color: FieldText; background-color: Field; cursor: default; border: 1px solid light-dark(#767676, #858585);
+  align-items: center; white-space: pre; color: FieldText; background-color: ButtonFace; cursor: default; border: 1px solid light-dark(#767676, #858585);
   border-radius: 0; text-wrap: nowrap;
 }
+::placeholder { color: light-dark(#757575, #a9a9a9); direction: inherit !important; pointer-events: none !important; }
 :is(input, textarea, select, button):disabled { cursor: default; }
 option { min-block-size: 1.2em; padding-block-end: 1px; padding-inline: 2px; white-space: nowrap; font-weight: normal; }
 optgroup { font-weight: bolder; }

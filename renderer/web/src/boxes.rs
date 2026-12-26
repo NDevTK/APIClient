@@ -6,6 +6,7 @@
 //! a width that goes by a text it was sent.
 
 use crate::animation::{self, css};
+use crate::focus;
 use crate::frames;
 use crate::member::thread;
 use crate::select::Answers;
@@ -26,6 +27,7 @@ use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::Question;
+use renderer_layout::fields::{self, Drawn, Look};
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
 use renderer_layout::hit::Hit;
@@ -270,6 +272,17 @@ impl Source for Sized<'_> {
             image: image::shown_name(store, mem, element, self.image),
             ..Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
         }
+    }
+
+    fn value(&mut self, element: Ref<Node>) -> Vec<u16> {
+        let states = self.answers.states;
+        if !states.is_one(element, &["select"]) {
+            return states.written_in(element);
+        }
+        let options = states.options(element);
+        let place = states.selected(element, &options).iter().position(|is| *is);
+        let label = |place: usize| fields::label(states.store, states.mem, options[place]);
+        place.map_or(Vec::new(), label)
     }
 }
 
@@ -630,6 +643,43 @@ pub fn window_at(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Point {
 pub fn is_scrolled(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let key = thread(interpreter).scrolled;
     property::kept(interpreter.store, mem, r, key).is_some()
+}
+
+/// The field that has the focus, and the unit of its text that the caret stands in front of: that of a placeholder where it is empty.
+pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>, u32)> {
+    let states = States { store, mem };
+    let field = renderer_dom::focus::focused(mem, document)?;
+    let is_one = states.is_one(field, &["input", "textarea"]) && focus::takes_text(states, field);
+    is_one.then(|| {
+        let length = states.written_in(field).len() as u32;
+        let (from, to) = states.chosen(field, length);
+        let is_back = node::control(mem, field)
+            .is_some_and(|held| held.has(renderer_dom::control::flag::BACKWARD));
+        (field, if is_back { from } else { to })
+    })
+}
+
+/// What the element is drawn as, if it is a control that the browser has a look for.
+pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
+    const OTHERS: [&str; 5] = ["color", "file", "hidden", "image", "range"];
+    let states = States { store, mem };
+    let kind = match () {
+        () if states.is_one(r, &["button"]) => Drawn::Button,
+        () if states.is_one(r, &["select"]) => Drawn::Select,
+        () if states.is_one(r, &["textarea"]) => Drawn::Field,
+        () if !states.is_one(r, &["input"]) || states.is_input(r, &OTHERS) => return None,
+        () if states.is_input(r, &["checkbox"]) => Drawn::Checkbox,
+        () if states.is_input(r, &["radio"]) => Drawn::Radio,
+        () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
+        () => Drawn::Field,
+    };
+    let is_marked = matches!(kind, Drawn::Checkbox | Drawn::Radio);
+    Some(Look {
+        kind,
+        is_on: is_marked && states.is_checked(r),
+        is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
+        is_disabled: states.is_disabled(r),
+    })
 }
 
 /// Has the box of an element be scrolled so far, or the window for the document.

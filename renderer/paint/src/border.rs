@@ -51,6 +51,17 @@ fn side(style: &Style, [width, kind, ink]: [&str; 3]) -> Option<Side> {
     is_seen.then_some(Side { width, line, color })
 }
 
+/// How wide the four are, whether or not they are seen.
+pub fn widths(style: &Style) -> [f32; 4] {
+    SIDES.map(|[width, kind, _]| match line(style, kind) {
+        Line::None => 0.0,
+        _ => style
+            .named(width)
+            .number()
+            .map_or(0.0, |(width, _)| width as f32),
+    })
+}
+
 /// The area between two contours, of which one is in the other.
 fn ring(outer: Rounded, inner: Rounded) -> Shape {
     let mut path = Path::new();

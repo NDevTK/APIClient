@@ -8,9 +8,10 @@
 //! of a table and ruby, which are blocks and lines as others are. The next diffs build: each with its layout. Absence shows as: a list
 //! whose markers stand inside is narrower than Chrome's.
 
+use crate::fields::{self, Control, Field};
 use crate::lines::{Faces, There};
 use crate::store::{BoxId, Contents, One};
-use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle};
+use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Size, Styled, TextStyle};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
@@ -34,6 +35,8 @@ pub struct BoxNode {
     pub style: One<BoxStyle>,
     pub text: One<TextStyle>,
     pub content: Content,
+    /// For the box of a control that shows a text, which is in the one box in it.
+    pub field: Option<Field>,
 }
 
 #[derive(PartialEq, Eq, Hash, Debug)]
@@ -56,6 +59,8 @@ pub struct Natural {
     pub ratio: Option<Float>,
     /// By which who draws it knows the picture that is shown.
     pub image: Option<u32>,
+    /// How far above the lower edge of its box its baseline is, where that is not its lower margin edge.
+    pub above: Option<LayoutUnit>,
 }
 
 impl Natural {
@@ -119,6 +124,8 @@ pub trait Source {
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>>;
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
+    /// What stands in a control: the value of a field, or the label of the option that a select shows.
+    fn value(&mut self, element: Ref<Node>) -> Vec<u16>;
 }
 
 /// What painting asks of a box, an inline box or a text, beside its fragment: a colour changes this and no box.
@@ -425,7 +432,6 @@ const REPLACED: [&str; 12] = [
     "audio", "canvas", "embed", "iframe", "img", "input", "meter", "object", "progress", "select",
     "textarea", "video",
 ];
-const CONTROLS: [&str; 5] = ["input", "meter", "progress", "select", "textarea"];
 
 impl Builder {
     /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
@@ -592,10 +598,28 @@ impl Builder {
                 return Poll::Ready(());
             }
             _ if is_replaced(name, &tag) && styled.own.outer != Outer::Contents => {
-                if CONTROLS.contains(&&*tag) && !is_image(source, r) {
-                    self.boxes.gaps.insert("the size of a form control");
-                }
-                let natural = source.natural(r);
+                let value = match &tag[..] {
+                    "input" | "textarea" | "select" => source.value(r),
+                    _ => Vec::new(),
+                };
+                let natural = match fields::control(source.store(), source.mem(), r, || value) {
+                    None => source.natural(r),
+                    Some(Control::Other(natural)) => {
+                        let is_unsized = styled.own.size.contains(&Size::Auto);
+                        if is_unsized && natural.size == [Some(LayoutUnit::ZERO); 2] {
+                            self.boxes.gaps.insert("the size of a form control");
+                        }
+                        natural
+                    }
+                    Some(Control::Text { units, field }) => {
+                        self.field(source, contents, (r, &style, &styled), units, field);
+                        return Poll::Ready(());
+                    }
+                    Some(Control::Choice(all)) => {
+                        self.choice(contents, (r, &style, &styled), all);
+                        return Poll::Ready(());
+                    }
+                };
                 let shown = self.show(Some(&style), r);
                 self.deliver(contents, Content::Replaced(natural), &styled, shown, r);
                 return Poll::Ready(());
@@ -626,6 +650,99 @@ impl Builder {
         });
         self.generated(source, contents, Pseudo::Before);
         Poll::Ready(())
+    }
+
+    /// A control with a text in it, which is that of the page or its placeholder.
+    fn field(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        mut units: Vec<u16>,
+        field: Field,
+    ) {
+        let shown = self.show(Some(style), r);
+        let (mut own, mut text) = (shown, styled.text.clone());
+        let placeholder = match units.is_empty() && field.columns.is_some() {
+            true => fields::placeholder(source.store(), source.mem(), r),
+            false => None,
+        };
+        if let Some(placeholder) = placeholder
+            && let Some(style) = source.pseudo(r, Pseudo::Placeholder)
+        {
+            text = contents.styles.of(source.store(), &style).text;
+            (own, units) = (self.show(Some(&style), r), placeholder);
+        }
+        if field.rows.is_none() {
+            text = contents.styles.text(fields::in_line(&text));
+        }
+        let inside = contents.styles.anonymous();
+        let new = self.lines_of(contents, inside, &text, &[&units], own);
+        self.put_field(contents, (new, field), styled, shown, r);
+    }
+
+    /// A select, which shows the first of the texts.
+    fn choice(
+        &mut self,
+        contents: &mut Contents,
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        all: Vec<Vec<u16>>,
+    ) {
+        let shown = self.show(Some(style), r);
+        let inside = contents.styles.own(fields::of_choice());
+        let text = contents.styles.text(fields::in_line(&styled.text));
+        let (first, rest) = all.split_first().expect("the one that is shown");
+        let rest: Vec<&[u16]> = rest.iter().map(Vec::as_slice).collect();
+        let widest = self
+            .lines_of(contents, inside.clone(), &text, &rest, shown)
+            .0;
+        let new = self.lines_of(contents, inside, &text, &[first], shown);
+        let field = Field {
+            widest: Some(widest),
+            is_middle: true,
+            ..Field::default()
+        };
+        self.put_field(contents, (new, field), styled, shown, r);
+    }
+
+    /// The box in a field, with a line for each text at least, and what its items show.
+    fn lines_of(
+        &mut self,
+        contents: &mut Contents,
+        style: One<BoxStyle>,
+        text: &One<TextStyle>,
+        all: &[&[u16]],
+        shown: ShownId,
+    ) -> (BoxId, Vec<Option<ShownId>>) {
+        let mut run = Run::default();
+        for units in all {
+            run.put_text(&transformed(units, text), text, shown);
+            // The line that a text without any has, and that behind its last line feed.
+            run.put_break(shown, Ref::NONE);
+        }
+        let new = contents.put(BoxNode {
+            style,
+            text: text.clone(),
+            content: self.lines(run.lines),
+            field: None,
+        });
+        self.boxes.lines.push(new);
+        (new, run.shown)
+    }
+
+    fn put_field(
+        &mut self,
+        contents: &mut Contents,
+        ((new, items), field): ((BoxId, Vec<Option<ShownId>>), Field),
+        styled: &Styled,
+        shown: ShownId,
+        r: Ref<Node>,
+    ) {
+        let inside = self.show(None, r);
+        self.set_kids(inside, items);
+        self.set_kids(shown, vec![Some(inside)]);
+        let content = Content::Blocks(vec![new]);
+        self.deliver_field(contents, (content, Some(field)), styled, shown, r);
     }
 
     /// css-content-3 §1: what `::before` or `::after` of the element on top shows.
@@ -702,7 +819,15 @@ impl Builder {
                 };
                 debug_assert_eq!(count, kids.len(), "each child says what it shows");
                 self.set_kids(open.shown, kids);
-                self.deliver(contents, content, &filled.styled, open.shown, open.element);
+                let name = source.mem().get(open.element).name();
+                let is_button = name == QName::html(source.store().name("button"));
+                let is_filled = matches!(content, Content::Flex(_));
+                let field = (is_button && !is_filled).then(|| Field {
+                    is_middle: true,
+                    ..Field::default()
+                });
+                let styled = &filled.styled;
+                self.deliver_field(contents, (content, field), styled, open.shown, open.element);
             }
         }
     }
@@ -716,11 +841,23 @@ impl Builder {
         shown: ShownId,
         of: Ref<Node>,
     ) {
+        self.deliver_field(contents, (content, None), styled, shown, of);
+    }
+
+    fn deliver_field(
+        &mut self,
+        contents: &mut Contents,
+        (content, field): (Content, Option<Field>),
+        styled: &Styled,
+        shown: ShownId,
+        of: Ref<Node>,
+    ) {
         self.made += 1;
         let new = contents.put(BoxNode {
             style: styled.own.clone(),
             text: styled.text.clone(),
             content,
+            field,
         });
         if matches!(contents.get(new).content, Content::Lines(_)) {
             self.boxes.lines.push(new);
@@ -815,6 +952,7 @@ impl Builder {
                     style,
                     text: filled.styled.text.clone(),
                     content: self.lines(run.lines),
+                    field: None,
                 });
                 self.boxes.lines.push(new);
                 filled.kids.push(new);
@@ -916,21 +1054,11 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
             Natural {
                 size: [number("width"), number("height")],
                 ratio,
-                image: None,
+                ..Natural::default()
             }
         }
         _ => Natural::default(),
     }
-}
-
-/// Whether it is an `<input type=image>`, whose size is that of its image.
-fn is_image(source: &dyn Source, r: Ref<Node>) -> bool {
-    let kind = QName::plain(source.store().name("type"));
-    let kind = attributes::get(source.mem(), r, kind);
-    kind.is_some_and(|kind| {
-        let kind = text::whole(source.store(), source.mem(), kind).to_string();
-        kind.trim_ascii().eq_ignore_ascii_case("image")
-    })
 }
 
 fn is_replaced(name: QName, tag: &str) -> bool {

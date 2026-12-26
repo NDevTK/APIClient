@@ -25,6 +25,9 @@ pub struct Metrics {
     pub descent: LayoutUnit,
     pub gap: LayoutUnit,
     pub x_height: f32,
+    /// A character on the average, and from the leftmost point of any to the rightmost, in whole pixels.
+    pub average: f32,
+    pub span: f32,
 }
 
 /// Whether a text can be measured.

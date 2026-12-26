@@ -119,6 +119,8 @@ impl Faces for Machines {
             descent: whole((-own.descent * scale).round()),
             gap: whole((own.line_gap * scale).round()),
             x_height: own.x_height.unwrap_or(own.units_per_em / 2.0) * scale,
+            average: (own.average * scale).round(),
+            span: (own.span * scale).round(),
         }
     }
 

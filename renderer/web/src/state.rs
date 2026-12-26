@@ -196,7 +196,7 @@ impl States<'_> {
         all.find(|r| self.submits(*r) && self.form(*r) == Some(form)) == Some(r)
     }
 
-    fn is_indeterminate(self, r: Ref<Node>) -> bool {
+    pub fn is_indeterminate(self, r: Ref<Node>) -> bool {
         node::control(self.mem, r).is_some_and(|held| held.has(flag::INDETERMINATE))
     }
 
