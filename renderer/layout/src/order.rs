@@ -619,15 +619,20 @@ impl Order {
         ]);
     }
 
-    /// css-transforms-2 §3: a context stands in the space of its own transform.
-    fn enter(&mut self, laid: Laid<'_>, unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
+    /// css-transforms-2 §3: a context stands in the space of its own transform. There its box begins at a whole pixel, as
+    /// PaintPropertyTreeBuilder has it (CanPropagateSubpixelAccumulation), unless the transform only moves it.
+    fn enter(&mut self, laid: Laid<'_>, mut unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
         let shown = unit.shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
         let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
         let own = transform::of(style, size);
-        let own = own.map(|own| own.flat().at(unit.at.map(LayoutUnit::pixels)));
         let mut space = unit.space;
-        if let Some(map) = own {
+        if let Some(own) = own {
+            let own = own.flat();
+            if !own.is_shift() {
+                unit.at = unit.at.map(LayoutUnit::round);
+            }
+            let map = own.at(unit.at.map(LayoutUnit::pixels));
             let parent = space.transform;
             self.found.transforms.push(Transform { parent, map });
             space.transform = Some(self.found.transforms.len() as u32 - 1);

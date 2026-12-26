@@ -1,0 +1,232 @@
+# Google Chrome for Testing 159.0.8154.112
+RSASSA-PKCS1-v1_5 private true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+RSASSA-PKCS1-v1_5 public true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify
+Uint8Array true name,hash,modulusLength,publicExponent
+RSASSA-PKCS1-v1_5 private raw threw NotSupportedError: Unsupported export key format for algorithm true
+RSASSA-PKCS1-v1_5 private raw-public threw NotSupportedError: Unsupported export key format for algorithm true
+RSASSA-PKCS1-v1_5 private spki threw InvalidAccessError: The key is not of the expected type true
+RSASSA-PKCS1-v1_5 private pkcs8: 30820278020100300d06092a864886f70d0101010500048202623082025e02010002818100dcffc03a51f522f314fc71b409f75a129be193f3e8a028b0f51423db8f5c7879ec192f89300bb1e59543c6a649250ead394e3d47a889ba8d7872c555d681e0d23ab35053b0d28181633d03f53b1427bc1f6b140fe69d803c7e5f80a3876558144a9365ae86c23191e768cf6e0e7f8c37f7de74001b71fad690617a568d619225020301000102818100d3b65231cc97f92e43b97f37c9a063729650a8cb2ddc587f059990ac628f647ef076443ab9834a9e34bb640fa2dcd44d902b6abb3e330b3b41db393e7d2b98f224386c936ecc19fecb22d162d6740e6e5364e4b7dba88be468b7ff0513c7ab01126e644e5721e0061564a0f8bc79dc979e092efde43a22ea8567e4ae48d1f355024100fe4c4680e1b8cc74f8a32a7222d8db0364e7a72943893f18164d87dcc0cfb0df86c39c1881909b68077be9362d62bf9fe176a24753f9f2f7fc009cb9fc2228b3024100de7a6b73d880442a99099ce169ae4d927e850a25e8191265c34b97af998da54fa574e35313dc1690bcae2a36bb52d27bf3304ca38adf5add72e562a0d6add5c70240704b26670b461ba31b9891c9ccf18de535cdc5d746e778611e982602a9720d5ce799c17860de8681adac5e137a7f3cb7514c9de47984ca720f6a05cb6b377a5902410081e7a3746a3743164873d779bb567e8f0a772e5cc1f059d0b7bf1cdbf8e23f63892dfe4a952f0eb206a9ff9623bd11903488c047422077131532a16b5ecef423024100a1c881e36e658a78f9f9d8b83cde16caedfebd78ebe5a09a840952c36d0e06e3bf7bc7e30b0aab8a2b861253b2326c0f2bcd178659eaccf7b2a5a7e5c8ed0e0b
+RSASSA-PKCS1-v1_5 private jwk: {"alg":"RS256","d":"07ZSMcyX-S5DuX83yaBjcpZQqMst3Fh_BZmQrGKPZH7wdkQ6uYNKnjS7ZA-i3NRNkCtquz4zCztB2zk-fSuY8iQ4bJNuzBn-yyLRYtZ0Dm5TZOS326iL5Gi3_wUTx6sBEm5kTlch4AYVZKD4vHncl54JLv3kOiLqhWfkrkjR81U","dp":"cEsmZwtGG6MbmJHJzPGN5TXNxddG53hhHpgmAqlyDVznmcF4YN6Gga2sXhN6fzy3UUyd5HmEynIPagXLazd6WQ","dq":"geejdGo3QxZIc9d5u1Z-jwp3LlzB8FnQt78c2_jiP2OJLf5KlS8Osgap_5YjvRGQNIjAR0IgdxMVMqFrXs70Iw","e":"AQAB","ext":true,"key_ops":["sign"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU","p":"_kxGgOG4zHT4oypyItjbA2TnpylDiT8YFk2H3MDPsN-Gw5wYgZCbaAd76TYtYr-f4XaiR1P58vf8AJy5_CIosw","q":"3nprc9iARCqZCZzhaa5Nkn6FCiXoGRJlw0uXr5mNpU-ldONTE9wWkLyuKja7UtJ78zBMo4rfWt1y5WKg1q3Vxw","qi":"ociB425linj5-di4PN4Wyu3-vXjr5aCahAlSw20OBuO_e8fjCwqriiuGElOyMmwPK80XhlnqzPeypaflyO0OCw"}
+RSASSA-PKCS1-v1_5 public raw threw NotSupportedError: Unsupported export key format for algorithm true
+RSASSA-PKCS1-v1_5 public raw-public threw NotSupportedError: Unsupported export key format for algorithm true
+RSASSA-PKCS1-v1_5 public spki: 30819f300d06092a864886f70d010101050003818d0030818902818100dcffc03a51f522f314fc71b409f75a129be193f3e8a028b0f51423db8f5c7879ec192f89300bb1e59543c6a649250ead394e3d47a889ba8d7872c555d681e0d23ab35053b0d28181633d03f53b1427bc1f6b140fe69d803c7e5f80a3876558144a9365ae86c23191e768cf6e0e7f8c37f7de74001b71fad690617a568d6192250203010001
+RSASSA-PKCS1-v1_5 public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+RSASSA-PKCS1-v1_5 public jwk: {"alg":"RS256","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSASSA-PKCS1-v1_5 from spki: public true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify
+RSASSA-PKCS1-v1_5 cut spki threw DataError:  true
+RSASSA-PKCS1-v1_5 more spki threw DataError:  true
+RSASSA-PKCS1-v1_5 another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+RSASSA-PKCS1-v1_5 no use spki: public true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} 
+RSASSA-PKCS1-v1_5 wrong spki threw DataError:  true
+RSASSA-PKCS1-v1_5 as a curve spki threw DataError:  true
+RSASSA-PKCS1-v1_5 from pkcs8: private true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+RSASSA-PKCS1-v1_5 cut pkcs8 threw DataError:  true
+RSASSA-PKCS1-v1_5 more pkcs8 threw DataError:  true
+RSASSA-PKCS1-v1_5 another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+RSASSA-PKCS1-v1_5 no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+RSASSA-PKCS1-v1_5 wrong pkcs8 threw DataError:  true
+RSASSA-PKCS1-v1_5 as a curve pkcs8 threw DataError:  true
+RSASSA-PKCS1-v1_5 raw in threw NotSupportedError: Unsupported import key format for algorithm true
+RSASSA-PKCS1-v1_5 no hash threw TypeError: Failed to execute 'importKey' on 'SubtleCrypto': RsaHashedImportParams: hash: Missing or not an AlgorithmIdentifier false
+RSASSA-PKCS1-v1_5 not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+RSASSA-PKCS1-v1_5 cloned: private true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+RSASSA-PKCS1-v1_5 alg RS1: {"alg":"RS1","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSASSA-PKCS1-v1_5 alg RS384: {"alg":"RS384","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSASSA-PKCS1-v1_5 alg PS1 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSASSA-PKCS1-v1_5 alg PS512 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSASSA-PKCS1-v1_5 alg RSA-OAEP threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSASSA-PKCS1-v1_5 alg RSA-OAEP-256 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSASSA-PKCS1-v1_5 alg RSA-OAEP-512 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSASSA-PKCS1-v1_5 made: public true {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-1"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify private false {"name":"RSASSA-PKCS1-v1_5","hash":{"name":"SHA-1"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign 162
+RSASSA-PKCS1-v1_5 verify: true
+RSASSA-PKCS1-v1_5 verify another: false
+RSASSA-PKCS1-v1_5 verify a short one: false
+RSASSA-PKCS1-v1_5 sign with the public one threw InvalidAccessError: key.usages does not permit this operation true
+RSASSA-PKCS1-v1_5 sign SHA-1: [128,"8a282e14ddf34625e01edc0641706fa7052c8ecbb40555af83e6acc45fdd9b8882554d203bceb46391ed9f237e6e4cb20a89c8d5effd487f6bfdc95a16fd77c09ac8269d709c5ae2b8d167652ea7746f350cdeaad6f318f43f485a5e7beca046b0e3ab5c11f4cba511239cb8849fba49966dcd01fca9208efd70462faf71e6a9",true]
+RSASSA-PKCS1-v1_5 sign SHA-256: [128,"93985977ce54c1f112104192e3ecb67575d82cc8a6027e66c94cff59eb10b3376a7f4a359951caa3de7df71d9162236a9f7879279de88a28a1b59df1a5cb80d650f331aefe08357057988b3d517eb2638c746d3d93e67f80f850617406688f235a7ec4bb73da5ecc2996f9ec999374c7cebe5c647a4e28d57c2e226c20111540",true]
+RSASSA-PKCS1-v1_5 sign SHA-384: [128,"a1743ca47fcfc001292de393b0599b104008953bb43c2cd8caee10dc5bf4a0fc014c41a80bccfaa6215aaac025565a8b0b71df8d1119289e96d4e20a34818d4a9286d9c025de1522ab076ef20ec917ad20e77165cc53c446a13e8d1a1eaf43b5db288e0f77c5ef73ab5064305b5eaacc634e7876315305f1c0f6c5bd610a98cf",true]
+RSASSA-PKCS1-v1_5 sign SHA-512: [128,"70a46a03658569b8374b2041d2cd9df099eef6e5fb493716a4073b1fe8026818a3bce3b937aa7bed7c173edb958df40ec0f23f6bc25004ff3f8e2b0d2f87fdebab96102269f1e14c5b838d15efd23266fdaac78855f816798fc9bb13a2a2ceb3e2a02949d46fe6a218d6c7825bb94aa69635a174486e13f7e1a99e6d1c4b7b95",true]
+RSA-PSS private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+RSA-PSS public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify
+Uint8Array true name,hash,modulusLength,publicExponent
+RSA-PSS private raw threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-PSS private raw-public threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-PSS private spki threw InvalidAccessError: The key is not of the expected type true
+RSA-PSS private pkcs8: 30820278020100300d06092a864886f70d0101010500048202623082025e02010002818100dcffc03a51f522f314fc71b409f75a129be193f3e8a028b0f51423db8f5c7879ec192f89300bb1e59543c6a649250ead394e3d47a889ba8d7872c555d681e0d23ab35053b0d28181633d03f53b1427bc1f6b140fe69d803c7e5f80a3876558144a9365ae86c23191e768cf6e0e7f8c37f7de74001b71fad690617a568d619225020301000102818100d3b65231cc97f92e43b97f37c9a063729650a8cb2ddc587f059990ac628f647ef076443ab9834a9e34bb640fa2dcd44d902b6abb3e330b3b41db393e7d2b98f224386c936ecc19fecb22d162d6740e6e5364e4b7dba88be468b7ff0513c7ab01126e644e5721e0061564a0f8bc79dc979e092efde43a22ea8567e4ae48d1f355024100fe4c4680e1b8cc74f8a32a7222d8db0364e7a72943893f18164d87dcc0cfb0df86c39c1881909b68077be9362d62bf9fe176a24753f9f2f7fc009cb9fc2228b3024100de7a6b73d880442a99099ce169ae4d927e850a25e8191265c34b97af998da54fa574e35313dc1690bcae2a36bb52d27bf3304ca38adf5add72e562a0d6add5c70240704b26670b461ba31b9891c9ccf18de535cdc5d746e778611e982602a9720d5ce799c17860de8681adac5e137a7f3cb7514c9de47984ca720f6a05cb6b377a5902410081e7a3746a3743164873d779bb567e8f0a772e5cc1f059d0b7bf1cdbf8e23f63892dfe4a952f0eb206a9ff9623bd11903488c047422077131532a16b5ecef423024100a1c881e36e658a78f9f9d8b83cde16caedfebd78ebe5a09a840952c36d0e06e3bf7bc7e30b0aab8a2b861253b2326c0f2bcd178659eaccf7b2a5a7e5c8ed0e0b
+RSA-PSS private jwk: {"alg":"PS256","d":"07ZSMcyX-S5DuX83yaBjcpZQqMst3Fh_BZmQrGKPZH7wdkQ6uYNKnjS7ZA-i3NRNkCtquz4zCztB2zk-fSuY8iQ4bJNuzBn-yyLRYtZ0Dm5TZOS326iL5Gi3_wUTx6sBEm5kTlch4AYVZKD4vHncl54JLv3kOiLqhWfkrkjR81U","dp":"cEsmZwtGG6MbmJHJzPGN5TXNxddG53hhHpgmAqlyDVznmcF4YN6Gga2sXhN6fzy3UUyd5HmEynIPagXLazd6WQ","dq":"geejdGo3QxZIc9d5u1Z-jwp3LlzB8FnQt78c2_jiP2OJLf5KlS8Osgap_5YjvRGQNIjAR0IgdxMVMqFrXs70Iw","e":"AQAB","ext":true,"key_ops":["sign"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU","p":"_kxGgOG4zHT4oypyItjbA2TnpylDiT8YFk2H3MDPsN-Gw5wYgZCbaAd76TYtYr-f4XaiR1P58vf8AJy5_CIosw","q":"3nprc9iARCqZCZzhaa5Nkn6FCiXoGRJlw0uXr5mNpU-ldONTE9wWkLyuKja7UtJ78zBMo4rfWt1y5WKg1q3Vxw","qi":"ociB425linj5-di4PN4Wyu3-vXjr5aCahAlSw20OBuO_e8fjCwqriiuGElOyMmwPK80XhlnqzPeypaflyO0OCw"}
+RSA-PSS public raw threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-PSS public raw-public threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-PSS public spki: 30819f300d06092a864886f70d010101050003818d0030818902818100dcffc03a51f522f314fc71b409f75a129be193f3e8a028b0f51423db8f5c7879ec192f89300bb1e59543c6a649250ead394e3d47a889ba8d7872c555d681e0d23ab35053b0d28181633d03f53b1427bc1f6b140fe69d803c7e5f80a3876558144a9365ae86c23191e768cf6e0e7f8c37f7de74001b71fad690617a568d6192250203010001
+RSA-PSS public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+RSA-PSS public jwk: {"alg":"PS256","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-PSS from spki: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify
+RSA-PSS cut spki threw DataError:  true
+RSA-PSS more spki threw DataError:  true
+RSA-PSS another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+RSA-PSS no use spki: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} 
+RSA-PSS wrong spki threw DataError:  true
+RSA-PSS as a curve spki threw DataError:  true
+RSA-PSS from pkcs8: private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+RSA-PSS cut pkcs8 threw DataError:  true
+RSA-PSS more pkcs8 threw DataError:  true
+RSA-PSS another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+RSA-PSS no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+RSA-PSS wrong pkcs8 threw DataError:  true
+RSA-PSS as a curve pkcs8 threw DataError:  true
+RSA-PSS raw in threw NotSupportedError: Unsupported import key format for algorithm true
+RSA-PSS no hash threw TypeError: Failed to execute 'importKey' on 'SubtleCrypto': RsaHashedImportParams: hash: Missing or not an AlgorithmIdentifier false
+RSA-PSS not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+RSA-PSS cloned: private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+RSA-PSS alg RS1 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-PSS alg RS384 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-PSS alg PS1: {"alg":"PS1","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-PSS alg PS512: {"alg":"PS512","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-PSS alg RSA-OAEP threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-PSS alg RSA-OAEP-256 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-PSS alg RSA-OAEP-512 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-PSS made: public true {"name":"RSA-PSS","hash":{"name":"SHA-1"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify private false {"name":"RSA-PSS","hash":{"name":"SHA-1"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign 162
+RSA-PSS verify: true
+RSA-PSS verify another: false
+RSA-PSS verify a short one: false
+RSA-PSS sign with the public one threw InvalidAccessError: key.usages does not permit this operation true
+RSA-PSS sign SHA-1: [128,true,true]
+RSA-PSS sign SHA-256: [128,true,true]
+RSA-PSS sign SHA-384: [128,true,true]
+RSA-PSS sign SHA-512: [128,true,true]
+RSA-PSS no salt threw TypeError: Failed to execute 'sign' on 'SubtleCrypto': RsaPssParams: saltLength: Missing required property false
+RSA-PSS salt 0: ["a796532183dd469ccad5a0c06f746b9977551ca57679af0077d25f0cb336ae943ee4d601873f1e0084cb10fc804a4cb118c2bf11d6447314f69e4bd9262fa5e0a1d4372935315bc1d2a34f9752ca09f53b605de3503579f47df6c3a1ed69a362e6e852175a53c3a48c25ecafe7b87ce37aea580ca540fd10f108341f1d2ecb2a",true]
+RSA-PSS salt 94: [94,true]
+RSA-PSS salt 95 threw OperationError:  true
+RSA-PSS salt 1000 threw OperationError:  true
+RSA-PSS salt -1 threw TypeError: Failed to execute 'sign' on 'SubtleCrypto': RsaPssParams: saltLength: Outside of numeric range false
+RSA-PSS another salt: false
+RSA-OAEP private true {"name":"RSA-OAEP","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} decrypt,unwrapKey
+RSA-OAEP public true {"name":"RSA-OAEP","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} encrypt,wrapKey
+Uint8Array true name,hash,modulusLength,publicExponent
+RSA-OAEP private raw threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-OAEP private raw-public threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-OAEP private spki threw InvalidAccessError: The key is not of the expected type true
+RSA-OAEP private pkcs8: 30820278020100300d06092a864886f70d0101010500048202623082025e02010002818100dcffc03a51f522f314fc71b409f75a129be193f3e8a028b0f51423db8f5c7879ec192f89300bb1e59543c6a649250ead394e3d47a889ba8d7872c555d681e0d23ab35053b0d28181633d03f53b1427bc1f6b140fe69d803c7e5f80a3876558144a9365ae86c23191e768cf6e0e7f8c37f7de74001b71fad690617a568d619225020301000102818100d3b65231cc97f92e43b97f37c9a063729650a8cb2ddc587f059990ac628f647ef076443ab9834a9e34bb640fa2dcd44d902b6abb3e330b3b41db393e7d2b98f224386c936ecc19fecb22d162d6740e6e5364e4b7dba88be468b7ff0513c7ab01126e644e5721e0061564a0f8bc79dc979e092efde43a22ea8567e4ae48d1f355024100fe4c4680e1b8cc74f8a32a7222d8db0364e7a72943893f18164d87dcc0cfb0df86c39c1881909b68077be9362d62bf9fe176a24753f9f2f7fc009cb9fc2228b3024100de7a6b73d880442a99099ce169ae4d927e850a25e8191265c34b97af998da54fa574e35313dc1690bcae2a36bb52d27bf3304ca38adf5add72e562a0d6add5c70240704b26670b461ba31b9891c9ccf18de535cdc5d746e778611e982602a9720d5ce799c17860de8681adac5e137a7f3cb7514c9de47984ca720f6a05cb6b377a5902410081e7a3746a3743164873d779bb567e8f0a772e5cc1f059d0b7bf1cdbf8e23f63892dfe4a952f0eb206a9ff9623bd11903488c047422077131532a16b5ecef423024100a1c881e36e658a78f9f9d8b83cde16caedfebd78ebe5a09a840952c36d0e06e3bf7bc7e30b0aab8a2b861253b2326c0f2bcd178659eaccf7b2a5a7e5c8ed0e0b
+RSA-OAEP private jwk: {"alg":"RSA-OAEP-256","d":"07ZSMcyX-S5DuX83yaBjcpZQqMst3Fh_BZmQrGKPZH7wdkQ6uYNKnjS7ZA-i3NRNkCtquz4zCztB2zk-fSuY8iQ4bJNuzBn-yyLRYtZ0Dm5TZOS326iL5Gi3_wUTx6sBEm5kTlch4AYVZKD4vHncl54JLv3kOiLqhWfkrkjR81U","dp":"cEsmZwtGG6MbmJHJzPGN5TXNxddG53hhHpgmAqlyDVznmcF4YN6Gga2sXhN6fzy3UUyd5HmEynIPagXLazd6WQ","dq":"geejdGo3QxZIc9d5u1Z-jwp3LlzB8FnQt78c2_jiP2OJLf5KlS8Osgap_5YjvRGQNIjAR0IgdxMVMqFrXs70Iw","e":"AQAB","ext":true,"key_ops":["decrypt","unwrapKey"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU","p":"_kxGgOG4zHT4oypyItjbA2TnpylDiT8YFk2H3MDPsN-Gw5wYgZCbaAd76TYtYr-f4XaiR1P58vf8AJy5_CIosw","q":"3nprc9iARCqZCZzhaa5Nkn6FCiXoGRJlw0uXr5mNpU-ldONTE9wWkLyuKja7UtJ78zBMo4rfWt1y5WKg1q3Vxw","qi":"ociB425linj5-di4PN4Wyu3-vXjr5aCahAlSw20OBuO_e8fjCwqriiuGElOyMmwPK80XhlnqzPeypaflyO0OCw"}
+RSA-OAEP public raw threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-OAEP public raw-public threw NotSupportedError: Unsupported export key format for algorithm true
+RSA-OAEP public spki: 30819f300d06092a864886f70d010101050003818d0030818902818100dcffc03a51f522f314fc71b409f75a129be193f3e8a028b0f51423db8f5c7879ec192f89300bb1e59543c6a649250ead394e3d47a889ba8d7872c555d681e0d23ab35053b0d28181633d03f53b1427bc1f6b140fe69d803c7e5f80a3876558144a9365ae86c23191e768cf6e0e7f8c37f7de74001b71fad690617a568d6192250203010001
+RSA-OAEP public pkcs8 threw InvalidAccessError: The key is not of the expected type true
+RSA-OAEP public jwk: {"alg":"RSA-OAEP-256","e":"AQAB","ext":true,"key_ops":["encrypt","wrapKey"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-OAEP from spki: public true {"name":"RSA-OAEP","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} encrypt,wrapKey
+RSA-OAEP cut spki threw DataError:  true
+RSA-OAEP more spki threw DataError:  true
+RSA-OAEP another use spki threw SyntaxError: Cannot create a key using the specified key usages. true
+RSA-OAEP no use spki: public true {"name":"RSA-OAEP","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} 
+RSA-OAEP wrong spki threw DataError:  true
+RSA-OAEP as a curve spki threw SyntaxError: Cannot create a key using the specified key usages. true
+RSA-OAEP from pkcs8: private true {"name":"RSA-OAEP","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} decrypt,unwrapKey
+RSA-OAEP cut pkcs8 threw DataError:  true
+RSA-OAEP more pkcs8 threw DataError:  true
+RSA-OAEP another use pkcs8 threw SyntaxError: Cannot create a key using the specified key usages. true
+RSA-OAEP no use pkcs8 threw SyntaxError: Usages cannot be empty when creating a key. true
+RSA-OAEP wrong pkcs8 threw DataError:  true
+RSA-OAEP as a curve pkcs8 threw DataError:  true
+RSA-OAEP raw in threw NotSupportedError: Unsupported import key format for algorithm true
+RSA-OAEP no hash threw TypeError: Failed to execute 'importKey' on 'SubtleCrypto': RsaHashedImportParams: hash: Missing or not an AlgorithmIdentifier false
+RSA-OAEP not extractable threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+RSA-OAEP cloned: private true {"name":"RSA-OAEP","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} decrypt,unwrapKey
+RSA-OAEP alg RS1 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-OAEP alg RS384 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-OAEP alg PS1 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-OAEP alg PS512 threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+RSA-OAEP alg RSA-OAEP: {"alg":"RSA-OAEP","e":"AQAB","ext":true,"key_ops":["encrypt","wrapKey"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-OAEP alg RSA-OAEP-256: {"alg":"RSA-OAEP-256","e":"AQAB","ext":true,"key_ops":["encrypt","wrapKey"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-OAEP alg RSA-OAEP-512: {"alg":"RSA-OAEP-512","e":"AQAB","ext":true,"key_ops":["encrypt","wrapKey"],"kty":"RSA","n":"3P_AOlH1IvMU_HG0CfdaEpvhk_PooCiw9RQj249ceHnsGS-JMAux5ZVDxqZJJQ6tOU49R6iJuo14csVV1oHg0jqzUFOw0oGBYz0D9TsUJ7wfaxQP5p2APH5fgKOHZVgUSpNlrobCMZHnaM9uDn-MN_fedAAbcfrWkGF6Vo1hkiU"}
+RSA-OAEP made: public true {"name":"RSA-OAEP","hash":{"name":"SHA-1"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} encrypt,wrapKey private false {"name":"RSA-OAEP","hash":{"name":"SHA-1"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} decrypt,unwrapKey 162
+RSA-OAEP open: message
+RSA-OAEP open without a label threw OperationError:  true
+RSA-OAEP open a cut one threw OperationError:  true
+RSA-OAEP open nothing threw OperationError:  true
+RSA-OAEP seal SHA-1 0: [128,true]
+RSA-OAEP seal SHA-1 30: [128,true]
+RSA-OAEP seal SHA-1 62: [128,true]
+RSA-OAEP seal SHA-1 63: [128,true]
+RSA-OAEP seal SHA-1 86: [128,true]
+RSA-OAEP seal SHA-1 87 threw OperationError:  true
+RSA-OAEP seal SHA-256 0: [128,true]
+RSA-OAEP seal SHA-256 30: [128,true]
+RSA-OAEP seal SHA-256 62: [128,true]
+RSA-OAEP seal SHA-256 63 threw OperationError:  true
+RSA-OAEP seal SHA-256 86 threw OperationError:  true
+RSA-OAEP seal SHA-256 87 threw OperationError:  true
+RSA-OAEP seal SHA-384 0: [128,true]
+RSA-OAEP seal SHA-384 30: [128,true]
+RSA-OAEP seal SHA-384 62 threw OperationError:  true
+RSA-OAEP seal SHA-384 63 threw OperationError:  true
+RSA-OAEP seal SHA-384 86 threw OperationError:  true
+RSA-OAEP seal SHA-384 87 threw OperationError:  true
+RSA-OAEP seal SHA-512 0 threw OperationError:  true
+RSA-OAEP seal SHA-512 30 threw OperationError:  true
+RSA-OAEP seal SHA-512 62 threw OperationError:  true
+RSA-OAEP seal SHA-512 63 threw OperationError:  true
+RSA-OAEP seal SHA-512 86 threw OperationError:  true
+RSA-OAEP seal SHA-512 87 threw OperationError:  true
+RSA-OAEP a wrong label threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': RsaOaepParams: label: Not a BufferSource false
+RSA-OAEP an empty label: 128
+RSA-OAEP seal with the private one threw InvalidAccessError: key.usages does not permit this operation true
+RSA-OAEP wrap: secret true {"name":"AES-GCM","length":128} encrypt
+RSA-OAEP wrap too much threw OperationError:  true
+no n threw DataError: The required JWK member "n" was missing true
+no e threw DataError: The required JWK member "e" was missing true
+n with a zero ahead threw DataError: The JWK "n" member contained a leading zero. true
+n no base64 threw DataError: The JWK member "n" could not be base64url decoded or contained padding true
+a private one for the public threw SyntaxError: Cannot create a key using the specified key usages. true
+n of nothing threw DataError: The JWK "n" member was empty. true
+e of 1 threw OperationError:  true
+e of 4 threw OperationError:  true
+a small n threw OperationError:  true
+another kty threw DataError: The JWK "kty" member was not "RSA" true
+another d threw DataError:  true
+d without p threw DataError: The required JWK member "p" was missing true
+d alone threw DataError: The required JWK member "p" was missing true
+another dp threw DataError:  true
+other primes: private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+e of three: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":3}} verify
+make: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} verify private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+make for nothing threw SyntaxError: Usages cannot be empty when creating a key. true
+make for the public threw SyntaxError: Usages cannot be empty when creating a key. true
+make for sealing threw SyntaxError: Cannot create a key using the specified key usages. true
+make of 1000: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":896,"publicExponent":{"0":1,"1":0,"2":1}}  private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":896,"publicExponent":{"0":1,"1":0,"2":1}} sign
+make of 512: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":512,"publicExponent":{"0":1,"1":0,"2":1}}  private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":512,"publicExponent":{"0":1,"1":0,"2":1}} sign
+make of 255 threw OperationError: The modulus length must be a multiple of 8 bits and >= 256 and <= 8192 true
+make of 256 threw OperationError:  true
+make of 1032: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}}  private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":1,"1":0,"2":1}} sign
+make of 1025 threw OperationError: The modulus length must be a multiple of 8 bits and >= 256 and <= 8192 true
+make of 20000 threw OperationError: The modulus length must be a multiple of 8 bits and >= 256 and <= 8192 true
+make of 3: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":3}}  private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":3}} sign
+make of 0 3: public true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":3}}  private true {"name":"RSA-PSS","hash":{"name":"SHA-256"},"modulusLength":1024,"publicExponent":{"0":3}} sign
+make of 5 threw OperationError: The "publicExponent" must be either 3 or 65537 true
+make of no e threw OperationError: The "publicExponent" must be either 3 or 65537 true
+make of an array threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': RsaHashedKeyGenParams: publicExponent: Missing or not a Uint8Array false
+make of a buffer threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': RsaHashedKeyGenParams: publicExponent: Missing or not a Uint8Array false
+make without e threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': RsaHashedKeyGenParams: publicExponent: Missing or not a Uint8Array false
+make without a length threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': RsaHashedKeyGenParams: modulusLength: Is not a number false
+make without a hash threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': RsaHashedKeyGenParams: hash: Missing or not an AlgorithmIdentifier false
+ed: private true {"name":"Ed25519"} sign public true {"name":"Ed25519"} verify
+ed sign: 71b651919b8c38eaced86fdc84c59c7310dbb633851c389668cee7a307e207e098d6aad53e9e524eb7077fb6d9ab357a5e1c3f2aee05cd5156fca6ccde9ff205
+ed verify: true
+ed verify another: false
+ed verify a short one: false
+ed long: 7f84885dbfc8b818f888ab8ca2bbc40250778ad09eeccf912279825b80a3439efd6961689305c9772314b6d38315edb2f3615e71f6754ac412e7bf1a6d4c0207
+ed raw: 188e9155ebea4f46d7472e0ff0256b5b7e4ff60017ab017b569848c7726206a4
+ed spki: 302a300506032b6570032100188e9155ebea4f46d7472e0ff0256b5b7e4ff60017ab017b569848c7726206a4
+ed pkcs8: 302e020100300506032b657004220420f3e0c6c6134afae31a445652fcc94b59525f626dc914162cb8c48552f51ea0c2
+ed jwk: {"alg":"Ed25519","crv":"Ed25519","d":"8-DGxhNK-uMaRFZS_MlLWVJfYm3JFBYsuMSFUvUeoMI","ext":true,"key_ops":["sign"],"kty":"OKP","x":"GI6RVevqT0bXRy4P8CVrW35P9gAXqwF7VphIx3JiBqQ"}{"alg":"Ed25519","crv":"Ed25519","ext":true,"key_ops":["verify"],"kty":"OKP","x":"GI6RVevqT0bXRy4P8CVrW35P9gAXqwF7VphIx3JiBqQ"}
+ed from raw: public true {"name":"Ed25519"} verify
+ed from a short raw threw DataError: Ed25519 key data must be 256 bits true
+ed from pkcs8: private true {"name":"Ed25519"} sign
+ed from spki: public true {"name":"Ed25519"} verify
+ed as x threw DataError:  true
+ed alg: public true {"name":"Ed25519"} verify
+ed alg by name: public true {"name":"Ed25519"} verify
+ed another alg threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+ed another d threw DataError:  true
+ed made: public true {"name":"Ed25519"} verify private false {"name":"Ed25519"} sign true
+ed made for nothing threw SyntaxError: Usages cannot be empty when creating a key. true
+ed made for another threw SyntaxError: Cannot create a key using the specified key usages. true

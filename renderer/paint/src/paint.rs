@@ -28,7 +28,7 @@ use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, RIGHT, TOP};
-use renderer_layout::tree::{Content, Item as OfText, Natural};
+use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::BTreeSet;
 use std::task::Poll;
@@ -66,6 +66,88 @@ pub struct Painted {
     pub gaps: BTreeSet<&'static str>,
     /// The boxes that cut off what is in them, which scrolls in some, and where each is.
     pub cuts: Vec<(Ref<Node>, Rect)>,
+    /// The boxes that show another document, in the order that they are painted.
+    pub holes: Vec<Hole>,
+}
+
+/// The box of an element that shows another document, as wide and as high as the window of that.
+#[derive(Clone, Debug)]
+pub struct Hole {
+    pub of: Ref<Node>,
+    /// How many items of the list are painted before it.
+    before: usize,
+    place: In,
+    /// Its content box.
+    pub area: Rect,
+}
+
+impl Hole {
+    /// The window's size, in whole pixels.
+    pub fn size(&self) -> [u32; 2] {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.area;
+        [right - left, bottom - top].map(|side| side.max(0.0) as u32)
+    }
+}
+
+impl Painted {
+    /// Lays what other documents show into the holes that they are of, in the order of those, each with how far it is scrolled.
+    pub fn fill(&mut self, filled: Vec<(Hole, Painted, [u32; 2])>) {
+        let list = &mut self.list;
+        let mut own = std::mem::take(&mut list.items).into_iter();
+        let mut done = 0;
+        for (hole, inner, scrolled) in filled {
+            list.items.extend(own.by_ref().take(hole.before - done));
+            done = hole.before;
+            self.gaps.extend(inner.gaps);
+            let Hole { place, area, .. } = hole;
+            let (space, clip) = place;
+            let [transforms, clips] = [list.transforms.len(), list.clips.len()].map(|n| n as u32);
+            let groups = list.groups.len() as u32;
+            let [x, y] = scrolled.map(|by| by as f32);
+            list.transforms.push(list::Transform {
+                parent: space.transform,
+                matrix: Matrix::shift(area.left - x, area.top - y),
+            });
+            list.clips.push(list::Clip {
+                parent: clip,
+                transform: space.transform,
+                shape: Shape::Rect(area),
+            });
+            // Behind the one that stands for the whole of it.
+            let within = |of: list::Node, base: u32| Some(of.map_or(base, |of| base + 1 + of));
+            let group = |of: list::Node| of.map(|of| groups + of).or(space.group);
+            let inner = inner.list;
+            let all = inner.transforms.into_iter().map(|of| list::Transform {
+                parent: within(of.parent, transforms),
+                ..of
+            });
+            list.transforms.extend(all);
+            let all = inner.clips.into_iter().map(|of| list::Clip {
+                parent: within(of.parent, clips),
+                transform: within(of.transform, transforms),
+                ..of
+            });
+            list.clips.extend(all);
+            let all = inner.groups.into_iter().map(|of| list::Group {
+                parent: group(of.parent),
+                ..of
+            });
+            list.groups.extend(all);
+            let all = inner.items.into_iter().map(|of| Item {
+                transform: within(of.transform, transforms),
+                clip: within(of.clip, clips),
+                group: group(of.group),
+                ..of
+            });
+            list.items.extend(all);
+        }
+        list.items.extend(own);
+    }
 }
 
 pub struct Painter {
@@ -405,14 +487,27 @@ impl Drawing {
         style: &Style,
         natural: &Natural,
     ) {
-        if natural.image.is_none() {
-            self.painted.gaps.insert("what a replaced element shows");
-        }
         let (border, fragment) = (unit.style(laid).border, unit.fragment(laid));
         let edge = |side: usize| border[side] + fragment.padding[side];
         let at = [unit.at[0] + edge(LEFT), unit.at[1] + edge(TOP)];
         let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
         let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
+        match natural.shows {
+            Pictured::Nothing => {
+                self.painted.gaps.insert("what a replaced element shows");
+            }
+            Pictured::Image(_) => {}
+            Pictured::Document => {
+                self.holds(unit.space.group, Has::More);
+                self.painted.holes.push(Hole {
+                    of: unit.shown(laid).of,
+                    before: self.painted.list.items.len(),
+                    place: (unit.space, clip),
+                    area: pixels(at, size),
+                });
+                return;
+            }
+        }
         let Some((to, picture)) = image::placed(style, natural, [at, size]) else {
             return;
         };

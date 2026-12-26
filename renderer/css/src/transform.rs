@@ -269,6 +269,12 @@ impl Flat {
         Flat([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [x, y, 1.0]])
     }
 
+    /// It moves the plane and does nothing else.
+    pub fn is_shift(&self) -> bool {
+        let [x, y, [_, _, whole]] = self.0;
+        (x, y, whole) == ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.0)
+    }
+
     /// The same for what has its origin at a place.
     pub fn at(&self, [x, y]: [f64; 2]) -> Flat {
         Flat::shift([x, y])
