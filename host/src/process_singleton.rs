@@ -242,7 +242,8 @@ impl ProcessSingleton {
         if connect(&l.address).is_ok() {
             l.thread.join().expect("the singleton's thread panicked");
         }
-        while self.next().is_some() {}
+        // With its receiver every start goes that was handed over and not taken, and one whose thread still reads it goes as it is sent.
+        self.starts = channel().1;
     }
 }
 
@@ -393,6 +394,21 @@ mod tests {
         assert!(matches!(ask(&d.0, &start("b")), Asked::Finishing));
         drop(p);
         held(ask(&d.0, &start("b")));
+    }
+
+    #[test]
+    fn a_start_that_is_read_as_the_host_finishes_is_let_go_of() {
+        let d = Dir::new("late");
+        let mut p = held(ask(&d.0, &start("a")));
+        let address = p.listening.as_ref().expect("it listens").address.clone();
+        let late = connect(&address).expect("it listens");
+        // Connections are accepted in their order, so the one before this answer is with its thread.
+        let dir = d.0.clone();
+        let second = std::thread::spawn(move || ask(&dir, &start("b")));
+        next(&p).opened();
+        assert!(matches!(second.join().expect("the start"), Asked::Handed));
+        p.finishing();
+        assert!(matches!(hand(late, &start("c")), Answer::Ended));
     }
 
     #[test]

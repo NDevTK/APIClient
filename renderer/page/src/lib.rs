@@ -882,8 +882,17 @@ impl<'s> Pages<'s> {
         }
         let html = markup::html(&mut self.interpreter);
         let rest = html.parse(self.store, &mut world.mem, parser, work);
+        let mut shown = None;
         for new in Parser::take_made(&mut world.mem, parser) {
-            element::made(&mut self.interpreter, &mut world.mem, new);
+            shown = element::made(&mut self.interpreter, &mut world.mem, new).or(shown);
+        }
+        if let Some(shown) = shown {
+            let (machine, given) = (web(self.store).frame_loads, [frames::value(shown)]);
+            if world.stack.size() == 0 {
+                self.begin(world, Runs::Task, machine, &operands(given));
+                return Went::On;
+            }
+            tasks::queue(&self.interpreter, &mut world.mem, machine, given);
         }
         match rest {
             renderer_html::Rest::Quantum => Went::Rest(Rest::Quantum),

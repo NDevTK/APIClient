@@ -5,7 +5,7 @@ use crate::collection::{self, Filter};
 use crate::control;
 use crate::details;
 use crate::exception;
-use crate::frames;
+use crate::frames::{self, Frame};
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::image;
@@ -232,7 +232,7 @@ pub fn change_of(
 }
 
 /// What an element that a parser or a clone made does for the attributes that it came with.
-pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
     if mem.get(r).is_a(Kind::Element) {
         let style = QName::plain(interpreter.store.name("style"));
         if let Some(text) = attributes::get(mem, r, style) {
@@ -245,7 +245,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             if tree::is_connected(mem, r)
                 && mem.get(r).owner() == window::document(interpreter, mem)
             {
-                frames::made(interpreter, mem, r);
+                return frames::made(interpreter, mem, r);
             }
         }
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
@@ -256,6 +256,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         }
         _ => {}
     }
+    None
 }
 
 /// Infra §4.6 "ASCII lowercase" of a name.

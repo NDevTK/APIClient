@@ -347,7 +347,7 @@ impl Object {
         self.cells[index as usize] = value;
     }
 
-    /// Two objects of one class with rows of one length become each other: whoever names the one finds what the other was.
+    /// Two objects with rows of one length become each other: whoever names the one finds what the other was.
     pub fn exchange(mem: &mut Mem, a: Ref<Object>, b: Ref<Object>) {
         let of = |mem: &Mem, r: Ref<Object>| {
             let object = mem.get(r);
@@ -355,10 +355,7 @@ impl Object {
             (head, object.cells.to_vec())
         };
         let (was_a, was_b) = (of(mem, a), of(mem, b));
-        debug_assert!(
-            was_a.0.0 == was_b.0.0 && was_a.1.len() == was_b.1.len(),
-            "objects that become each other are made alike"
-        );
+        debug_assert_eq!(was_a.1.len(), was_b.1.len(), "their rows are of one length");
         for (r, (head, cells)) in [(a, was_b), (b, was_a)] {
             let object = mem.edit(r);
             (object.class, object.flags, object.shape, object.prototype) = head;

@@ -359,6 +359,20 @@ pub fn ask_for(
     address: Value,
     how: How,
 ) -> Option<Ref<Request>> {
+    let r = of_element(interpreter, mem, purpose, element, address, how)?;
+    ask(interpreter, mem, r);
+    Some(r)
+}
+
+/// The request for an element's address, which is not sent yet, or none where it is none.
+pub fn of_element(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    element: Ref<Node>,
+    address: Value,
+    how: How,
+) -> Option<Ref<Request>> {
     let document = mem.get(element).owner();
     let store: &Store = interpreter.store;
     let base = address::of_base_element(store, mem, document, address);
@@ -375,7 +389,6 @@ pub fn ask_for(
     (new.purpose, new.element) = (purpose as u16, element);
     new.integrity = integrity.unwrap_or(new.integrity);
     new.written = written.unwrap_or(Value::HOLE);
-    ask(interpreter, mem, r);
     Some(r)
 }
 
@@ -484,6 +497,12 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
 /// Whether anything of the page waits for its answer.
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
     !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
+}
+
+/// Whether it was not sent, and its element still wants it.
+pub fn is_waited_for(mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    of.id == 0 && of.answer == Value::HOLE && of.is_left == 0
 }
 
 /// Whether who runs the page is told of it.

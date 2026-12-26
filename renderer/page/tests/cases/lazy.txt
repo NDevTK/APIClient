@@ -1,0 +1,9 @@
+# Google Chrome for Testing 159.0.8154.112
+false false 0 about:blank complete
+load complete
+first iframe 0,1900, iframe 0,1960, iframe 0,1980, iframe 0,3000, iframe 0,3210, iframe 1800,0, iframe 1890,0, iframe 1920,0, iframe 3000,0, iframe 3700,0, img 0,1900, img 0,1960, img 1800,0, img 1890,0, img 2,0,visibility: hidden img 3,-1240, near
+changed img 1,0,display: none img 6,5000, img 7,5000,
+scrolled 
+frame iframe 5,5000,
+down iframe 0,3230, img 0,3000, img 0,3210, img 0,3230, img 4,5000,
+true 120

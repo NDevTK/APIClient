@@ -9,6 +9,7 @@ use crate::event;
 use crate::media;
 use crate::member::web;
 use crate::platform;
+use crate::request::{self, Request};
 use crate::tasks::{self, FRAME};
 use crate::window;
 use renderer_dom::focus as kept;
@@ -62,6 +63,8 @@ record! {
         pub clock: f64,
         /// The MediaQueryLists that something listens at: see `media::heeds`.
         pub queries: Ref<Map>,
+        /// HTML §2.5.7 "lazy load intersection observer": the `Request`s of the images and frames that are asked for where they come near.
+        pub lazy: List<Value>,
     }
 }
 
@@ -139,7 +142,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if of.is_framed != 0 && of.due <= next {
         return;
     }
-    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty();
+    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
     let is_open = mem.get(all).blocking == 0;
     let is_changed = Changes::count(mem, document) != of.seen
         && (is_watched || is_open && animation::may_begin(interpreter, mem));
@@ -147,6 +150,14 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if is_changed || is_asked || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
     }
+}
+
+/// The request is sent once its element is near what the window shows: HTML §2.5.7 "start intersection-observing a lazy loading element".
+pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let all = of(interpreter, mem);
+    let lazy = mem.get(all).lazy.push(mem, request::value(r));
+    mem.edit(all).lazy = lazy;
+    ask(interpreter, mem);
 }
 
 /// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it.
@@ -215,6 +226,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const RESIZES: i32 = 13;
     const RESIZES_VIEW: i32 = 14;
     const QUERIES: i32 = 15;
+    const COMES_NEAR: i32 = 16;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -371,10 +383,14 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 s.mem.edit(all).seen = count;
             }
             match s.mem.get(all).crossings.is_empty() {
-                true => s.to(SETTLES),
-                false => s.run(web(s.interpreter.store).crossed, [], GOT, SETTLES),
+                true => s.to(COMES_NEAR),
+                false => s.run(web(s.interpreter.store).crossed, [], GOT, COMES_NEAR),
             }
         }
+        COMES_NEAR => match s.mem.get(all).lazy.is_empty() {
+            true => s.to(SETTLES),
+            false => s.run(web(s.interpreter.store).comes_near, [], GOT, SETTLES),
+        },
         _ => {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
