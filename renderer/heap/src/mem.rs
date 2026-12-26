@@ -449,6 +449,14 @@ impl Mem {
         self.derived = Some(new);
     }
 
+    /// Runs what may derive other answers, and has those of before again behind it.
+    pub fn without_trace<R>(&mut self, run: impl FnOnce(&mut Mem) -> R) -> R {
+        let derived = self.derived.clone();
+        let result = run(self);
+        self.derived = derived;
+        result
+    }
+
     /// What was derived went by what is no longer so.
     pub fn forget_derived(&mut self) {
         self.derived = None;

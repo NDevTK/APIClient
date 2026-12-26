@@ -26,6 +26,7 @@ use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
+use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit, Window};
@@ -339,6 +340,18 @@ impl<'s> Pages<'s> {
         let result = run(&mut self.interpreter, &mut world.mem);
         self.interpreter.enter_realm(&mut world.mem, home);
         result
+    }
+
+    /// What a park of this world is to have beside it: the styles that it was in, which its records do not say.
+    pub fn beside(&mut self, world: &mut World) -> Beside {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        sheets::beside(&mut self.interpreter, &mut world.mem)
+    }
+
+    /// The world of a park runs from here on, and what was beside it is there again.
+    pub fn back(&mut self, world: &mut World, beside: &Beside) {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        sheets::back(&mut self.interpreter, &mut world.mem, beside);
     }
 
     /// What runs next is of this frame.

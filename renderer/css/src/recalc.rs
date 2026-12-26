@@ -18,7 +18,7 @@ use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
-use renderer_heap::{Derived, Mem, Ref};
+use renderer_heap::{Derived, Heap, Mem, Ref};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::task::Poll;
@@ -43,7 +43,19 @@ pub struct Past {
 }
 
 impl Past {
-    fn of(&self, r: Ref<Node>) -> Option<Arc<Style>> {
+    /// These and no others.
+    pub(crate) fn only(
+        heap: &Arc<Heap>,
+        moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
+    ) -> Past {
+        Past {
+            entries: Derived::new(heap),
+            moved,
+            older: None,
+        }
+    }
+
+    pub(crate) fn of(&self, r: Ref<Node>) -> Option<Arc<Style>> {
         let mut at = Some(self);
         while let Some(past) = at {
             if let Some(before) = past.moved.get(&r) {
@@ -82,8 +94,10 @@ pub(crate) struct Round {
     told: Vec<Ref<Node>>,
     is_all_told: bool,
     /// Elements that may begin to move, each with the style that it had at the last style change event, if it had one.
-    moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
-    past: Option<Arc<Past>>,
+    pub moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
+    pub past: Option<Arc<Past>>,
+    /// Each that has another style counts, since a change that comes may still have it move.
+    pub keeps_all: bool,
 }
 
 /// A look through the elements that a change may reach.
@@ -212,7 +226,7 @@ impl Round {
             }
             None => motion::animates(plain),
         };
-        if may_move {
+        if may_move || self.keeps_all {
             self.moved.entry(r).or_insert(was);
         }
     }
@@ -221,6 +235,11 @@ impl Round {
     pub(crate) fn began(&mut self, r: Ref<Node>, plain: &Style) {
         let was = self.past.as_ref().and_then(|past| past.of(r));
         self.moved(r, was, plain);
+    }
+
+    /// The nodes whose changes were not followed up yet.
+    pub(crate) fn changes(&self) -> &[Ref<Node>] {
+        &self.nodes
     }
 
     fn is_done(&self) -> bool {

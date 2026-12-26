@@ -43,6 +43,7 @@ pub mod selector_parser;
 pub mod serialize;
 pub mod sheet;
 pub mod shorthand_text;
+pub mod stand;
 pub mod style;
 pub mod styles;
 pub mod supports;

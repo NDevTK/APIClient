@@ -7,6 +7,7 @@
 //! text without them.
 
 use crate::boxes::{Layouts, Making};
+use crate::frames;
 use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
@@ -30,6 +31,7 @@ use renderer_css::rules::{Rules, Used};
 use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
+use renderer_css::stand::Stands;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
@@ -419,6 +421,51 @@ pub fn forget(mem: &mut Mem) {
         }
     }
     mem.keep_derived(Arc::new(All(all)));
+}
+
+/// What a park of the world has beside it: for each document that has styles how they stand to those of the last style change event.
+#[derive(Clone, Default, Debug)]
+pub struct Beside(pub Vec<(Ref<Node>, Stands)>);
+
+/// Asked before the world is parked, which it changes nothing of.
+pub fn beside(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Beside {
+    let all = mem.derived::<All>();
+    let all = all.iter().flat_map(|all| &all.0).map(|(of, _)| *of);
+    let all = all.filter(|of| mem.stands(*of) && window::showing(mem, *of).is_some());
+    let all: Vec<Ref<Node>> = all.collect();
+    let of = |document: Ref<Node>| {
+        let stands = frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+            mem.without_trace(|mem| {
+                let styled = styled(interpreter, mem);
+                let answers = Answers::new(interpreter.store, mem);
+                let (resolver, mut maker) = (held(&styled.resolver).clone(), held(&styled.maker));
+                let of = styled.matching(&answers);
+                let mut stands = resolver.stands(&mut maker, &styled.scopes, of, document);
+                if answers.settled().is_ok() {
+                    stands.pending.clear();
+                }
+                stands
+            })
+        });
+        (document, stands)
+    };
+    Beside(all.into_iter().map(of).collect())
+}
+
+/// The same once the world of the park runs, before anything goes on in it.
+pub fn back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, beside: &Beside) {
+    // One of a window that is gone may have been collected with it.
+    let there = beside.0.iter().filter(|(of, _)| mem.stands(*of));
+    let there: Vec<_> = there.collect();
+    for (document, stands) in there {
+        frames::within_that_of(interpreter, mem, *document, |interpreter, mem| {
+            let styled = styled(interpreter, mem);
+            let answers = Answers::new(interpreter.store, mem);
+            let (mut resolver, mut maker) = (held(&styled.resolver), held(&styled.maker));
+            let of = styled.matching(&answers);
+            resolver.stand_again(&mut maker, &styled.scopes, of, *document, stands);
+        });
+    }
 }
 
 /// The styles of the page's document as it is now.
