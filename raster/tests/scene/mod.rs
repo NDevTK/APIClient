@@ -4,13 +4,18 @@
 //! - `map a b c d e f` as `setTransform` takes them, for all behind it; under one without an inverse a canvas neither fills nor clips;
 //! - `clip` with a shape, which stays; `open` ends all clips;
 //! - `color r g b a` of 255 parts; `linear x0 y0 x1 y1`, `radial x y r`, `conic turn x y`, each with `n` and as many `at r g b a`;
+//! - `pen width cap join limit` for the lines behind it: `line` with a path, and `frame x y width height`;
+//! - `shadow across down blur r g b a` for the filled shapes behind it, where nothing is mapped;
 //! - `alpha a` for the gradients;
-//! - `rect x y width height`, or `path` with `nonzero` or `evenodd` and its steps as SVG has them, up to `;`.
+//! - `rect x y width height`, or `path` with `nonzero` or `evenodd` and its steps as SVG has them, up to `;`: of its arcs `A` alone.
 
+use raster::arc::Arc;
 use raster::gradient::{Gradient, Line, Spread};
 use raster::list::{Clip, Item, List, Paint, Shape, Transform};
 use raster::matrix::Matrix;
 use raster::path::{Area, Path, Point, Rect, Rule, Step};
+use raster::shadow::Shadow;
+use raster::stroke::{Cap, Join, Pen};
 use std::str::SplitWhitespace;
 
 struct Words<'t>(SplitWhitespace<'t>);
@@ -47,10 +52,40 @@ impl Words<'_> {
                 "L" => path.line_to(self.point()),
                 "Q" => path.go(Step::Quadratic([self.point(), self.point()])),
                 "C" => path.go(Step::Cubic([self.point(), self.point(), self.point()])),
+                "A" => {
+                    let [across, down, angle, large, clockwise, x, y] = self.numbers();
+                    let arc = Arc {
+                        radii: [across, down],
+                        angle,
+                        is_large: large == 1.0,
+                        is_clockwise: clockwise == 1.0,
+                    };
+                    path.arc_to(&arc, Point::new(x, y));
+                }
                 "Z" => path.close(),
                 ";" => return Shape::Path(path, rule),
                 other => panic!("no step {other}"),
             }
+        }
+    }
+
+    fn pen(&mut self) -> Pen {
+        let width = self.number();
+        let cap = match self.0.next() {
+            Some("round") => Cap::Round,
+            Some("square") => Cap::Square,
+            _ => Cap::Butt,
+        };
+        let join = match self.0.next() {
+            Some("round") => Join::Round,
+            Some("bevel") => Join::Bevel,
+            _ => Join::Miter,
+        };
+        Pen {
+            width,
+            cap,
+            join,
+            limit: self.number(),
         }
     }
 
@@ -76,6 +111,8 @@ pub fn read(text: &str) -> (Area, List) {
     let (mut transform, mut clip) = (None, None);
     let mut is_flat = false;
     let mut alpha = 1.0;
+    let mut pen = None;
+    let mut shadow: Option<([f32; 3], [u8; 4])> = None;
     let mut paint = Paint::Color([0, 0, 0, 255]);
     while let Some(word) = words.0.next() {
         match word {
@@ -143,10 +180,44 @@ pub fn read(text: &str) -> (Area, List) {
                 gradient.matrix = Matrix::IDENTITY;
                 paint = Paint::Gradient(Box::new(gradient), alpha);
             }
+            "pen" => pen = Some(words.pen()),
+            "shadow" => {
+                let place = words.numbers();
+                shadow = Some((place, words.numbers().map(|v| v as u8)));
+            }
             word => {
-                let shape = words.shape(word);
+                let shape = match word {
+                    "line" => match words.shape("path") {
+                        Shape::Path(path, _) => Shape::Line(path, pen.expect("a pen")),
+                        _ => unreachable!("a path"),
+                    },
+                    "frame" => match words.shape("rect") {
+                        Shape::Rect(rect) => Shape::Frame(rect, pen.expect("a pen")),
+                        _ => unreachable!("a rectangle"),
+                    },
+                    word => words.shape(word),
+                };
                 if is_flat {
                     continue;
+                }
+                if let Some(([across, down, blur], color)) = shadow {
+                    let of = match &shape {
+                        Shape::Rect(of) => Path::rect(*of),
+                        Shape::Path(path, _) => path.clone(),
+                        _ => panic!("a filled shape"),
+                    };
+                    let shadow = Shadow {
+                        of: Shape::Path(of.mapped(&Matrix::shift(across, down)), Rule::NonZero),
+                        sigma: blur / 2.0,
+                        color,
+                    };
+                    list.items.push(Item {
+                        group: None,
+                        transform: None,
+                        clip,
+                        shape: Shape::Rect(area.into()),
+                        paint: Paint::Shadow(Box::new(shadow)),
+                    });
                 }
                 list.items.push(Item {
                     group: None,

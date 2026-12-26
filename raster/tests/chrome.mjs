@@ -34,6 +34,14 @@ const draw = scenes => scenes.map(text => {
         case "L": path.lineTo(...numbers(2)); break;
         case "Q": path.quadraticCurveTo(...numbers(4)); break;
         case "C": path.bezierCurveTo(...numbers(6)); break;
+        case "A": {
+          // Only data of a path say such an arc; a point that it goes on from is lost with it.
+          let from = at - 1;
+          while (words[from] !== rule) from--;
+          const end = words.indexOf(";", at);
+          at = end + 1;
+          return { path: new Path2D(words.slice(from + 1, end).join(" ")), rule };
+        }
         case "Z": path.closePath(); break;
         case ";": return { path, rule };
       }
@@ -71,6 +79,25 @@ const draw = scenes => scenes.map(text => {
         break;
       }
       case "conic": paint = stops(context.createConicGradient(...numbers(3))); break;
+      case "shadow":
+        [context.shadowOffsetX, context.shadowOffsetY, context.shadowBlur] = numbers(3);
+        context.shadowColor = color(numbers(4));
+        break;
+      case "pen":
+        context.lineWidth = number();
+        [context.lineCap, context.lineJoin] = [words[at++], words[at++]];
+        context.miterLimit = number();
+        break;
+      case "line":
+        context.strokeStyle = paint;
+        context.globalAlpha = typeof paint === "string" ? 1 : alpha;
+        context.stroke(shape(word).path);
+        break;
+      case "frame":
+        context.strokeStyle = paint;
+        context.globalAlpha = typeof paint === "string" ? 1 : alpha;
+        context.strokeRect(...numbers(4));
+        break;
       default: {
         const of = shape(word);
         context.fillStyle = paint;

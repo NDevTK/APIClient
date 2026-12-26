@@ -73,7 +73,7 @@ impl Sink for Toned<'_> {
         self.sink.block(area, self.table[usize::from(cover)]);
     }
 
-    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]) {
-        self.row(x, y, &cover);
+    fn one(&mut self, x: i32, y: i32, cover: u8) {
+        self.row(x, y, &[cover]);
     }
 }

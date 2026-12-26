@@ -2,17 +2,21 @@
 
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
-use crate::gradient::{Color, Gradient, Made};
-use crate::image::{self, Album, Stretched};
+use crate::gradient::{Color, Gradient, Made, Shades};
+use crate::hair;
+use crate::image::{self, Album, Pixels, Stretched};
 use crate::matrix::Matrix;
-use crate::path::{Area, Path, Rect, Rule};
+use crate::path::{Area, Path, Point, Rect, Rule};
 use crate::rect;
+use crate::repeat::Repeated;
 use crate::rows::Sink;
+use crate::shadow::{self, Shadow};
+use crate::stroke::Pen;
 use crate::text::Toned;
 use crate::tile::{Ink, Painter, Tile, premultiplied};
 use std::collections::HashMap;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A place in a tree. A node names its parent, which stands before it.
 pub type Node = Option<u32>;
@@ -54,6 +58,55 @@ pub struct Group {
 pub enum Shape {
     Rect(Rect),
     Path(Path, Rule),
+    /// A line along a path.
+    Line(Path, Pen),
+    /// A line around a rectangle.
+    Frame(Rect, Pen),
+}
+
+impl Shape {
+    /// The area on the screen.
+    pub(crate) fn on_screen(&self, matrix: &Matrix) -> (Path, Rule) {
+        match self {
+            Shape::Rect(of) => (Path::rect(*of).mapped(matrix), Rule::NonZero),
+            Shape::Path(path, rule) => (path.mapped(matrix), *rule),
+            Shape::Line(path, pen) => {
+                let outline = path.stroked(pen, pen_scale(matrix));
+                (outline.mapped(matrix), Rule::NonZero)
+            }
+            Shape::Frame(of, pen) => {
+                let outline = Path::rect(*of).stroked(pen, pen_scale(matrix));
+                (outline.mapped(matrix), Rule::NonZero)
+            }
+        }
+    }
+
+    /// A rectangle around it.
+    fn bounds(&self) -> Option<Rect> {
+        let (of, pen) = match self {
+            Shape::Rect(of) => return Some(*of),
+            Shape::Path(path, _) => return path.bounds(),
+            Shape::Line(path, pen) => (path.bounds()?, pen),
+            Shape::Frame(of, pen) => (*of, pen),
+        };
+        let by = pen.width / 2.0 * pen.limit.max(std::f32::consts::SQRT_2);
+        Some(Rect::new(
+            of.left - by,
+            of.top - by,
+            of.right + by,
+            of.bottom + by,
+        ))
+    }
+}
+
+/// SkMatrixPriv::ComputeResScaleForStroking: by how much the map makes the longer of its two directions longer.
+fn pen_scale(matrix: &Matrix) -> f32 {
+    let long = |x: f32, y: f32| (x * x + y * y).sqrt();
+    let scale = long(matrix.a, matrix.b).max(long(matrix.c, matrix.d));
+    match scale > 0.0 && scale.is_finite() {
+        true => scale,
+        false => 1.0,
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -75,6 +128,19 @@ pub enum Paint {
     Gradient(Box<Gradient>, f32),
     /// Over the rectangle that is the shape.
     Image(Box<Stretched>),
+    /// Over the shape, and nowhere more than once.
+    Repeated(Box<Repeated>),
+    /// So much of it as the item's shape leaves.
+    Shadow(Box<Shadow>),
+}
+
+/// A paint that needs no picture made ahead.
+#[derive(Clone, Copy)]
+pub(crate) enum Plain<'a> {
+    Color([u8; 4]),
+    Text([u8; 4]),
+    Gradient(&'a Gradient, f32),
+    Image(&'a Stretched),
 }
 
 /// The picture is drawn in squares of this size, so that every coordinate in one has the bits that Skia's numbers have.
@@ -88,8 +154,17 @@ pub struct Picture<L> {
     album: Arc<Album>,
     /// What each clip leaves of a square, by the square's origin.
     regions: Mutex<Regions>,
+    /// What is repeated for an item, by the item and the size.
+    made: Mutex<HashMap<usize, Again>>,
     /// The rectangle around each item, or none where all of the picture may be in it.
     bounds: Vec<Option<Rect>>,
+}
+
+/// What is made once for an item and the scale it is drawn in.
+#[derive(Clone)]
+enum Again {
+    Pixels([i32; 2], Arc<Pixels>),
+    Shadow([f32; 6], Arc<shadow::Made>),
 }
 
 type Regions = HashMap<([i32; 2], u32), Arc<Region>>;
@@ -102,12 +177,8 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     pub fn with_images(list: L, area: Area, album: Arc<Album>) -> Picture<L> {
         let bounds = |item: &Item| {
-            let bounds = match &item.shape {
-                Shape::Rect(of) => Some(*of),
-                Shape::Path(path, _) => path.bounds(),
-            };
             let matrix = list.matrix(item.transform);
-            Path::rect(bounds?).mapped(&matrix).bounds()
+            Path::rect(item.shape.bounds()?).mapped(&matrix).bounds()
         };
         Picture {
             bounds: list.items.iter().map(bounds).collect(),
@@ -115,29 +186,13 @@ impl<L: Deref<Target = List>> Picture<L> {
             area,
             album,
             regions: Mutex::default(),
+            made: Mutex::default(),
         }
     }
 
     pub fn draw(&self, tile: &mut Tile) {
-        if self.area.width() <= SQUARE && self.area.height() <= SQUARE {
-            return self.draw_square(self.area, [self.area.left, self.area.top], tile);
-        }
-        let seen = self.area.meet(tile.area);
-        let of = |v: i32| v.div_euclid(SQUARE);
-        if seen.is_empty() {
-            return;
-        }
-        for y in of(seen.top)..=of(seen.bottom - 1) {
-            for x in of(seen.left)..=of(seen.right - 1) {
-                let (left, top) = (x * SQUARE, y * SQUARE);
-                let square = Area {
-                    left,
-                    top,
-                    right: left + SQUARE,
-                    bottom: top + SQUARE,
-                };
-                self.draw_square(self.area.meet(square), [left, top], tile);
-            }
+        for (area, origin) in squares(self.area, tile.area) {
+            self.draw_square(area, origin, tile);
         }
     }
 
@@ -152,7 +207,8 @@ impl<L: Deref<Target = List>> Picture<L> {
             open: Vec::new(),
             tile,
         };
-        for (item, bounds) in self.list.items.iter().zip(&self.bounds) {
+        let items = self.list.items.iter().zip(&self.bounds);
+        for (number, (item, bounds)) in items.enumerate() {
             if bounds.is_some_and(|bounds| !is_near(bounds, tile_area)) {
                 continue;
             }
@@ -161,28 +217,37 @@ impl<L: Deref<Target = List>> Picture<L> {
                 continue;
             }
             let matrix = shift.after(&self.list.matrix(item.transform));
-            let (made, shown);
+            let (again, cast);
+            let mut held = Held::default();
             let ink = match &item.paint {
-                Paint::Color(color) => Ink::Flat(premultiplied(*color)),
-                Paint::Text(color) => Ink::Glyph(premultiplied(*color)),
-                Paint::Gradient(gradient, alpha) => {
-                    made = gradient.made(&matrix);
-                    match &made {
-                        Made::Shades(shades) => Ink::Shades(shades, *alpha),
-                        Made::Flat(color) => Ink::Flat(premultiplied(bytes(*color, *alpha))),
-                        Made::Nothing => continue,
-                    }
-                }
-                Paint::Image(of) => {
-                    let Shape::Rect(to) = item.shape else {
-                        unreachable!("a picture is stretched over a rectangle");
-                    };
-                    let Some(drawn) = image::Made::new(&self.album, of, to, &matrix) else {
+                Paint::Repeated(of) => {
+                    let (size, by) = of.scale(&matrix);
+                    let pixels = self.repeated(number, of, size, by);
+                    let Some(drawn) = of.made(&matrix, pixels, by) else {
                         continue;
                     };
-                    shown = drawn;
-                    Ink::Image(&shown)
+                    again = drawn;
+                    Some(Ink::Repeated(&again))
                 }
+                Paint::Shadow(of) => {
+                    cast = self.shadow(number, of, &matrix);
+                    Some(Ink::Shadow(&cast))
+                }
+                Paint::Color(color) => {
+                    held.ink((&item.shape, Plain::Color(*color)), &matrix, &self.album)
+                }
+                Paint::Text(color) => {
+                    held.ink((&item.shape, Plain::Text(*color)), &matrix, &self.album)
+                }
+                Paint::Gradient(of, alpha) => held.ink(
+                    (&item.shape, Plain::Gradient(of, *alpha)),
+                    &matrix,
+                    &self.album,
+                ),
+                Paint::Image(of) => held.ink((&item.shape, Plain::Image(of)), &matrix, &self.album),
+            };
+            let Some(ink) = ink else {
+                continue;
             };
             let tile = layers.of(item.group);
             let mut painter = Painter { tile, ink, origin };
@@ -208,6 +273,45 @@ impl<L: Deref<Target = List>> Picture<L> {
             }
         }
         layers.close(0);
+    }
+
+    fn made(&self) -> MutexGuard<'_, HashMap<usize, Again>> {
+        self.made.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn shadow(&self, item: usize, of: &Shadow, matrix: &Matrix) -> Arc<shadow::Made> {
+        let place = [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
+        if let Some(Again::Shadow(known, made)) = self.made().get(&item)
+            && *known == place
+        {
+            return made.clone();
+        }
+        let made = Arc::new(of.made(matrix));
+        self.made().insert(item, Again::Shadow(place, made.clone()));
+        made
+    }
+
+    /// The pixels of one of a picture that is repeated.
+    fn repeated(&self, item: usize, of: &Repeated, size: [i32; 2], by: [f32; 2]) -> Arc<Pixels> {
+        if let Some(Again::Pixels(known, pixels)) = self.made().get(&item)
+            && *known == size
+        {
+            return pixels.clone();
+        }
+        let shift = Matrix::shift(-of.tile.left, -of.tile.top);
+        let matrix = Matrix::scale(by[0], by[1]).after(&shift);
+        let mut tile = Tile::new(Area {
+            left: 0,
+            top: 0,
+            right: size[0],
+            bottom: size[1],
+        });
+        let shape = Shape::Rect(of.tile);
+        draw_alone((&shape, of.motif.plain()), &matrix, &self.album, &mut tile);
+        let pixels = Arc::new(Pixels::multiplied(size, tile.pixels));
+        let again = Again::Pixels(size, pixels.clone());
+        self.made().insert(item, again);
+        pixels
     }
 
     /// What a clip and those above it leave of an area.
@@ -310,20 +414,121 @@ fn bytes([r, g, b, a]: Color, alpha: f32) -> [u8; 4] {
     [r, g, b, a * alpha].map(|v| (v * 255.0 + 0.5) as u8)
 }
 
+/// Whether a line around a rectangle is the area between two others.
+fn is_framed(of: &Rect, pen: &Pen, matrix: &Matrix) -> bool {
+    matrix.keeps_rects() && !of.is_empty() && pen.has_corners()
+}
+
+/// The squares of a picture that a tile has a part in, each with the origin of its coordinates. A small picture is one by itself.
+fn squares(area: Area, tile: Area) -> Vec<(Area, [i32; 2])> {
+    if area.width() <= SQUARE && area.height() <= SQUARE {
+        return vec![(area, [area.left, area.top])];
+    }
+    let seen = area.meet(tile);
+    if seen.is_empty() {
+        return Vec::new();
+    }
+    let of = |v: i32| v.div_euclid(SQUARE);
+    let all = (of(seen.top)..=of(seen.bottom - 1))
+        .flat_map(|y| (of(seen.left)..=of(seen.right - 1)).map(move |x| (x * SQUARE, y * SQUARE)));
+    let square = |(left, top)| Area {
+        left,
+        top,
+        right: left + SQUARE,
+        bottom: top + SQUARE,
+    };
+    all.map(|at| (area.meet(square(at)), [at.0, at.1]))
+        .collect()
+}
+
+/// What the ink of an item refers to while it is drawn.
+#[derive(Default)]
+struct Held {
+    shades: Option<Shades>,
+    image: Option<image::Made>,
+}
+
+impl Held {
+    /// The ink of a shape. None where nothing of it shows.
+    fn ink(
+        &mut self,
+        (shape, paint): (&Shape, Plain<'_>),
+        matrix: &Matrix,
+        album: &Album,
+    ) -> Option<Ink<'_>> {
+        // A line thinner than a pixel is drawn as one of a pixel that is fainter.
+        let faint = match shape {
+            Shape::Frame(of, pen) if is_framed(of, pen, matrix) => None,
+            Shape::Line(_, pen) | Shape::Frame(_, pen) => hair::cover(pen, matrix),
+            _ => None,
+        };
+        let faint = |alpha: u8| {
+            let by = (faint.unwrap_or(1.0) * 256.0) as u32;
+            ((u32::from(alpha) * by) >> 8) as u8
+        };
+        Some(match paint {
+            Plain::Color([r, g, b, a]) => Ink::Flat(premultiplied([r, g, b, faint(a)])),
+            Plain::Text(color) => Ink::Glyph(premultiplied(color)),
+            Plain::Gradient(gradient, alpha) => {
+                let alpha = match faint(255) {
+                    255 => alpha,
+                    _ => f32::from(faint((alpha * 255.0 + 0.5) as u8)) / 255.0,
+                };
+                match gradient.made(matrix) {
+                    Made::Shades(shades) => Ink::Shades(self.shades.insert(shades), alpha),
+                    Made::Flat(color) => Ink::Flat(premultiplied(bytes(color, alpha))),
+                    Made::Nothing => return None,
+                }
+            }
+            Plain::Image(of) => {
+                let Shape::Rect(to) = *shape else {
+                    unreachable!("a picture is stretched over a rectangle");
+                };
+                let made = image::Made::new(album, of, to, matrix)?;
+                Ink::Image(self.image.insert(made))
+            }
+        })
+    }
+}
+
+/// Draws one shape by itself on all of a tile: the picture that is repeated, or what is blurred.
+pub(crate) fn draw_alone(
+    (shape, paint): (&Shape, Plain<'_>),
+    matrix: &Matrix,
+    album: &Album,
+    tile: &mut Tile,
+) {
+    for (area, origin) in squares(tile.area, tile.area) {
+        let [x, y] = origin;
+        let matrix = Matrix::shift(-x as f32, -y as f32).after(matrix);
+        let mut held = Held::default();
+        let Some(ink) = held.ink((shape, paint), &matrix, album) else {
+            return;
+        };
+        let mut painter = Painter { tile, ink, origin };
+        draw_shape(shape, &matrix, area.shifted(-x, -y), false, &mut painter);
+    }
+}
+
 fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut dyn Sink) {
     match shape {
         Shape::Rect(of) if matrix.keeps_rects() => {
             rect::fill(matrix.map_rect(*of).meet(area.into()), sink);
         }
-        Shape::Rect(of) => {
-            fill(
-                &Path::rect(*of).mapped(matrix),
-                Rule::NonZero,
-                area,
-                sums,
-                sink,
-            );
+        Shape::Frame(of, pen) if is_framed(of, pen, matrix) => {
+            let of_pen =
+                matrix.map(Point::new(pen.width, pen.width)) - matrix.map(Point::default());
+            rect::frame(matrix.map_rect(*of), of_pen, area, sink);
         }
-        Shape::Path(path, rule) => fill(&path.mapped(matrix), *rule, area, sums, sink),
+        Shape::Line(path, pen) if hair::cover(pen, matrix).is_some() => {
+            hair::draw(&path.mapped(matrix), pen.cap, area, sink);
+        }
+        Shape::Frame(of, pen) if hair::cover(pen, matrix).is_some() => {
+            hair::draw(&Path::rect(*of).mapped(matrix), pen.cap, area, sink);
+        }
+        Shape::Rect(_) | Shape::Path(..) | Shape::Line(..) | Shape::Frame(..) => {
+            let (path, rule) = shape.on_screen(matrix);
+            fill(&path, rule, area, sums, sink);
+        }
     }
 }

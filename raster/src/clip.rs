@@ -62,13 +62,10 @@ impl Region {
                 of_path = Path::rect(of);
                 (&of_path, Rule::NonZero)
             }
-            Shape::Rect(of) => {
-                of_path = Path::rect(*of).mapped(matrix);
-                (&of_path, Rule::NonZero)
-            }
-            Shape::Path(path, rule) => {
-                of_path = path.mapped(matrix);
-                (&of_path, *rule)
+            of => {
+                let rule;
+                (of_path, rule) = of.on_screen(matrix);
+                (&of_path, rule)
             }
         };
         let around = path.bounds().map_or(Area::default(), Rect::outside);
@@ -223,8 +220,8 @@ impl Sink for Builder {
         self.put(area, cover);
     }
 
-    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]) {
-        self.row(x, y, &cover);
+    fn one(&mut self, x: i32, y: i32, cover: u8) {
+        self.row(x, y, &[cover]);
     }
 }
 
@@ -322,7 +319,7 @@ impl Sink for Masked<'_> {
         }
     }
 
-    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]) {
-        self.row(x, y, &cover);
+    fn one(&mut self, x: i32, y: i32, cover: u8) {
+        self.row(x, y, &[cover]);
     }
 }

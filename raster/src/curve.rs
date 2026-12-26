@@ -99,7 +99,21 @@ pub fn cut_cubic(p: [Point; 4], t: f32) -> [Point; 7] {
     [p[0], ab, abc, between(abc, bcd, t), bcd, cd, p[3]]
 }
 
-/// The same with every point rounded once.
+/// A cubic curve cut in three.
+pub fn cut_cubic_twice(p: [Point; 4], t: f32, next: f32) -> [[Point; 4]; 3] {
+    let (one, two) = (cut_cubic(p, t), cut_cubic(p, next));
+    // Between the two cuts: each second-order point of one cut goes on by the other's t.
+    let first = between(one[2], one[4], next);
+    let second = between(two[2], two[4], t);
+    let (from, to) = (one[3], two[3]);
+    [
+        [p[0], one[1], one[2], from],
+        [from, first, second, to],
+        [to, two[4], two[5], p[3]],
+    ]
+}
+
+/// The same as `cut_cubic` with every point rounded once.
 pub fn halves_of_cubic(p: [Point; 4], t: f64) -> [Point; 7] {
     let of = |axis: fn(&Point) -> f32| {
         let between = |a: f64, b: f64| a + (b - a) * t;
@@ -125,17 +139,10 @@ pub fn turns_of_cubic(p: [Point; 4], mut give: impl FnMut([Point; 4])) {
             give([q[3], q[4], q[5], q[6]]);
         }
         _ => {
-            let (one, two) = (cut_cubic(p, roots[0]), cut_cubic(p, roots[1]));
-            // Between the two cuts: each second-order point of one cut goes on by the other's t.
-            let mut first = between(one[2], one[4], roots[1]);
-            let mut second = between(two[2], two[4], roots[0]);
-            let (from, to) = (one[3], two[3]);
-            let (mut before, mut behind) = (one[2], two[4]);
-            (before.y, first.y) = (from.y, from.y);
-            (second.y, behind.y) = (to.y, to.y);
-            give([p[0], one[1], before, from]);
-            give([from, first, second, to]);
-            give([to, behind, two[5], p[3]]);
+            let [mut one, mut two, mut three] = cut_cubic_twice(p, roots[0], roots[1]);
+            (one[2].y, two[1].y) = (one[3].y, one[3].y);
+            (two[2].y, three[1].y) = (two[3].y, two[3].y);
+            [one, two, three].into_iter().for_each(give);
         }
     }
 }

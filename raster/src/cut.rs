@@ -22,7 +22,7 @@ fn pinned(v: f64, a: f64, b: f64) -> f64 {
     v.max(a.min(b)).min(a.max(b))
 }
 
-fn x_at([a, b]: [Point; 2], y: f32) -> f32 {
+pub fn x_at([a, b]: [Point; 2], y: f32) -> f32 {
     let [ax, ay, bx, by] = [a.x, a.y, b.x, b.y].map(f64::from);
     if (b.y - a.y).abs() <= NEARLY {
         return ((ax + bx) * 0.5) as f32;
@@ -30,7 +30,7 @@ fn x_at([a, b]: [Point; 2], y: f32) -> f32 {
     pinned(ax + (f64::from(y) - ay) * (bx - ax) / (by - ay), ax, bx) as f32
 }
 
-fn y_at([a, b]: [Point; 2], x: f32) -> f32 {
+pub fn y_at([a, b]: [Point; 2], x: f32) -> f32 {
     let [ax, ay, bx, by] = [a.x, a.y, b.x, b.y].map(f64::from);
     if (b.x - a.x).abs() <= NEARLY {
         return ((ay + by) * 0.5) as f32;
