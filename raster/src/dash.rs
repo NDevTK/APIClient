@@ -158,8 +158,8 @@ impl Contour {
                 Part::Curve(curve) => curve.at(start),
             });
         }
-        for part in first..last {
-            self.parts[part].put(start, 1.0, path);
+        for part in self.parts.iter().take(last).skip(first) {
+            part.put(start, 1.0, path);
             start = 0.0;
         }
         self.parts[last].put(start, stop, path);

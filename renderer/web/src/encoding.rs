@@ -395,7 +395,9 @@ fn of_utf8(given: &[u8]) -> (Vec<u16>, usize, &[u8]) {
 /// The same of UTF-16: a surrogate that ends the bytes is left with them.
 fn of_utf16(given: &[u8], unit: fn([u8; 2]) -> u16) -> (Vec<u16>, usize, &[u8]) {
     let units: Vec<u16> = given
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| unit([pair[0], pair[1]]))
         .collect();
     let mut end = units.len();
