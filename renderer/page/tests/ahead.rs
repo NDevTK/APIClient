@@ -53,6 +53,10 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                 let part = Value::name(store.name(part).0);
                 Parser::feed(&mut world.mem, parser, part);
             }
+            // A frame, in which a lazy image is near, comes before the server's next answer.
+            Rest::Waits {
+                time: Some(time), ..
+            } if open.is_empty() || time < 17.0 => pages.pass(&mut world, time),
             Rest::Waits { .. } => {
                 let (of, name) = open.remove(0);
                 let kind = if name.ends_with(".css") {

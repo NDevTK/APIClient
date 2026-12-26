@@ -162,14 +162,14 @@ pub struct Web {
     pub finish_all: Machine,
     pub keyframe: Machine,
     pub keyframes: Machine,
+    pub comes_near: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
     pub content_loaded: Machine,
     pub execute: Machine,
     pub loaded: Machine,
-    pub frame_opens: Machine,
-    pub frame_opens_blank: Machine,
+    pub frame_shows: Machine,
     pub frame_loads: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
@@ -782,6 +782,12 @@ pub fn tables() -> Tables {
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
+    let comes_near = machine(
+        &mut tables,
+        "comes_near",
+        0,
+        crate::intersection::comes_near,
+    );
     let tells = machine(
         &mut tables,
         "intersection observers",
@@ -866,13 +872,7 @@ pub fn tables() -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
-    let frame_opens = machine(&mut tables, "frame_opens", 0, crate::frames::opens);
-    let frame_opens_blank = machine(
-        &mut tables,
-        "frame_opens_blank",
-        0,
-        crate::frames::opens_blank,
-    );
+    let frame_shows = machine(&mut tables, "frame_shows", 1, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
@@ -972,6 +972,7 @@ pub fn tables() -> Tables {
         tables.constants.push((global, alias, same, HIDDEN));
     }
     crate::ambient::console(&mut tables);
+    crate::remote::functions(&mut tables);
     crate::css::namespace(&mut tables);
     let pairs = |home: &Home| {
         let iterable = home.interface().special.iterable;
@@ -1037,14 +1038,14 @@ pub fn tables() -> Tables {
         keyframe,
         keyframes,
         resizes,
+        comes_near,
         tells,
         fire,
         becomes,
         content_loaded,
         execute,
         loaded,
-        frame_opens,
-        frame_opens_blank,
+        frame_shows,
         frame_loads,
         frame_told,
         parse_address,

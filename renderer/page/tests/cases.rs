@@ -625,6 +625,12 @@ fn a_channel_reaches_those_of_its_name() {
 #[test]
 fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
+    check("frames-far");
+}
+
+#[test]
+fn what_is_lazy_is_asked_for_where_chrome_does() {
+    check("lazy");
 }
 
 #[test]

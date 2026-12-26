@@ -198,6 +198,9 @@ intrinsics! {
     RegexpExec = Native FunctionPrototype,
 }
 
+/// Cells of the row of a global object.
+pub const GLOBAL_ROOM: usize = 8;
+
 /// How many numbers the intrinsics have. Those of the objects that other crates' tables make go on from here.
 pub const HOMES: Home = INTRINSICS.len() as Home;
 
@@ -279,12 +282,21 @@ impl Interpreter<'_> {
         }
     }
 
-    /// The object that is the global one of `old` becomes that of `new`, whose scripts did not run yet, and that of `new` takes what it was:
-    /// HTML §7.2.3 The WindowProxy exotic object, whose [[Window]] is another where a navigation gives the browsing context a new Window.
-    pub fn exchange_globals(&mut self, mem: &mut Mem, old: Ref<Realm>, new: Ref<Realm>) {
-        let [stays, other] = [old, new].map(|realm| mem.get(realm).global);
+    /// The object that stands for a window becomes the global object `other` of the realm `new`, whose scripts did not run yet, or without a
+    /// realm that other object. `old`: the realm whose global object it is, which has the other then. HTML §7.2.3 The WindowProxy exotic
+    /// object has another [[Window]] where a navigation gives the browsing context one.
+    pub fn exchange_globals(
+        &mut self,
+        mem: &mut Mem,
+        stays: Ref<Object>,
+        old: Option<Ref<Realm>>,
+        (other, new): (Ref<Object>, Option<Ref<Realm>>),
+    ) {
         Object::exchange(mem, stays, other);
         for (realm, global, before) in [(new, stays, other), (old, other, stays)] {
+            let Some(realm) = realm else {
+                continue;
+            };
             mem.edit(realm).global = global;
             let list = mem.get(realm).intrinsics;
             list.set(mem, Intrinsic::Global as u32, Value::object(global));
@@ -412,13 +424,12 @@ impl Interpreter<'_> {
                 Class::Native => self.roots[7],
                 _ => ShapeId::root(class.own()),
             };
-            let (r, new) = Object::make(
-                mem,
-                class,
-                shape,
-                prototype,
-                (class.own() as usize + 1).max(8),
+            let room = (class.own() as usize + 1).max(8);
+            debug_assert!(
+                this != Intrinsic::Global as Home || room == GLOBAL_ROOM,
+                "a global object is as large as what stands for one"
             );
+            let (r, new) = Object::make(mem, class, shape, prototype, room);
             const FUNCTION: Home = Intrinsic::FunctionPrototype as Home;
             const TEXT: Home = Intrinsic::TextPrototype as Home;
             const NUMBER: Home = Intrinsic::NumberPrototype as Home;

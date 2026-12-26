@@ -736,6 +736,9 @@ impl Step<'_> {
         if is_told && count > 0 || name == IFRAME {
             self.made = self.made.push(self.mem, Value::object(node));
         }
+        if name == IFRAME && !self.has(flag::AHEAD) {
+            self.stopped = Some(Rest::Quantum);
+        }
     }
 
     /// Puts the custom element in the place of the one that stands for it, on the lists of the parser too.

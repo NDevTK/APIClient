@@ -4,6 +4,7 @@
 use crate::address::{self, Resolved};
 use crate::given::Given;
 use crate::member::{Act, Built, FACTORY, does, steps, thread, web};
+use crate::rendering;
 use crate::request::{self, How, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
 use crate::source_set::{self, Selected};
@@ -66,6 +67,14 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
         of if of == QName::html(Name::SOURCE) => &["srcset", "sizes", "media", "type"],
         _ => return,
     };
+    if name == QName::plain(store.name("loading")) && !is_lazy(interpreter, mem, r) {
+        // One that waited to come near waits no more.
+        let waits = loader(interpreter, mem, r).and_then(|kept| mem.get(kept).content.some());
+        if let Some(waits) = waits.filter(|of| request::is_waited_for(mem, *of)) {
+            request::ask(interpreter, mem, waits);
+        }
+        return;
+    }
     if !names.iter().any(|of| QName::plain(store.name(of)) == name) {
         return;
     }
@@ -309,10 +318,17 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
             refuse(interpreter, mem, promise);
         }
     }
-    let loading = attribute_of(interpreter, mem, r, "loading");
-    let is_lazy = loading.is_some_and(|v| trimmed(interpreter.store, mem, v) == "lazy");
-    let purpose = if is_lazy { Use::LazyImage } else { Use::Image };
-    let new = match script::ask(interpreter, mem, purpose, r, to) {
+    let is_lazy = is_lazy(interpreter, mem, r);
+    let new = match is_lazy {
+        true => request::of_element(interpreter, mem, Use::LazyImage, r, to, how),
+        false => script::ask(interpreter, mem, Use::Image, r, to),
+    };
+    match new {
+        Some(new) if is_lazy => rendering::waits_near(interpreter, mem, new),
+        None if is_lazy => script::fail(interpreter, mem, r),
+        _ => {}
+    }
+    let new = match new {
         Some(new) => new,
         None => {
             let new = Request::new(interpreter, mem, to, how);
@@ -324,6 +340,12 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
     };
     mem.edit(kept).content = new;
     Next::Return(Value::UNDEFINED)
+}
+
+/// HTML §2.5.7 "will lazy load element steps".
+pub fn is_lazy(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
+    let loading = attribute_of(interpreter, mem, r, "loading");
+    loading.is_some_and(|v| trimmed(interpreter.store, mem, v) == "lazy")
 }
 
 /// Whether the request is the one that its element has: else the event of its answer is not fired.

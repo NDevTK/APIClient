@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<title>top</title>
+<body>
+<script>/*print*/</script>
+<script>
+const later = time => new Promise(done => setTimeout(done, time)), clean = text => String(text).replaceAll(location.origin, "ORIGIN");
+const loads = (frame, act) => new Promise(done => { frame.addEventListener("load", () => setTimeout(done, 20), { once: true }); act(); });
+const tell = (name, run) => { try { print(name, clean(run())); } catch (error) { print(name, "threw", clean(error.name + ": " + error.message), error instanceof DOMException); } };
+addEventListener("load", async () => {
+  const i = document.createElement("iframe"); i.name = "cross"; i.src = "http://localhost:" + location.port + "/plain.html?x"; let w;
+  await loads(i, () => { document.body.append(i); w = i.contentWindow; w.early = 1; print("before", i.contentDocument.URL, w.location.href); });
+  print("after", i.contentDocument, w === i.contentWindow, frames.cross === w, frames[0] === w);
+  tell("href", () => w.location.href); tell("document", () => w.document); tell("any", () => w.foo); tell("early", () => w.early); tell("set", () => { w.foo = 1; }); tell("closed", () => w.closed); tell("parent", () => w.parent === window); tell("top", () => w.top === window);
+  tell("self", () => [w.self === w, w.window === w, w.frames === w]); tell("opener", () => w.opener); tell("postMessage", () => [typeof w.postMessage, w.postMessage === w.postMessage, w.postMessage("x", "*")]); tell("focus", () => typeof w.focus);
+  tell("text", () => Object.prototype.toString.call(w)); tell("above", () => Object.getPrototypeOf(w)); tell("names", () => Object.getOwnPropertyNames(w).join()); tell("symbols", () => Object.getOwnPropertySymbols(w).map(String)); tell("then", () => w.then); tell("symbol", () => w[Symbol.toStringTag]); tell("another symbol", () => w[Symbol.iterator]);
+  tell("in", () => "foo" in w); tell("in it", () => "closed" in w); tell("as text", () => String(w)); tell("name", () => w.name); tell("delete", () => delete w.foo); tell("define", () => Object.defineProperty(w, "a", { value: 1 })); tell("descriptor", () => JSON.stringify(Object.getOwnPropertyDescriptor(w, "closed"))); tell("of a method", () => JSON.stringify(Object.getOwnPropertyDescriptor(w, "focus"))); tell("of none", () => Object.getOwnPropertyDescriptor(w, "foo"));
+  tell("location", () => String(w.location)); tell("assign", () => typeof w.location.assign); tell("replace", () => typeof w.location.replace); tell("its names", () => Object.getOwnPropertyNames(w.location).join()); tell("extensible", () => Object.isExtensible(w)); tell("prevent", () => Object.preventExtensions(w)); tell("keys", () => Object.keys(w).length); tell("prototype", () => Object.setPrototypeOf(w, null) === w); tell("another", () => Object.setPrototypeOf(w, {}));
+  await loads(i, () => { w.location = "child.html?b"; }); print("back", w === i.contentWindow, w.child, w.length, i.contentDocument.URL.replace(location.origin, ""), w.foo, w.closed);
+  w.addEventListener("pagehide", () => print("hides", w.document.visibilityState)); w.document.addEventListener("visibilitychange", () => print("hidden", w.document.visibilityState)); await loads(i, () => { i.src = "http://localhost:" + location.port + "/plain.html?y"; }); print("far", i.contentDocument, w === i.contentWindow); i.remove(); tell("gone", () => [w.closed, w.parent, w.top]);
+  const o = document.createElement("iframe"); o.sandbox = "allow-scripts"; o.srcdoc = "<p>x"; await loads(o, () => document.body.append(o)); print("sandbox", o.contentDocument, o.sandbox); tell("its document", () => o.contentWindow.document); o.remove();
+});
+</script>

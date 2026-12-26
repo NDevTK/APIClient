@@ -35,7 +35,7 @@ use std::sync::Arc;
 /// Why a parser rests.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rest {
-    /// The work given is done.
+    /// The work given is done, or an iframe was made, whose own document comes before what is behind it.
     Quantum,
     /// The world is to be traced before the next step.
     Full,
