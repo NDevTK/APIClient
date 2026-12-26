@@ -412,7 +412,7 @@ impl Step<'_> {
         observe::added(self.mem, place.parent, node);
         focus::register(self.mem, node);
         if !self.began.is_before(place.parent) {
-            Changes::note(self.mem, place.parent);
+            Changes::note_tree(self.mem, place.parent);
         }
     }
 

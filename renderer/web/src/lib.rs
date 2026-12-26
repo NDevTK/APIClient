@@ -123,6 +123,7 @@ pub mod validity;
 pub mod view;
 pub mod visit;
 pub mod window;
+pub mod xpath;
 
 pub use member::tables;
 pub use visit::open;
@@ -310,6 +311,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         view::SCOPE,
         view::DOCUMENT,
         traversal::DOCUMENT,
+        xpath::BASE,
         document::LOADING,
         document::COLLECTIONS,
         cookie::DOCUMENT,
@@ -548,4 +550,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::XMLHttpRequest, &[exchange::MEMBERS]),
     (Home::XMLHttpRequestEventTarget, &[]),
     (Home::XMLHttpRequestUpload, &[]),
+    (Home::XPathEvaluator, &[xpath::EVALUATOR, xpath::BASE]),
+    (Home::XPathExpression, &[xpath::EXPRESSION]),
+    (Home::XPathResult, &[xpath::RESULT]),
 ];

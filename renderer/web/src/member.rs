@@ -335,6 +335,8 @@ pub struct Thread {
     pub has_measured: bool,
     pub handlers: handler::Names,
     pub queries: Queries,
+    /// Those read as XPath expressions.
+    pub xpaths: crate::xpath::Programs,
     pub styles: Blocks,
     pub sheets: sheets::Read,
 }
@@ -1173,6 +1175,7 @@ pub fn tables() -> Tables {
             has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
+            xpaths: crate::xpath::Programs::default(),
             styles: Blocks::default(),
             sheets: sheets::Read::default(),
         })

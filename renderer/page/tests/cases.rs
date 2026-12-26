@@ -552,6 +552,11 @@ fn media_say_what_they_do_in_chrome() {
 }
 
 #[test]
+fn expressions_find_what_they_do_in_chrome() {
+    check("xpath");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }
