@@ -9,6 +9,7 @@ use crate::image;
 use crate::links;
 use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
+use crate::player;
 use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
@@ -107,6 +108,7 @@ pub fn changed(
     links::changed(interpreter, mem, r, name);
     image::changed(interpreter, mem, r, name);
     frames::changed(interpreter, mem, r, name);
+    player::changed(interpreter, mem, r, name, is_set);
     if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
             let prepared = prepare(interpreter, mem, r, false);

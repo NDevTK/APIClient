@@ -151,6 +151,7 @@ dependencies = [
  "apiclient-messages",
  "apiclient-renderer",
  "apiclient-sandbox",
+ "media",
  "raster",
  "renderer-faces",
  "renderer-html",
@@ -704,6 +705,10 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "math"
+version = "0.0.0"
+
+[[package]]
+name = "media"
 version = "0.0.0"
 
 [[package]]
@@ -1331,6 +1336,7 @@ name = "renderer-page"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "media",
  "raster",
  "renderer-base",
  "renderer-compile",

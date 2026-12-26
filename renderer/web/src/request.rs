@@ -14,6 +14,7 @@ use crate::links;
 use crate::member::{Thread, web};
 use crate::mime::Mime;
 use crate::module;
+use crate::player;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
@@ -123,9 +124,13 @@ pub enum Use {
     /// What only a preload asks for as yet.
     Font,
     Track,
+    /// HTML §4.8.11.5 "resource fetch algorithm", of a video or a sound.
+    Media,
+    /// No request: a video that plays by itself once it is in view, which `rendering::waits_near` waits for.
+    Shown,
 }
 
-const USES: [Use; 20] = [
+const USES: [Use; 22] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -146,6 +151,8 @@ const USES: [Use; 20] = [
     Use::Prefetch,
     Use::Font,
     Use::Track,
+    Use::Media,
+    Use::Shown,
 ];
 
 impl Use {
@@ -659,7 +666,13 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
+        Use::Navigation | Use::Beacon | Use::Shown => {
+            unreachable!("nothing waits for its answer")
+        }
+        Use::Media => {
+            mem.edit(r).answer = answer;
+            player::answered(interpreter, mem, r);
+        }
         Use::Font if mem.get(r).promise != Value::HOLE => {
             mem.edit(r).answer = answer;
             let is_good = is_good(mem, r, answer) && fonts::is_one(interpreter.store, mem, answer);
@@ -732,6 +745,8 @@ pub enum Destination {
     Track,
     Document,
     Frame,
+    Audio,
+    Video,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -782,6 +797,8 @@ impl Sent {
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,
                 Use::Frame => Destination::Frame,
+                Use::Media if player::is_video(mem, of.element) => Destination::Video,
+                Use::Media => Destination::Audio,
                 _ => Destination::Script,
             },
         }
@@ -812,6 +829,19 @@ impl Parts {
         }
     }
 }
+
+/// What a file of sound or video says of itself, as `answer` takes it: its width and height, and at `LENGTH` how many seconds it has. None
+/// for a file that is none.
+pub fn media(mem: &mut Mem, facts: Option<([u32; 2], f64)>) -> Value {
+    let mut all = List::default();
+    if let Some(([width, height], length)) = facts {
+        let facts = [width.into(), height.into(), length].map(Value::number);
+        all = all.extend(mem, facts);
+    }
+    Row::value(Row::of(mem, all))
+}
+
+pub const LENGTH: u32 = 2;
 
 /// The value of an image as `answer` takes it: its size, and the number that who draws the page knows it by.
 pub fn image(mem: &mut Mem, [width, height]: [u32; 2], name: u32) -> Value {

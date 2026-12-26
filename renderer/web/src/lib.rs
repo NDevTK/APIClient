@@ -78,6 +78,7 @@ pub mod parent;
 pub mod performance;
 pub mod person;
 pub mod platform;
+mod player;
 pub mod plugins;
 mod pointer;
 pub mod policy;
@@ -150,6 +151,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<image::Loader>(),
+    Kind::of::<player::Player>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
     Kind::of::<url_record::Address>(),
@@ -301,6 +303,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 html_element::DOCUMENT,
                 range::DOCUMENT,
                 fonts::DOCUMENT,
+                player::DOCUMENT,
                 policy::DOCUMENT,
         selection::DOCUMENT,
         focus::SCOPE,
@@ -372,6 +375,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
     (Home::HTMLIFrameElement, &[frames::CONTAINER]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
+    (Home::HTMLAudioElement, &[player::AUDIO]),
+    (Home::HTMLMediaElement, &[player::MEMBERS]),
+    (Home::HTMLVideoElement, &[player::VIDEO]),
+    (Home::MediaError, &[player::ERROR]),
+    (Home::TimeRanges, &[player::RANGES]),
+    (Home::VideoPlaybackQuality, &[player::QUALITY]),
     (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),

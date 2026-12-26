@@ -89,7 +89,10 @@ record! {
     /// What the windows of one origin in one agent have together. What lies in it is made when it is first asked for.
     pub struct Site = 125 {
         gap: u16,
-        gap2: u32,
+        /// HTML §6.4.1 "sticky activation": 1 once the person did something with it.
+        pub touched: u32,
+        /// When that was last.
+        pub touched_at: f64,
         /// Of each `storage::Kind`.
         pub areas: [Ref<Area>; 2],
         pub cookies: Ref<Cookies>,
@@ -131,6 +134,17 @@ record! {
         /// How large the first was at the last frame, which told the page of it.
         pub framed: [u32; 2],
     }
+}
+
+/// The person did something with the page: HTML §6.4.2 Processing model, "activation notification".
+pub fn touches(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let (now, site) = (tasks::now(interpreter, mem), site(interpreter, mem));
+    let of = mem.edit(site);
+    (of.touched, of.touched_at) = (1, now);
+}
+
+pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(site(interpreter, mem)).touched != 0
 }
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The

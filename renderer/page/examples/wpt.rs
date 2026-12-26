@@ -17,6 +17,12 @@ use std::path::{Path, PathBuf};
 
 const HOST: &str = "http://web-platform.test:8000";
 
+/// What a file of sound or video says of itself.
+fn media(body: &[u8]) -> Answer {
+    let facts = media::facts(body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+}
+
 /// What a page prints of its tests, beside what testharness.js does.
 const REPORT: &str = "setup({ output: false }); add_result_callback(function (test) { print((test.status === 0 ? 'PASS ' : 'FAIL ') + test.name + (test.message ? ': ' + test.message : '')); }); add_completion_callback(function (tests, status) { print('ENDED ' + status.status + ' ' + (status.message || '')); });";
 
@@ -116,6 +122,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                         size: [1; 2],
                         name: 1,
                     },
+                    Ok(body) if asked.purpose == Use::Media => media(&body),
                     Ok(body) => Answer::Reply(Reply {
                         url: sent.address.clone(),
                         status: 200,

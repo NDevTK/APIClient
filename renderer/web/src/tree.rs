@@ -10,6 +10,7 @@ use crate::image;
 use crate::links;
 use crate::member::web;
 use crate::node::name_of;
+use crate::player;
 use crate::refresh;
 use crate::script::{self, Prepared};
 use crate::sheets;
@@ -436,6 +437,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             control::inserted(s.interpreter.store, s.mem, next);
             details::inserted(s.interpreter, s.mem, next);
             image::moved(s.interpreter, s.mem, parent, next);
+            player::inserted(s.interpreter, s.mem, parent, next);
             s.work.charge(1);
             s.to(4)
         }

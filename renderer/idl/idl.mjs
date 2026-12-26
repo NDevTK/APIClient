@@ -138,6 +138,7 @@ const INTERFACES = `
   LockManager
   MathMLElement
   MediaDevices
+  MediaError
   MediaQueryList
   MediaQueryListEvent
   MemoryInfo
@@ -220,6 +221,8 @@ const INTERFACES = `
   TextDecoderStream
   TextEncoder
   TextEncoderStream
+  TimeRanges
+  VideoPlaybackQuality
   ToggleEvent
   TransformStream
   TransformStreamDefaultController

@@ -233,6 +233,8 @@ pub struct Web {
     pub fail_request: Machine,
     pub tell_abort: Machine,
     pub proceed: Machine,
+    /// `player::run`.
+    pub player: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
     /// `image::decode`.
@@ -321,6 +323,8 @@ pub struct Thread {
     pub request: Name,
     /// The key under which an element keeps its `image::Loader`.
     pub image: Name,
+    /// The key under which a video or a sound keeps its `player::Player`.
+    pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
     /// What texts are measured with: none where who runs the page gave none.
@@ -941,6 +945,7 @@ pub fn tables() -> Tables {
         crate::indexed_db::transaction::tell_abort,
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let player = machine(&mut tables, "player", 2, crate::player::run);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
@@ -1080,6 +1085,7 @@ pub fn tables() -> Tables {
         range_contents,
         range_insert,
         clone_node,
+        player,
         image_updates,
         decode,
         cache_came,
@@ -1160,6 +1166,7 @@ pub fn tables() -> Tables {
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
             image: platform::own_name(store, "image"),
+            player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             images: None,

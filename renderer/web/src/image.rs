@@ -50,6 +50,15 @@ fn loader(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Opt
     kept.value.as_handle::<{ tag::STATE }, _>()
 }
 
+fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Ref<Loader> {
+    let (new, of) = mem.make::<Loader>(0);
+    (of.density, of.waits) = (Value::int(1), Value::FALSE);
+    let key = thread(interpreter).image;
+    let new_value = Value::handle::<{ tag::STATE }, _>(new);
+    platform::keep(interpreter, mem, r, key, new_value);
+    new
+}
+
 /// Whether the element may show an image that an attribute names: an img, an `<input type=image>`, or a video by its `poster`.
 pub fn may_show(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
@@ -192,14 +201,7 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let kept = match kept {
         Some(kept) => kept,
         None if to.address == Value::HOLE => return,
-        None => {
-            let (new, of) = mem.make::<Loader>(0);
-            (of.density, of.waits) = (Value::int(1), Value::FALSE);
-            let key = thread(interpreter).image;
-            let new_value = Value::handle::<{ tag::STATE }, _>(new);
-            platform::keep(interpreter, mem, r, key, new_value);
-            new
-        }
+        None => keep(interpreter, mem, r),
     };
     let density = to.density.map_or(mem.get(kept).density, Value::number);
     let of = mem.edit(kept);
@@ -408,6 +410,21 @@ pub fn shown_name(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<u
 fn own_size(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[f64; 2]> {
     let kept = loader(interpreter, mem, r)?;
     answered_size(mem, mem.get(kept).content)
+}
+
+/// A video has its own size from now on, where its poster had one: `r` is answered with that.
+pub fn shows(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    r: Ref<Request>,
+) {
+    let kept = match loader(interpreter, mem, element) {
+        Some(kept) => kept,
+        None => keep(interpreter, mem, element),
+    };
+    let of = mem.edit(kept);
+    (of.shown, of.density) = (r, Value::int(1));
 }
 
 /// The width or the height of the image that came, or 0.

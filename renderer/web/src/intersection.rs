@@ -9,7 +9,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
 use crate::style::tokenized;
-use crate::{exception, frames, geometry, platform, rendering, tasks};
+use crate::{exception, frames, geometry, platform, player, rendering, tasks};
 use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
 use renderer_dom::node::{self, Node};
@@ -415,6 +415,7 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
                     let of = s.mem.get(request::request(*r));
                     let [across, along] = match of.purpose() {
                         Use::LazyImage => NEAR_IMAGE,
+                        Use::Shown => [0.0; 2],
                         _ => NEAR_FRAME,
                     };
                     let margin = [across, along, across, along].map(|side| (side, false));
@@ -439,6 +440,7 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
         let r = request::request(r);
         match s.mem.get(r).purpose() {
             Use::LazyImage => request::ask(s.interpreter, s.mem, r),
+            Use::Shown => player::comes_near(s.interpreter, s.mem, r),
             _ => frames::comes_near(s.interpreter, s.mem, r),
         }
     }

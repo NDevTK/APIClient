@@ -129,6 +129,8 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Font => To::Font,
         Destination::Track => To::Track,
         Destination::Frame => To::IFrame,
+        Destination::Audio => To::Audio,
+        Destination::Video => To::Video,
     }
 }
 

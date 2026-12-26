@@ -3,6 +3,12 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
+/// What a file of sound or video says of itself.
+fn media(body: &[u8]) -> Answer {
+    let facts = media::facts(body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+}
+
 use ahem::Ahem;
 use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
@@ -327,6 +333,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             },
                             name: 1,
                         },
+                        Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
                             Answer::Reply(good(url, &kind_of(&address), source))
@@ -537,6 +544,11 @@ fn fonts_are_ready_when_they_are_in_chrome() {
 #[test]
 fn caches_keep_what_they_do_in_chrome() {
     check("caches");
+}
+
+#[test]
+fn media_say_what_they_do_in_chrome() {
+    check("media");
 }
 
 #[test]

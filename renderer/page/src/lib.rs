@@ -225,6 +225,8 @@ pub enum Answer {
     Reply(Reply),
     /// An image of this size, by the number that who draws the page knows it by.
     Image { size: [u32; 2], name: u32 },
+    /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
+    Media(Option<([u32; 2], f64)>),
     /// Nothing, or not what was asked for.
     Failed,
 }
@@ -540,6 +542,7 @@ impl<'s> Pages<'s> {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
             Answer::Failed => Value::NULL,
             Answer::Image { size, name } => request::image(mem, size, name),
+            Answer::Media(facts) => request::media(mem, facts),
         };
         request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();

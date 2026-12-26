@@ -92,6 +92,9 @@ choice! {
         Track = 8,
         /// Of the document of an iframe, which the renderer asks for only at its page's own origin.
         Frame = 9,
+        /// Of a sound and of a video, whose renderer reads what the file says of itself.
+        Audio = 10,
+        Video = 11,
     }
 }
 

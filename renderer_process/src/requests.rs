@@ -15,6 +15,7 @@ struct Open {
     /// Its number in the document's solver.
     number: u32,
     is_image: bool,
+    is_media: bool,
     /// The answer as far as it came.
     reply: Reply,
 }
@@ -46,6 +47,7 @@ impl Requests {
             document,
             number: ask.number,
             is_image: ask.sent.destination == For::Image,
+            is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             reply: Reply::default(),
         };
         self.open.insert(request, open);
@@ -109,6 +111,7 @@ impl Requests {
                         Some((size, name)) => Answer::Image { size, name },
                         None => Answer::Failed,
                     },
+                    End::Whole if open.is_media => played(&open.reply),
                     End::Whole => Answer::Reply(open.reply),
                 };
                 let took = took.into();
@@ -197,6 +200,8 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Font => Destination::Font,
             For::Track => Destination::Track,
             For::Frame => Destination::Frame,
+            For::Audio => Destination::Audio,
+            For::Video => Destination::Video,
             For::Document => unreachable!("a page leaves for a document"),
         },
         is_prefetch: *is_prefetch,
@@ -225,4 +230,16 @@ pub fn credentials_mode(of: &str) -> Credentials {
         "include" => Credentials::Include,
         of => unreachable!("no credentials mode is {of}"),
     }
+}
+
+/// What a file of sound or video says of itself, or a failure for the answer of a server that has none.
+///
+/// Residual. Not covered: a file is read once all of it came, and all of it comes. The next diff builds: `Cancel` behind the bytes that say
+/// it, and the rest as it plays. Absence shows as: a page with a long video whose `loadedmetadata` comes late.
+fn played(reply: &Reply) -> Answer {
+    if !(200..300).contains(&reply.status) {
+        return Answer::Failed;
+    }
+    let facts = media::facts(&reply.body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
 }
