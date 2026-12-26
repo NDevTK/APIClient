@@ -594,6 +594,11 @@ fn texts_have_the_direction_that_they_have_in_chrome() {
 }
 
 #[test]
+fn details_fold_as_in_chrome() {
+    check("folds");
+}
+
+#[test]
 fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
     check("caret");
 }

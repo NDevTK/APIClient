@@ -2,6 +2,8 @@
 
 use crate::grammar::Grammar;
 use crate::keywords::kw;
+use crate::pseudo::Element;
+use crate::selector::Simple;
 use crate::sheet::{Reader, Sheet};
 use crate::value::Item;
 use renderer_base::Work;
@@ -22,6 +24,12 @@ pub fn read(store: &Store) -> Arc<Sheet> {
             let mut items = sheet.values.items.iter_mut();
             let item = items.find(|item| Some(**item) == justify);
             *item.expect("it is in the text") = Item::Keyword(kw::INTERNAL_CENTER);
+            // The one pseudo-element of the text that no page can name either.
+            for part in &mut sheet.selectors.parts {
+                if let Simple::Element(element @ Element::Webkit, _) = part {
+                    *element = Element::DefaultSummary;
+                }
+            }
             Arc::new(sheet)
         }
         Poll::Pending => unreachable!("the text is short"),

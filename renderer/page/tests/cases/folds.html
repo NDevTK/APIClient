@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body style="margin: 0; font: 16px/20px Ahem">
+<details id="a"><p>x</p></details><div id="a2">after</div>
+<details id="b" open><p>x</p></details><div id="b2">after</div>
+<details id="c"><summary>sum</summary><p>x</p></details><div id="c2">after</div>
+<details id="d" open><p>x</p><summary>sum</summary><summary>second</summary>tail</details><div id="d2">after</div>
+<details id="e" style="display: flex; flex-direction: column"><p style="width: 10px">x</p></details><div id="e2">after</div>
+<details id="f" style="display: inline"><p>x</p></details><div id="f2">after</div>
+<details id="g"><summary style="display: none">x</summary><p>x</p></details><div id="g2">after</div>
+<details id="h" style="border: 3px solid; padding: 7px 9px"><p style="margin: 0">x</p></details><div id="h2">after</div>
+<span id="around"><div>x</div></span>
+<div id="skips" style="content-visibility: hidden; border: 1px solid; contain-intrinsic-size: auto 70px 30px"><p style="margin-left: 5px">x</p></div>
+<div id="fits" style="content-visibility: hidden; width: fit-content; contain-intrinsic-size: auto 70px 30px"><p>xxxxxxx</p></div>
+<div id="sized" style="contain: size; width: fit-content"><p>xxxxxxx</p></div>
+<div id="across" style="contain: inline-size; width: fit-content"><p>xx</p></div>
+<div id="alone" style="contain: layout"><p>xx</p></div>
+<script>
+const rect = of => { const { x, y, width, height } = of.getBoundingClientRect(); return [x, y, width, height].join(); };
+const tell = id => {
+  const of = document.getElementById(id), next = document.getElementById(`${id}2`);
+  print(`${id}: ${rect(of)}, ${of.clientHeight} of ${of.scrollHeight}, next ${next && next.offsetTop}, ${JSON.stringify(of.innerText)}`);
+  for (const kid of of.children) {
+    const seen = [kid.checkVisibility(), kid.checkVisibility({ contentVisibilityAuto: true })];
+    print(`  ${kid.localName}: ${rect(kid)}, ${kid.offsetParent && kid.offsetParent.localName}, ${seen}, ${JSON.stringify(kid.innerText)}`);
+  }
+};
+const all = ["a", "b", "c", "d", "e", "f", "g", "h", "around", "skips", "fits", "sized", "across", "alone"];
+all.forEach(tell);
+const content = of => { const own = getComputedStyle(of, "::details-content"); return `${own.display} ${own.contentVisibility}`; };
+print([a, b].map(content));
+const at = (x, y) => { const of = document.elementFromPoint(x, y); return of && `${of.localName}#${of.id}`; };
+for (const of of [a, b, c, d]) print([5, 25, 45].map(y => at(5, of.offsetTop + y)));
+print("what shows it");
+for (const of of [a, c]) {
+  print(of.shadowRoot, of.firstElementChild.assignedSlot, of.childNodes.length, of.getRootNode() === document, of.innerHTML);
+}
+try { a.attachShadow({ mode: "open" }); } catch (e) { print(e.name); }
+print("a click");
+for (const of of [a, b, c, d]) {
+  of.addEventListener("click", e => print(`${of.id} ${e.target.localName} ${e.composedPath().map(at => at.localName || at.nodeName || "window")} ${of.open}`));
+  of.click();
+  print(of.open);
+}
+c.firstElementChild.click();
+print(c.open, rect(c));
+d.children[2].click();
+d.children[1].click();
+print(d.open, rect(d));
+print("changes");
+a.open = true;
+tell("a");
+const sum = document.createElement("summary");
+sum.textContent = "own";
+a.append(sum);
+tell("a");
+a.prepend(document.createElement("summary"));
+a.firstChild.textContent = "new";
+tell("a");
+a.firstElementChild.remove();
+sum.remove();
+tell("a");
+a.open = false;
+tell("a");
+const made = document.createElement("details");
+made.innerHTML = "<p>made</p>";
+made.id = "made";
+made.open = true;
+a.replaceWith(made);
+tell("made");
+const copy = made.cloneNode(true);
+copy.id = "copy";
+made.after(copy);
+tell("copy");
+const style = document.createElement("style");
+style.textContent = "details::details-content { content-visibility: visible; padding: 4px } details::-webkit-default-summary { height: 50px }";
+document.head.append(style);
+copy.open = false;
+tell("copy");
+style.remove();
+tell("copy");
+</script>

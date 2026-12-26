@@ -298,6 +298,7 @@ fn is_context(style: &BoxStyle) -> bool {
         || style.scrolls()
         || style.is_floating()
         || style.is_out_of_flow()
+        || style.is_alone
         || style.outer == crate::style::Outer::Inline
 }
 
@@ -849,9 +850,12 @@ impl Layouter {
         }
         // What a box scrolls or cuts off goes no further for those around it.
         for axis in 0..2 {
-            if style.overflow[axis] != Overflow::Visible {
+            if style.overflow[axis] != Overflow::Visible || style.is_alone {
                 fragment.reach[axis] = LayoutUnit::ZERO;
             }
+        }
+        if style.skips {
+            fragment.inside = [LayoutUnit::ZERO; 2];
         }
         let id = FragmentId(self.fragments.len() as u32);
         self.fragments.push(Arc::new(fragment));
@@ -985,6 +989,10 @@ impl Layouter {
         faces: &mut dyn Faces,
     ) {
         let node = contents.get(measure.id);
+        if let Some(width) = node.style.contained[0] {
+            self.widths.insert(measure.id, [width; 2]);
+            return;
+        }
         if let Some(Field {
             columns: Some(columns),
             ..
@@ -1177,6 +1185,14 @@ pub(crate) fn replaced_size(
     space: Space,
     edges: &Sides<LayoutUnit>,
 ) -> Point {
+    let natural = match style.contained {
+        [None, None] => natural,
+        own => Natural {
+            size: [0, 1].map(|axis: usize| own[axis].or(natural.size[axis])),
+            ratio: None,
+            ..natural
+        },
+    };
     let around = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
     let inner = |size: LayoutUnit, axis: usize| (size - around[axis]).or_zero();
     let across = |size: &Size| match size {
@@ -1663,9 +1679,13 @@ impl State {
         let own = self.style.clone();
         let style: &BoxStyle = &own;
         let own = Strut::of(margin(style, BOTTOM, space.width));
-        let mut end = match lines {
-            Some(_) => self.edges[TOP] + content,
-            None => content,
+        let mut end = match (style.contained[1], &lines) {
+            (Some(height), _) => {
+                self.open = Strut::default();
+                self.edges[TOP] + height
+            }
+            (None, Some(_)) => self.edges[TOP] + content,
+            (None, None) => content,
         };
         let mut open = self.open;
         let is_context = is_shut(style, space);
@@ -1723,6 +1743,7 @@ impl State {
             is_through,
             // css-align-3 §9.1: that of something which is scrolled away counts as one at the border.
             baselines: match style.scrolls() {
+                _ if style.is_alone => [None; 2],
                 true => {
                     let within = |of: LayoutUnit| of.min(height).max(LayoutUnit::ZERO);
                     self.baselines.map(|of| of.map(within))

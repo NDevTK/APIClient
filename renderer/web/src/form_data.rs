@@ -230,7 +230,9 @@ fn fields(
         || is_input(&[
             "hidden", "text", "search", "tel", "url", "email", "password", "submit",
         ]);
-    let given = states.text(r, "dirname").filter(|_| has_way && name.is_some());
+    let given = states
+        .text(r, "dirname")
+        .filter(|_| has_way && name.is_some());
     let way = given.filter(|_| !states.is_disabled(r)).map(|given| {
         let way = if states.goes_left(r) { "rtl" } else { "ltr" };
         [named(&given), named(way)]

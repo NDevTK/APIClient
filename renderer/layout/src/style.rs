@@ -167,6 +167,13 @@ pub struct BoxStyle {
     pub fills: bool,
     /// CSS 2 §9.2.1.1: percentages in it are of the box around it.
     pub is_anonymous: bool,
+    /// css-contain-2 §3.1 Size Containment: how wide and how high its content is taken to be, whatever is in it.
+    pub contained: [Option<LayoutUnit>; 2],
+    /// §3.3 Layout Containment.
+    pub is_alone: bool,
+    /// css-contain-3 §4.1 `content-visibility: hidden`: nothing in it is painted or hit. It is laid out all the same, for who asks for a
+    /// place in it.
+    pub skips: bool,
     /// How it lays out its items, of a flex container, and what it says as an item itself.
     pub flex: Option<Flex>,
     /// The same of a grid container.
@@ -571,6 +578,9 @@ impl BoxStyle {
             ratio: ratio(own("aspect-ratio")),
             fills: false,
             is_anonymous: false,
+            contained: contained(style),
+            is_alone: is_alone(style),
+            skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
             item: ItemStyle::of(style),
@@ -614,6 +624,9 @@ impl BoxStyle {
             ratio: None,
             fills: false,
             is_anonymous: true,
+            contained: [None; 2],
+            is_alone: false,
+            skips: false,
             flex: None,
             grid: None,
             item: ItemStyle::default(),
@@ -660,6 +673,49 @@ const ALONE: [&str; 7] = [
     "backdrop-filter",
 ];
 
+fn has(style: &Style, name: &str, among: &[&str]) -> bool {
+    let own = words(style.named(name));
+    own.iter().any(|word| among.contains(word))
+}
+
+/// Whether nothing in the box is shown.
+///
+/// Residual. Not covered: `auto`, whose content is shown wherever it is, and its size counts. The next diff builds: which of these boxes
+/// are near the window, told by the rendering, and the size that each had when it was last there. Absence shows as: a page of many such
+/// parts that is higher than in Chrome before one scrolls through it.
+fn skips(style: &Style) -> bool {
+    has(style, "content-visibility", &["hidden"])
+}
+
+/// css-contain-2 §3.3 Layout Containment, with the values that bring it along.
+fn is_alone(style: &Style) -> bool {
+    has(style, "contain", &["layout", "strict", "content"])
+        || has(style, "content-visibility", &["auto", "hidden"])
+}
+
+/// css-contain-2 §3.1 Size Containment and css-sizing-4 §5.2 `contain-intrinsic-size`.
+fn contained(style: &Style) -> [Option<LayoutUnit>; 2] {
+    let is_all = skips(style)
+        || has(style, "contain", &["size", "strict"])
+        || has(style, "container-type", &["size"]);
+    let is_one = |axis: usize| {
+        is_all
+            || axis == 0
+                && (has(style, "contain", &["inline-size"])
+                    || has(style, "container-type", &["inline-size"]))
+    };
+    let names = ["contain-intrinsic-width", "contain-intrinsic-height"];
+    [0, 1].map(|axis: usize| {
+        let own = style.named(names[axis]);
+        let said = || {
+            own.items()
+                .iter()
+                .find_map(|item| own.values().number(*item))
+        };
+        is_one(axis).then(|| LayoutUnit::of(said().map_or(0.0, |(size, _)| size as f32)))
+    })
+}
+
 impl Holds {
     /// css-position-3 §2.1, css-transforms-1 §2 and css-contain-2 §3, with what else has it in Chrome 159.
     pub fn of(store: &Store, style: &Style) -> Holds {
@@ -667,14 +723,12 @@ impl Holds {
     }
 
     fn of_values(style: &Style) -> Holds {
-        let has = |name: &str, among: &[&str]| {
-            let own = words(style.named(name));
-            own.iter().any(|word| among.contains(word))
-        };
         let is_plain = |name: &&str| words(style.named(name)) == ["none"];
-        let contains = ["layout", "paint", "strict", "content"];
+        let is_painted_alone = || has(style, "contain", &["paint"]);
         match () {
-            () if !ALONE.iter().all(is_plain) || has("contain", &contains) => Holds::All,
+            () if !ALONE.iter().all(is_plain) || is_alone(style) || is_painted_alone() => {
+                Holds::All
+            }
             () if word(style, "position") != "static" => Holds::Absolute,
             () => Holds::None,
         }

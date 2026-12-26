@@ -12,7 +12,8 @@ use crate::rules::{Finding, Found, Rules, context};
 use crate::selector::ListId;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
-use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
+use renderer_dom::shadow::{self, Fold};
+use renderer_dom::{Attributes, Kind, Node, QName, Tree, node};
 use renderer_heap::{Derived, Heap, Mem, Ref, Value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -257,6 +258,10 @@ impl Gather {
 
     /// css-shadow-parts-1 §3 and §4: the rules of the trees around for the names that the element has there.
     fn parts(&mut self, scopes: &Scopes, of: Matching<'_>, around: Around<'_>, r: Ref<Node>) {
+        let folded = shadow::folded_as(of.mem, r).zip(shadow::tree_of(of.mem, r));
+        if let Some((fold, root)) = folded {
+            return self.folds(around, of.mem.get(root).host(), fold);
+        }
         let word = |r: Ref<Node>, name: &str| {
             let name = QName::plain(of.store.name(name));
             let value: Option<Value> = Attributes::find(of.mem, node::attributes(of.mem, r), name);
@@ -306,6 +311,24 @@ impl Gather {
             context = context.saturating_add(1);
             root = shadow::tree_of(of.mem, host);
         }
+    }
+
+    /// HTML §15.5.4: the rules that a details element has for what the browser put into it.
+    fn folds(&mut self, around: Around<'_>, details: Ref<Node>, fold: Fold) {
+        let name = match fold {
+            Fold::Summary => Element::DefaultSummary,
+            Fold::Content => Element::DetailsContent,
+        };
+        let is_for = |found: &&Found| matches!(found.pseudo, Some((element, _)) if element == name);
+        let found = of_others(around, details).filter(is_for);
+        self.found.extend(found.map(|found| Found {
+            pseudo: None,
+            context: match found.context {
+                context::HOST => context::HOST,
+                _ => context::PART,
+            },
+            ..*found
+        }));
     }
 
     /// Goes on. Ready with the rules, each once for its context.

@@ -188,6 +188,9 @@ fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
     let is_static = position(r) == "static";
     let mut around = view.around(r);
     let is_one = |r: &Ref<Node>| {
+        if shadow::folded_as(mem, *r).is_some() {
+            return false;
+        }
         let name = mem.get(*r).name();
         let is_cell = [Name::TD, Name::TH, Name::TABLE]
             .map(QName::html)

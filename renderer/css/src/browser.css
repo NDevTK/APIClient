@@ -192,6 +192,10 @@ img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain
 summary { list-style: none; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+details::-webkit-default-summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
+details[open]::-webkit-default-summary { list-style-type: disclosure-open; }
+details::details-content { display: block; content-visibility: hidden; }
+details[open]::details-content { content-visibility: visible; }
 marquee { display: inline-block; text-align: initial; overflow: hidden !important; }
 meter { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 5em; vertical-align: -0.2em; }
 progress { appearance: auto; box-sizing: border-box; display: inline-block; block-size: 1em; inline-size: 10em; vertical-align: -0.2em; }

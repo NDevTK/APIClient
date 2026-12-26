@@ -205,6 +205,9 @@ impl Walk {
         let group = self.group(laid, unit, of)?;
         self.context.groups[group as usize].blocks.push(unit);
         let (style, fragment) = (unit.style(laid), unit.fragment(laid));
+        if style.skips {
+            return None;
+        }
         let clip = match style.overflow {
             [Overflow::Visible, Overflow::Visible] => unit.clip,
             _ => {

@@ -224,12 +224,13 @@ impl<'a> Laid<'a> {
         let mut open = vec![element];
         while let Some(r) = open.pop() {
             let is_text = self.mem.get(r).is_a(Kind::Text);
+            let mut enters = |r: Ref<Node>| {
+                let start = open.len();
+                open.extend(shadow::flat_children(self.store, self.mem, r));
+                open[start..].reverse();
+            };
             match self.find(r) {
-                Some(Found::Inline(..)) if !is_text && !self.has_box(r) => {
-                    let start = open.len();
-                    open.extend(shadow::flat_children(self.store, self.mem, r));
-                    open[start..].reverse();
-                }
+                Some(Found::Inline(..)) if !is_text && !self.has_box(r) => enters(r),
                 Some(Found::Inline(own, stages, _)) => {
                     all.extend(own.into_iter().map(|area| rect(area, &stages)));
                 }
@@ -257,6 +258,8 @@ impl<'a> Laid<'a> {
                     stages.extend(self.stage(own.style, own.fragment, r, own.area[0], own.by));
                     all.push(rect(own.area, &stages));
                 }
+                // One in it that is `contents`: what is in that stands in the lines all the same.
+                None if r != element && !is_text => enters(r),
                 None => {}
             }
         }

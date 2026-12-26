@@ -795,6 +795,14 @@ impl Resolver {
         let (Some(root), Some(first)) = (root, first) else {
             return;
         };
+        if shadow::has(of.mem, root, shadow::flag::BROWSER) {
+            let summary = children(of.mem, first).first().copied();
+            let content = of.mem.get(first).next().some();
+            for own in [summary, content].into_iter().flatten() {
+                self.mark(own, true);
+            }
+            return;
+        }
         let sets = rules.of(of.mem, first);
         let Some(set) = sets.iter().last() else {
             return;

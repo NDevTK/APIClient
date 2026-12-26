@@ -104,18 +104,9 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
     } else if states.is_one(r, &["label"]) {
         let control = states.labeled(r).filter(|_| !is_below(is_interactive));
         control.map(Does::Labels)
-    } else if states.is_one(r, &["summary"]) {
-        let details = states
-            .parent(r)
-            .filter(|r| states.is_one(*r, &["details"]))?;
-        let is_first = states
-            .tree(details)
-            .skip(1)
-            .find(|r| states.is_one(*r, &["summary"]) && states.parent(*r) == Some(details))
-            == Some(r);
-        (is_first && !is_below(is_control)).then_some(Does::Unfolds(details))
     } else {
-        None
+        let details = states.folds(r).filter(|_| !is_below(is_control));
+        details.map(Does::Unfolds)
     }
 }
 
