@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>body { margin: 0; font: 10px/20px Ahem; } div { width: 100px; } #lines { margin: 5px 7px; padding: 3px; border: 2px solid; }</style>
+<div id=lines>ab  cd efgh
+ ij <b id=bold>kl mn</b> op<br>qr <span id=empty></span><i>st</i></div><div id=kept style="white-space: pre">a b
+ c  d
+</div><div id=blocks>x<p id=block style="margin: 4px">yy</p>z <span style="display: inline-block; width: 30px; height: 25px" id=box>in</span> w</div><div id=none style="display: none">no</div><div id=white> </div><div id=wide style="width: 30px">abcdef gh</div><div id=turned style="transform: translate(3px, 2px) scale(2); width: 40px">tu rn</div><div id=pair>y&#xE9;ab</div><div id=end style="text-align: right">to the end</div>
+<script>
+const at = id => document.getElementById(id), round = n => Math.round(n * 100) / 100, rect = r => [r.x, r.y, r.width, r.height].map(round).join(), show = (name, range) => print(name, [...range.getClientRects()].map(rect).join(" "), "|", rect(range.getBoundingClientRect()));
+const make = (a, i, b, j) => { const range = document.createRange(); range.setStart(a, i); range.setEnd(b, j); return range; };
+for (const id of ["lines", "kept", "blocks", "none", "white", "wide", "turned", "pair", "end"]) { const walk = document.createTreeWalker(at(id), 4); let n = 0; for (let text; (text = walk.nextNode()); n++) { const name = id + n; for (let i = 0; i <= text.length; i++) show(name + " " + i, make(text, i, text, i)); for (let i = 0; i < text.length; i++) show(name + " " + i + "+1", make(text, i, text, i + 1)); show(name + " all", make(text, 0, text, text.length)); } }
+const lines = at("lines"), first = lines.firstChild, bold = at("bold").firstChild, last = lines.lastChild.firstChild;
+show("over", make(first, 3, bold, 4)); show("to the end", make(first, 3, last, 1)); show("contents", make(lines, 0, lines, lines.childNodes.length)); show("an element", make(lines, 1, lines, 2)); show("a break", make(lines, 3, lines, 4)); show("empty", make(at("empty"), 0, at("empty"), 0)); show("before", make(lines, 0, lines, 0)); show("between", make(lines, 2, lines, 2)); show("behind", make(lines, lines.childNodes.length, lines, lines.childNodes.length)); show("blocks", make(at("blocks"), 0, at("blocks"), 4)); show("body", make(document.body, 1, document.body, 4)); show("part of a box", make(at("blocks").firstChild, 0, at("box").firstChild, 1)); show("document", make(document, 0, document, 1));
+const alone = document.createRange(); alone.selectNodeContents(document.createElement("p")); show("alone", alone); print(alone.getClientRects().length, String(alone.getClientRects()), String(alone.getBoundingClientRect()));
+scrollTo(0, 0); lines.style.position = "relative"; lines.style.left = "4.3px"; show("moved", make(first, 1, first, 5)); getSelection().selectAllChildren(lines); show("selected", getSelection().getRangeAt(0));
+</script>

@@ -476,27 +476,32 @@ pub struct Order {
     tasks: Vec<Task>,
 }
 
+/// The box of the root element.
+pub fn root(laid: Laid<'_>) -> Option<Unit> {
+    let (of, shown) = (laid.boxes.root?, laid.boxes.first_shown);
+    let document = laid.mem.get(laid.boxes.shown(shown).of).owner();
+    let root = laid.layouter.get(laid.run.fragment());
+    Some(Unit {
+        of,
+        fragment: laid.run.fragment(),
+        shown,
+        at: laid.run.corner(laid.contents, root),
+        clip: None,
+        decoration: None,
+        space: Space::default(),
+        within: laid.outside(document),
+    })
+}
+
 impl Order {
     pub fn new(laid: Laid<'_>) -> Order {
         let mut found = Found::default();
         let mut tasks = Vec::new();
-        if let Some(of) = laid.boxes.root {
-            let shown = laid.boxes.first_shown;
-            let document = laid.mem.get(laid.boxes.shown(shown).of).owner();
-            let root = laid.layouter.get(laid.run.fragment());
-            let within = laid.outside(document);
-            let root = Unit {
-                of,
-                fragment: laid.run.fragment(),
-                shown,
-                at: laid.run.corner(laid.contents, root),
-                clip: None,
-                decoration: None,
-                space: Space::default(),
-                within,
-            };
+        if let Some(root) = root(laid) {
+            let document = laid.mem.get(root.shown(laid).of).owner();
             let origin = |away: &Away| laid.window(away, document);
-            found.hold(laid, shown, &laid.run.away, origin, (None, within));
+            let around = (None, root.within);
+            found.hold(laid, root.shown, &laid.run.away, origin, around);
             tasks.push(Task::Walk(Box::new(Walk::new(root))));
         }
         Order { found, tasks }

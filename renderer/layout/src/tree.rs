@@ -26,6 +26,7 @@ use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
 use unicode::texts::{lowercase, uppercase};
@@ -208,6 +209,12 @@ impl Boxes {
         way.last()?.of.is_none().then_some(way)
     }
 
+    /// The items of the lines around a node that are its own.
+    pub fn items(&self, r: Ref<Node>) -> Option<Range<u32>> {
+        let (first, last) = self.places.get(r)?.items?;
+        Some(first..last)
+    }
+
     /// Lets go of what is of an element whose boxes are to be made again.
     fn clear(&mut self, r: Ref<Node>) {
         self.places.remove(r);
@@ -373,31 +380,25 @@ impl Run {
         (self.is_filled, self.ends_with_space) = (true, true);
     }
 
-    /// css-text-3 §4.1.1 Phase I: Collapsing and Transformation.
     fn put_text(&mut self, units: &[u16], style: &One<TextStyle>, shown: ShownId) {
         let begins = self.lines.units.len() as u32;
         let mut start = begins;
         let is_first = self.lines.units.is_empty();
         self.ends_with_space |= is_first;
-        let collapses = matches!(
-            style.collapse,
-            Collapse::Collapse | Collapse::PreserveBreaks
-        );
         for unit in units {
-            match *unit {
-                LINE_FEED if style.collapse != Collapse::Collapse => {
+            match becomes(*unit, style.collapse, self.ends_with_space) {
+                Becomes::Break => {
                     self.end_text(start, style, shown);
                     self.put_break(shown, Ref::NONE);
                     start = self.lines.units.len() as u32;
                 }
-                SPACE | TAB | LINE_FEED | 0x0D | 0x0C if collapses => {
-                    if !self.ends_with_space {
-                        self.lines.units.push(SPACE);
-                        self.ends_with_space = true;
-                    }
+                Becomes::Space => {
+                    self.lines.units.push(SPACE);
+                    self.ends_with_space = true;
                 }
-                unit => {
-                    self.lines.units.push(unit);
+                Becomes::Nothing => {}
+                Becomes::Itself => {
+                    self.lines.units.push(*unit);
                     (self.is_filled, self.ends_with_space) = (true, false);
                 }
             }
@@ -411,6 +412,66 @@ impl Run {
             let text = Item::Text(start, end, style.clone());
             self.put(text, Some(shown), Ref::NONE);
         }
+    }
+}
+
+/// What a unit of a text is in the text of its lines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Becomes {
+    Itself,
+    Space,
+    Break,
+    Nothing,
+}
+
+/// css-text-3 §4.1.1 Phase I: Collapsing and Transformation, behind a space that takes in others or not.
+fn becomes(unit: u16, collapse: Collapse, ends_with_space: bool) -> Becomes {
+    match unit {
+        LINE_FEED if collapse != Collapse::Collapse => Becomes::Break,
+        SPACE | TAB | LINE_FEED | 0x0D | 0x0C
+            if matches!(collapse, Collapse::Collapse | Collapse::PreserveBreaks) =>
+        {
+            match ends_with_space {
+                true => Becomes::Nothing,
+                false => Becomes::Space,
+            }
+        }
+        _ => Becomes::Itself,
+    }
+}
+
+/// How many units of the text of its lines stand before each unit of a node's text, and behind the last. `count`: how many it has there,
+/// which says whether a space stood before it that takes in others.
+pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
+    let counted = |mut ends_with_space: bool| {
+        let (mut places, mut at) = (Vec::with_capacity(units.len() + 1), 0);
+        for c in char::decode_utf16(units.iter().copied()) {
+            let is_pair = matches!(c, Ok(c) if c.len_utf16() == 2);
+            let own = match c {
+                Ok(c) => transformed(c.encode_utf16(&mut [0; 2]), style),
+                Err(half) => vec![half.unpaired_surrogate()],
+            };
+            places.push(at);
+            for (i, unit) in own.into_iter().enumerate() {
+                let what = becomes(unit, style.collapse, ends_with_space);
+                at += u32::from(what != Becomes::Nothing);
+                ends_with_space = match what {
+                    Becomes::Itself => false,
+                    Becomes::Space | Becomes::Break => true,
+                    Becomes::Nothing => ends_with_space,
+                };
+                if i == 0 && is_pair {
+                    places.push(at);
+                }
+            }
+        }
+        places.push(at);
+        places
+    };
+    let places = counted(false);
+    match places.last() == Some(&count) {
+        true => places,
+        false => counted(true),
     }
 }
 

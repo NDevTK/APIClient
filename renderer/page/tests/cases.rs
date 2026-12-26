@@ -574,6 +574,16 @@ fn events_say_where_they_are_in_a_layer_as_in_chrome() {
 }
 
 #[test]
+fn a_part_of_a_text_has_the_place_that_it_has_in_chrome() {
+    check("places");
+}
+
+#[test]
+fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
+    check("caret");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }

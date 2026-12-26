@@ -27,13 +27,15 @@ use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::Question;
+use renderer_layout::caret::{self, Caret};
 use renderer_layout::fields::{self, Drawn, Look};
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
 use renderer_layout::hit::Hit;
 use renderer_layout::lines::{Faces, There};
+use renderer_layout::order;
 pub use renderer_layout::place::Rect;
-use renderer_layout::place::{Laid, Own};
+use renderer_layout::place::{Advances, Laid, Own};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{
     BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Overflow, Position, RIGHT, TOP, word,
@@ -829,6 +831,24 @@ impl<'a> View<'a> {
             Poll::Ready(found) => (found, hit.is_text()),
             Poll::Pending => unreachable!("a page has fewer boxes than 2^32"),
         }
+    }
+
+    /// The place in the document that is next to a point of the window: `renderer_layout::caret`.
+    pub fn caret(&self, point: [f64; 2], advances: Advances<'_>, work: &mut Work) -> Option<Caret> {
+        let at = self.window().at;
+        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
+        let takes = |_: Ref<Node>, style: &Style| {
+            word(style, "visibility") == "visible" && word(style, "pointer-events") != "none"
+        };
+        let (mut hit, mut all) = (Hit::new(self.laid, point), Work::new(u32::MAX));
+        let found = hit.step(self.laid, &takes, &mut all);
+        work.charge(all.charged());
+        debug_assert!(found.is_ready(), "a page has fewer boxes than 2^32");
+        let (unit, own) = match hit.on() {
+            Some(on) => on,
+            None => (order::root(self.laid)?, point),
+        };
+        caret::at(self.laid, unit, own, advances)
     }
 
     /// The window over the document.

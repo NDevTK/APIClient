@@ -32,6 +32,8 @@ struct At {
     /// What it lies in, the one on top last, and whether it is a text of that.
     found: Vec<Ref<Node>>,
     is_text: bool,
+    /// The box among these that is on top, and where the point is in its space.
+    on: Option<(Unit, [f64; 2])>,
 }
 
 struct Looks<'a> {
@@ -48,6 +50,7 @@ impl Hit {
                 points: Vec::new(),
                 found: Vec::new(),
                 is_text: false,
+                on: None,
             },
         }
     }
@@ -72,6 +75,11 @@ impl Hit {
             }
         }
         Poll::Ready(found)
+    }
+
+    /// Once `step` is ready: the box that is on top at the point, and where that is in the box's space.
+    pub fn on(&self) -> Option<(Unit, [f64; 2])> {
+        self.at.on
     }
 }
 
@@ -142,6 +150,11 @@ impl Eye for Looks<'_> {
         {
             self.at.found.push(shown.of);
             self.at.is_text = false;
+            let point = match unit.space.transform {
+                Some(of) => self.at.points[of as usize],
+                None => Some(self.at.point),
+            };
+            self.at.on = point.map(|point| (unit, point));
         }
     }
 

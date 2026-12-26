@@ -1,7 +1,4 @@
 //! DOM §5 Ranges: the interfaces of a range, and what one does to the tree that it lies in. `renderer_dom::ranges` keeps the live ones.
-//!
-//! Residual: getClientRects() and getBoundingClientRect() ask for the places of a part of a text, which layout does not say yet, so a page
-//! finds neither. The diff that has layout say them adds both.
 
 use crate::exception;
 use crate::given::Given;
@@ -9,7 +6,7 @@ use crate::markup;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::tree::{self, Mode};
-use crate::{character_data, node as nodes, selection, window};
+use crate::{boxes, character_data, geometry, node as nodes, selection, view, window};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::ranges::{self, End, Point, index, length, position};
@@ -19,6 +16,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Next, OWN, Step, operands};
+use renderer_js::need;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -296,6 +294,17 @@ pub const RANGE: &[Built] = &[
         let is_one = position(call.mem, (parent, at), end).is_lt()
             && position(call.mem, (parent, at + 1), start).is_gt();
         Ok(Value::boolean(is_one))
+    }),
+    steps("getClientRects", 0, |s| {
+        let ends = ends(s.mem, state(s.mem, s.object(B)));
+        let all = need!(view::range_rects(s, ends));
+        Next::Return(geometry::list(s.interpreter, s.mem, &all))
+    }),
+    steps("getBoundingClientRect", 0, |s| {
+        let ends = ends(s.mem, state(s.mem, s.object(B)));
+        let all = need!(view::range_rects(s, ends));
+        let rect = boxes::around(&all);
+        Next::Return(geometry::make(s.interpreter, s.mem, Home::DOMRect, rect))
     }),
     does("toString", |call| {
         let range = this(call);

@@ -22,6 +22,10 @@ impl LayoutUnit {
         LayoutUnit((pixels * ONE) as i32)
     }
 
+    pub fn floor_of(pixels: f32) -> LayoutUnit {
+        LayoutUnit((pixels * ONE).floor() as i32)
+    }
+
     pub fn ceil_of(pixels: f32) -> LayoutUnit {
         LayoutUnit((pixels * ONE).ceil() as i32)
     }
