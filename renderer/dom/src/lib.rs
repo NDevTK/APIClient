@@ -5,6 +5,7 @@ pub mod attributes;
 pub mod control;
 pub mod custom;
 pub mod focus;
+pub mod fragment;
 pub mod interface;
 pub mod iterators;
 pub mod name;

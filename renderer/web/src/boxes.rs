@@ -619,6 +619,13 @@ fn kept(store: &Store, mem: &Mem, key: Name, r: Ref<Node>) -> Point {
     })
 }
 
+/// How far the window was scrolled last, which may be more than there is to scroll by now.
+pub fn window_at(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Point {
+    let key = thread(interpreter).scrolled;
+    let document = window::document(interpreter, mem);
+    kept(interpreter.store, mem, key, document)
+}
+
 /// Whether the box of an element was ever scrolled, or the window for the document.
 pub fn is_scrolled(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let key = thread(interpreter).scrolled;

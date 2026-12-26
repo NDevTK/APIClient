@@ -40,6 +40,7 @@ pub mod focus;
 pub mod fonts;
 pub mod form_data;
 pub mod forms;
+mod fragment;
 pub mod frames;
 pub mod gauges;
 pub mod geometry;

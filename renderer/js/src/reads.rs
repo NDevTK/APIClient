@@ -4,13 +4,13 @@
 use crate::assumed::Assumed;
 use crate::convert::integer;
 use crate::keys::TEXTS;
-use crate::machine::{A, B, C, D, E, Early, Machine, Next, Operands, Step, operands};
+use crate::machine::{A, B, C, D, E, Early, Machine, Next, OWN, Operands, Step, operands};
 use crate::measure::{self, Negative};
 use crate::need;
 use crate::object::{Class, ObjectValue, Row};
 use crate::operate;
 use crate::pattern;
-use crate::property::{Got, Key};
+use crate::property::{Got, Key, array_elements};
 use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, Store};
@@ -133,10 +133,16 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
             };
             Some(Read::Now(is_cut(store, mem, this, [from, whole], sought)))
         }
-        // §22.1.3.24 String.prototype.split ( separator, limit ), at a text of one unit.
-        Name::SPLIT if argument(2).is_none() => {
-            let separator = sought(mem).filter(|v| text::len(store, mem, *v) == 1)?;
-            Some(Read::Run(Machine::Split, operands([this, separator])))
+        // §22.1.3.23 String.prototype.split ( separator, limit ).
+        Name::SPLIT => {
+            let separator = sought(mem)?;
+            // Step 7: ToUint32 of the limit.
+            let limit = match argument(2) {
+                None => Value::HOLE,
+                Some(_) => Value::number(known_at(mem, 2)?.rem_euclid(4_294_967_296.0)),
+            };
+            let given = [this, separator, Value::HOLE, Value::HOLE, limit];
+            Some(Read::Run(Machine::Split, given))
         }
         _ => None,
     }
@@ -243,7 +249,7 @@ pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// What stands before the first `separator`, a text of one unit, in `left`, and what behind it; `None` if the path has none there.
+/// What stands before the first `separator`, a text that is known, in `left`, and what behind it; `None` if the path has none there.
 /// It is asked of the path, and `cell`, a hole at first, holds the place meanwhile.
 pub fn parted(
     step: &mut Step<'_, '_>,
@@ -255,10 +261,11 @@ pub fn parted(
         return Ok(None);
     };
     let at = example(step.mem, place).and_then(Value::as_number);
-    let mut behind = Value::number(at.expect("a place has its number") + 1.0);
+    let units = text::len(step.interpreter.store, step.mem, separator);
+    let mut behind = Value::number(at.expect("a place has its number") + f64::from(units));
     if known(step.mem, place).is_none() {
         behind = unknown::derived(step.mem, &[place], behind);
-        measure::added(step.mem, behind, place, 1);
+        measure::added(step.mem, behind, place, units as i32);
     }
     Ok(Some([before, from(step, left, behind)]))
 }
@@ -309,8 +316,9 @@ fn up_to(
     Ok(Some((before, place)))
 }
 
-/// `split` of an unknown's text at one unit: whether another one stands in what is left is asked of the path before each
-/// piece. The operands are what is left, the unit, and its place there once that is known, and the array.
+/// `split` of an unknown's text at a known one: whether that stands once more in what is left is asked of the path before each piece, and at
+/// an empty one whether there is another unit. The operands are what is left, the separator, its place there once that is known, the array
+/// and the limit or a hole.
 ///
 /// A text may hold any number of pieces, so the paths have no end: the scheduler ranks them.
 pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
@@ -320,6 +328,22 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
     }
     let array = step.object(D);
     let [left, separator] = [step.at(A), step.at(B)];
+    let count = step.mem.get(array_elements(step.mem.get(array))).length;
+    if step.at(E) != Value::HOLE && step.number(E) <= f64::from(count) {
+        return Next::Return(Value::object(array));
+    }
+    if text::len(step.interpreter.store, step.mem, separator) == 0 {
+        if step.stage() == 0 {
+            let given = [left, Value::number(f64::from(count))];
+            return step.run(Machine::UnitOf, given, OWN, 1);
+        }
+        let unit = step.at(OWN);
+        if unit == Value::UNDEFINED {
+            return Next::Return(Value::object(array));
+        }
+        step.interpreter.push(step.mem, array, unit);
+        return step.to(0);
+    }
     match need!(parted(step, left, separator, C)) {
         Some([piece, left]) => {
             step.interpreter.push(step.mem, array, piece);

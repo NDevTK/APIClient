@@ -6,6 +6,7 @@
 
 use crate::event;
 use crate::fonts;
+use crate::fragment::Why;
 use crate::frames;
 use crate::given::Given;
 use crate::import_map::ImportMap;
@@ -775,7 +776,12 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
         if frames::is_top(s.interpreter, s.mem) {
             visit::happened(s.interpreter, || Happened::ContentLoaded);
         }
-        return Next::Return(Value::UNDEFINED);
+        let given = [
+            Value::HOLE,
+            Value::int(crate::target::OUTSIDE),
+            Value::int(Why::Loads as i32),
+        ];
+        return s.run_last(web(s.interpreter.store).applied, given);
     }
     came(s, LOADED);
     let document = Value::object(window::document(s.interpreter, s.mem));

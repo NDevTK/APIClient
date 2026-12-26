@@ -15,6 +15,7 @@ use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
 use crate::{rendering, tasks, window};
+use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
 use renderer_dom::{Kind, Tree, shadow};
@@ -247,6 +248,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let of = pointed::edit(s.mem, document);
                     (of.is_quiet, of.pressed) = (0, pressed);
                     pointed::set_active(store, s.mem, document, Some(r));
+                    fragment::set_start(s.mem, document, r);
                     plan.has("pointerdown", r, None);
                     plan.has("mousedown", r, None);
                     // On Linux and macOS, and of Windows with the release.

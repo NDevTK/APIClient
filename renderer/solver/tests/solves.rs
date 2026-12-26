@@ -1291,3 +1291,24 @@ fn a_part_that_the_text_at_hand_has_not_is_a_text() {
         ],
     );
 }
+
+/// `split` at any known text, with a limit or none.
+#[test]
+fn an_unknown_text_is_split_at_any_text() {
+    finds(
+        "print(unknown('h', 'ab').split('').length);",
+        &[("ab", "2"), ("a", "1"), ("", "0")],
+    );
+    finds(
+        "var [a, b, c] = unknown('h', 'x::y').split('::'); print(a === 'k' ? 'k' : 'some', b === undefined, c === undefined);",
+        &[
+            ("x::y", "some false true"),
+            ("k::y", "k false true"),
+            ("", "some true true"),
+        ],
+    );
+    finds(
+        "print(unknown('h', 'a,b,c').split(',', 2).length, unknown('h', '').split('-', 0).length);",
+        &[("a,b,c", "2 0"), ("", "1 0")],
+    );
+}

@@ -430,7 +430,8 @@ pub fn word(style: &Style, name: &str) -> &'static str {
     words(style.named(name)).first().copied().unwrap_or("")
 }
 
-pub(crate) fn length(value: &Computed) -> Option<Length> {
+/// A length or a share, or none for a word.
+pub fn length(value: &Computed) -> Option<Length> {
     match value.number() {
         Some((number, Unit::Percent)) => Some(Length::Percent(Float::of(number))),
         Some((number, _)) => Some(Length::Of(LayoutUnit::of(number as f32))),

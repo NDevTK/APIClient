@@ -13,6 +13,7 @@ use crate::request::{self, Request};
 use crate::tasks::{self, FRAME};
 use crate::window;
 use renderer_dom::focus as kept;
+use renderer_dom::fragment;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -70,7 +71,9 @@ record! {
         pub wheels: u32,
         /// Whether something listens for them that may cancel one.
         pub heeds_wheels: u32,
-        gap2: u32,
+        /// One more than `scrolled` was where the window was last brought to its document's target, which it stays at until the page has
+        /// loaded or something else scrolls. 0 for none.
+        anchored: u32,
     }
 }
 
@@ -151,7 +154,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
     let is_open = mem.get(all).blocking == 0;
     let is_changed = Changes::count(mem, document) != of.seen
-        && (is_watched || is_open && animation::may_begin(interpreter, mem));
+        && (is_watched || is_open && (of.anchored != 0 || animation::may_begin(interpreter, mem)));
     let is_asked = is_open && kept::has_candidates(mem, document);
     if is_changed || is_asked || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
@@ -181,6 +184,34 @@ pub fn scrolled(
     let scrolls = mem.get(r).scrolls.push(mem, new);
     mem.edit(r).scrolls = scrolls;
     ask(interpreter, mem);
+}
+
+/// Has the frames bring the window to its document's target again as the page grows, or no more.
+pub fn set_anchored(interpreter: &Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+    let r = of(interpreter, mem);
+    let of = mem.edit(r);
+    of.anchored = if is_on {
+        of.scrolled.wrapping_add(1).max(1)
+    } else {
+        0
+    };
+}
+
+/// The element that a frame brings the window to.
+fn anchor(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Node>> {
+    let r = of(interpreter, mem);
+    let of = mem.get(r);
+    if of.anchored == 0 {
+        return None;
+    }
+    let found = fragment::of(mem, window::document(interpreter, mem));
+    let is_kept = of.anchored == of.scrolled.wrapping_add(1).max(1);
+    if found.is_none() || !is_kept {
+        mem.edit(r).anchored = 0;
+        return None;
+    }
+    let is_open = mem.get(tasks::of(interpreter, mem)).blocking == 0;
+    found.filter(|_| is_open)
 }
 
 /// "A non-interrupted scroll result".
@@ -233,6 +264,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const RESIZES_VIEW: i32 = 14;
     const QUERIES: i32 = 15;
     const COMES_NEAR: i32 = 16;
+    const ANCHORS: i32 = 17;
+    const ANCHORED: i32 = 18;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -251,7 +284,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let extent = s.mem.get(window).extent;
             let now = s.mem.get(extent).sizes().view;
             if s.mem.get(extent).framed == now {
-                return s.to(BEGINS);
+                return s.to(ANCHORS);
             }
             s.mem.edit(extent).framed = now;
             let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
@@ -264,10 +297,23 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             match s.interpreter.own_name(s.mem, global, key) {
                 Some(kept) => {
                     let view = kept.value.as_object().expect("it is kept there");
-                    resize(s, view, GOT, BEGINS)
+                    resize(s, view, GOT, ANCHORS)
                 }
-                None => s.to(BEGINS),
+                None => s.to(ANCHORS),
             }
+        }
+        // What the window goes to by its address moves as the page grows.
+        ANCHORS => match anchor(s.interpreter, s.mem) {
+            Some(target) => {
+                let given = [Value::object(target), Value::TRUE];
+                s.run(web(s.interpreter.store).show, given, GOT, ANCHORED)
+            }
+            None => s.to(BEGINS),
+        },
+        ANCHORED => {
+            let is_loaded = tasks::is_loaded(s.interpreter, s.mem);
+            set_anchored(s.interpreter, s.mem, !is_loaded);
+            s.to(BEGINS)
         }
         BEGINS => {
             let of = s.mem.edit(all);

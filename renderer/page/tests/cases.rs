@@ -400,6 +400,16 @@ fn a_page_hears_of_its_windows_size_as_in_chrome() {
 }
 
 #[test]
+fn a_fragment_is_scrolled_to_and_a_place_given_back() {
+    check("fragment");
+}
+
+#[test]
+fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
+    check("fragment-loads");
+}
+
+#[test]
 fn a_frame_has_the_size_of_its_container_as_that_is_now() {
     check("resized-frame");
 }

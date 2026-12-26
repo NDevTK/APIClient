@@ -4,10 +4,9 @@
 //! `blur` and `focusin` behind `focus`, each with the older name behind it, and an element that is about to leave the document loses the
 //! focus while it is still there.
 //!
-//! Residual. Not covered: an address with a fragment, which moves the focus to its target (§7.4.2.3.3); a radio button of a group that Tab
-//! goes past; and a tabindex that is taken away, which Chrome looks at at once and this with the next frame. The next diffs build: the
-//! first with `:target`, the second with the arrows of a group. Absence shows as: `document.activeElement` that is still the body behind a
-//! link to a part of the page, and Tab that stops at each button of a group.
+//! Residual. Not covered: a radio button of a group that Tab goes past; and a tabindex that is taken away, which Chrome looks at at once
+//! and this with the next frame. The next diff builds the first with the arrows of a group. Absence shows as: Tab that stops at each
+//! button of a group.
 
 use crate::computed;
 use crate::event;
@@ -24,6 +23,7 @@ use crate::{boxes, document, window};
 use renderer_content::store::Name;
 use renderer_css::style::Style;
 use renderer_dom::focus as kept;
+use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Space, Tree, attributes, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -125,7 +125,7 @@ impl States<'_> {
     }
 
     /// §4.11.2 "summary for its parent details".
-    fn is_summary(self, r: Ref<Node>) -> bool {
+    pub fn is_summary(self, r: Ref<Node>) -> bool {
         let is_one = |r: &Ref<Node>| self.is_one(*r, &["summary"]);
         let details = self.parent(r).filter(|r| self.is_one(*r, &["details"]));
         is_one(&r) && details.is_some_and(|of| node::children(self.mem, of).find(is_one) == Some(r))
@@ -390,12 +390,12 @@ pub fn takes_text(states: States<'_>, r: Ref<Node>) -> bool {
     is_field || states.is_one(r, &["textarea"]) || states.is_edited(r)
 }
 
-/// §6.6.5 "sequential navigation search algorithm": where Tab goes from what has the focus, or none behind the last, which is what of the
+/// §6.6.5 "sequential navigation search algorithm": where Tab goes from what has the focus or had it last, or none behind the last, which is what of the
 /// browser is around the page. Those with a `tabindex` over 0 come first, by that, and the others in the order of the tree.
 pub fn next_stop(s: &mut Step<'_, '_>, is_on: bool) -> Early<Option<Ref<Node>>> {
     let page = window::document(s.interpreter, s.mem);
     let store: &Store = s.interpreter.store;
-    let now = kept::focused(s.mem, page);
+    let now = kept::focused(s.mem, page).or_else(|| fragment::start(s.mem, page));
     let states = States { store, mem: s.mem };
     let mut stops: Vec<(i32, Ref<Node>)> = Vec::new();
     let mut open = vec![page];

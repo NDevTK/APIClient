@@ -14,6 +14,7 @@ use renderer_css::pseudo::State;
 use renderer_dom::control::flag;
 use renderer_dom::custom;
 use renderer_dom::focus;
+use renderer_dom::fragment;
 use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
@@ -362,6 +363,7 @@ impl Elements for States<'_> {
                 let active = pointed::active(self.mem, self.mem.get(r).owner());
                 pointed::is_around(self.store, self.mem, r, active)
             }
+            State::Target => fragment::of(self.mem, self.mem.get(r).owner()) == Some(r),
             State::Open => self.is_one(r, &["details", "dialog"]) && self.has(r, "open"),
             // §4.8.11.8: a media element is paused until something plays it, which nothing can yet.
             State::Paused => self.is_one(r, &["audio", "video"]),

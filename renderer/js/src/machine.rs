@@ -290,8 +290,8 @@ machines! {
     Substr = reads::substr, 0;
     /// `reads::unit` of the text in the first cell at the place in the second.
     UnitOf = reads::unit, 0;
-    /// `reads::split` of the text in the first cell at the unit in the second.
-    Split = reads::split, 0;
+    /// `reads::split` of the text in the first cell at the text in the second, into as many pieces at most as the fifth says.
+    Split = reads::split, 1;
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in
     /// the third.
     CallOnFlat = call_on_flat, 0;

@@ -86,6 +86,9 @@ record! {
         focus: Ref<Focus>,
         /// See `pointed`.
         pointed: Ref<Pointed>,
+        /// See `fragment`.
+        target: Ref<Node>,
+        start: Ref<Node>,
     }
 }
 
@@ -665,6 +668,27 @@ pub(crate) fn pointed(mem: &Mem, document: Ref<Node>) -> Ref<Pointed> {
 pub(crate) fn set_pointed(mem: &mut Mem, document: Ref<Node>, pointed: Ref<Pointed>) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).pointed = pointed;
+}
+
+/// What the document has for `fragment`: the node, wherever it is now, or none.
+pub(crate) fn target(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).target
+}
+
+pub(crate) fn set_target(mem: &mut Mem, document: Ref<Node>, target: Ref<Node>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).target = target;
+}
+
+pub(crate) fn start(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).start
+}
+
+pub(crate) fn set_start(mem: &mut Mem, document: Ref<Node>, start: Ref<Node>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).start = start;
 }
 
 /// What a shadow root has beside its tree.
