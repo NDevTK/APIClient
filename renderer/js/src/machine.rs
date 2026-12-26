@@ -5,7 +5,7 @@
 
 use crate::assumed::Assumed;
 use crate::builtins;
-use crate::call::{Args, Invoke};
+use crate::call::{self, Args, Invoke};
 use crate::convert;
 use crate::environment;
 use crate::generator;
@@ -297,6 +297,8 @@ machines! {
     CallOnFlat = call_on_flat, 0;
     /// `reads::member` of the object in the first cell under the unknown text in the second.
     MemberOf = reads::member, 0;
+    /// `call::call_of_page` of the function in the first cell.
+    CallUnknown = call::call_of_page, 0;
     NameIn = reads::name_in, 0;
     OwnNameIn = reads::own_name_in, 0;
     OfSpot = reads::of_spot, 0;

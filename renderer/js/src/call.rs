@@ -1,12 +1,14 @@
 //! ECMAScript §7.3.13 Call ( F, V ), §7.3.14 Construct ( F ) and the [[Call]] and [[Construct]] of each kind of function,
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
+use crate::assumed::Assumed;
 use crate::builtins::{Call, Home, Role, Run, Stop};
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
-use crate::machine::{self, Machine, Next, native, operands};
+use crate::machine::{self, A, B, C, D, Machine, Next, Step, native, operands};
+use crate::need;
 use crate::object::{Class, Elements, Object, ObjectValue, Row, function};
-use crate::operate::Fault;
+use crate::operate::{self, Fault};
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
 use crate::realm::{Intrinsic, Realm};
@@ -14,9 +16,9 @@ use crate::spot;
 use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
 use crate::trace;
-use crate::unknown::{self, as_unknown};
+use crate::unknown::{self, Question, as_unknown};
 use renderer_base::Work;
-use renderer_content::code::{Code, Op, cell};
+use renderer_content::code::{Code, Compare, Op, cell};
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 
 /// The arguments of a call, as many as the page gives.
@@ -147,7 +149,19 @@ impl<'s> Interpreter<'s> {
     pub fn invoke(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
         loop {
             let Some(r) = call.callee.as_object() else {
-                if as_unknown(call.callee).is_some() && !call.constructs() {
+                if as_unknown(call.callee).is_some() {
+                    if let Some(known) = unknown::known(mem, call.callee) {
+                        if call.new_target == call.callee {
+                            call.new_target = known;
+                        }
+                        call.callee = known;
+                        continue;
+                    }
+                    if call.constructs() || self.is_of_page(mem, call.callee) {
+                        let row = call.arguments.row(mem);
+                        let given = [call.callee, call.this, call.new_target, row];
+                        return Leave::Call(Machine::CallUnknown, operands(given));
+                    }
                     let mut buffer = vec![call.this];
                     buffer.extend_from_slice(call.arguments.slice(mem, &mut Vec::new()));
                     return match self.call_unknown(mem, call.callee, &buffer) {
@@ -651,8 +665,7 @@ impl<'s> Interpreter<'s> {
     /// Calls an unknown: what it returns is another one, whose example is what the example of the function returns for
     /// those of the arguments. `this` is the first of those given.
     ///
-    /// Residual: only a native function's example is called. One of the page's own has effects of which the solver has
-    /// to say what they mean in a world where another function might stand; until then such a call stops the path.
+    /// Where that is one of the page's own, `call_of_page` asked whether the function is another, which has effects that nobody knows.
     pub fn call_unknown(
         &mut self,
         mem: &mut Mem,
@@ -668,9 +681,13 @@ impl<'s> Interpreter<'s> {
         }
         let function = unknown::example(mem, callee).and_then(|v| v.as_object());
         let native = function.filter(|r| mem.get(*r).is(Class::Native));
-        if native.is_none() && unknown::example(mem, callee).is_some() {
-            let gap = "the call of an unknown whose example is a function of the page";
-            return Err(Stop::Gap(gap));
+        if unknown::sort(mem, callee).is_some() {
+            let shown = self.show(mem, callee);
+            let error = self.type_error(mem, &format!("{shown} is not a function"));
+            return Err(Stop::Throw(error));
+        }
+        if native.is_none() {
+            Assumed::Called.mark(mem, self.path);
         }
         let pattern = given.get(1).and_then(|v| v.as_object());
         if let Some(callee) = native
@@ -703,6 +720,12 @@ impl<'s> Interpreter<'s> {
             .chain(given.iter().copied())
             .collect();
         Ok(unknown::derived(mem, &all, example))
+    }
+
+    /// Whether the example of an unknown function is no built-in, which is asked about before it is called.
+    fn is_of_page(&self, mem: &Mem, callee: Value) -> bool {
+        let example = unknown::example(mem, callee).and_then(Value::as_object);
+        example.is_some_and(|r| mem.get(r).is_callable() && !mem.get(r).is(Class::Native))
     }
 
     fn begin_native(
@@ -876,4 +899,33 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
     if jump {
         frame[cell::PC as usize] = Value::int(at as i32);
     }
+}
+
+/// Calls an unknown whose example is a function of the page, or makes an object by one: the path is asked whether it is that function. The
+/// function, `this`, new.target and a `Row` of the arguments.
+pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
+    let (callee, this, row) = (s.at(A), s.at(B), s.at(D));
+    let new_target = s.at(C);
+    let example = unknown::example(s.mem, callee);
+    let function = example.filter(|v| operate::is_callable(s.mem, *v));
+    if let Some(function) = function {
+        let is_it = Question::Compare(Compare::StrictEqual, callee, function);
+        if need!(s.ask_whether(is_it)) {
+            return Next::Tail(Invoke {
+                callee: function,
+                this,
+                new_target: if new_target == callee {
+                    function
+                } else {
+                    new_target
+                },
+                arguments: Args::of_row(s.mem, row),
+            });
+        }
+    }
+    let mut all = vec![callee, this];
+    let given = s.mem.get(Row::at(row)).cells;
+    all.extend((0..given.len()).filter_map(|i| given.get(s.mem, i)));
+    Assumed::Called.mark(s.mem, s.interpreter.path);
+    Next::Return(unknown::derived(s.mem, &all, Value::HOLE))
 }

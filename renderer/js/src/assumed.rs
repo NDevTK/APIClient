@@ -31,6 +31,7 @@ assumed! {
     MapKey = "an unknown as a key of a map or a set",
     Compared = "an object compared with an unknown",
     Member = "a member of a literal whose key is unknown",
+    Called = "what a function does that is unknown",
     This = "a function whose `this` is unknown",
     Pattern = "a regular expression whose pattern is unknown",
     Json = "the members of an unknown JSON text",

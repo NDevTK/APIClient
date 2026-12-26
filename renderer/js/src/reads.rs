@@ -2,6 +2,7 @@
 //! question about one of the two, so that every text answers it by what it holds.
 
 use crate::assumed::Assumed;
+use crate::builtins::map::among_numbers;
 use crate::convert::integer;
 use crate::keys::TEXTS;
 use crate::machine::{A, B, C, D, E, Early, Machine, Next, OWN, Operands, Step, operands};
@@ -10,7 +11,7 @@ use crate::need;
 use crate::object::{Class, ObjectValue, Row};
 use crate::operate;
 use crate::pattern;
-use crate::property::{Got, Key, array_elements};
+use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, Store};
@@ -396,9 +397,25 @@ pub(crate) fn among(step: &mut Step<'_, '_>, v: Value, names: &[Value]) -> Early
 }
 
 /// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has
-/// such a property is asked of the path, and only then which one it is. The object and the key, and then the cells of `named`.
+/// such a property is asked of the path, and only then which one it is. An unknown number is asked for among the elements. The object and the
+/// key, and then the cells of `named`.
 pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
-    let from = step.at(A);
+    let (from, key) = (step.at(A), step.at(B));
+    if step.stage() == 0 && example(step.mem, key).is_some_and(|v| v.as_number().is_some()) {
+        let sort = need!(step.ask_sort(key));
+        let elements = from.as_object().and_then(|r| elements(step.mem, r));
+        let elements = elements.filter(|of| step.mem.get(*of).sparse.is_none());
+        if let (Some(Sort::Number), Some(elements)) = (sort, elements) {
+            let list = step.mem.get(elements).list;
+            let is_there = |i: &u32| list.get(step.mem, *i).is_some_and(|v| v != Value::HOLE);
+            let numbers: Vec<f64> = (0..list.len()).filter(is_there).map(f64::from).collect();
+            step.work.charge(numbers.len() as u64);
+            return match need!(among_numbers(step, key, numbers)) {
+                Some(index) => Next::Become(Machine::GetValue, operands([from, index])),
+                None => Next::Return(Value::UNDEFINED),
+            };
+        }
+    }
     match need!(named(step, false)) {
         // It stands in the object under the unknown itself, where only a value was put.
         Some(name) if known(step.mem, name).is_none() => {

@@ -585,7 +585,11 @@ pub(crate) fn place(s: &mut Step<'_, '_>, map: Ref<Map>, cell: usize) -> Early<P
 }
 
 /// Which of the numbers an unknown one is on this path, or none of them.
-fn among_numbers(s: &mut Step<'_, '_>, v: Value, mut numbers: Vec<f64>) -> Early<Option<Value>> {
+pub(crate) fn among_numbers(
+    s: &mut Step<'_, '_>,
+    v: Value,
+    mut numbers: Vec<f64>,
+) -> Early<Option<Value>> {
     if numbers.iter().any(|number| number.is_nan()) {
         // No comparison finds NaN.
         Assumed::MapKey.mark(s.mem, s.interpreter.path);
