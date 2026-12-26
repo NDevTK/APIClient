@@ -475,7 +475,12 @@ impl<'a> Step<'a> {
             Gather::resumed(store, mem, parser.ropes[i], start, end)
         };
         let mut reference = [0; 32];
-        for (eight, word) in reference.chunks_exact_mut(8).zip(parser.reference) {
+        for (eight, word) in reference
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(parser.reference)
+        {
             eight.copy_from_slice(&word.to_le_bytes());
         }
         let attributes = (0..parser.attributes.len())
@@ -549,8 +554,8 @@ impl<'a> Step<'a> {
         }
         let attributes = List::default().extend(self.mem, self.attributes.iter().copied());
         let mut reference = [0; 4];
-        for (word, eight) in reference.iter_mut().zip(self.reference.chunks_exact(8)) {
-            *word = u64::from_le_bytes(eight.try_into().expect("eight bytes"));
+        for (word, eight) in reference.iter_mut().zip(self.reference.as_chunks::<8>().0) {
+            *word = u64::from_le_bytes(*eight);
         }
         let parser = self.mem.edit(self.parser);
         parser.state = self.state as u8;
