@@ -19,6 +19,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Input, Opens};
 use apiclient_messages::{Document, Field, On, Paths, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
+use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused};
@@ -685,7 +686,7 @@ impl Solving {
         page.solver.iter_mut().for_each(Worker::end);
         eprintln!(
             "[host] @SOLVERPAUSED {}",
-            serde_json::json!({"url": page.document.url, "shown": Some(id) == shown})
+            json_object!("url": &page.document.url, "shown": Some(id) == shown)
         );
         true
     }

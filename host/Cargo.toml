@@ -23,7 +23,6 @@ apiclient-net.workspace = true
 apiclient-net-stack.workspace = true
 apiclient-renderer.workspace = true
 apiclient-zone.workspace = true
-serde_json.workspace = true
 crypto.workspace = true
 url.workspace = true
 cookie_jar.workspace = true

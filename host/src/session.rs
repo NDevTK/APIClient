@@ -348,7 +348,7 @@ impl Session {
                 self.unload();
                 eprintln!(
                     "[host] @ERRORDOCUMENT {}",
-                    serde_json::json!({"url": entry.address, "why": why})
+                    json_object!("url": &entry.address, "why": &why)
                 );
                 self.history.finalize(entry);
                 if let Some(view) = &mut self.view {
@@ -403,7 +403,7 @@ impl Session {
         }
         eprintln!(
             "[host] @SOLVING {}",
-            serde_json::json!({"url": url, "solved": self.solved.is_some()})
+            json_object!("url": url, "solved": self.solved.is_some())
         );
     }
 
@@ -479,10 +479,7 @@ impl Session {
             // Residual. Not covered: the icon of a page. The next diff builds: its request by the zone, a sandbox that decodes it, and its
             // place on the tab. Absence shows as: a tab with a title alone.
             Did::ContentLoaded | Did::Icon { .. } => {}
-            Did::Loaded => eprintln!(
-                "[host] @LOADED {}",
-                serde_json::json!({"url": document.url})
-            ),
+            Did::Loaded => eprintln!("[host] @LOADED {}", json_object!("url": &document.url)),
             Did::Cookie { cookie } => self.zone.document_sets_cookie(&document, &cookie),
             Did::Stored { area, key, value } => {
                 let (key, value) = (key.as_deref(), value.as_deref());
@@ -539,7 +536,7 @@ impl Session {
         if let Some(why) = why {
             eprintln!(
                 "[host] @STAYS {}",
-                serde_json::json!({"url": document.url, "address": address, "why": why})
+                json_object!("url": &document.url, "address": address, "why": why)
             );
             return;
         }
@@ -590,7 +587,7 @@ impl Session {
         if let Some(slices) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                serde_json::json!({"url": document.url, "slices": slices})
+                json_object!("url": &document.url, "slices": slices)
             );
         }
     }
@@ -600,7 +597,7 @@ impl Session {
         let what = if gone.is_visits { "PAGE" } else { "SOLVER" };
         eprintln!(
             "[host] @{what}GONE {}",
-            serde_json::json!({"url": document.url, "why": gone.why})
+            json_object!("url": &document.url, "why": &gone.why)
         );
         if let Some(view) = &mut self.view {
             view.changed = true;
@@ -620,9 +617,9 @@ impl Session {
             solving::Said::Record(row) => {
                 eprintln!(
                     "[host] @RECORD {}",
-                    serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
-                                       "method": row.method, "address": row.address, "resolved": row.resolved,
-                                       "provenance": format!("{:?}", row.provenance)})
+                    json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
+                                       "method": &row.method, "address": &row.address, "resolved": row.resolved.as_ref(),
+                                       "provenance": format!("{:?}", row.provenance))
                 );
                 let speaker = Speaker {
                     top_level_site: site_of_origin(&document.origin),
@@ -640,13 +637,13 @@ impl Session {
                 if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        serde_json::json!({"url": document.url, "what": what, "on": format!("{on:?}")})
+                        json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
                     );
                 }
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
-                serde_json::json!({"url": document.url, "what": what, "on": format!("{on:?}")})
+                json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
             ),
         }
     }
@@ -881,7 +878,7 @@ impl Session {
                 if let Err(why) = view.panel.act(intent, &seen.panel) {
                     eprintln!(
                         "[host] @PANELREFUSED {}",
-                        serde_json::json!({"intent": format!("{intent:?}"), "why": why})
+                        json_object!("intent": format!("{intent:?}"), "why": why)
                     );
                 }
             }
@@ -1058,20 +1055,18 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                 .last()
                 .expect("a new shape is the last request");
             let status = match &r.outcome {
-                ObservedOutcome::Answered { status, .. } => Some(status),
+                ObservedOutcome::Answered { status, .. } => Some(*status),
                 ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
             };
             eprintln!(
                 "[host] @OBSERVED {}",
-                serde_json::json!({
-                    "kind": r.kind.token(),
-                    "method": row.key.method, "origin": row.key.origin,
+                json_object!("kind": r.kind.token(),
+                    "method": &row.key.method, "origin": &row.key.origin,
                     "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
                     "request": row.requests.len(), "status": status, "redirected": r.redirected,
-                    "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                    "params": r.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                     "body": r.body.is_some(),
-                    "operation": row.key.operation.as_ref().map(|o| &o.value),
-                })
+                    "operation": row.key.operation.as_ref().map(|o| o.value.clone()))
             );
         }
     }
