@@ -9,7 +9,7 @@ use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
-use crate::queue::Rank;
+use crate::queue::{Rank, To};
 use crate::step::{self, ATTACKER};
 use crate::trail::Trail;
 use crate::units;
@@ -44,6 +44,10 @@ pub(crate) struct Attack {
 }
 
 impl Attack {
+    pub fn count_acts(&self) -> usize {
+        self.of.way.count_acts()
+    }
+
     /// Lets the worlds go that are kept for it.
     pub fn let_go(&self) {
         self.of.way.let_go();
@@ -432,6 +436,8 @@ impl Explorer<'_> {
             self.leads(&way, steps.clone(), "1", at);
         }
         self.attacks += 1;
+        let arm = self.queue.arm(To::Site(site.clone()));
+        let rank = Rank::of([arm].into(), &way);
         self.seek_attack(Attack {
             number: self.attacks,
             payload: Text::from(""),
@@ -444,7 +450,7 @@ impl Explorer<'_> {
             }),
             turn: 0,
             is_open: false,
-            rank: Rank::default(),
+            rank,
         });
     }
 

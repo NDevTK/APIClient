@@ -496,12 +496,19 @@ impl<'s> Pages<'s> {
         })
     }
 
-    /// The elements that a click of the person does something at: where each stands, and a selector for it.
-    pub fn takes_clicks(&mut self, world: &mut World) -> Vec<(Vec<u32>, String)> {
+    /// Whether the page's own document is there with all that it was loaded with.
+    pub fn is_loaded(&self, world: &World) -> bool {
+        let top = world.mem.get(world.anchor::<Page>()).top;
+        world.mem.get(top).phase == Phase::Done as u32
+    }
+
+    /// The elements that a click of the person does something at: where each stands, a selector for it, and its kind.
+    pub fn takes_clicks(&mut self, world: &mut World) -> Vec<(Vec<u32>, String, Name)> {
         let all = self.at_top(world, person::takes_clicks);
         let of = |r| {
             let selector = person::selector(self.store, &world.mem, r);
-            (person::place(&world.mem, r), selector)
+            let kind = person::kind(self.store, &world.mem, r);
+            (person::place(&world.mem, r), selector, kind)
         };
         all.into_iter().map(of).collect()
     }

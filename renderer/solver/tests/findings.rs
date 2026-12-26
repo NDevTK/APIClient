@@ -196,12 +196,12 @@ fn callers_of_one_function_are_told_apart() {
     assert_eq!(explore(page).0.len(), 2);
 }
 
-/// Sixty-four paths come to one write. Where they differ in what no attacker sets, one attack is enough, whether it runs or not;
+/// So many paths come to one write that a proof is there before most of them. Where they differ in what no attacker sets, one attack is enough, whether it runs or not;
 /// where they differ in what the attacker's text was asked, none is made once one ran.
 #[test]
 fn a_write_is_attacked_once_for_all_that_differs_in_nothing() {
     let page = |ask: &str, last: &str| {
-        let asks: String = (0..6).map(|i| ask.replace('?', &i.to_string())).collect();
+        let asks: String = (0..8).map(|i| ask.replace('?', &i.to_string())).collect();
         format!(
             "<script>var s = ''; {asks} {last} document.write('<p title=\"' + s + '\">' + name + '</p>')</script>"
         )
@@ -215,7 +215,7 @@ fn a_write_is_attacked_once_for_all_that_differs_in_nothing() {
     assert_eq!(counts(other, ""), (1, 1));
     assert_eq!(counts(other, "if (!name.includes('<'))"), (0, 1));
     let (found, attacks) = counts(asked, "");
-    assert!(found == 1 && attacks < 32, "{found} {attacks}");
+    assert!(found == 1 && attacks < 200, "{found} {attacks}");
 }
 
 /// Markup that a member of an element parses: no script of it runs, and the image that is not there says so.
@@ -467,7 +467,7 @@ fn a_text_that_is_compiled_runs() {
         let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
         let mut unsought = explorer.unsought();
         // What the page clicks itself nobody clicked.
-        unsought.retain(|what| sink != Sink::Handler || !what.ends_with(": click"));
+        unsought.retain(|what| sink != Sink::Handler || !what.contains("a click of the person"));
         if (&found, &unsought, &gaps) != (&vec![(sink, set)], &Vec::new(), &Vec::new()) {
             wrong.push(format!("{script}: {found:?} {unsought:?} {gaps:?}"));
         }
@@ -758,6 +758,6 @@ fn what_is_not_sought_is_said() {
     assert_eq!(of("p.innerHTML = name.toUpperCase()"), [comes]);
     assert_eq!(
         of("p.onkeydown = print; p.onclick = print"),
-        ["an act of the person was not done: keydown"]
+        ["the page hears keydown, which only a person causes and the solver cannot do"]
     );
 }

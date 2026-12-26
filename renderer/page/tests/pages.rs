@@ -552,7 +552,7 @@ fn a_click_is_done_with_the_pointer_or_by_the_keys() {
                 said.push(printed.join(" "));
                 let clicks =
                     clicks.get_or_insert_with(|| pages.takes_clicks(&mut world).into_iter());
-                let Some((place, selector)) = clicks.next() else {
+                let Some((place, selector, _)) = clicks.next() else {
                     break;
                 };
                 assert!(pages.click(&mut world, &place), "it stands there");
