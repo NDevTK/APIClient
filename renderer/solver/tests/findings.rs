@@ -228,6 +228,11 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "d.insertAdjacentHTML('beforeend', text)",
             Sink::InsertAdjacentHtml,
         ),
+        ("d.setHTMLUnsafe(text)", Sink::SetHtmlUnsafe),
+        (
+            "document.createRange().createContextualFragment(text)",
+            Sink::ContextualFragment,
+        ),
     ] {
         let page = format!(
             "<div id=d></div><script>var d = document.getElementById('d'),

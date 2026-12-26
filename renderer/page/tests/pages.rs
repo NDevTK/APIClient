@@ -12,7 +12,7 @@ use renderer_js::store::Name;
 use renderer_js::text;
 use renderer_layout::lines::{Metrics, There};
 use renderer_layout::style::TextStyle;
-use renderer_page::{Answer, By, Faces, Leaves, Pages, Rest, Visit};
+use renderer_page::{Answer, By, Faces, Gives, Leaves, Pages, Rest, Visit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -144,12 +144,12 @@ fn a_member_that_parses_says_where_its_text_goes() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
-            Rest::Write { sink, parser, text } => {
+            Rest::Write { by, parser, text } => {
                 let other = world.fork();
                 let mine = world.switch(other);
                 let place = pages.place_behind(&mut world, parser, text);
                 drop(world.switch(mine));
-                places.push((store.text(sink).to_string(), place));
+                places.push((by, place));
             }
             Rest::Done => break,
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
@@ -162,14 +162,11 @@ fn a_member_that_parses_says_where_its_text_goes() {
         quote: Some(b'\''),
     };
     let expected = [
-        ("innerHTML", value),
-        ("outerHTML", Place::Text(Name::TEXTAREA)),
-        ("insertAdjacentHTML", Place::Comment),
+        (Gives::Inner, value),
+        (Gives::Outer, Place::Text(Name::TEXTAREA)),
+        (Gives::Adjacent, Place::Comment),
     ];
-    assert_eq!(
-        places,
-        expected.map(|(sink, place)| (sink.to_owned(), place))
-    );
+    assert_eq!(places, expected);
     let printed = &pages.interpreter.printed;
     assert!(
         printed[0].starts_with("<body><textarea></textarea><script>"),

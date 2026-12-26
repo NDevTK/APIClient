@@ -83,21 +83,48 @@ pub fn html<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Html {
     &mut thread(interpreter).html
 }
 
-/// The parser that markup from script goes to, and the text, where the host is asked before one reads: `Rest::Host` has the
-/// member's name and this value, and none for anything else that a host is asked.
-pub fn asked(mem: &Mem, value: Value) -> Option<(Ref<Parser>, Value)> {
+/// A member by which a script gives a parser its text. Who runs the page is told which, and has an arm for each.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gives {
+    /// document.write() and writeln(), into the page's own parser.
+    Write,
+    /// The setter of innerHTML, of an element or of a shadow root.
+    Inner,
+    Outer,
+    Adjacent,
+    /// setHTMLUnsafe().
+    Unsafe,
+    /// createContextualFragment(), whose scripts run once they are in a document.
+    Contextual,
+}
+
+impl Gives {
+    const ALL: [Gives; 6] = [
+        Gives::Write,
+        Gives::Inner,
+        Gives::Outer,
+        Gives::Adjacent,
+        Gives::Unsafe,
+        Gives::Contextual,
+    ];
+}
+
+/// The member, the parser that markup from script goes to, and the text, where the host is asked before one reads: `Rest::Host` has this
+/// value, and none for anything else that a host is asked.
+pub fn asked(mem: &Mem, value: Value) -> Option<(Gives, Ref<Parser>, Value)> {
     let row = value.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(row).cells;
-    if cells.len() != 2 {
+    if cells.len() != 3 {
         return None;
     }
-    let of = |at| cells.get(mem, at).expect("two values");
+    let of = |at| cells.get(mem, at).expect("three values");
     let parser = of(0).as_handle::<{ tag::STATE }, Parser>();
-    Some((parser.expect("a parser"), of(1)))
+    let by = Gives::ALL[of(2).as_int().expect("one of them") as usize];
+    Some((by, parser.expect("a parser"), of(1)))
 }
 
 /// HTML §13.4 Parsing HTML fragments: the fragment that the text in `C` makes in the context `A`, whose nodes have the document
-/// of the node in `B`. `D` is the name of the member that asks, and `E` is true where templates in the text may be shadow roots. The
+/// of the node in `B`. `D` is which of `Gives` asks, and `E` is true where templates in the text may be shadow roots. The
 /// host sees the parser before it reads.
 pub fn parse(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
@@ -114,9 +141,10 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         let parser = html(s.interpreter).fragment(store, s.mem, context, start);
         let parser = Value::handle::<{ tag::STATE }, _>(parser);
         s.set(PARSER, parser);
-        let given = List::default().extend(s.mem, [parser, s.at(C)]);
+        let given = List::default().extend(s.mem, [parser, s.at(C), s.at(D)]);
         let given = Value::handle::<{ tag::STATE }, _>(Row::of(s.mem, given));
-        return s.run(Machine::Host, [s.at(D), given], D, 1);
+        let member = Value::name(store.name("markup").0);
+        return s.run(Machine::Host, [member, given], D, 1);
     }
     let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
     let parser = parser.expect("made in the first stage");
@@ -202,10 +230,10 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// Runs `parse` on the argument `given` for the member of this name, with the fragment in the cell `into`.
+/// Runs `parse` on the argument `given` for this member, with the fragment in the cell `into`.
 fn fragment(
     s: &mut Step<'_, '_>,
-    name: &str,
+    by: Gives,
     [context, target]: [Ref<Node>; 2],
     given: usize,
     into: usize,
@@ -219,7 +247,7 @@ fn fragment(
         Value::object(context),
         Value::object(target),
         s.given(given),
-        Value::name(store.name(name).0),
+        Value::int(by as i32),
         Value::boolean(shadow_roots),
     ];
     s.run(web(store).parse, given, into, 1)
@@ -238,7 +266,7 @@ pub fn contextual(
         let (document, name) = (s.mem.get(r).owner(), QName::html(Name::BODY));
         node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0)
     });
-    fragment(s, "createContextualFragment", [context, r], 0, into, false)
+    fragment(s, Gives::Contextual, [context, r], 0, into, false)
 }
 
 /// The body element that stands for a context that markup cannot have.
@@ -270,12 +298,11 @@ fn set_inner(s: &mut Step<'_, '_>, is_unsafe: bool) -> Next {
         } else {
             this
         };
-        let name = if is_unsafe {
-            "setHTMLUnsafe"
-        } else {
-            "innerHTML"
+        let by = match is_unsafe {
+            true => Gives::Unsafe,
+            false => Gives::Inner,
         };
-        return fragment(s, name, [context, target], 0, OWN, is_unsafe);
+        return fragment(s, by, [context, target], 0, OWN, is_unsafe);
     }
     let new = s.object(OWN);
     tree::replace_all(s, new, target)
@@ -304,7 +331,7 @@ fn set_outer(s: &mut Step<'_, '_>) -> Next {
                 Kind::Element => parent,
                 _ => body(s),
             };
-            fragment(s, "outerHTML", [context, parent], 0, NEW, false)
+            fragment(s, Gives::Outer, [context, parent], 0, NEW, false)
         }
         1 => {
             keep_around(s, this);
@@ -381,7 +408,7 @@ fn insert_adjacent(s: &mut Step<'_, '_>) -> Next {
         } else {
             body(s)
         };
-        return fragment(s, "insertAdjacentHTML", [context, parent], 1, OWN, false);
+        return fragment(s, Gives::Adjacent, [context, parent], 1, OWN, false);
     }
     let node = s.mem.get(this);
     let before = match place {
