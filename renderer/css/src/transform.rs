@@ -95,7 +95,7 @@ impl Matrix {
         ])
     }
 
-    pub(crate) fn shift([x, y, z]: [f64; 3]) -> Matrix {
+    pub fn shift([x, y, z]: [f64; 3]) -> Matrix {
         let mut own = Matrix::IDENTITY;
         own.0[3] = [x, y, z, 1.0];
         own
@@ -109,7 +109,7 @@ impl Matrix {
     }
 
     /// `rotate3d()`: nothing turns around no axis.
-    fn turn(axis: [f64; 3], degrees: f64) -> Matrix {
+    pub fn turn(axis: [f64; 3], degrees: f64) -> Matrix {
         let long = axis.iter().map(|side| side * side).sum::<f64>().sqrt();
         if long == 0.0 {
             return Matrix::IDENTITY;

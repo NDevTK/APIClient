@@ -1,4 +1,4 @@
-//! Draws each page of `pictures/` with its frames and expects every pixel that Chrome had: renderer/paint/tests/pictures.mjs asked it.
+//! Draws each page of `pictures/` with its frames and its canvases and expects the pixels that Chrome had: renderer/paint/tests/pictures.mjs asked it.
 
 use raster::Tile;
 use raster::list::Picture;
@@ -46,7 +46,8 @@ fn answer(faces: &Shared) {
     }
 }
 
-fn check(markup: &str, expected: &str) {
+/// Each colour is off by so much at most.
+fn check(markup: &str, expected: &str, most: u8) {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let faces = Shared::default();
@@ -60,6 +61,12 @@ fn check(markup: &str, expected: &str) {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
             Rest::Done => break,
             rest => panic!("{rest:?}"),
         }
@@ -93,7 +100,7 @@ fn check(markup: &str, expected: &str) {
         let rows = tile.pixels.chunks(SIZE[0] as usize);
         for (y, (ours, theirs)) in rows.zip(expected.lines().skip(1)).enumerate() {
             for (x, (ours, theirs)) in ours.iter().zip(row(theirs)).enumerate() {
-                if ours[..3] != theirs {
+                if (0..3).any(|i| ours[i].abs_diff(theirs[i]) > most) {
                     wrong.push(format!("{x},{y}: {ours:?}, not {theirs:?}"));
                 }
             }
@@ -107,5 +114,12 @@ fn check(markup: &str, expected: &str) {
 #[test]
 fn frames_show_their_documents() {
     let markup = include_str!("pictures/frames.html");
-    check(markup, include_str!("pictures/frames.txt"));
+    check(markup, include_str!("pictures/frames.txt"), 0);
+}
+
+#[test]
+fn canvases_show_what_was_drawn_on_them() {
+    let markup = include_str!("pictures/canvas.html");
+    // Chrome lays the picture of a canvas on a page by SkRasterPipeline, which rounds the products of what can be seen through otherwise.
+    check(markup, include_str!("pictures/canvas.txt"), 1);
 }

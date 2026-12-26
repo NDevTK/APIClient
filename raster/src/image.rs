@@ -83,21 +83,35 @@ impl Album {
         pixels
     }
 
-    fn picture(&self, image: u32) -> Option<Arc<Pixels>> {
-        self.keep((image, None), &|| (self.make)(image))
+    fn picture(&self, of: &Source) -> Option<Arc<Pixels>> {
+        match of {
+            Source::Named(image) => self.keep((*image, None), &|| (self.make)(*image)),
+            Source::Own(pixels) => Some(pixels.clone()),
+        }
     }
 
-    fn made(&self, image: u32, making: Making, make: &dyn Fn() -> Pixels) -> Arc<Pixels> {
-        let made = self.keep((image, Some(making)), &|| Some(make()));
+    fn made(&self, of: &Source, making: Making, make: &dyn Fn() -> Pixels) -> Arc<Pixels> {
+        let Source::Named(image) = of else {
+            return Arc::new(make());
+        };
+        let made = self.keep((*image, Some(making)), &|| Some(make()));
         made.expect("something is made of any picture")
     }
+}
+
+/// Which picture it is.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Source {
+    /// That of a file, which the `Album` knows by this number.
+    Named(u32),
+    /// One that the list has with it, a canvas.
+    Own(Arc<Pixels>),
 }
 
 /// A part of a picture, stretched over the rectangle that is its item's shape.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Stretched {
-    /// The picture's name, which `Images` knows.
-    pub image: u32,
+    pub image: Source,
     /// How large the picture is taken to be, whatever it has of pixels.
     pub size: [f32; 2],
     /// In that size, and within it.
@@ -331,7 +345,7 @@ pub struct Made {
 impl Made {
     /// `to` is where the part goes, and `matrix` leads from there to the pixels of the tile. None where nothing is drawn.
     pub(crate) fn new(album: &Album, of: &Stretched, to: Rect, matrix: &Matrix) -> Option<Made> {
-        let pixels = album.picture(of.image)?;
+        let pixels = album.picture(&of.image)?;
         let more = [0, 1].map(|axis| pixels.size[axis] as f32 / of.size[axis]);
         let from = Rect::new(
             of.from.left * more[0],
@@ -377,7 +391,7 @@ impl Made {
                 seen: [0, 0, size[0], size[1]],
             };
             let whole = pixels.clone();
-            pixels = album.made(of.image, making, &|| whole.part(part).scaled(size));
+            pixels = album.made(&of.image, making, &|| whole.part(part).scaled(size));
             let by = [0, 1].map(|axis| size[axis] as f32 / own[axis] as f32);
             let (left, top) = (from.left - part.left as f32, from.top - part.top as f32);
             let (width, height) = (from.right - from.left, from.bottom - from.top);
@@ -394,7 +408,7 @@ impl Made {
             local = local.after(&Matrix::shift(seen.left as f32, seen.top as f32));
             making.seen = sides(seen);
             let whole = pixels.clone();
-            pixels = album.made(of.image, making, &|| whole.part(seen));
+            pixels = album.made(&of.image, making, &|| whole.part(seen));
         }
         let inverse = matrix.after(&local).inverse()?;
         let sampler = Sampler::new(pixels.size, inverse, of.is_smooth);
@@ -421,9 +435,33 @@ impl Made {
             }
         }
         if self.alpha < 255 {
-            let part = u32::from(self.alpha) + 1;
-            let less = |v: &mut u8| *v = ((u32::from(*v) * part) >> 8) as u8;
-            to.as_flattened_mut().iter_mut().for_each(less);
+            let alpha = u32::from(self.alpha);
+            let less = |v: u8| match self.is_straight() {
+                true => (u32::from(v) * (alpha + 1)) >> 8,
+                false => (u32::from(v) * alpha + 255) >> 8,
+            };
+            let all = to.as_flattened_mut().iter_mut();
+            all.for_each(|v| *v = less(*v) as u8);
         }
+    }
+
+    /// The pixels of a row laid on others where each has one of its own and all are as faint: SkBlendARGB32, which has more of their
+    /// digits than what lays a faint row. Whether it is so.
+    pub(crate) fn lay(&self, [x, y]: [i32; 2], pixels: &mut [Pixel]) -> bool {
+        let of = &self.sampler.inverse;
+        let is_shift = of.is_straight() && of.a == 1.0 && of.d == 1.0;
+        if self.alpha == 255 || !is_shift || [of.e, of.f] != [of.e.trunc(), of.f.trunc()] {
+            return false;
+        }
+        let by = u32::from(self.alpha) + 1;
+        let (left, top) = (x + of.e as i32, y + of.f as i32);
+        for (x, pixel) in (left..).zip(pixels) {
+            let own = self.pixels.at(x, top);
+            let rest = 0xFFFF - u32::from(own[3]) * by;
+            let rest = (rest + (rest >> 8)) >> 8;
+            let of = |i: usize| (u32::from(own[i]) * by + u32::from(pixel[i]) * rest) >> 8;
+            *pixel = [0, 1, 2, 3].map(|i| of(i) as u8);
+        }
+        true
     }
 }

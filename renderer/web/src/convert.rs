@@ -382,7 +382,11 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
             Type::Callback | Type::Handler => mem.get(r).is_callable(),
             _ => false,
         };
-        if let Some(picked) = find(&is_of) {
+        let is_in = |of: Type| match of {
+            Type::Union(members) => members.iter().any(|of| is_of(TYPES[*of as usize])),
+            of => is_of(of),
+        };
+        if let Some(picked) = find(&is_in) {
             return picked;
         }
         if find(&|of| matches!(of, Type::Sequence(_) | Type::Frozen(_))).is_some() {
@@ -526,7 +530,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
         // §3.2.17 Dictionary types.
         Type::Fields(of) => match stage {
             1 => {
-                let out = Row::value(Row::of(s.mem, List::default()));
+                let out = Row::of(s.mem, List::default());
+                s.mem.edit(out).is_dictionary = 1;
+                let out = Row::value(out);
                 s.set(OUT, out);
                 s.set_number(AT, 0.0);
                 s.to(2)

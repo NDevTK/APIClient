@@ -117,6 +117,9 @@ record! {
         pub open: u32,
         /// How many tasks were queued.
         pub order: f64,
+        /// How often something was drawn on a canvas.
+        pub drawn: u32,
+        gap3: u32,
     }
 }
 
@@ -742,6 +745,13 @@ pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));
     tasks::queue(interpreter, mem, web(interpreter.store).resizes, [given]);
+}
+
+/// Something was drawn on a canvas, which changes what the page shows and no box of it.
+pub fn drew(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    let of = mem.edit(site);
+    of.drawn = of.drawn.wrapping_add(1);
 }
 
 /// The origin as the page's address says it, whoever holds that.

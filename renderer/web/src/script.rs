@@ -2,6 +2,7 @@
 //! waits for the answer, and what it was for goes on then.
 
 use crate::address::{self, Resolved};
+use crate::canvas;
 use crate::element;
 use crate::frames;
 use crate::given::{Given, GivenText};
@@ -109,6 +110,7 @@ pub fn changed(
     image::changed(interpreter, mem, r, name);
     frames::changed(interpreter, mem, r, name);
     player::changed(interpreter, mem, r, name, is_set);
+    canvas::changed(interpreter, mem, r, name);
     if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
             let prepared = prepare(interpreter, mem, r, false);

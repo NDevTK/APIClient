@@ -1221,6 +1221,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-canvas"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "math",
+ "raster",
+ "renderer-css",
+]
+
+[[package]]
 name = "renderer-compile"
 version = "0.0.0"
 dependencies = [
@@ -1360,6 +1370,7 @@ dependencies = [
  "math",
  "raster",
  "renderer-base",
+ "renderer-canvas",
  "renderer-content",
  "renderer-css",
  "renderer-dom",
@@ -1415,7 +1426,9 @@ dependencies = [
  "crypto",
  "fonts",
  "math",
+ "raster",
  "renderer-base",
+ "renderer-canvas",
  "renderer-compile",
  "renderer-content",
  "renderer-css",

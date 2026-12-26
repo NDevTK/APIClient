@@ -561,7 +561,7 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let reads = interpreter.thread.downcast_ref::<Thread>();
     let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
-        Some(reply) if is_image => match reads.and_then(|reads| reads(reply.body)) {
+        Some(reply) if is_image => match reads.and_then(|reads| reads.read(reply.body)) {
             Some((size, name)) => image(mem, size, name),
             None => Value::NULL,
         },

@@ -1,4 +1,4 @@
-//! compositing-1 §9.1 Porter Duff compositing operators, §10.1 Separable blend modes and §10.2 Non-separable blend modes, with the numbers
+//! compositing-1 §9.1 The Porter Duff Compositing Operators, §10.1 Separable blend modes and §10.2 Non-separable blend modes, with the numbers
 //! that Skia has for them in `SkRasterPipeline_opts.h`: of eight bits where all it does is there with those, and else of single floats.
 
 use crate::lanes::alone as fused;

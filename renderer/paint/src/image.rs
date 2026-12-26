@@ -1,17 +1,17 @@
 //! css-images-3 §5 Sizing: where the picture of a replaced element goes, as ImagePainter::PaintReplaced has it.
 //!
-//! Residual. Not covered: `object-view-box`, `image-orientation: none`, an image that did not come, with its frame and its text, and what
-//! else is replaced than an image. The next diffs build: the words and the broken picture as boxes of the element's own shadow tree, and
-//! a canvas, an SVG and a video as the images they show. Absence shows as: `what a <…> shows` among the gaps, and an empty place where
+//! Residual. Not covered: `object-view-box`, `image-orientation: none`, an image that did not come, with its frame and its text, and an
+//! SVG or a video. The next diffs build: the words and the broken picture as boxes of the element's own shadow tree, and the last two as
+//! the images they show. Absence shows as: `what a <…> shows` among the gaps, and an empty place where
 //! Chrome has a frame.
 
 use crate::paint::pixels;
 use crate::style::has;
-use raster::image::Stretched;
+use raster::image::{Source, Stretched};
 use raster::path::Rect;
 use renderer_css::style::{Computed, Style};
 use renderer_layout::fragment::Point;
-use renderer_layout::tree::{Natural, Pictured};
+use renderer_layout::tree::Natural;
 use renderer_layout::unit::LayoutUnit;
 
 /// §5.5 `object-fit` and §5.6 `object-position`: the place of what has this size in the content box.
@@ -50,10 +50,12 @@ fn fitted(style: &Style, natural: Point, [at, size]: [Point; 2]) -> [Point; 2] {
 }
 
 /// The picture, and the whole pixels that it is drawn over. None where nothing of it shows.
-pub fn placed(style: &Style, natural: &Natural, content: [Point; 2]) -> Option<(Rect, Stretched)> {
-    let Pictured::Image(image) = natural.shows else {
-        return None;
-    };
+pub fn placed(
+    style: &Style,
+    natural: &Natural,
+    image: Source,
+    content: [Point; 2],
+) -> Option<(Rect, Stretched)> {
     let size = natural.size.map(|side| side.unwrap_or(LayoutUnit::ZERO));
     let [at, own] = fitted(style, size, content);
     let whole = pixels(at, own);

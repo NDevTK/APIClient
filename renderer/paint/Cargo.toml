@@ -9,9 +9,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-fonts.workspace = true
 math.workspace = true
 raster.workspace = true
+renderer-canvas.workspace = true
 renderer-base.workspace = true
 renderer-css.workspace = true
 renderer-layout.workspace = true
@@ -20,6 +20,7 @@ renderer-faces.workspace = true
 renderer-heap.workspace = true
 
 [dev-dependencies]
+fonts.workspace = true
 renderer-content.workspace = true
 renderer-html.workspace = true
 renderer-js.workspace = true

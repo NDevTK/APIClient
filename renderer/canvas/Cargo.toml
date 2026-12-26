@@ -1,0 +1,15 @@
+# What a 2D canvas draws: from paths, colours and texts to pixels, without a page.
+[package]
+name = "renderer-canvas"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fonts.workspace = true
+math.workspace = true
+raster.workspace = true
+renderer-css.workspace = true

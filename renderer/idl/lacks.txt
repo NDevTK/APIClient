@@ -175,6 +175,8 @@ Text.convertPointFromNode
 Text.convertQuadFromNode
 Text.convertRectFromNode
 Text.getBoxQuads
+TextMetrics.emHeightAscent
+TextMetrics.emHeightDescent
 Window.fence
 Window.getDigitalGoodsService
 Window.maximize

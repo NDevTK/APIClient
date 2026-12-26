@@ -1,6 +1,6 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
-use crate::images::Files;
+use crate::images::{Asked, Files};
 use crate::visit::{Found, Told, did, done};
 use apiclient_messages::visit::{Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
@@ -132,7 +132,7 @@ impl<'s> Document<'s> {
             let mut explorer = Explorer::new(store, markup, &found.visit(is_visit));
             explorer.measures_with(Box::new(faces.clone()));
             let files = files.clone();
-            explorer.reads_images_with(Box::new(move |file| files.read(file)));
+            explorer.reads_images_with(Box::new(Asked(files)));
             if is_visit {
                 explorer.paints_with(faces.clone());
             }

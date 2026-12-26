@@ -41,6 +41,9 @@ const INTERFACES = `
   Blob
   BroadcastChannel
   ByteLengthQueuingStrategy
+  CanvasGradient
+  CanvasPattern
+  CanvasRenderingContext2D
   CDATASection
   Cache
   CaretPosition
@@ -96,7 +99,11 @@ const INTERFACES = `
   DocumentType
   DOMException
   DOMImplementation
+  DOMMatrix
+  DOMMatrixReadOnly
   DOMParser
+  DOMPoint
+  DOMPointReadOnly
   DOMRect
   DOMRectList
   DOMRectReadOnly
@@ -128,6 +135,7 @@ const INTERFACES = `
   HTMLOptionsCollection
   IDB*
   IdleDeadline
+  ImageData
   InputEvent
   IntersectionObserver
   IntersectionObserverEntry
@@ -163,6 +171,7 @@ const INTERFACES = `
   NodeRange
   Notification
   PageTransitionEvent
+  Path2D
   Performance
   PerformanceEntry
   PerformanceMark
@@ -223,6 +232,7 @@ const INTERFACES = `
   TextDecoderStream
   TextEncoder
   TextEncoderStream
+  TextMetrics
   TimeRanges
   VideoPlaybackQuality
   ToggleEvent

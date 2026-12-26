@@ -410,6 +410,15 @@ fn read(items: &[Item], values: &Values) -> Option<Color> {
     })
 }
 
+/// What a computed colour of any space is in sRGB, as bytes of red, green, blue and alpha: each component is cut to what a byte says.
+/// None for one that waits for the element's own.
+pub fn bytes(items: &[Item], values: &Values) -> Option<[u8; 4]> {
+    let color = read(items, values)?;
+    let [r, g, b] = color.to(kw::SRGB).known();
+    let alpha = color.alpha.unwrap_or(0.0);
+    Some([r, g, b, alpha].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
 /// css-color-4 §15: the items of a colour that no old form writes.
 fn write(color: Color, values: &mut Values) -> Vec<Item> {
     // One of the old spaces is no longer in it once it was computed with.

@@ -270,7 +270,7 @@ impl Path {
     }
 
     /// Where the contour is so far.
-    pub(crate) fn last(&self) -> Option<Point> {
+    pub fn last(&self) -> Option<Point> {
         self.points().last()
     }
 
@@ -458,6 +458,22 @@ impl Path {
             return false;
         }
         hull.turn != 0.0 || hull.reversals < 3
+    }
+
+    /// Without the contours at its beginning that are a line without length, which SkPath::isRect looks past.
+    pub(crate) fn behind_points(&self) -> Path {
+        let (mut first, mut at) = (0, Point::default());
+        for (index, step) in self.steps.iter().enumerate() {
+            match step {
+                Step::Move(p) => (first, at) = (index, *p),
+                Step::Line(p) if *p == at => {}
+                _ => break,
+            }
+        }
+        Path {
+            steps: self.steps[first..].to_vec(),
+            ..Path::default()
+        }
     }
 
     /// The rectangle that it is, whose sides are along the axes.

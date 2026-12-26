@@ -6,6 +6,7 @@ use crate::gradient::{Color, Gradient, Made, Shades};
 use crate::hair;
 use crate::image::{self, Album, Pixels, Stretched};
 use crate::matrix::Matrix;
+use crate::middle;
 use crate::mode::Mode;
 use crate::path::{Area, Path, Point, Rect, Rule};
 use crate::rect;
@@ -15,6 +16,7 @@ use crate::shadow::{self, Shadow};
 use crate::stroke::Pen;
 use crate::text::Toned;
 use crate::tile::{Ink, Painter, Tile, premultiplied};
+use crate::tiled::{self, Tiled};
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -62,6 +64,8 @@ pub struct Group {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Shape {
     Rect(Rect),
+    /// All of each pixel whose middle is in the rectangle.
+    Whole(Rect),
     Path(Path, Rule),
     /// A line along a path.
     Line(Path, Pen),
@@ -73,7 +77,7 @@ impl Shape {
     /// The area on the screen.
     pub(crate) fn on_screen(&self, matrix: &Matrix) -> (Path, Rule) {
         match self {
-            Shape::Rect(of) => (Path::rect(*of).mapped(matrix), Rule::NonZero),
+            Shape::Rect(of) | Shape::Whole(of) => (Path::rect(*of).mapped(matrix), Rule::NonZero),
             Shape::Path(path, rule) => (path.mapped(matrix), *rule),
             Shape::Line(path, pen) => {
                 let outline = path.stroked(pen, pen_scale(matrix));
@@ -89,7 +93,7 @@ impl Shape {
     /// A rectangle around it.
     fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
-            Shape::Rect(of) => return Some(*of),
+            Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
             Shape::Path(path, _) => return path.bounds(),
             Shape::Line(path, pen) => (path.bounds()?, pen),
             Shape::Frame(of, pen) => (*of, pen),
@@ -136,6 +140,8 @@ pub enum Paint {
     Image(Box<Stretched>),
     /// Over the shape, and nowhere more than once.
     Repeated(Box<Repeated>),
+    /// Over the shape, by its own pixels.
+    Tiled(Box<Tiled>),
     /// So much of it as the item's shape leaves.
     Shadow(Box<Shadow>),
 }
@@ -147,6 +153,7 @@ pub(crate) enum Plain<'a> {
     Text([u8; 4]),
     Gradient(&'a Gradient, f32),
     Image(&'a Stretched),
+    Tiled(&'a Tiled),
 }
 
 /// The picture is drawn in squares of this size, so that every coordinate in one has the bits that Skia's numbers have.
@@ -247,7 +254,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                     Some(Ink::Repeated(&again))
                 }
                 Paint::Shadow(of) => {
-                    cast = self.shadow(number, of, &matrix);
+                    cast = self.shadow(number, of, &matrix, area.shifted(-x, -y));
                     Some(Ink::Shadow(&cast))
                 }
                 Paint::Color(color) => {
@@ -262,6 +269,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                     &self.album,
                 ),
                 Paint::Image(of) => held.ink((&item.shape, Plain::Image(of)), &matrix, &self.album),
+                Paint::Tiled(of) => held.ink((&item.shape, Plain::Tiled(of)), &matrix, &self.album),
             };
             let Some(ink) = ink else {
                 continue;
@@ -310,14 +318,14 @@ impl<L: Deref<Target = List>> Picture<L> {
         self.made.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn shadow(&self, item: usize, of: &Shadow, matrix: &Matrix) -> Arc<shadow::Made> {
+    fn shadow(&self, item: usize, of: &Shadow, matrix: &Matrix, seen: Area) -> Arc<shadow::Made> {
         let place = [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
         if let Some(Again::Shadow(known, made)) = self.made().get(&item)
             && *known == place
         {
             return made.clone();
         }
-        let made = Arc::new(of.made(matrix));
+        let made = Arc::new(of.made(matrix, seen));
         self.made().insert(item, Again::Shadow(place, made.clone()));
         made
     }
@@ -508,9 +516,10 @@ fn squares(area: Area, tile: Area) -> Vec<(Area, [i32; 2])> {
 
 /// What the ink of an item refers to while it is drawn.
 #[derive(Default)]
-struct Held {
+struct Held<'p> {
     shades: Option<Shades>,
     image: Option<image::Made>,
+    tiled: Option<tiled::Made<'p>>,
 }
 
 /// An alpha as a shape has it: a line thinner than a pixel is drawn as one of a pixel that is fainter.
@@ -524,11 +533,11 @@ fn faint(shape: &Shape, matrix: &Matrix, alpha: u8) -> u8 {
     ((u32::from(alpha) * by) >> 8) as u8
 }
 
-impl Held {
+impl<'p> Held<'p> {
     /// The ink of a shape. None where nothing of it shows.
     fn ink(
         &mut self,
-        (shape, paint): (&Shape, Plain<'_>),
+        (shape, paint): (&Shape, Plain<'p>),
         matrix: &Matrix,
         album: &Album,
     ) -> Option<Ink<'_>> {
@@ -548,12 +557,13 @@ impl Held {
                 }
             }
             Plain::Image(of) => {
-                let Shape::Rect(to) = *shape else {
+                let (Shape::Rect(to) | Shape::Whole(to)) = *shape else {
                     unreachable!("a picture is stretched over a rectangle");
                 };
                 let made = image::Made::new(album, of, to, matrix)?;
                 Ink::Image(self.image.insert(made))
             }
+            Plain::Tiled(of) => Ink::Tiled(self.tiled.insert(of.made(matrix)?)),
         })
     }
 }
@@ -585,6 +595,16 @@ pub(crate) fn draw_alone(
 
 fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut dyn Sink) {
     match shape {
+        Shape::Whole(of) => {
+            let corners = [
+                (of.left, of.top),
+                (of.right, of.top),
+                (of.right, of.bottom),
+                (of.left, of.bottom),
+            ];
+            let corners = corners.map(|(x, y)| matrix.map(Point::new(x, y)));
+            middle::fill(corners, area, sink);
+        }
         Shape::Rect(of) if matrix.keeps_rects() => {
             rect::fill(matrix.map_rect(*of).meet(area.into()), sink);
         }

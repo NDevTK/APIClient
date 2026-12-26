@@ -13,7 +13,7 @@ mod cluster;
 
 use fonts::{Face, Placed, Run};
 use renderer_base::hash::Seeded;
-use renderer_layout::lines::{Faces, Metrics, There};
+use renderer_layout::lines::{Drawn, Faces, Metrics, There};
 use renderer_layout::style::{Family, Font as Asked, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
@@ -91,6 +91,14 @@ impl Faces for Shared {
 
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
         self.table().advances(style, units, to);
+    }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        self.table().glyphs(style, units, range)
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        self.table().first(style)
     }
 }
 
@@ -201,7 +209,7 @@ impl FaceTable {
     }
 
     /// The first face there is of the families.
-    fn first(&mut self, fonts: &[Font]) -> Result<Option<Arc<Face>>, Waits> {
+    fn first_of(&mut self, fonts: &[Font]) -> Result<Option<Arc<Face>>, Waits> {
         for font in fonts {
             if let Some(face) = self.face(*font)? {
                 return Ok(Some(face));
@@ -241,7 +249,7 @@ impl FaceTable {
     /// The text cut where another face begins. A character that has a glyph nowhere stands in the first face, whose box it shows.
     fn parts(&mut self, font: &Asked, units: &[u16]) -> Result<Vec<Part>, Waits> {
         let fonts = self.fonts(font)?;
-        let first = self.first(&fonts)?;
+        let first = self.first_of(&fonts)?;
         let mut parts: Vec<Part> = Vec::new();
         let mut known: HashMap<(char, bool), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
@@ -298,31 +306,7 @@ impl FaceTable {
 
 const THERE: &str = "a text is measured once its faces are there";
 
-/// A glyph of a text, whose origin on the baseline is so many pixels right of the text's beginning and below its baseline.
-#[derive(Debug)]
-pub struct Drawn {
-    pub face: Arc<Face>,
-    pub glyph: u16,
-    pub at: [f32; 2],
-}
-
 impl FaceTable {
-    /// The glyphs of a range of a text, each where `advances` has it.
-    pub fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
-        let mut drawn = Vec::new();
-        let mut pen = 0.0;
-        self.shape(style, units, range, |face, glyph, advance| {
-            let at = [pen + glyph.offset[0], glyph.offset[1]];
-            drawn.push(Drawn {
-                face: face.clone(),
-                glyph: glyph.glyph,
-                at,
-            });
-            pen += advance;
-        });
-        drawn
-    }
-
     /// Each glyph of a range of a text in its order, with how far the next one is from it.
     fn shape(
         &mut self,
@@ -362,8 +346,7 @@ impl Faces for FaceTable {
         if !self.has(style, units) {
             return There::Comes;
         }
-        let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
-        match first.unwrap_or_else(|Waits| panic!("{THERE}")) {
+        match Faces::first(self, style) {
             Some(_) => There::Yes,
             None => There::Never,
         }
@@ -371,8 +354,7 @@ impl Faces for FaceTable {
 
     /// In whole pixels, as Chrome 159 has them.
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
-        let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
-        let Some(face) = first.unwrap_or_else(|Waits| panic!("{THERE}")) else {
+        let Some(face) = Faces::first(self, style) else {
             return Metrics {
                 ascent: LayoutUnit::ZERO,
                 descent: LayoutUnit::ZERO,
@@ -393,6 +375,28 @@ impl Faces for FaceTable {
             average: (own.average * scale).round(),
             span: (own.span * scale).round(),
         }
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        let first = self
+            .fonts(&style.font)
+            .and_then(|fonts| self.first_of(&fonts));
+        first.unwrap_or_else(|Waits| panic!("{THERE}"))
+    }
+
+    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        let mut drawn = Vec::new();
+        let mut pen = 0.0;
+        self.shape(style, units, range, |face, glyph, advance| {
+            let at = [pen + glyph.offset[0], glyph.offset[1]];
+            drawn.push(Drawn {
+                face: face.clone(),
+                glyph: glyph.glyph,
+                at,
+            });
+            pen += advance;
+        });
+        drawn
     }
 
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {

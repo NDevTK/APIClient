@@ -15,12 +15,13 @@ use renderer_dom::{Node, QName, Tree, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
 use renderer_layout::flow::{Layouter, Run, Window};
-use renderer_layout::lines::{Faces, Metrics, There};
+use renderer_layout::lines::{Drawn, Faces, Metrics, There};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{Family, Font, TextStyle};
 use renderer_layout::tree::{Boxes, Builder, root};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -145,6 +146,14 @@ impl Faces for Machines {
             };
             to[start + at] += glyph.advance[0] + spacing + word;
         }
+    }
+
+    fn glyphs(&mut self, _: &TextStyle, _: &[u16], _: Range<usize>) -> Vec<Drawn> {
+        unreachable!("places are of boxes, and no glyph is drawn")
+    }
+
+    fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
+        Some(self.face(&style.font))
     }
 }
 

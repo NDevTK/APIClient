@@ -14,6 +14,7 @@ pub mod boxes;
 pub mod broadcast;
 pub mod browser;
 pub mod caches;
+pub mod canvas;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -64,6 +65,7 @@ pub mod layout_map;
 pub mod links;
 pub mod locks;
 pub mod markup;
+pub mod matrix;
 pub mod media;
 pub mod member;
 pub mod mime;
@@ -153,6 +155,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<headers::Headers>(),
     Kind::of::<image::Loader>(),
     Kind::of::<player::Player>(),
+    Kind::of::<canvas::Context>(),
+    Kind::of::<canvas::Track>(),
+    Kind::of::<canvas::Act>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
     Kind::of::<url_record::Address>(),
@@ -192,9 +197,10 @@ pub const KINDS: &[Kind] = &[
 ];
 
 /// Web IDL §3.3.11 [LegacyWindowAlias], of what is built, and Chrome 159's own alias.
-const ALIASES: [(&str, &str); 3] = [
+const ALIASES: [(&str, &str); 4] = [
     ("FeaturePolicy", "PermissionsPolicy"),
     ("WebKitMutationObserver", "MutationObserver"),
+    ("WebKitCSSMatrix", "DOMMatrix"),
     ("webkitURL", "URL"),
 ];
 
@@ -215,6 +221,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
+    (Home::CanvasGradient, &[canvas::GRADIENT]),
+    (Home::CanvasPattern, &[canvas::PATTERN]),
+    (Home::CanvasRenderingContext2D, canvas::CONTEXT),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
@@ -333,7 +342,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
     (Home::DOMException, &[exception::MEMBERS]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::DOMMatrix, matrix::MATRIX),
+    (Home::DOMMatrixReadOnly, matrix::MATRIX_READ_ONLY),
     (Home::DOMParser, &[markup::PARSES]),
+    (Home::DOMPoint, &[matrix::POINT]),
+    (Home::DOMPointReadOnly, &[matrix::POINT_READ_ONLY]),
     (Home::DOMRect, &[geometry::RECT]),
     (Home::DOMRectList, &[geometry::LIST]),
     (Home::DOMRectReadOnly, &[geometry::READ_ONLY]),
@@ -370,6 +383,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
+    (Home::HTMLCanvasElement, &[canvas::ELEMENT]),
     (Home::HTMLAllCollection, &[collection::HTML_ALL_COLLECTION]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
@@ -408,7 +422,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
-        (Home::InputEvent, &[event::NEW_ONE, keyboard::INPUT]),
+        (Home::ImageData, &[canvas::IMAGE_DATA]),
+    (Home::InputEvent, &[event::NEW_ONE, keyboard::INPUT]),
     (Home::IntersectionObserver, &[intersection::OBSERVER]),
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
         (Home::KeyboardEvent, &[event::NEW_ONE, keyboard::KEYBOARD]),
@@ -433,6 +448,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NodeIterator, &[traversal::ITERATOR]),
         (Home::NodeList, &[collection::NODE_LIST]),
         (Home::NodeRange, &[range::NODES]),
+    (Home::Path2D, &[canvas::PATH_2D, canvas::PATH]),
     (Home::Performance, &[performance::PERFORMANCE, browser::PERFORMANCE]),
     (Home::PerformanceEntry, &[performance::ENTRY]),
     (Home::PerformanceMark, &[performance::MARK]),
@@ -505,6 +521,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TaskController, &[scheduler::CONTROLLER]),
     (Home::TaskPriorityChangeEvent, &[event::NEW_ONE]),
     (Home::TaskSignal, &[scheduler::SIGNAL]),
+    (Home::TextMetrics, &[canvas::METRICS]),
     (Home::Text, &[character_data::TEXT, shadow::SLOTTABLE]),
     (Home::TextDecoder, &[encoding::DECODER]),
     (Home::TextDecoderStream, &[streams::DECODER]),

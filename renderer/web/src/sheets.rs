@@ -789,6 +789,19 @@ impl Styled {
         resolver.over(&mut maker, &self.scopes, self.matching(answers), r, text)
     }
 
+    /// The style by the second declarations of what is in something that has the first.
+    pub fn nested(&self, store: &Store, [outer, own]: [Text; 2]) -> Arc<Style> {
+        let mut maker = held(&self.maker);
+        let outer = maker.alone(store, None, None, outer);
+        maker.alone(store, Some(&outer), None, own)
+    }
+
+    /// See `Resolver::within`.
+    pub fn within(&self, states: States<'_>, element: Option<Ref<Node>>, text: Text) -> Arc<Style> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        resolver.within(&mut maker, (states.store, states.mem), element, text)
+    }
+
     /// Each element that is shown has its style: what there was before has no more use.
     pub fn forget_past(&self) {
         held(&self.resolver).set_past(None);

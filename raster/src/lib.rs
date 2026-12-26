@@ -2,6 +2,7 @@
 
 pub mod arc;
 mod bend;
+mod circles;
 mod clip;
 mod curve;
 mod cut;
@@ -11,10 +12,12 @@ mod fill;
 mod fixed;
 pub mod gradient;
 mod hair;
+mod holds;
 pub mod image;
 mod lanes;
 pub mod list;
 pub mod matrix;
+mod middle;
 pub mod mode;
 pub mod path;
 mod rect;
@@ -27,4 +30,5 @@ mod sort;
 pub mod stroke;
 mod text;
 mod tile;
+pub mod tiled;
 pub use tile::{Pixel, Tile};

@@ -19,7 +19,7 @@ use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 use renderer_paint::{Caret, Hole, Page, Painted, Painter};
 use renderer_web::boxes::{self, View};
-use renderer_web::{document, frames, sheets};
+use renderer_web::{canvas, document, frames, sheets, window};
 use std::task::Poll;
 
 /// What a page shows.
@@ -35,8 +35,8 @@ pub struct Picture {
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
-/// and something in them was scrolled, and how many turns of the wheel the page had.
-pub type Shows = [u32; 3];
+/// something in them was scrolled, and something was drawn on a canvas in them, and how many turns of the wheel the page had.
+pub type Shows = [u32; 4];
 
 /// A page that is being painted, in a world forked from the page's for that alone.
 #[derive(Default)]
@@ -52,6 +52,7 @@ struct One {
     /// The place of the document around it, and the box there.
     within: Option<(usize, Hole)>,
     painter: Option<Painter>,
+    canvases: canvas::Shown,
     is_begun: bool,
     /// What it shows.
     shows: Option<Picture>,
@@ -63,6 +64,7 @@ impl One {
             document,
             within,
             painter: None,
+            canvases: canvas::Shown::default(),
             is_begun: false,
             shows: None,
         }
@@ -82,6 +84,11 @@ impl One {
             Poll::Ready(There::Yes) => {}
             step => return step,
         }
+        match canvas::for_picture(interpreter, mem, &mut self.canvases, work) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(true) => {}
+            Poll::Ready(false) => return Poll::Ready(There::Comes),
+        }
         let styled = sheets::styled(interpreter, mem);
         let mem = &*mem;
         let store = interpreter.store;
@@ -99,6 +106,7 @@ impl One {
                 laid: view.laid(),
                 body: document::body(mem, self.document).some(),
                 canvas: Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32),
+                canvases: &self.canvases,
             };
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
             painter.step(page, &mut faces.table(), work).map(|painted| {
@@ -156,17 +164,20 @@ impl Pages<'_> {
         let interpreter = &self.interpreter;
         let document = mem.get(world.anchor::<crate::Page>()).document;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
-        let own = [Changes::count(mem, document), frames.scrolled];
+        let drawn = mem.get(window::site(interpreter, mem)).drawn;
+        let own = [Changes::count(mem, document), frames.scrolled, drawn];
         let inner = frames::documents(interpreter, mem).into_iter();
         // One that another takes the place of has another count, so that the sum alone would not tell.
         let mix = |all: u32, own: u32| all.wrapping_mul(0x0100_0193) ^ own.wrapping_add(1);
-        let [changes, scrolls] = inner.fold(own, |all, (document, scrolled)| {
+        let [changes, scrolls, draws] = inner.fold(own, |all, (document, [scrolled, drawn])| {
             [
                 mix(all[0], Changes::count(mem, document)),
                 mix(all[1], scrolled),
+                mix(all[2], drawn),
             ]
         });
-        (!tasks::is_render_blocked(interpreter, mem)).then_some([changes, scrolls, frames.wheels])
+        let shows = [changes, scrolls, draws, frames.wheels];
+        (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
     }
 
     /// Goes on with the picture. Ready with none where a font comes first, or where there is none at all.

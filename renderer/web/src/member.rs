@@ -7,10 +7,11 @@ use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Noted;
 use crate::{
-    BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
-    platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
-    url_record, window,
+    BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
+    named, platform, reflect, rendering, resize, script, search_params, sheets, storage, svg,
+    tasks, url_record, window,
 };
+use raster::image::Pixels;
 use renderer_dom::custom::Registry;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -347,6 +348,9 @@ pub struct Thread {
     pub xpaths: crate::xpath::Programs,
     pub styles: Blocks,
     pub sheets: sheets::Read,
+    pub canvases: canvas::Canvases,
+    /// The key under which a canvas keeps its context.
+    pub canvas: Name,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
@@ -354,9 +358,26 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     thread.expect("an interpreter of a store with this crate's tables")
 }
 
-/// The size of an image by its file, and the number that who draws the page knows it by, or none for bytes that are none. The same
-/// bytes have the same size at any time.
-pub type ReadsImage = dyn Fn(Vec<u8>) -> Option<([u32; 2], u32)> + Send;
+/// Who decodes the images of a page, of which the same bytes are the same at any time.
+pub trait Images {
+    /// The size of an image by its file, and the number that who draws the page knows it by, or none for bytes that are none.
+    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)>;
+    /// The pixels of the image of this number, if anyone here has them.
+    fn pixels(&self, image: u32) -> Option<Pixels>;
+}
+
+/// One that has sizes only.
+impl<F: Fn(Vec<u8>) -> Option<([u32; 2], u32)>> Images for F {
+    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
+        self(file)
+    }
+
+    fn pixels(&self, _: u32) -> Option<Pixels> {
+        None
+    }
+}
+
+pub type ReadsImage = dyn Images + Send;
 
 pub fn web(store: &Store) -> &Web {
     let web = store.tables.more.downcast_ref();
@@ -1192,6 +1213,8 @@ pub fn tables() -> Tables {
             image: platform::own_name(store, "image"),
             player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
+            canvas: platform::own_name(store, "canvas"),
+            canvases: canvas::Canvases::default(),
             faces: None,
             images: None,
             has_measured: false,

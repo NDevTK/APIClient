@@ -9,6 +9,7 @@ use crate::path::Area;
 use crate::repeat;
 use crate::rows::Sink;
 use crate::shadow;
+use crate::tiled;
 use std::ops::Range;
 
 /// Red, green, blue and alpha of eight bits, the first three multiplied by the last.
@@ -65,6 +66,7 @@ pub enum Ink<'s> {
     Shades(&'s Shades, f32),
     Image(&'s Made),
     Repeated(&'s repeat::Made),
+    Tiled(&'s tiled::Made<'s>),
     Shadow(&'s shadow::Made),
     /// The picture of a group, with a part of its alpha.
     Layer(&'s Tile, u8),
@@ -283,6 +285,7 @@ impl Painter<'_> {
             Ink::Flat(color) | Ink::Glyph(color) => own.fill(color),
             Ink::Image(made) => made.row([x, down], first, &mut own),
             Ink::Repeated(made) => made.row([x, down], &mut own),
+            Ink::Tiled(made) => made.row([x, down], first, &mut own),
             Ink::Shadow(made) => {
                 for (x, pixel) in (x..).zip(&mut own) {
                     *pixel = made.color.map(|v| product(v, made.at(x, down)));
@@ -325,6 +328,9 @@ impl Painter<'_> {
             Ink::Image(made) => {
                 let mut own = vec![[0; 4]; pixels.len()];
                 let [x, y] = [left - self.origin[0], y - self.origin[1]];
+                if cover == 255 && made.lay([x, y], pixels) {
+                    return;
+                }
                 made.row([x, y], first, &mut own);
                 match made.is_straight() {
                     true => lay_row(&own, cover, pixels),
@@ -334,6 +340,11 @@ impl Painter<'_> {
             Ink::Repeated(made) => {
                 let mut own = vec![[0; 4]; pixels.len()];
                 made.row([left - self.origin[0], y - self.origin[1]], &mut own);
+                lay_row(&own, cover, pixels);
+            }
+            Ink::Tiled(made) => {
+                let mut own = vec![[0; 4]; pixels.len()];
+                made.row([left - self.origin[0], y - self.origin[1]], first, &mut own);
                 lay_row(&own, cover, pixels);
             }
             Ink::Shadow(made) => {

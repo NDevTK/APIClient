@@ -47,7 +47,8 @@ record! {
 record! {
     /// A list that a value names.
     pub struct Row = 29 {
-        gap: u16,
+        /// 1 for the members of a dictionary, which a union tells from a sequence by it.
+        pub is_dictionary: u16,
         gap2: u32,
         pub cells: List,
     }

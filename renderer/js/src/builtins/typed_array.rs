@@ -393,6 +393,12 @@ impl Interpreter<'_> {
         self.object_of(mem, Class::TypedArray, above, &window.cells())
     }
 
+    /// A new one in the interpreter's realm with a buffer of its own, of zeros.
+    pub fn typed_array_of(&self, mem: &mut Mem, element: Element, length: u32) -> Ref<Object> {
+        let above = self.intrinsic(mem, intrinsics(element).1);
+        self.fresh(mem, element, length, above)
+    }
+
     /// The same with a buffer of its own, of zeros: §23.2.5.1.6 AllocateTypedArrayBuffer ( O, length ).
     fn fresh(
         &self,
