@@ -11,6 +11,7 @@ pub mod color;
 pub mod color_space;
 pub mod compute;
 pub mod condition;
+pub mod counter_style;
 pub mod declaration;
 pub mod easing;
 pub mod effects;

@@ -7,6 +7,7 @@
 
 use crate::block::{Declaration, Of, ValueReader};
 use crate::compute::{Context, Environment};
+use crate::counter_style::CounterStyle;
 use crate::media::Media;
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
 use crate::registered::{Registered, Syntax};
@@ -37,6 +38,8 @@ pub struct Sheet {
     pub imports: Vec<Import>,
     pub faces: Vec<FontFace>,
     pub registered: Vec<Registered>,
+    /// css-counter-styles-3 §3 The @counter-style Rule: the index of each, its name, and what it says.
+    pub counters: Vec<(u32, String, Arc<CounterStyle>)>,
     pub selectors: Selectors,
     /// The names of layers, a part each (css-cascade-5 §6.4.2 Declaring Cascade Layers).
     pub layers: Vec<Box<[Name]>>,
@@ -172,6 +175,13 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// That of the browser's own counter styles.
+    pub(crate) fn of_counters() -> Reader {
+        let mut new = Reader::new(false);
+        new.maker.is_browsers = true;
+        new
+    }
+
     /// `quirks`: it is a sheet of a document in quirks mode.
     pub fn new(quirks: bool) -> Reader {
         let context = In {
@@ -214,14 +224,16 @@ impl Reader {
     }
 }
 
-/// Reads what those rules say whose descriptors are used, `@font-face` and css-properties-values-api-1 §3 The @property Rule. One without a syntax or without `inherits` says nothing, and
-/// so does one whose initial value is not of its syntax or needs an element.
+/// Reads what those rules say whose descriptors are used: `@font-face`, `@counter-style` and `@property`. Of css-properties-values-api-1 §3
+/// "The @property Rule" one without a syntax or without `inherits` says nothing, and so does one whose initial value is not of its syntax or
+/// needs an element.
 fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
     let Sheet {
         rules,
         registered,
         descriptors,
         faces,
+        counters,
         ..
     } = sheet;
     for (number, rule) in rules.iter_mut().enumerate() {
@@ -235,6 +247,18 @@ fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
                 rule: number as u32,
                 descriptors: descriptors[own].iter().map(text).collect(),
             });
+        }
+        if let RuleKind::CounterStyle(name) = rule.kind {
+            let own = rule.descriptors.start as usize..rule.descriptors.end as usize;
+            let text = |of: &Descriptor| {
+                let units = &text.source.units[of.value.start as usize..of.value.end as usize];
+                (of.name, U::text(units))
+            };
+            let own: Vec<_> = descriptors[own].iter().map(text).collect();
+            if let Some(style) = CounterStyle::read(store, &own) {
+                let name = store.text(name).to_string();
+                counters.push((number as u32, name, Arc::new(style)));
+            }
         }
         let RuleKind::Property(name, says) = &mut rule.kind else {
             continue;
@@ -284,6 +308,8 @@ fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
 struct Maker {
     sheet: Sheet,
     quirks: bool,
+    /// It is the browser's own, which defines the counter styles that no other sheet can.
+    is_browsers: bool,
     namespaces: Namespaces,
     stage: Stage,
     /// The selectors that a prelude is being read as.
@@ -850,7 +876,8 @@ impl<U: Unit> Grammar<U> for Making<'_> {
             }
             "counter-style" if global => {
                 let predefined = |w: &&str| text.source.is(text.tokens[prelude.start as usize], w);
-                let name = ident().filter(|_| !PREDEFINED.iter().any(predefined));
+                let may = || self.maker.is_browsers || !PREDEFINED.iter().any(predefined);
+                let name = ident().filter(|_| may());
                 name.map(|name| (RuleKind::CounterStyle(name), Holds::Declarations))
             }
             "property" if global => {

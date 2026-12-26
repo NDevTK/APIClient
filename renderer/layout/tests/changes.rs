@@ -18,7 +18,7 @@ use renderer_layout::store::Contents;
 use renderer_layout::tree::{Boxes, Builder, root};
 use std::collections::HashSet;
 
-const RULES: [&str; 18] = [
+const RULES: [&str; 24] = [
     ".a { display: flex }",
     ".b { display: none }",
     ".c { display: inline-block }",
@@ -37,6 +37,12 @@ const RULES: [&str; 18] = [
     "fieldset, legend { display: contents }",
     ".a > * { order: 1 }",
     "body.a { overflow: scroll }",
+    ".a { counter-reset: n 2 }",
+    "[title] { counter-increment: n }",
+    "#x { counter-set: n 7 }",
+    "p::before { content: counters(n, '.') open-quote }",
+    ".c::after { content: counter(n) close-quote }",
+    "li { list-style: inside decimal }",
 ];
 
 fn build(

@@ -1,11 +1,12 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::counters::{self, Says};
 use crate::grid::style::{Grid, GridLine, Lines};
 use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
-use renderer_content::store::Store;
+use renderer_content::store::{Name, Store};
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::{Computed, Style};
@@ -137,6 +138,8 @@ pub struct BoxStyle {
     pub outer: Outer,
     pub inner: Inner,
     pub is_list_item: bool,
+    /// It is the marker beside a list item: see `lists`.
+    pub is_marker: bool,
     pub position: Position,
     /// But for what `will-change` says, which is in that of a box: see `Holds::of`.
     pub holds: Holds,
@@ -441,6 +444,8 @@ impl PageFaces {
 pub struct Styled {
     pub own: One<BoxStyle>,
     pub text: One<TextStyle>,
+    /// What it says of counters, if anything.
+    pub counts: Option<Arc<Vec<(Name, Says)>>>,
 }
 
 /// Every such value once, so that they are compared by their places.
@@ -470,6 +475,9 @@ impl Styles {
         let styled = Styled {
             own: self.boxes.put(own),
             text: self.texts.put(TextStyle::of(store, style, &self.faces.0)),
+            counts: Some(counters::said(style))
+                .filter(|all| !all.is_empty())
+                .map(Arc::new),
         };
         self.read.insert(place, (style.clone(), styled.clone()));
         styled
@@ -631,6 +639,7 @@ impl BoxStyle {
             outer,
             inner,
             is_list_item: display.contains(&"list-item"),
+            is_marker: false,
             position: match word(style, "position") {
                 "relative" => Position::Relative,
                 "absolute" => Position::Absolute,
@@ -703,6 +712,7 @@ impl BoxStyle {
             outer: Outer::Block,
             inner: Inner::Flow,
             is_list_item: false,
+            is_marker: false,
             position: Position::Static,
             holds: Holds::None,
             was_inline: false,

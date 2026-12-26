@@ -12,6 +12,7 @@ use crate::corners::Rounded;
 use crate::decoration;
 use crate::glyphs;
 use crate::image;
+use crate::marks;
 use crate::server;
 use crate::shadow;
 use crate::style::{color, has, unpainted};
@@ -30,6 +31,7 @@ use renderer_heap::Ref;
 use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Line, Point, Shows};
 use renderer_layout::lines::Faces;
+use renderer_layout::lists;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::stacking::{is, is_visible, opacity};
@@ -827,6 +829,14 @@ impl Drawing {
             }
             // The part of a line that ends there.
             (Shows::Text(..), OfText::Break(_)) => {}
+            (Shows::Text(..), OfText::Mark(mark, text)) => {
+                let of = lists::place(*mark, faces.metrics(text), text.font.size.get());
+                let place = [0, 1].map(|axis: usize| at[axis] + of[0][axis]);
+                if let Some(color) = color(style, "color") {
+                    let shape = marks::shape(*mark, place, of[1], text.is_rtl);
+                    self.put(place_in, shape, color);
+                }
+            }
             (Shows::Inline, _) => {
                 // CSS 2 §9.2.1.1: a block breaks the inline boxes around it, which have no part beside it.
                 let mut beside = lines[line]

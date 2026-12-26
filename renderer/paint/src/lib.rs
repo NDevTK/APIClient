@@ -11,6 +11,7 @@ mod decoration;
 mod glyphs;
 mod gradient;
 mod image;
+mod marks;
 mod paint;
 mod server;
 mod shadow;

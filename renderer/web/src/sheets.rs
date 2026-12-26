@@ -20,6 +20,7 @@ use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
 use renderer_css::compute::Environment;
+use renderer_css::counter_style::CounterStyles;
 use renderer_css::keyframes;
 use renderer_css::matching::Matching;
 use renderer_css::media::Media;
@@ -905,6 +906,10 @@ impl Styled {
 
     pub fn faces(&self) -> &Arc<PageFaces> {
         &self.faces
+    }
+
+    pub fn counters(&self) -> &CounterStyles {
+        &self.rules.counters
     }
 
     /// Whether a rule may name an image or has a face.
