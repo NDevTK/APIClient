@@ -24,6 +24,7 @@ use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
+use apiclient_window::Cursor;
 use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origin};
@@ -250,6 +251,14 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
             }
             Some(event) => return Err(format!("{event:?}")),
         }
+    }
+}
+
+/// What the pointer looks like by one of css-ui-4 §5.1.1's keywords.
+pub fn cursor(name: &str) -> Option<Cursor> {
+    match name {
+        "none" => Some(Cursor::Hidden),
+        name => name.parse().ok().map(Cursor::Named),
     }
 }
 
@@ -856,6 +865,11 @@ impl Visited {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
             self.document.url = is.to_string();
+        }
+        if let Did::Cursor { name } = &did
+            && cursor(name).is_none()
+        {
+            return Err(format!("the cursor {:?}", &name[..]));
         }
         self.comes(at);
         self.acts_size += size(&did);

@@ -225,8 +225,8 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
-| Input and the window | `Input`, with its moment on the page's clock: the window's sizes so far; pointer, wheel, key, text, editing command, display, visibility | `Resting`: how many inputs it had by then; `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard |
-| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles |
+| Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
+| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, how many turns of the wheel it has, and where another may be for something in the page |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock |
@@ -376,9 +376,9 @@ this list in the commit that brings it back.
 
 | What the person had | Its file there | Comes back with |
 |---|---|---|
-| Scrolling an area inside of a page, and telling a page how far the person is ahead of its own frame | `scrolled.rs` | input, layers |
+| Scrolling an area inside of a page ahead of the page's own frame | `scrolled.rs` | layers |
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
-| Clicks, drags, the wheel, keys and text in the page or the panel, and the pointer's shape | `pointer.rs`, `page_cursor.rs` | input and `Took` |
+| Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
 | Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
 | Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |

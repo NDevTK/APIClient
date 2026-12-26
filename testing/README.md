@@ -21,6 +21,9 @@ window, over two sessions that share a profile, and keeps pictures of the window
 node testing/window_native.mjs --host out/apiclient-host
 ```
 
+`testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
+window shows with what Chrome does.
+
 `testing/page_alone_native.mjs` kills the process of the page and that of its solver in turn, and looks whether the other
 goes on.
 

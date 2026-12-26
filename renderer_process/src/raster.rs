@@ -3,7 +3,7 @@
 //! or the solver run.
 
 use crate::images::Files;
-use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, Tile as Place, UNSHOWN};
+use apiclient_messages::picture::{Area, Frame, HOLDS, TILE, TILE_BYTES, Tile as Place, UNSHOWN};
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::Tile;
@@ -50,6 +50,8 @@ struct Now {
     at: u32,
     size: [u32; 2],
     scrolled: [u32; 2],
+    wheels: u32,
+    holds: Vec<Area>,
     picture: Picture<Box<Items>>,
 }
 
@@ -64,7 +66,20 @@ impl Now {
             painted,
             size,
             scrolled,
+            wheels,
+            holds,
         } = *page;
+        let area = |[left, top, right, bottom]: [u32; 4]| Area {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // Where there are more than a frame says, all of the page is one.
+        let holds = match holds.len() {
+            0..=HOLDS => holds.into_iter().map(area).collect(),
+            _ => vec![area([0, 0, size[0], size[1]])],
+        };
         let all = Part {
             left: 0,
             top: 0,
@@ -75,6 +90,8 @@ impl Now {
             at,
             size,
             scrolled,
+            wheels,
+            holds,
             picture: Picture::with_images(Box::new(painted.list), all, album.clone()),
         }
     }
@@ -152,6 +169,8 @@ impl Drawing {
             height,
             left: now.scrolled[0],
             top: now.scrolled[1],
+            wheels: now.wheels,
+            holds: List::new(now.holds.clone()).expect("no more than that"),
             ground: 0x00FF_FFFF,
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
         })

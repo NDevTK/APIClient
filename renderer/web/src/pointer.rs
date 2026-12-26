@@ -1,0 +1,381 @@
+//! What the person does with the pointer, as events of the page: Pointer Events 4 §11.3 "Mouse Event Order" and §4.2 "Pointer Event
+//! types" and §11 "Compatibility Mapping with Mouse Events". The orders are Chrome 159's.
+//!
+//! Residual. Not covered: an image in `cursor`; a frame of the page, whose document has the events in Chrome where here its element has them; what comes under a
+//! pointer that stands still, as the page changes; setPointerCapture(); a drag, and the text that a press selects. The next diffs
+//! build: the way down through the frames by the same search for what is on top; the look again with the frame that the page draws; a
+//! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that does
+//! nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
+
+use crate::event;
+use crate::focus;
+use crate::member::web;
+use crate::state::{States, is_disabled_control};
+use crate::target::{self, OUTSIDE};
+use crate::view;
+use crate::visit::{Act, Happened, Keys, Pointer, happened};
+use crate::{rendering, tasks, window};
+use renderer_dom::node::{self, Node};
+use renderer_dom::pointed;
+use renderer_dom::{Kind, Tree, shadow};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::need;
+use renderer_js::object::{ObjectValue, Row};
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::Store;
+
+/// Has the page do what an act of the person's leads to, in a task of its own.
+pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
+    let (act, of) = match what.act {
+        Act::Move => (0, [0.0; 2]),
+        Act::Leave => (1, [0.0; 2]),
+        Act::Press(button, clicks) => (2, [button, clicks].map(f64::from)),
+        Act::Release(button, clicks) => (3, [button, clicks].map(f64::from)),
+        Act::Wheel(delta) => (4, delta),
+    };
+    let Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    } = what.keys;
+    let numbers = [f64::from(act), of[0], of[1]].into_iter();
+    let numbers = numbers.chain([what.at, what.screen, what.moved].concat());
+    let numbers = numbers.chain([f64::from(what.buttons)]).map(Value::number);
+    let keys = [alt, control, meta, shift].map(Value::boolean);
+    let cells: Vec<Value> = numbers.chain(keys).collect();
+    let cells = List::default().extend(mem, cells);
+    let given = Row::value(Row::of(mem, cells));
+    tasks::queue(interpreter, mem, web(interpreter.store).points, [given]);
+}
+
+/// The act that a task has.
+fn act(s: &Step<'_, '_>) -> Pointer {
+    let cells = s.mem.get(s.row(A)).cells;
+    let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
+    let number = |i: u32| cell(i).as_number().expect("a number");
+    let pair = |i: u32| [number(i), number(i + 1)];
+    let of = pair(1).map(|of| of as u32);
+    let [alt, control, meta, shift] = [10, 11, 12, 13].map(|i| cell(i) == Value::TRUE);
+    Pointer {
+        act: match number(0) as u32 {
+            0 => Act::Move,
+            1 => Act::Leave,
+            2 => Act::Press(of[0], of[1]),
+            3 => Act::Release(of[0], of[1]),
+            _ => Act::Wheel(pair(1)),
+        },
+        at: pair(3),
+        screen: pair(5),
+        moved: pair(7),
+        buttons: number(9) as u32,
+        keys: Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        },
+    }
+}
+
+/// An event of the act that is no PointerEvent but a MouseEvent.
+fn is_of_mouse(kind: &str) -> bool {
+    kind.starts_with("mouse") || kind == "dblclick"
+}
+
+/// The event of this type at the target, for the act.
+fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> Value {
+    let number = |of: f64| Value::number(of);
+    let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+    let mouse = Value::name(s.interpreter.store.name("mouse").0);
+    // One that comes of a press or a release says how many there were, but for that of the pointer.
+    let is_plain = is_of_mouse(kind) || matches!(kind, "click" | "auxclick");
+    let (button, clicks) = match act.act {
+        Act::Press(button, clicks) | Act::Release(button, clicks) => (button as i32, clicks as i32),
+        _ if is_of_mouse(kind) || kind == "wheel" => (0, 0),
+        _ => (-1, 0),
+    };
+    let moved = match kind {
+        "pointermove" | "mousemove" => act.moved,
+        _ => [0.0; 2],
+    };
+    let mut given = vec![
+        ("view", Value::object(global)),
+        ("detail", Value::int(if is_plain { clicks } else { 0 })),
+        ("clientX", number(act.at[0])),
+        ("clientY", number(act.at[1])),
+        ("screenX", number(act.screen[0])),
+        ("screenY", number(act.screen[1])),
+        ("movementX", number(moved[0])),
+        ("movementY", number(moved[1])),
+        ("button", Value::int(button)),
+        ("buttons", Value::int(act.buttons as i32)),
+        ("altKey", Value::boolean(act.keys.alt)),
+        ("ctrlKey", Value::boolean(act.keys.control)),
+        ("metaKey", Value::boolean(act.keys.meta)),
+        ("shiftKey", Value::boolean(act.keys.shift)),
+        ("relatedTarget", related),
+    ];
+    let home = match (kind, act.act) {
+        ("wheel", Act::Wheel(delta)) => {
+            given.extend([("deltaX", number(delta[0])), ("deltaY", number(delta[1]))]);
+            Home::WheelEvent
+        }
+        _ if is_of_mouse(kind) => Home::MouseEvent,
+        _ => {
+            let pressure = if act.buttons == 0 { 0.0 } else { 0.5 };
+            given.extend([
+                ("pointerId", Value::int(1)),
+                ("pointerType", mouse),
+                ("isPrimary", Value::boolean(kind.starts_with("pointer"))),
+                ("pressure", number(pressure)),
+            ]);
+            Home::PointerEvent
+        }
+    };
+    let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
+    let flags = if is_edge(kind) { 0 } else { flags };
+    Value::object(event::create(
+        s.interpreter,
+        s.mem,
+        home,
+        kind,
+        flags,
+        &given,
+    ))
+}
+
+/// Whether the event is one that each element hears by itself as the pointer comes into it or leaves it.
+fn is_edge(kind: &str) -> bool {
+    kind.ends_with("enter") || kind.ends_with("leave")
+}
+
+/// The events to come: the type, the target and the `relatedTarget` of each.
+struct Plan<'a> {
+    store: &'a Store,
+    cells: Vec<Value>,
+}
+
+impl Plan<'_> {
+    fn has(&mut self, kind: &str, at: Ref<Node>, related: Option<Ref<Node>>) {
+        let kind = Value::name(self.store.name(kind).0);
+        let related = related.map_or(Value::NULL, Value::object);
+        self.cells.extend([kind, Value::object(at), related]);
+    }
+
+    /// The pointer comes from one to the other: what each of the two and of those around them hears.
+    fn goes(&mut self, mem: &Mem, old: Option<Ref<Node>>, new: Option<Ref<Node>>) {
+        if old == new {
+            return;
+        }
+        let (left, come) = (
+            pointed::around(self.store, mem, old),
+            pointed::around(self.store, mem, new),
+        );
+        for of in ["pointer", "mouse"] {
+            if let Some(old) = old {
+                self.has(&format!("{of}out"), old, new);
+            }
+            for r in left.iter().filter(|r| !come.contains(r)) {
+                self.has(&format!("{of}leave"), *r, new);
+            }
+            if let Some(new) = new {
+                self.has(&format!("{of}over"), new, old);
+            }
+            for r in come.iter().rev().filter(|r| !left.contains(r)) {
+                self.has(&format!("{of}enter"), *r, old);
+            }
+        }
+    }
+}
+
+/// The nearest that both are in, each itself too: Pointer Events 4 §11.3's target of a click whose press and release were at different ones.
+fn common(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> Option<Ref<Node>> {
+    let around = pointed::around(store, mem, Some(b));
+    let mut all = pointed::around(store, mem, Some(a)).into_iter();
+    all.find(|r| around.contains(r))
+}
+
+/// The task of an act of the pointer: `A` has it, as `queue` wrote it.
+pub fn points(s: &mut Step<'_, '_>) -> Next {
+    /// The `Row` of a `Plan`, how many of its events had their turn, and what the last one came to.
+    const PLAN: usize = OWN;
+    const DONE: usize = OWN + 1;
+    const GOT: usize = OWN + 2;
+    /// What a press looks at for something that takes the focus.
+    const LOOKS: usize = OWN + 3;
+    const TELLS: i32 = 1;
+    const TOLD: i32 = 2;
+    const TAKES: i32 = 3;
+    const TAKEN: i32 = 4;
+    const SCROLLS: i32 = 5;
+    let store: &Store = s.interpreter.store;
+    let document = window::document(s.interpreter, s.mem);
+    let act = act(s);
+    match s.stage() {
+        0 => {
+            let found = match act.act {
+                Act::Leave => None,
+                _ => need!(view::on_top(s, act.at)),
+            };
+            if let Some((_, cursor)) = found {
+                happened(s.interpreter, || Happened::Cursor(cursor));
+            }
+            let found = found.map(|found| found.0);
+            let mut plan = Plan {
+                store,
+                cells: Vec::new(),
+            };
+            let old = pointed::over(s.mem, document);
+            plan.goes(s.mem, old, found);
+            if old != found {
+                pointed::set_over(store, s.mem, document, found);
+            }
+            let is_off = |s: &Step<'_, '_>, r| is_disabled_control(store, s.mem, r);
+            match (act.act, found) {
+                (Act::Leave, _) | (_, None) => {}
+                (Act::Move, Some(r)) => {
+                    plan.has("pointermove", r, None);
+                    plan.has("mousemove", r, None);
+                }
+                (Act::Wheel(_), Some(r)) => plan.has("wheel", r, None),
+                (Act::Press(button, _), Some(r)) => {
+                    let pressed = if is_off(s, r) { Ref::NONE } else { r };
+                    let of = pointed::edit(s.mem, document);
+                    (of.is_quiet, of.pressed) = (0, pressed);
+                    pointed::set_active(store, s.mem, document, Some(r));
+                    plan.has("pointerdown", r, None);
+                    plan.has("mousedown", r, None);
+                    // On Linux and macOS, and of Windows with the release.
+                    if button == 2 {
+                        plan.has("contextmenu", r, None);
+                    }
+                }
+                (Act::Release(button, clicks), Some(r)) => {
+                    pointed::set_active(store, s.mem, document, None);
+                    plan.has("pointerup", r, None);
+                    plan.has("mouseup", r, None);
+                    let pressed = pointed::of(s.mem, document).and_then(|of| of.pressed.some());
+                    let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
+                    if let Some(on) = on.filter(|_| !is_off(s, r)) {
+                        plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
+                        if button == 0 && clicks == 2 {
+                            plan.has("dblclick", on, None);
+                        }
+                    }
+                }
+            }
+            let cells = List::default().extend(s.mem, plan.cells);
+            let plan = Row::value(Row::of(s.mem, cells));
+            s.set(PLAN, plan);
+            s.set_number(DONE, 0.0);
+            s.to(TELLS)
+        }
+        TELLS => {
+            let done = s.number(DONE) as u32;
+            let cells = s.mem.get(s.row(PLAN)).cells;
+            let get = |s: &Step<'_, '_>, i| cells.get(s.mem, done * 3 + i);
+            let Some(kind) = get(s, 0) else {
+                if matches!(act.act, Act::Release(..)) {
+                    pointed::edit(s.mem, document).is_quiet = 0;
+                }
+                if matches!(act.act, Act::Wheel(_)) {
+                    let frames = rendering::of(s.interpreter, s.mem);
+                    s.mem.edit(frames).wheels += 1;
+                }
+                return Next::Return(Value::UNDEFINED);
+            };
+            s.set_number(DONE, f64::from(done + 1));
+            let (at, related) = (get(s, 1), get(s, 2));
+            let (at, related) = (at.expect("a target"), related.expect("a target or null"));
+            let kind = renderer_js::store::Name(kind.as_name().expect("a type"));
+            let name = store.text(kind).to_string();
+            let r = node::of_value(at);
+            let is_quiet = pointed::of(s.mem, document).is_some_and(|of| of.is_quiet != 0);
+            let is_mute = match &name[..] {
+                "mousedown" | "mouseup" => is_quiet || is_disabled_control(store, s.mem, r),
+                "mousemove" => is_quiet,
+                kind_of if is_edge(kind_of) => !hears(s, r, kind),
+                _ => false,
+            };
+            if is_mute {
+                return Next::More;
+            }
+            let event = event_of(s, &name, &act, related);
+            let given = [event, at, Value::int(OUTSIDE)];
+            s.run(web(store).dispatch, given, GOT, TOLD)
+        }
+        TOLD => {
+            let done = s.number(DONE) as u32 - 1;
+            let kind = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3);
+            let kind = kind.and_then(Value::as_name).expect("it was told");
+            let name = store.text(renderer_js::store::Name(kind)).to_string();
+            let is_canceled = s.at(GOT) == Value::FALSE;
+            match &name[..] {
+                "pointerdown" if is_canceled => pointed::edit(s.mem, document).is_quiet = 1,
+                "mousedown" if !is_canceled => {
+                    let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                    s.set(LOOKS, at.expect("a target"));
+                    return s.to(TAKES);
+                }
+                "wheel" if !is_canceled => return s.to(SCROLLS),
+                _ => {}
+            }
+            s.to(TELLS)
+        }
+        // §6.6.2 "click focusable": the nearest that takes the focus, or nothing has it from now on.
+        TAKES => {
+            let states = States { store, mem: s.mem };
+            let mut at = node::of_value(s.at(LOOKS)).some();
+            while let Some(r) = at.filter(|r| states.is_one(*r, &["label"])) {
+                at = shadow::flat_parent(store, s.mem, r);
+            }
+            let is_element = |r: &Ref<Node>| s.mem.get(*r).is_a(Kind::Element);
+            match at.filter(is_element) {
+                Some(r) => {
+                    s.set(LOOKS, Value::object(r));
+                    s.run(web(store).area, [Value::object(r)], GOT, TAKEN)
+                }
+                None => s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, TELLS),
+            }
+        }
+        TAKEN => {
+            let found = s.at(GOT);
+            if found == Value::NULL {
+                let above = shadow::flat_parent(store, s.mem, s.object(LOOKS));
+                s.set(LOOKS, above.map_or(Value::HOLE, Value::object));
+                return s.to(TAKES);
+            }
+            // A field that takes text shows that it has the focus however it came to it.
+            let states = States { store, mem: s.mem };
+            let is_seen = focus::takes_text(states, node::of_value(found));
+            let flags = if is_seen { 0 } else { focus::UNSEEN };
+            s.run(web(store).refocus, [found, Value::int(flags)], GOT, TELLS)
+        }
+        _ => {
+            let Act::Wheel(delta) = act.act else {
+                unreachable!("only a wheel scrolls");
+            };
+            let at = s
+                .mem
+                .get(s.row(PLAN))
+                .cells
+                .get(s.mem, s.number(DONE) as u32 * 3 - 2);
+            need!(view::turn(s, node::of_value(at.expect("a target")), delta));
+            s.to(TELLS)
+        }
+    }
+}
+
+/// Whether the element or something around it listens for the event: Chrome 159 fires one that does not bubble at no other.
+fn hears(s: &mut Step<'_, '_>, r: Ref<Node>, kind: renderer_js::store::Name) -> bool {
+    let store: &Store = s.interpreter.store;
+    let document = window::document(s.interpreter, s.mem);
+    let mut all = pointed::around(store, s.mem, Some(r));
+    all.push(document);
+    all.into_iter()
+        .any(|r| target::has(s.interpreter, s.mem, r, kind))
+}

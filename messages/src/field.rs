@@ -14,6 +14,8 @@ pub enum Wrong {
     Number { of: &'static str, is: u8 },
     /// A text that is not UTF-8.
     Text,
+    /// A place that is nowhere.
+    Infinite,
 }
 
 pub trait Field: Sized {

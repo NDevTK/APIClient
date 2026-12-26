@@ -1,10 +1,14 @@
 //! The page in the window: the last picture that its renderer drew, where the person has scrolled it. The pixels are the renderer's word
 //! and may change while they are read, which spoils its own picture alone; which tiles there are, and where, is what the zone checked.
 //!
-//! Residual. Not covered: a scroll that the page hears of, one of an area inside of it, and a scroll bar. The next diffs build: the
-//! wheel as an input of the page, with what of it moved a frame already; and the page's scroll areas as layers. Absence shows as: a page
-//! whose header does not shrink as the person scrolls, and a list that stands still under the wheel.
+//! Each turn of the wheel is the page's to have, whose next frame says how many it had. The others move the window's picture at once,
+//! but where the page says that one may be for something else in it, which then waits for the page.
+//!
+//! Residual. Not covered: an area inside of the page that scrolls before its page has the turn, a box that stands still in the window
+//! while the page is moved under it, and a scroll bar. The next diff builds: the page's scroll areas as layers of the frame. Absence
+//! shows as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, TILES};
@@ -85,6 +89,9 @@ pub struct PageView {
     place: Place,
     /// How far the person has it scrolled, to the right and down.
     at: [f64; 2],
+    /// How many turns of the wheel the page was told of, and how far each moves the window that the picture is not behind yet.
+    turns: u32,
+    ahead: VecDeque<[f64; 2]>,
     /// What the zone was told last.
     told: Option<Sees>,
 }
@@ -96,24 +103,45 @@ impl PageView {
 
     /// Another picture, or none. Another page begins where it is, and one that its script scrolls goes there.
     pub fn show(&mut self, new: Option<Picture>) {
-        let place = |of: &Picture| [of.frame.left, of.frame.top];
-        let was = self.picture.as_ref();
-        let was = was
-            .zip(new.as_ref())
-            .filter(|(was, new)| was.page == new.page);
-        let was = was.map(|(was, _)| place(was));
-        let is = new.as_ref().map(place);
-        if is.is_none() || was != is {
-            self.at = is.unwrap_or_default().map(f64::from);
+        let page = |of: &Option<Picture>| of.as_ref().map(|of| of.page);
+        if page(&self.picture) != page(&new) {
+            (self.turns, self.ahead) = (0, VecDeque::new());
         }
+        // It may say of turns that nobody made.
+        let had = new.as_ref().map_or(0, |new| new.frame.wheels);
+        let left = self.turns.saturating_sub(had) as usize;
+        self.ahead.drain(..self.ahead.len().saturating_sub(left));
         self.picture = new;
+        self.stands();
+    }
+
+    /// Where the picture has the page, with the turns of the wheel that it is not behind.
+    fn stands(&mut self) {
+        let frame = self.picture.as_ref().map(|of| &of.frame);
+        let own = frame.map_or([0; 2], |frame| [frame.left, frame.top]);
+        self.at = own.map(f64::from);
+        for i in 0..self.ahead.len() {
+            let by = self.ahead[i];
+            self.at = [self.at[0] + by[0], self.at[1] + by[1]];
+            self.within();
+        }
         self.within();
+    }
+
+    /// Whose picture it is.
+    pub fn page(&self) -> Option<PageId> {
+        self.picture.as_ref().map(|of| of.page)
+    }
+
+    /// Where its area begins in the window.
+    pub fn corner(&self) -> (f64, f64) {
+        (self.place.left.into(), self.place.top.into())
     }
 
     /// Where it stands in the window.
     pub fn place(&mut self, place: Place) {
         self.place = place;
-        self.within();
+        self.stands();
     }
 
     pub fn holds(&self, (x, y): (f64, f64)) -> bool {
@@ -129,11 +157,31 @@ impl PageView {
         is_in(x, left, width) && is_in(y, top, height)
     }
 
-    /// The person turned the wheel by so many pixels. Whether the page moved.
-    pub fn turn(&mut self, delta: (f64, f64)) -> bool {
+    /// The person turned the wheel by so many pixels at this place of the window, which the page is told. Whether the picture moved.
+    pub fn turn(&mut self, over: (f64, f64), delta: (f64, f64)) -> bool {
+        let Some(picture) = &self.picture else {
+            return false;
+        };
         let was = self.scrolled();
-        self.at = [self.at[0] + delta.0, self.at[1] + delta.1];
-        self.within();
+        let corner = self.corner();
+        let at = [
+            over.0 - corner.0 + f64::from(was[0]),
+            over.1 - corner.1 + f64::from(was[1]),
+        ];
+        let is_in = |of: &Area| {
+            let sides = [[of.left, of.right], [of.top, of.bottom]];
+            (0..2).all(|axis| {
+                let [from, to] = sides[axis].map(f64::from);
+                (from..to).contains(&at[axis])
+            })
+        };
+        let is_held = picture.frame.holds.iter().any(is_in);
+        self.turns += 1;
+        self.ahead.push_back(match is_held {
+            true => [0.0; 2],
+            false => [delta.0, delta.1],
+        });
+        self.stands();
         self.scrolled() != was
     }
 
@@ -222,7 +270,7 @@ mod tests {
     use apiclient_messages::List;
     use apiclient_messages::picture::{MEMORY, Tile};
 
-    fn picture(number: u32, height: u32, top: u32) -> Picture {
+    fn picture(number: u32, height: u32, (top, wheels): (u32, u32), holds: Vec<Area>) -> Picture {
         let memory = Region::new(MEMORY);
         // The tile of the second row is red, and its last line green.
         memory.write(
@@ -246,6 +294,8 @@ mod tests {
                 height,
                 left: 0,
                 top,
+                wheels,
+                holds: List::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
                 tiles: List::new(vec![tile]).expect("one"),
             }),
@@ -261,8 +311,8 @@ mod tests {
             width: 300,
             height: 100,
         });
-        view.show(Some(picture(1, 1000, 0)));
-        assert!(view.turn((50.0, 420.0)));
+        view.show(Some(picture(1, 1000, (0, 0), Vec::new())));
+        assert!(view.turn((20.0, 20.0), (50.0, 420.0)));
         let mut target = vec![1; 320 * 110];
         view.paint(&mut target, 320);
         let at = |x: usize, y: usize| target[y * 320 + x];
@@ -275,9 +325,9 @@ mod tests {
         );
         assert_eq!([at(265, 50), at(266, 50)], [0xFF_0000, 0xAB_CDEF]);
         // No further than its end.
-        assert!(view.turn((0.0, 9000.0)));
+        assert!(view.turn((20.0, 20.0), (0.0, 9000.0)));
         assert_eq!(view.scrolled(), [0, 900]);
-        assert!(!view.turn((0.0, 1.0)));
+        assert!(!view.turn((20.0, 20.0), (0.0, 1.0)));
     }
 
     #[test]
@@ -288,16 +338,43 @@ mod tests {
             height: 100,
             ..Place::default()
         });
-        view.show(Some(picture(1, 1000, 0)));
+        view.show(Some(picture(1, 1000, (0, 0), Vec::new())));
         let first = view.sees().expect("the first");
         assert_eq!(view.sees(), None);
-        view.turn((0.0, 300.0));
-        view.show(Some(picture(2, 1200, 0)));
+        view.turn((20.0, 20.0), (0.0, 300.0));
+        view.show(Some(picture(2, 1200, (0, 0), Vec::new())));
         assert_eq!(view.scrolled(), [0, 300]);
         assert_ne!(view.sees(), Some(first));
-        // Its script goes elsewhere.
-        view.show(Some(picture(3, 1200, 40)));
+        // The page has it elsewhere behind that turn, and nowhere yet with the next one.
+        view.show(Some(picture(3, 1200, (40, 1), Vec::new())));
         assert_eq!(view.scrolled(), [0, 40]);
+        assert!(view.turn((20.0, 20.0), (0.0, 10.0)));
+        view.show(Some(picture(4, 1200, (60, 1), Vec::new())));
+        assert_eq!(view.scrolled(), [0, 70]);
+    }
+
+    /// Over a list that scrolls by itself the page says first what the turn did.
+    #[test]
+    fn a_turn_that_may_be_for_something_else_waits_for_the_page() {
+        let mut view = PageView::default();
+        view.place(Place {
+            left: 10,
+            width: 300,
+            height: 100,
+            ..Place::default()
+        });
+        let list = Area {
+            left: 0,
+            top: 300,
+            right: 50,
+            bottom: 400,
+        };
+        view.show(Some(picture(1, 1000, (0, 0), vec![list])));
+        assert!(view.turn((20.0, 20.0), (0.0, 310.0)));
+        assert!(!view.turn((20.0, 20.0), (0.0, 50.0)));
+        assert!(view.turn((70.0, 20.0), (0.0, 50.0)));
+        view.show(Some(picture(2, 1000, (310, 2), Vec::new())));
+        assert_eq!(view.scrolled(), [0, 360]);
     }
 
     #[test]

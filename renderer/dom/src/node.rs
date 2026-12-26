@@ -10,6 +10,7 @@ use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
+use crate::pointed::Pointed;
 use crate::ranges;
 use crate::shadow::{Root, Slot};
 use renderer_content::store::Name;
@@ -83,6 +84,8 @@ record! {
         is_designed: u32,
         /// HTML §6.6: see `focus`.
         focus: Ref<Focus>,
+        /// See `pointed`.
+        pointed: Ref<Pointed>,
     }
 }
 
@@ -651,6 +654,17 @@ pub(crate) fn focus(mem: &Mem, document: Ref<Node>) -> Ref<Focus> {
 pub(crate) fn set_focus(mem: &mut Mem, document: Ref<Node>, focus: Ref<Focus>) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).focus = focus;
+}
+
+/// What the document has for `pointed`, or none.
+pub(crate) fn pointed(mem: &Mem, document: Ref<Node>) -> Ref<Pointed> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).pointed
+}
+
+pub(crate) fn set_pointed(mem: &mut Mem, document: Ref<Node>, pointed: Ref<Pointed>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).pointed = pointed;
 }
 
 /// What a shadow root has beside its tree.

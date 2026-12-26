@@ -12,6 +12,7 @@ use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
 use crate::{document, geometry, node, rendering, window};
 use renderer_base::Work;
+use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_dom::shadow;
 use renderer_dom::{Kind, QName, Tree};
@@ -22,7 +23,7 @@ use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::style::{Overflow, word};
+use renderer_layout::style::{Overflow, word, words};
 use renderer_layout::unit::LayoutUnit;
 
 /// What the boxes of the document say of an element, once they are made: none where the document has none, or the element is not in it.
@@ -442,6 +443,90 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
         left = cut(left, of([corner[0], corner[1], size[0], size[1]]));
     }
     (left[2] > left[0] && left[3] > left[1]).then_some(left)
+}
+
+/// How far the window is scrolled.
+pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
+    let document = window::document(s.interpreter, s.mem);
+    if !boxes::is_scrolled(s.interpreter, s.mem, document) {
+        return Ok([0.0; 2]);
+    }
+    let found = asked(s, document, |view| view.window().at.map(LayoutUnit::pixels))?;
+    Ok(found.unwrap_or_default())
+}
+
+/// The element that is on top at this point of the window, or none outside of it, and css-ui-4 §6.1 `cursor` of the pointer there.
+pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>, &'static str)>> {
+    let document = window::document(s.interpreter, s.mem);
+    let mut looked = Work::new(u32::MAX);
+    let found = asked(s, document, |view| {
+        let size = view.window().size.map(LayoutUnit::pixels);
+        let is_in = |axis: usize| (0.0..size[axis]).contains(&point[axis]);
+        if !(is_in(0) && is_in(1)) {
+            return None;
+        }
+        let (all, is_text) = view.hit(point, &mut looked);
+        let first = all.first().copied();
+        let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
+        // Its images, each before a comma, are not looked at.
+        let words = words(view.style(r).named("cursor"));
+        Some(match words.last().copied() {
+            Some("auto") | None => (r, if is_text { "text" } else { "default" }),
+            Some(word) => (r, word.strip_prefix("-webkit-").unwrap_or(word)),
+        })
+    })?;
+    s.work.charge(looked.charged());
+    Ok(found.flatten())
+}
+
+/// The person turned the wheel by so many pixels over this element: the nearest box around it that a person can scroll moves, if it can go
+/// on that way, or else the window.
+pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<()> {
+    const WAYS: [&str; 2] = ["overflow-x", "overflow-y"];
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        let mem = view.mem();
+        let goes = |port: &Port, by: [f64; 2]| {
+            let to = [0, 1].map(|axis: usize| port.at[axis].pixels() + by[axis]);
+            port.within(to) != port.at
+        };
+        let shut = |style: &Style| WAYS.map(|axis| matches!(word(style, axis), "hidden" | "clip"));
+        let own = |r: Ref<Node>| {
+            let style = view.style(r);
+            let scrolls = WAYS.map(|axis| matches!(word(&style, axis), "scroll" | "auto"));
+            [0, 1].map(|axis: usize| if scrolls[axis] { by[axis] } else { 0.0 })
+        };
+        let (root, body) = (
+            node::document_element(mem, document),
+            document::body(mem, document),
+        );
+        let above = |r: &Ref<Node>| view.container(*r);
+        let all = std::iter::successors(Some(over), above);
+        let inside = all.filter(|r| *r != root && *r != body).find_map(|r| {
+            let by = own(r);
+            let port = view.scroller(r)?;
+            goes(&port, by).then_some((r, by))
+        });
+        inside.or_else(|| {
+            // css-overflow-3 §3.3: what the root says, or the body where that says nothing, is said of the window.
+            let says = |r: Ref<Node>| r.some().map(|r| view.style(r));
+            let of_root = says(root)?;
+            let is_open = WAYS.iter().all(|axis| word(&of_root, axis) == "visible");
+            let of_window = if is_open {
+                says(body).unwrap_or(of_root)
+            } else {
+                of_root
+            };
+            let shut = shut(&of_window);
+            let by = [0, 1].map(|axis: usize| if shut[axis] { 0.0 } else { by[axis] });
+            goes(&view.window(), by).then_some((document, by))
+        })
+    })?;
+    let Some((r, by)) = found.flatten() else {
+        return Ok(());
+    };
+    let goal = |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis]));
+    scroll(s, r, goal, "instant").map(drop)
 }
 
 /// §5 elementsFromPoint ( x, y ) of a document or a shadow root: what the point lies in, as it is seen from there, the one on top first.

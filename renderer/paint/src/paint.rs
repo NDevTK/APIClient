@@ -47,6 +47,8 @@ pub struct Painted {
     pub list: List,
     /// What was left out or drawn as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
+    /// The boxes that cut off what is in them, which scrolls in some, and where each is.
+    pub cuts: Vec<(Ref<Node>, Rect)>,
 }
 
 pub struct Painter {
@@ -166,6 +168,16 @@ impl Painter {
         };
         drawing.fold();
         let painted = &mut drawing.painted;
+        let cuts = order.found.clips.iter().filter(|clip| !clip.is_of_content);
+        painted.cuts = cuts
+            .map(|clip| {
+                let (of, size) = (
+                    clip.of.shown(page.laid).of,
+                    clip.of.fragment(page.laid).size,
+                );
+                (of, pixels(clip.of.at, size))
+            })
+            .collect();
         painted.list.clips = order.found.clips.iter().map(clip).collect();
         let transforms = order.found.transforms.iter().map(|of| {
             let [x, y, shift] = of.map.0.map(|column| column.map(|side| side as f32));

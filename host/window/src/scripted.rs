@@ -6,7 +6,7 @@
 //!   move <x> <y>                         the pointer, in window pixels
 //!   press | release                      the primary button
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
-//!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms
+//!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   close                                as the window's close button asks
@@ -79,7 +79,11 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                     repeat: false,
                     modifiers: Modifiers::default(),
                     key_code: 0,
-                    text: f.get(4).filter(|_| pressed).unwrap_or(&"").to_string(),
+                    text: f
+                        .get(4)
+                        .filter(|_| pressed)
+                        .unwrap_or(&"")
+                        .replace("\\r", "\r"),
                 };
                 for pressed in [true, false] {
                     acts.push(Act::Input(Input::Key(Key {

@@ -11,6 +11,8 @@ pub const TILES: usize = 320;
 /// The bytes of that memory.
 pub const MEMORY: usize = TILES * TILE_BYTES;
 pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
+/// How many parts of a page a frame says that hold the wheel.
+pub const HOLDS: usize = 64;
 /// How many pictures a renderer has at most that were not shown.
 pub const UNSHOWN: u32 = 2;
 
@@ -24,9 +26,12 @@ record! {
         /// The page's whole size in pixels.
         pub width: u32,
         pub height: u32,
-        /// How far its scripts scrolled it, in pixels, wherever the person has it.
+        /// How far it is scrolled, in pixels. The person may have it further by the turns of the wheel behind the first so many.
         pub left: u32,
         pub top: u32,
+        pub wheels: u32,
+        /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
+        pub holds: List<Area, HOLDS>,
         /// Red, green and blue, the last in the least byte.
         pub ground: u32,
         pub tiles: List<Tile, TILES>,

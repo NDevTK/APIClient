@@ -4,6 +4,7 @@ use crate::address::{self, Resolved};
 use crate::control;
 use crate::details;
 use crate::event;
+use crate::focus;
 use crate::frames;
 use crate::history;
 use crate::member::{Built, steps, web};
@@ -18,6 +19,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -246,10 +248,19 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                 let given = [Value::object(form), Value::object(this), Value::TRUE];
                 s.run_last(web(store).submit, given)
             }
+            // Chrome 159 gives the control the focus, whoever clicked the label.
             Some(Does::Labels(control)) => {
-                let click = mouse::click(s.interpreter, s.mem);
-                mouse::follow(s.mem, click, event);
-                click_on(s, control, click, CLICKED)
+                if !need!(focus::is_focusable(s, control)) {
+                    return s.to(FOLLOWS);
+                }
+                let is_seen = focus::takes_text(States { store, mem: s.mem }, control);
+                let flags = Value::int(if is_seen { 0 } else { focus::UNSEEN });
+                s.run(
+                    web(store).refocus,
+                    [Value::object(control), flags],
+                    OWN,
+                    FOLLOWS,
+                )
             }
             Some(Does::Unfolds(details)) => {
                 let is_open = details::is_open(s.interpreter, s.mem, details);
@@ -259,6 +270,14 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
             Some(Does::Checks | Does::Chooses) | None => Next::Return(Value::UNDEFINED),
         },
         1 => go(s, this, event),
+        FOLLOWS => {
+            let Some(Does::Labels(control)) = does(s.interpreter, s.mem, this, target) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            let click = mouse::click(s.interpreter, s.mem);
+            mouse::follow(s.interpreter.store, s.mem, click, event);
+            click_on(s, control, click, CLICKED)
+        }
         // `input` was fired, and `change` comes behind it.
         2 => tell(s, this, "change", 0, 3),
         CLICKED => {
@@ -272,6 +291,8 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
 
 /// The stage of `activate` behind the click on a label's control.
 const CLICKED: i32 = 4;
+/// Its stage in front of that click.
+const FOLLOWS: i32 = 5;
 
 /// Fires the events for a box or a radio button that a click changed.
 fn checked(s: &mut Step<'_, '_>, this: Ref<Node>) -> Next {

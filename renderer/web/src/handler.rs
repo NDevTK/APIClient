@@ -138,7 +138,8 @@ pub fn take(
     let object = mem.get(r);
     if object.is_node() && object.is_a(Kind::Element) {
         for (kind, value) in in_attributes(interpreter, mem, r, false) {
-            target::noted(interpreter, mem, r, kind);
+            let is_passive = target::is_passive(interpreter, mem, kind, r);
+            target::noted(interpreter, mem, r, kind, is_passive);
             target::add(mem, list, kind, value, flag::HANDLER);
         }
     }
@@ -161,7 +162,8 @@ pub fn take_of_body(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     let list = listeners(interpreter, mem, global);
     for (kind, value) in handlers {
-        target::noted(interpreter, mem, global, kind);
+        let is_passive = target::is_passive(interpreter, mem, kind, global);
+        target::noted(interpreter, mem, global, kind, is_passive);
         set(mem, list, kind, value);
     }
 }
@@ -191,7 +193,8 @@ pub fn changed(
         return;
     }
     let list = listeners(interpreter, mem, target);
-    target::noted(interpreter, mem, target, kind);
+    let is_passive = target::is_passive(interpreter, mem, kind, target);
+    target::noted(interpreter, mem, target, kind, is_passive);
     set(mem, list, kind, value);
 }
 
@@ -260,7 +263,8 @@ pub fn write(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     let (kind, value) = (call.store().name(kind(name)), call.given(0));
     if let Some(target) = target_of(call, kind) {
         let list = listeners(call.interpreter, call.mem, target);
-        target::noted(call.interpreter, call.mem, target, kind);
+        let is_passive = target::is_passive(call.interpreter, call.mem, kind, target);
+        target::noted(call.interpreter, call.mem, target, kind, is_passive);
         set(call.mem, list, kind, value);
     }
     Ok(Value::UNDEFINED)

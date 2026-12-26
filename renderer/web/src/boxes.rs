@@ -629,6 +629,9 @@ pub fn is_scrolled(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -
 pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: Point) {
     let to = to.map(|side| Value::number(side.pixels()));
     rendering::cross_again(interpreter, mem);
+    let frames = rendering::of(interpreter, mem);
+    let frames = mem.edit(frames);
+    frames.scrolled = frames.scrolled.wrapping_add(1);
     let key = thread(interpreter).scrolled;
     if let Some(kept) = property::kept(interpreter.store, mem, r, key) {
         let cells = mem.get(Row::at(kept)).cells;
@@ -745,6 +748,11 @@ impl<'a> View<'a> {
     /// Residual: it is found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all the
     /// boxes of a page.
     pub fn at_point(&self, point: [f64; 2], work: &mut Work) -> Vec<Ref<Node>> {
+        self.hit(point, work).0
+    }
+
+    /// The same, and whether the point lies in a text of the one on top.
+    pub fn hit(&self, point: [f64; 2], work: &mut Work) -> (Vec<Ref<Node>>, bool) {
         let at = self.window().at;
         let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
         let states = States {
@@ -757,10 +765,11 @@ impl<'a> View<'a> {
                 && !states.is_inert(r)
         };
         let mut all = Work::new(u32::MAX);
-        let found = Hit::new(self.laid, point).step(self.laid, &takes, &mut all);
+        let mut hit = Hit::new(self.laid, point);
+        let found = hit.step(self.laid, &takes, &mut all);
         work.charge(all.charged());
         match found {
-            Poll::Ready(found) => found,
+            Poll::Ready(found) => (found, hit.is_text()),
             Poll::Pending => unreachable!("a page has fewer boxes than 2^32"),
         }
     }

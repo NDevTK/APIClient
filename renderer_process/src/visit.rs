@@ -2,12 +2,13 @@
 
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    Area, Delta, Did, Header, How, Input as Given, Item, Opens, Size, Target, Window as Sizes,
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
+    Window as Sizes,
 };
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
-    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input, Left,
-    Sent, Visit, Window,
+    Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
+    Keys, Left, Pointer, Sent, Typed, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -102,6 +103,50 @@ fn sizes(of: &Sizes) -> Window {
 pub fn done(input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(sizes(window)),
+        Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Key { key } => Input::Key(Typed {
+            is_down: key.is_down,
+            key: key.key.to_string(),
+            code: key.code.to_string(),
+            number: key.number,
+            location: key.location,
+            repeats: key.repeats,
+            text: key.text.to_string(),
+            keys: held(&key.keys),
+        }),
+    }
+}
+
+fn held(of: &told::Keys) -> Keys {
+    let told::Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    } = *of;
+    Keys {
+        alt,
+        control,
+        meta,
+        shift,
+    }
+}
+
+fn points(of: &told::Pointer) -> Pointer {
+    let pair = |of: Place| [of.0, of.1];
+    Pointer {
+        act: match of.act {
+            told::Act::Move => Act::Move,
+            told::Act::Leave => Act::Leave,
+            told::Act::Press { button, clicks } => Act::Press(button, clicks),
+            told::Act::Release { button, clicks } => Act::Release(button, clicks),
+            told::Act::Wheel { by } => Act::Wheel(pair(by)),
+        },
+        at: pair(of.at),
+        screen: pair(of.screen),
+        moved: pair(of.moved),
+        buttons: of.buttons,
+        keys: held(&of.keys),
     }
 }
 
@@ -119,6 +164,9 @@ fn happened(of: Happened) -> Option<Did> {
     Some(match of {
         Happened::Title(title) => Did::Title {
             title: Str::new(title)?,
+        },
+        Happened::Cursor(name) => Did::Cursor {
+            name: Str::new(name)?,
         },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,

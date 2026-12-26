@@ -1,0 +1,139 @@
+# Google Chrome for Testing 159.0.8154.112
+pointerover out PointerEvent 20 20 0 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+pointerenter body PointerEvent 20 20 0 -1 0 0 null 1 mouse true false false false rgb(0, 0, 0) body
+pointerenter out PointerEvent 20 20 0 -1 0 0 null 1 mouse true false false false rgb(0, 0, 0) body
+mouseover out MouseEvent 20 20 0 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+mouseenter body MouseEvent 20 20 0 0 0 0 null undefined undefined undefined false false false rgb(0, 0, 0) body
+mouseenter out MouseEvent 20 20 0 0 0 0 null undefined undefined undefined false false false rgb(0, 0, 0) body
+pointermove out PointerEvent 20 20 0 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousemove out MouseEvent 20 20 0 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointermove out PointerEvent 25 25 5 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousemove out MouseEvent 25 25 5 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerout out PointerEvent 60 20 0 -1 0 0 in 1 mouse true true true true rgb(255, 0, 0) body
+pointerover in PointerEvent 60 20 0 -1 0 0 out 1 mouse true true true true rgb(255, 0, 0) body
+pointerenter in PointerEvent 60 20 0 -1 0 0 out 1 mouse true false false false rgb(255, 0, 0) body
+mouseout out MouseEvent 60 20 0 0 0 0 in undefined undefined undefined true true true rgb(255, 0, 0) body
+mouseover in MouseEvent 60 20 0 0 0 0 out undefined undefined undefined true true true rgb(255, 0, 0) body
+mouseenter in MouseEvent 60 20 0 0 0 0 out undefined undefined undefined false false false rgb(255, 0, 0) body
+pointermove in PointerEvent 60 20 35 -1 0 0 null 1 mouse true true true true rgb(255, 0, 0) body
+mousemove in MouseEvent 60 20 35 0 0 0 null undefined undefined undefined true true true rgb(255, 0, 0) body
+pointermove in PointerEvent 60 20 0 -1 0 0 null 1 mouse true true true true rgb(255, 0, 0) body
+mousemove in MouseEvent 60 20 0 0 0 0 null undefined undefined undefined true true true rgb(255, 0, 0) body
+pointerdown in PointerEvent 60 20 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 255) body
+mousedown in MouseEvent 60 20 0 0 1 1 null undefined undefined undefined true true true rgb(0, 0, 255) body
+pointerup in PointerEvent 60 20 0 0 0 0 null 1 mouse true true true true rgb(255, 0, 0) body
+mouseup in MouseEvent 60 20 0 0 0 1 null undefined undefined undefined true true true rgb(255, 0, 0) body
+click in PointerEvent 60 20 0 0 0 1 null 1 mouse false true true true rgb(255, 0, 0) body
+pointerdown in PointerEvent 60 20 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 255) body
+mousedown in MouseEvent 60 20 0 0 1 2 null undefined undefined undefined true true true rgb(0, 0, 255) body
+pointerup in PointerEvent 60 20 0 0 0 0 null 1 mouse true true true true rgb(255, 0, 0) body
+mouseup in MouseEvent 60 20 0 0 0 2 null undefined undefined undefined true true true rgb(255, 0, 0) body
+click in PointerEvent 60 20 0 0 0 2 null 1 mouse false true true true rgb(255, 0, 0) body
+dblclick in MouseEvent 60 20 0 0 0 2 null undefined undefined undefined true true true rgb(255, 0, 0) body
+pointerout in PointerEvent 20 80 0 -1 0 0 left 1 mouse true true true true rgb(0, 0, 0) body
+pointerleave in PointerEvent 20 80 0 -1 0 0 left 1 mouse true false false false rgb(0, 0, 0) body
+pointerleave out PointerEvent 20 80 0 -1 0 0 left 1 mouse true false false false rgb(0, 0, 0) body
+pointerover left PointerEvent 20 80 0 -1 0 0 in 1 mouse true true true true rgb(0, 0, 0) body
+mouseout in MouseEvent 20 80 0 0 0 0 left undefined undefined undefined true true true rgb(0, 0, 0) body
+mouseleave in MouseEvent 20 80 0 0 0 0 left undefined undefined undefined false false false rgb(0, 0, 0) body
+mouseleave out MouseEvent 20 80 0 0 0 0 left undefined undefined undefined false false false rgb(0, 0, 0) body
+mouseover left MouseEvent 20 80 0 0 0 0 in undefined undefined undefined true true true rgb(0, 0, 0) body
+pointermove left PointerEvent 20 80 -40 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousemove left MouseEvent 20 80 -40 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerdown left PointerEvent 20 80 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousedown left MouseEvent 20 80 0 0 1 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerout left PointerEvent 120 80 0 -1 1 0 right 1 mouse true true true true rgb(0, 0, 0) body
+pointerover right PointerEvent 120 80 0 -1 1 0 left 1 mouse true true true true rgb(0, 0, 0) body
+pointerenter right PointerEvent 120 80 0 -1 1 0 left 1 mouse true false false false rgb(0, 0, 0) body
+mouseout left MouseEvent 120 80 0 0 1 0 right undefined undefined undefined true true true rgb(0, 0, 0) body
+mouseover right MouseEvent 120 80 0 0 1 0 left undefined undefined undefined true true true rgb(0, 0, 0) body
+mouseenter right MouseEvent 120 80 0 0 1 0 left undefined undefined undefined false false false rgb(0, 0, 0) body
+pointermove right PointerEvent 120 80 100 -1 1 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousemove right MouseEvent 120 80 100 0 1 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerup right PointerEvent 120 80 0 0 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mouseup right MouseEvent 120 80 0 0 0 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+click body PointerEvent 120 80 0 0 0 1 null 1 mouse false true true true rgb(0, 0, 0) body
+pointerdown right PointerEvent 120 80 0 2 2 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousedown right MouseEvent 120 80 0 2 2 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+contextmenu right PointerEvent 120 80 0 2 2 0 null 1 mouse false true true true rgb(0, 0, 0) body
+pointerup right PointerEvent 120 80 0 2 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mouseup right MouseEvent 120 80 0 2 0 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+auxclick right PointerEvent 120 80 0 2 0 1 null 1 mouse false true true true rgb(0, 0, 0) body
+pointerdown right PointerEvent 120 80 0 1 4 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousedown right MouseEvent 120 80 0 1 4 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerup right PointerEvent 120 80 0 1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mouseup right MouseEvent 120 80 0 1 0 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+auxclick right PointerEvent 120 80 0 1 0 1 null 1 mouse false true true true rgb(0, 0, 0) body
+pointerout right PointerEvent 220 20 0 -1 0 0 off 1 mouse true true true true rgb(0, 0, 0) body
+pointerleave right PointerEvent 220 20 0 -1 0 0 off 1 mouse true false false false rgb(0, 0, 0) body
+pointerover off PointerEvent 220 20 0 -1 0 0 right 1 mouse true true true true rgb(0, 0, 0) body
+mouseout right MouseEvent 220 20 0 0 0 0 off undefined undefined undefined true true true rgb(0, 0, 0) body
+mouseleave right MouseEvent 220 20 0 0 0 0 off undefined undefined undefined false false false rgb(0, 0, 0) body
+mouseover off MouseEvent 220 20 0 0 0 0 right undefined undefined undefined true true true rgb(0, 0, 0) body
+pointermove off PointerEvent 220 20 100 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousemove off MouseEvent 220 20 100 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerdown off PointerEvent 220 20 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 0) body
+pointerup off PointerEvent 220 20 0 0 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+pointerout off PointerEvent 220 80 0 -1 0 0 box 1 mouse true true true true rgb(0, 0, 0) body
+pointerover box PointerEvent 220 80 0 -1 0 0 off 1 mouse true true true true rgb(0, 0, 0) body
+mouseout off MouseEvent 220 80 0 0 0 0 box undefined undefined undefined true true true rgb(0, 0, 0) body
+mouseover box MouseEvent 220 80 0 0 0 0 off undefined undefined undefined true true true rgb(0, 0, 0) body
+pointermove box PointerEvent 220 80 0 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousemove box MouseEvent 220 80 0 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) body
+pointerdown box PointerEvent 220 80 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mousedown box MouseEvent 220 80 0 0 1 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+focus box FocusEvent rgb(0, 0, 0) box
+focusin box FocusEvent rgb(0, 0, 0) box
+pointerup box PointerEvent 220 80 0 0 0 0 null 1 mouse true true true true rgb(0, 0, 0) box
+mouseup box MouseEvent 220 80 0 0 0 1 null undefined undefined undefined true true true rgb(0, 0, 0) box
+click box PointerEvent 220 80 0 0 0 1 null 1 mouse false true true true rgb(0, 0, 0) box
+input box Event rgb(0, 0, 0) box
+change box Event rgb(0, 0, 0) box
+pointerout box PointerEvent 20 150 0 -1 0 0 field 1 mouse true true true true rgb(0, 0, 0) box
+pointerover field PointerEvent 20 150 0 -1 0 0 box 1 mouse true true true true rgb(0, 0, 0) box
+mouseout box MouseEvent 20 150 0 0 0 0 field undefined undefined undefined true true true rgb(0, 0, 0) box
+mouseover field MouseEvent 20 150 0 0 0 0 box undefined undefined undefined true true true rgb(0, 0, 0) box
+pointermove field PointerEvent 20 150 -200 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) box
+mousemove field MouseEvent 20 150 -200 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) box
+pointerdown field PointerEvent 20 150 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 0) box
+mousedown field MouseEvent 20 150 0 0 1 1 null undefined undefined undefined true true true rgb(0, 0, 0) box
+blur box FocusEvent rgb(0, 0, 0) body
+focusout box FocusEvent rgb(0, 0, 0) body
+focus field FocusEvent rgb(0, 0, 0) field
+focusin field FocusEvent rgb(0, 0, 0) field
+pointerup field PointerEvent 20 150 0 0 0 0 null 1 mouse true true true true rgb(0, 0, 0) field
+mouseup field MouseEvent 20 150 0 0 0 1 null undefined undefined undefined true true true rgb(0, 0, 0) field
+click field PointerEvent 20 150 0 0 0 1 null 1 mouse false true true true rgb(0, 0, 0) field
+pointerout field PointerEvent 120 150 0 -1 0 0 label 1 mouse true true true true rgb(0, 0, 0) field
+pointerover label PointerEvent 120 150 0 -1 0 0 field 1 mouse true true true true rgb(0, 0, 0) field
+mouseout field MouseEvent 120 150 0 0 0 0 label undefined undefined undefined true true true rgb(0, 0, 0) field
+mouseover label MouseEvent 120 150 0 0 0 0 field undefined undefined undefined true true true rgb(0, 0, 0) field
+pointermove label PointerEvent 120 150 100 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) field
+mousemove label MouseEvent 120 150 100 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) field
+pointerdown label PointerEvent 120 150 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 0) field
+mousedown label MouseEvent 120 150 0 0 1 1 null undefined undefined undefined true true true rgb(0, 0, 0) field
+blur field FocusEvent rgb(0, 0, 0) body
+focusout field FocusEvent rgb(0, 0, 0) body
+pointerup label PointerEvent 120 150 0 0 0 0 null 1 mouse true true true true rgb(0, 0, 0) body
+mouseup label MouseEvent 120 150 0 0 0 1 null undefined undefined undefined true true true rgb(0, 0, 0) body
+click label PointerEvent 120 150 0 0 0 1 null 1 mouse false true true true rgb(0, 0, 0) body
+focus box FocusEvent rgb(0, 0, 0) box
+focusin box FocusEvent rgb(0, 0, 0) box
+click box PointerEvent 120 150 0 0 0 1 null 1 mouse false true true true rgb(0, 0, 0) box
+input box Event rgb(0, 0, 0) box
+change box Event rgb(0, 0, 0) box
+pointerout label PointerEvent 220 150 0 -1 0 0 shy 1 mouse true true true true rgb(0, 0, 0) box
+pointerover shy PointerEvent 220 150 0 -1 0 0 label 1 mouse true true true true rgb(0, 0, 0) box
+mouseout label MouseEvent 220 150 0 0 0 0 shy undefined undefined undefined true true true rgb(0, 0, 0) box
+mouseover shy MouseEvent 220 150 0 0 0 0 label undefined undefined undefined true true true rgb(0, 0, 0) box
+pointermove shy PointerEvent 220 150 100 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) box
+mousemove shy MouseEvent 220 150 100 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) box
+pointerdown shy PointerEvent 220 150 0 0 1 0 null 1 mouse true true true true rgb(0, 0, 0) box
+pointerup shy PointerEvent 220 150 0 0 0 0 null 1 mouse true true true true rgb(0, 0, 0) box
+click shy PointerEvent 220 150 0 0 0 1 null 1 mouse false true true true rgb(0, 0, 0) box
+pointerout shy PointerEvent 500 500 0 -1 0 0 body 1 mouse true true true true rgb(0, 0, 0) box
+pointerover body PointerEvent 500 500 0 -1 0 0 shy 1 mouse true true true true rgb(0, 0, 0) box
+mouseout shy MouseEvent 500 500 0 0 0 0 body undefined undefined undefined true true true rgb(0, 0, 0) box
+mouseover body MouseEvent 500 500 0 0 0 0 shy undefined undefined undefined true true true rgb(0, 0, 0) box
+pointermove body PointerEvent 500 500 280 -1 0 0 null 1 mouse true true true true rgb(0, 0, 0) box
+mousemove body MouseEvent 500 500 280 0 0 0 null undefined undefined undefined true true true rgb(0, 0, 0) box

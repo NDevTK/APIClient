@@ -16,6 +16,7 @@ use renderer_dom::custom;
 use renderer_dom::focus;
 use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node};
+use renderer_dom::pointed;
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
@@ -352,6 +353,15 @@ impl Elements for States<'_> {
                 focus::is_visible(self.mem, self.mem.get(r).owner()) && focus::is(self.mem, r)
             }
             State::FocusWithin => focus::is_within(self.store, self.mem, r),
+            // As in Chrome 159 a disabled control is `:hover`, and a label's control is neither with it.
+            State::Hover => {
+                let over = pointed::over(self.mem, self.mem.get(r).owner());
+                pointed::is_around(self.store, self.mem, r, over)
+            }
+            State::Active => {
+                let active = pointed::active(self.mem, self.mem.get(r).owner());
+                pointed::is_around(self.store, self.mem, r, active)
+            }
             State::Open => self.is_one(r, &["details", "dialog"]) && self.has(r, "open"),
             // §4.8.11.8: a media element is paused until something plays it, which nothing can yet.
             State::Paused => self.is_one(r, &["audio", "video"]),

@@ -65,6 +65,12 @@ record! {
         pub queries: Ref<Map>,
         /// HTML §2.5.7 "lazy load intersection observer": the `Request`s of the images and frames that are asked for where they come near.
         pub lazy: List<Value>,
+        /// How often something was scrolled, which no change of the document says, and how many turns of the person's wheel had their say.
+        pub scrolled: u32,
+        pub wheels: u32,
+        /// Whether something listens for them that may cancel one.
+        pub heeds_wheels: u32,
+        gap2: u32,
     }
 }
 

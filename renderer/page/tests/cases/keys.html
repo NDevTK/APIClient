@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- person down x; up x; down Tab; up Tab; down a; up a; down b; up b; down ArrowLeft; up ArrowLeft; down c; up c; down Backspace; up Backspace;
+  down Delete; up Delete; down Enter; up Enter; down Tab; up Tab; down a; up a; down Enter; up Enter; down b; up b; down Home; up Home; down c; up c;
+  down Tab; up Tab; down Enter; up Enter; down Space; up Space; down Tab; up Tab; down Space; up Space; down Tab; up Tab; down Enter; up Enter;
+  down Shift; down Tab; up Tab; up Shift; down Tab; up Tab; down Tab; up Tab; down 1; up 1; down 2; up 2; down 3; up 3; down Tab; up Tab;
+  down n; up n; down Control; down b; up b; up Control -->
+<form id="form"><input id="field"><textarea id="area"></textarea><button id="button">b</button></form>
+<input type="checkbox" id="box"><a id="link" href="#there">l</a><span id="plain">p</span><input id="short" maxlength="2"><div id="shy" tabindex="-1">s</div>
+<div id="last" tabindex="0">d</div>
+<script>/*print*/
+const name = of => of === window ? "window" : of === document ? "document" : of?.id || of?.localName || String(of);
+for (const kind of ["keydown", "keypress", "keyup", "beforeinput", "input", "change", "click", "focus", "blur", "submit", "hashchange"]) {
+  addEventListener(kind, event => {
+    const of = event.target, more = [];
+    // The window has the focus when the browser around it says so.
+    if (of === window && kind !== "hashchange") return;
+    if (event instanceof KeyboardEvent) more.push(JSON.stringify(event.key), event.code, event.keyCode, event.charCode, event.which, event.location, event.repeat,
+      event.shiftKey, event.ctrlKey, event.detail);
+    if (event instanceof InputEvent) more.push(event.inputType, JSON.stringify(event.data), event.isComposing);
+    if (event instanceof MouseEvent) more.push(event.detail, event.pointerId, event.clientX > 0, event.pointerType === "", event.button, event.buttons);
+    print(kind, name(of), event.constructor.name, ...more, event.bubbles, event.cancelable, event.composed, event.isTrusted, name(document.activeElement),
+      of.value === undefined ? "" : JSON.stringify(of.value) + " " + of.selectionStart + " " + of.selectionEnd);
+    if (kind === "submit") { print("by", name(event.submitter)); event.preventDefault(); }
+    if (event.key === "n") event.preventDefault();
+  }, true);
+}
+</script>
