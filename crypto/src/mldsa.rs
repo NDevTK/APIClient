@@ -387,7 +387,7 @@ fn scale_power2_round(r1: u32) -> u32 {
 
 /// scalar_encode<4>: SimpleBitPack (FIPS 204 Algorithm 16) with bitlen(b) = 4.
 fn scalar_encode_4(out: &mut [u8], s: &Scalar) {
-    for (out, pair) in out.iter_mut().zip(s.c.chunks_exact(2)) {
+    for (out, pair) in out.iter_mut().zip(s.c.as_chunks::<2>().0) {
         debug_assert!(pair[0] < 16 && pair[1] < 16);
         *out = (pair[0] | (pair[1] << 4)) as u8;
     }
@@ -395,7 +395,12 @@ fn scalar_encode_4(out: &mut [u8], s: &Scalar) {
 
 /// scalar_encode<6>: SimpleBitPack with bitlen(b) = 6, four coefficients into three bytes.
 fn scalar_encode_6(out: &mut [u8], s: &Scalar) {
-    for (out, quad) in out.chunks_exact_mut(3).zip(s.c.chunks_exact(4)) {
+    for (out, quad) in out
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(s.c.as_chunks::<4>().0)
+    {
         let (a, b, c, d) = (quad[0], quad[1], quad[2], quad[3]);
         debug_assert!((a | b | c | d) < 64);
         out[0] = (a | (b << 6)) as u8;
@@ -406,7 +411,12 @@ fn scalar_encode_6(out: &mut [u8], s: &Scalar) {
 
 /// scalar_encode<10>: SimpleBitPack with bitlen(b) = 10, four coefficients into five bytes.
 fn scalar_encode_10(out: &mut [u8], s: &Scalar) {
-    for (out, quad) in out.chunks_exact_mut(5).zip(s.c.chunks_exact(4)) {
+    for (out, quad) in out
+        .as_chunks_mut::<5>()
+        .0
+        .iter_mut()
+        .zip(s.c.as_chunks::<4>().0)
+    {
         let (a, b, c, d) = (quad[0], quad[1], quad[2], quad[3]);
         debug_assert!((a | b | c | d) < 1024);
         out[0] = a as u8;
@@ -419,7 +429,13 @@ fn scalar_encode_10(out: &mut [u8], s: &Scalar) {
 
 /// scalar_decode<10>: SimpleBitUnpack (FIPS 204 Algorithm 18) with bitlen(b) = 10.
 fn scalar_decode_10(out: &mut Scalar, input: &[u8]) {
-    for (quad, i) in out.c.chunks_exact_mut(4).zip(input.chunks_exact(5)) {
+    for (quad, i) in out
+        .c
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(input.as_chunks::<5>().0)
+    {
         let v = u32::from_le_bytes([i[0], i[1], i[2], i[3]]);
         quad[0] = v & 0x3ff;
         quad[1] = (v >> 10) & 0x3ff;
@@ -432,7 +448,13 @@ fn scalar_decode_10(out: &mut Scalar, input: &[u8]) {
 /// value falls outside.
 fn scalar_decode_signed_18(out: &mut Scalar, input: &[u8]) {
     const MAX: u32 = 1 << 17;
-    for (quad, i) in out.c.chunks_exact_mut(4).zip(input.chunks_exact(9)) {
+    for (quad, i) in out
+        .c
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(input.as_chunks::<9>().0)
+    {
         let i: [u32; 9] = std::array::from_fn(|k| u32::from(i[k]));
         let a = i[0] | (i[1] << 8) | ((i[2] & 0x3) << 16);
         let b = (i[2] >> 2) | (i[3] << 6) | ((i[4] & 0xf) << 14);
@@ -449,7 +471,13 @@ fn scalar_decode_signed_18(out: &mut Scalar, input: &[u8]) {
 fn scalar_decode_signed_20(out: &mut Scalar, input: &[u8]) {
     const MAX: u32 = 1 << 19;
     const BITS20: u32 = (1 << 20) - 1;
-    for (quad, i) in out.c.chunks_exact_mut(4).zip(input.chunks_exact(10)) {
+    for (quad, i) in out
+        .c
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(input.as_chunks::<10>().0)
+    {
         let a = u32::from_le_bytes([i[0], i[1], i[2], i[3]]);
         let b = u32::from_le_bytes([i[4], i[5], i[6], i[7]]);
         let c = u32::from(u16::from_le_bytes([i[8], i[9]]));
@@ -592,7 +620,7 @@ fn parse_public_key<const K: usize>(input: &[u8]) -> Option<Box<MldsaPublicKey<K
         t1: [ZERO; K],
         public_key_hash: [0; TR_BYTES],
     });
-    for (t1, bytes) in pub_key.t1.iter_mut().zip(t1_bytes.chunks_exact(320)) {
+    for (t1, bytes) in pub_key.t1.iter_mut().zip(t1_bytes.as_chunks::<320>().0) {
         scalar_decode_10(t1, bytes);
     }
     boringssl_keccak(&mut pub_key.public_key_hash, input, KeccakConfig::Shake256);
@@ -604,7 +632,12 @@ fn marshal_public_key<const K: usize>(pub_key: &MldsaPublicKey<K>) -> Vec<u8> {
     let mut out = vec![0; const { public_key_bytes(K) }];
     let (rho, t1_bytes) = out.split_at_mut(RHO_BYTES);
     rho.copy_from_slice(&pub_key.rho);
-    for (bytes, t1) in t1_bytes.chunks_exact_mut(320).zip(&pub_key.t1) {
+    for (bytes, t1) in t1_bytes
+        .as_chunks_mut::<320>()
+        .0
+        .iter_mut()
+        .zip(&pub_key.t1)
+    {
         scalar_encode_10(bytes, t1);
     }
     out

@@ -564,11 +564,6 @@ fn keys_of_two_parts_do_what_they_do_in_chrome() {
 }
 
 #[test]
-fn rsa_and_ed25519_do_what_they_do_in_chrome() {
-    check("signatures");
-}
-
-#[test]
 fn media_say_what_they_do_in_chrome() {
     check("media");
 }

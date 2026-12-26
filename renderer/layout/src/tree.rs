@@ -58,21 +58,10 @@ pub struct Natural {
     pub size: [Option<LayoutUnit>; 2],
     /// Where it has one that does not follow from its size.
     pub ratio: Option<Float>,
-    pub shows: Pictured,
+    /// By which who draws it knows the picture that is shown.
+    pub image: Option<u32>,
     /// How far above the lower edge of its box its baseline is, where that is not its lower margin edge.
     pub above: Option<LayoutUnit>,
-}
-
-/// What a replaced element shows.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
-pub enum Pictured {
-    /// Nothing that can be drawn.
-    #[default]
-    Nothing,
-    /// An image, by the number that who draws it knows it by.
-    Image(u32),
-    /// Another document.
-    Document,
 }
 
 impl Natural {
@@ -1129,10 +1118,6 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
                 ..Natural::default()
             }
         }
-        "iframe" => Natural {
-            shows: Pictured::Document,
-            ..Natural::default()
-        },
         _ => Natural::default(),
     }
 }

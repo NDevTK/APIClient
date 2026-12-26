@@ -1,5 +1,5 @@
-//! The keys of two parts of `subtle` on curves: those of ECDSA and ECDH (Web Cryptography API §23 and §24) and of Ed25519 and X25519 (§25 and
-//! §26), with the forms that they go in and out as. A public part is its point, uncompressed, and a private one a number.
+//! The keys of two parts of `subtle` on curves: those of ECDSA and ECDH (Web Cryptography API §23 and §24) and of X25519 (Web Cryptography
+//! API §26), with the forms that they go in and out as. A public part is its point, uncompressed, and a private one a number.
 
 use crate::subtle::Refused;
 use crypto::bytestring::{
@@ -7,7 +7,6 @@ use crypto::bytestring::{
     CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb, CbbBody, Cbs,
 };
 use crypto::curve25519::curve25519::{x25519, x25519_keypair, x25519_public_from_private};
-use crypto::curve25519::ed25519::Ed25519PrivateKey;
 use crypto::ec::{self, EcPrivateKey, EcPublicKey, P256, P384, P521};
 use crypto::ecdsa::{ecdsa_sign, ecdsa_verify};
 
@@ -18,7 +17,6 @@ pub enum Curve {
     P384,
     P521,
     X25519,
-    Ed25519,
 }
 
 /// What fills bytes that no one is to guess.
@@ -73,21 +71,14 @@ const CALLS: [Calls; 3] = [calls::<P256, 4>(), calls::<P384, 6>(), calls::<P521,
 
 /// The object identifiers of SEC 1 §C.2 and SEC 2 §A.2, and of RFC 8410 §3.
 const EC: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01];
-const NAMED: [&[u8]; 5] = [
+const NAMED: [&[u8]; 4] = [
     &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07],
     &[0x2B, 0x81, 0x04, 0x00, 0x22],
     &[0x2B, 0x81, 0x04, 0x00, 0x23],
     &[0x2B, 0x65, 0x6E],
-    &[0x2B, 0x65, 0x70],
 ];
 
-const ALL: [Curve; 5] = [
-    Curve::P256,
-    Curve::P384,
-    Curve::P521,
-    Curve::X25519,
-    Curve::Ed25519,
-];
+const ALL: [Curve; 4] = [Curve::P256, Curve::P384, Curve::P521, Curve::X25519];
 const PUBLIC_KEY: u32 = CBS_ASN1_CONTEXT_SPECIFIC | CBS_ASN1_CONSTRUCTED | 1;
 const PARAMETERS: u32 = CBS_ASN1_CONTEXT_SPECIFIC | CBS_ASN1_CONSTRUCTED;
 
@@ -96,8 +87,14 @@ fn unread() -> Refused {
     Refused("DataError", String::new())
 }
 
+fn sized(of: &[u8]) -> Result<&[u8; 32], Refused> {
+    let why = "X25519 key data must be 256 bits";
+    of.try_into()
+        .map_err(|_| Refused("DataError", why.to_owned()))
+}
+
 fn part(of: &[u8]) -> &[u8; 32] {
-    of.try_into().expect("a part of a key of curve25519")
+    of.try_into().expect("a part of an X25519 key")
 }
 
 /// An element that has others.
@@ -123,22 +120,17 @@ impl Curve {
     }
 
     pub fn name(self) -> &'static str {
-        ["P-256", "P-384", "P-521", "X25519", "Ed25519"][self as usize]
+        ["P-256", "P-384", "P-521", "X25519"][self as usize]
     }
 
     /// How many bytes a private part and each coordinate have.
     pub fn size(self) -> usize {
-        [32, 48, 66, 32, 32][self as usize]
+        [32, 48, 66, 32][self as usize]
     }
 
     /// The work of one multiple of a point.
     pub fn cost(self) -> u64 {
-        [10_000, 40_000, 120_000, 10_000, 10_000][self as usize]
-    }
-
-    /// Whether it is one of FIPS 186-5's.
-    pub fn is_ec(self) -> bool {
-        self.calls().is_some()
+        [10_000, 40_000, 120_000, 10_000][self as usize]
     }
 
     fn calls(self) -> Option<&'static Calls> {
@@ -149,12 +141,6 @@ impl Curve {
     pub fn generate(self, random: Random<'_>) -> [Vec<u8>; 2] {
         match self.calls() {
             Some(calls) => (calls.generate)(random),
-            None if self == Curve::Ed25519 => {
-                let mut seed = [0; 32];
-                random(&mut seed);
-                let key = Ed25519PrivateKey::from_seed(&seed);
-                [seed.to_vec(), key.public().to_vec()]
-            }
             None => {
                 let (public, private) = x25519_keypair(random);
                 [private.to_vec(), public.to_vec()]
@@ -166,24 +152,15 @@ impl Curve {
     pub fn public(self, private: &[u8]) -> Option<Vec<u8>> {
         match self.calls() {
             Some(calls) => (calls.public)(private),
-            None if self == Curve::Ed25519 => Some(
-                Ed25519PrivateKey::from_seed(part(private))
-                    .public()
-                    .to_vec(),
-            ),
             None => Some(x25519_public_from_private(part(private)).to_vec()),
         }
     }
 
-    /// A public part from its bytes, SEC 1 §2.3.4, RFC 7748 §5 or RFC 8032 §5.1.2.
+    /// A public part from its bytes, SEC 1 §2.3.4 or RFC 7748 §5.
     pub fn point(self, bytes: &[u8]) -> Result<Vec<u8>, Refused> {
         match self.calls() {
             Some(calls) => (calls.point)(bytes).ok_or_else(unread),
-            None if bytes.len() == self.size() => Ok(bytes.to_vec()),
-            None => {
-                let why = format!("{} key data must be 256 bits", self.name());
-                Err(Refused("DataError", why))
-            }
+            None => Ok(sized(bytes)?.to_vec()),
         }
     }
 
@@ -196,19 +173,19 @@ impl Curve {
     }
 
     pub fn sign(self, private: &[u8], digest: &[u8], random: Random<'_>) -> Vec<u8> {
-        let calls = self.calls().expect("a curve that a digest is signed on");
+        let calls = self.calls().expect("X25519 signs nothing");
         (calls.sign)(private, digest, random)
     }
 
     pub fn verify(self, public: &[u8], digest: &[u8], signature: &[u8]) -> bool {
-        let calls = self.calls().expect("a curve that a digest is signed on");
+        let calls = self.calls().expect("X25519 signs nothing");
         (calls.verify)(public, digest, signature)
     }
 
     /// Its AlgorithmIdentifier, RFC 5480 §2.1.1 or RFC 8410 §3.
     fn identify(self, into: &mut Cbb) {
         element(into, CBS_ASN1_SEQUENCE, |of| {
-            if self.is_ec() {
+            if self.calls().is_some() {
                 element(of, CBS_ASN1_OBJECT, |id| id.add_bytes(EC));
             }
             element(of, CBS_ASN1_OBJECT, |id| id.add_bytes(NAMED[self as usize]));
@@ -225,7 +202,7 @@ impl Curve {
         }
         let place = NAMED.iter().position(|named| *named == id.data())?;
         let curve = Curve::numbered(place as i32);
-        (of.is_empty() && curve.is_ec() == is_ec).then_some(curve)
+        (of.is_empty() && curve.calls().is_some() == is_ec).then_some(curve)
     }
 
     /// Whether a key that was read is on this curve.
@@ -233,7 +210,7 @@ impl Curve {
         if found == self {
             return Ok(());
         }
-        Err(match found.is_ec() && self.is_ec() {
+        Err(match found.calls().is_some() == self.calls().is_some() {
             true => {
                 let why = "The imported EC key specifies a different curve than requested";
                 Refused("DataError", why.to_owned())
@@ -276,7 +253,7 @@ impl Curve {
             info.add_asn1_uint64(0);
             self.identify(info);
             element(info, CBS_ASN1_OCTETSTRING, |key| {
-                if !self.is_ec() {
+                if self.calls().is_none() {
                     return key.add_asn1_octet_string(private);
                 }
                 key.add_asn1(CBS_ASN1_SEQUENCE, |key| {
@@ -304,13 +281,10 @@ impl Curve {
             }
             let found = Curve::identified(&mut info)?;
             let mut key = info.get_asn1(CBS_ASN1_OCTETSTRING)?;
-            let parts = match found.is_ec() {
-                true => found.of_ec(&mut key)?,
-                false => {
-                    let private = key.get_asn1(CBS_ASN1_OCTETSTRING)?.data();
-                    if private.len() != found.size() {
-                        return None;
-                    }
+            let parts = match found.calls() {
+                Some(_) => found.of_ec(&mut key)?,
+                None => {
+                    let private = sized(key.get_asn1(CBS_ASN1_OCTETSTRING)?.data()).ok()?;
                     [private.to_vec(), found.public(private)?]
                 }
             };

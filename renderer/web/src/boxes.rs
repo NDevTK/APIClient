@@ -40,7 +40,7 @@ use renderer_layout::store::Contents;
 use renderer_layout::style::{
     BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Overflow, Position, RIGHT, TOP, word,
 };
-use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Pictured, Source};
+use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Source};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -271,8 +271,7 @@ impl Source for Sized<'_> {
         }
         let size = size.unwrap_or_default();
         Natural {
-            shows: image::shown_name(store, mem, element, self.image)
-                .map_or(Pictured::Nothing, Pictured::Image),
+            image: image::shown_name(store, mem, element, self.image),
             ..Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
         }
     }

@@ -757,7 +757,7 @@ impl State {
                 SplitResult::WantAll,
             );
             if !split.is_empty() && split.len().is_multiple_of(3) {
-                for hint in split.chunks_exact(3) {
+                for hint in split.as_chunks::<3>().0 {
                     self.validate_and_maybe_add_quic_hint(hint[0], hint[1], hint[2], is_suffix);
                 }
             }

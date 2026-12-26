@@ -1,9 +1,9 @@
 //! The work of `subtle`: codes, ciphers and derived keys over the bytes of a page, which can be many, so each is a machine that rests
 //! behind a piece and keeps the state that its algorithm has between two blocks.
 
-use super::params::{Algorithm, Params};
-use super::{HASHES, fails};
 use crate::member::web;
+use crate::subtle::{HASHES, fails};
+use crate::subtle_params::{Algorithm, Params};
 use crypto::aes::AesKey;
 use crypto::aes::gcm::{AesGcm, GCM_MAX_TEXT, GcmState};
 use crypto::digest::{EvpMd, State};

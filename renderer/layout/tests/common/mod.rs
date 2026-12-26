@@ -24,7 +24,7 @@ use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
 use renderer_layout::store::Contents;
-use renderer_layout::tree::{Asking, Builder, Natural, Pictured, Source, root};
+use renderer_layout::tree::{Asking, Builder, Natural, Source, root};
 use renderer_layout::unit::LayoutUnit;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -226,7 +226,7 @@ impl Source for Styled<'_> {
                 let bitmap = src.as_deref().and_then(bitmap::read);
                 let size = bitmap.as_ref().map_or([0; 2], |bitmap| bitmap.size);
                 Natural {
-                    shows: bitmap.map_or(Pictured::Nothing, |bitmap| Pictured::Image(bitmap.name)),
+                    image: bitmap.map(|bitmap| bitmap.name),
                     ..Natural::of(size.map(|side| Some(LayoutUnit::whole(side))))
                 }
             }

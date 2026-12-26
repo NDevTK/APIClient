@@ -931,43 +931,6 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
     Ok(())
 }
 
-/// The documents of the page's frames that this renderer has, each with how often something in it was scrolled.
-pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, u32)> {
-    let shown = |frame: Ref<Frame>| {
-        let Frame { realm, is_far, .. } = *mem.get(frame);
-        let is_one = !realm.is_none() && is_far & FAR == 0 && is_alive(mem, frame);
-        is_one.then(|| {
-            let window = mem.get(window::of_realm(mem, realm));
-            let frames = mem.get(window.tasks).frames;
-            (window.document, mem.get(frames).scrolled)
-        })
-    };
-    all(interpreter, mem)
-        .into_iter()
-        .filter_map(shown)
-        .collect()
-}
-
-/// The document that a container shows in its box of this size, for a picture of it in a world of its own. None for one of another
-/// renderer.
-pub fn pictured(
-    interpreter: &Interpreter<'_>,
-    mem: &mut Mem,
-    element: Ref<Node>,
-    size: [u32; 2],
-) -> Option<Ref<Node>> {
-    let frame = of_element(interpreter, mem, element)?;
-    let Frame { realm, is_far, .. } = *mem.get(frame);
-    if realm.is_none() || is_far & FAR != 0 {
-        return None;
-    }
-    let window = window::of_realm(mem, realm);
-    let extent = mem.get(window).extent;
-    let count = mem.get(extent).measured;
-    mem.edit(extent).measure(Some(size), count);
-    Some(mem.get(window).document)
-}
-
 /// §4.8.5 "iframe load event steps" for the frame in `A`, a task of the document around it.
 pub fn loads(s: &mut Step<'_, '_>) -> Next {
     let frame = at(s.at(A));
