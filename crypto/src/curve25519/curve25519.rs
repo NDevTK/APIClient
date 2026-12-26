@@ -22,11 +22,11 @@ pub const X25519_SHARED_KEY_LEN: usize = 32;
 
 /// fe: a field element with tight bounds, five 51-bit limbs (fiat's tight_field_element).
 #[derive(Clone, Copy)]
-struct Fe([u64; 5]);
+pub(super) struct Fe(pub [u64; 5]);
 
 /// fe_loose: a field element with loose bounds (fiat's loose_field_element).
 #[derive(Clone, Copy)]
-struct FeLoose([u64; 5]);
+pub(super) struct FeLoose(pub [u64; 5]);
 
 /// assert_fe: every limb within the tight bounds, each at most 0x8cccccccccccc.
 fn assert_fe(f: &[u64; 5]) {
@@ -45,7 +45,7 @@ fn assert_fe_loose(f: &[u64; 5]) {
 }
 
 /// fe_frombytes: a little-endian 255-bit number, the top bit of `s` ignored.
-fn fe_frombytes(s: &[u8; 32]) -> Fe {
+pub(super) fn fe_frombytes(s: &[u8; 32]) -> Fe {
     let mut s_copy = *s;
     s_copy[31] &= 0x7f;
     let mut h = [0u64; 5];
@@ -54,22 +54,22 @@ fn fe_frombytes(s: &[u8; 32]) -> Fe {
     Fe(h)
 }
 
-fn fe_tobytes(f: &Fe) -> [u8; 32] {
+pub(super) fn fe_tobytes(f: &Fe) -> [u8; 32] {
     assert_fe(&f.0);
     let mut s = [0u8; 32];
     fiat_25519_to_bytes(&mut s, &f.0);
     s
 }
 
-fn fe_0() -> Fe {
+pub(super) fn fe_0() -> Fe {
     Fe([0; 5])
 }
 
-fn fe_1() -> Fe {
+pub(super) fn fe_1() -> Fe {
     Fe([1, 0, 0, 0, 0])
 }
 
-fn fe_add(f: &Fe, g: &Fe) -> FeLoose {
+pub(super) fn fe_add(f: &Fe, g: &Fe) -> FeLoose {
     assert_fe(&f.0);
     assert_fe(&g.0);
     let mut h = [0u64; 5];
@@ -78,7 +78,7 @@ fn fe_add(f: &Fe, g: &Fe) -> FeLoose {
     FeLoose(h)
 }
 
-fn fe_sub(f: &Fe, g: &Fe) -> FeLoose {
+pub(super) fn fe_sub(f: &Fe, g: &Fe) -> FeLoose {
     assert_fe(&f.0);
     assert_fe(&g.0);
     let mut h = [0u64; 5];
@@ -87,7 +87,7 @@ fn fe_sub(f: &Fe, g: &Fe) -> FeLoose {
     FeLoose(h)
 }
 
-fn fe_mul_impl(in1: &[u64; 5], in2: &[u64; 5]) -> Fe {
+pub(super) fn fe_mul_impl(in1: &[u64; 5], in2: &[u64; 5]) -> Fe {
     assert_fe_loose(in1);
     assert_fe_loose(in2);
     let mut out = [0u64; 5];
@@ -96,7 +96,7 @@ fn fe_mul_impl(in1: &[u64; 5], in2: &[u64; 5]) -> Fe {
     Fe(out)
 }
 
-fn fe_sq_impl(f: &[u64; 5]) -> Fe {
+pub(super) fn fe_sq_impl(f: &[u64; 5]) -> Fe {
     assert_fe_loose(f);
     let mut h = [0u64; 5];
     fiat_25519_carry_square(&mut h, f);
@@ -122,7 +122,7 @@ fn fe_cswap(f: &mut Fe, g: &mut Fe, b: u64) {
     }
 }
 
-fn fe_loose_invert(z: &[u64; 5]) -> Fe {
+pub(super) fn fe_loose_invert(z: &[u64; 5]) -> Fe {
     let t0 = fe_sq_impl(z);
     let mut t1 = fe_sq_impl(&t0.0);
     for _ in 1..2 {
@@ -238,7 +238,7 @@ fn fe_frombytes_strict(s: &[u8; 32]) -> Fe {
     Fe(h)
 }
 
-fn fe_carry(f: &FeLoose) -> Fe {
+pub(super) fn fe_carry(f: &FeLoose) -> Fe {
     assert_fe_loose(&f.0);
     let mut h = [0u64; 5];
     fiat_25519_carry(&mut h, &f.0);
@@ -246,7 +246,7 @@ fn fe_carry(f: &FeLoose) -> Fe {
     Fe(h)
 }
 
-fn fe_neg(f: &Fe) -> FeLoose {
+pub(super) fn fe_neg(f: &Fe) -> FeLoose {
     assert_fe(&f.0);
     let mut h = [0u64; 5];
     fiat_25519_opp(&mut h, &f.0);
@@ -272,33 +272,33 @@ fn fe_sq2_tt(f: &Fe) -> Fe {
 }
 
 /// ge_p2: (X:Y:Z) satisfying x=X/Z, y=Y/Z.
-struct GeP2 {
-    x: Fe,
-    y: Fe,
-    z: Fe,
+pub(super) struct GeP2 {
+    pub x: Fe,
+    pub y: Fe,
+    pub z: Fe,
 }
 
 /// ge_p3: (X:Y:Z:T) satisfying x=X/Z, y=Y/Z, XY=ZT.
-struct GeP3 {
-    x: Fe,
-    y: Fe,
-    z: Fe,
-    t: Fe,
+pub(super) struct GeP3 {
+    pub x: Fe,
+    pub y: Fe,
+    pub z: Fe,
+    pub t: Fe,
 }
 
 /// ge_p1p1: ((X:Z),(Y:T)) satisfying x=X/Z, y=Y/T.
-struct GeP1P1 {
-    x: FeLoose,
-    y: FeLoose,
-    z: FeLoose,
-    t: FeLoose,
+pub(super) struct GeP1P1 {
+    pub x: FeLoose,
+    pub y: FeLoose,
+    pub z: FeLoose,
+    pub t: FeLoose,
 }
 
 /// ge_precomp: (y+x, y-x, 2dxy).
-struct GePrecomp {
-    yplusx: FeLoose,
-    yminusx: FeLoose,
-    xy2d: FeLoose,
+pub(super) struct GePrecomp {
+    pub yplusx: FeLoose,
+    pub yminusx: FeLoose,
+    pub xy2d: FeLoose,
 }
 
 fn ge_p3_0() -> GeP3 {
@@ -318,7 +318,7 @@ fn ge_p3_to_p2(p: &GeP3) -> GeP2 {
     }
 }
 
-fn ge_p1p1_to_p2(p: &GeP1P1) -> GeP2 {
+pub(super) fn ge_p1p1_to_p2(p: &GeP1P1) -> GeP2 {
     GeP2 {
         x: fe_mul_impl(&p.x.0, &p.t.0),
         y: fe_mul_impl(&p.y.0, &p.z.0),
@@ -326,7 +326,7 @@ fn ge_p1p1_to_p2(p: &GeP1P1) -> GeP2 {
     }
 }
 
-fn ge_p1p1_to_p3(p: &GeP1P1) -> GeP3 {
+pub(super) fn ge_p1p1_to_p3(p: &GeP1P1) -> GeP3 {
     GeP3 {
         x: fe_mul_impl(&p.x.0, &p.t.0),
         y: fe_mul_impl(&p.y.0, &p.z.0),
@@ -336,7 +336,7 @@ fn ge_p1p1_to_p3(p: &GeP1P1) -> GeP3 {
 }
 
 /// ge_p2_dbl: r = 2 * p.
-fn ge_p2_dbl(p: &GeP2) -> GeP1P1 {
+pub(super) fn ge_p2_dbl(p: &GeP2) -> GeP1P1 {
     let tr_x = fe_sq_impl(&p.x.0);
     let tr_z = fe_sq_impl(&p.y.0);
     let tr_t = fe_sq2_tt(&p.z);
@@ -357,12 +357,12 @@ fn ge_p2_dbl(p: &GeP2) -> GeP1P1 {
 }
 
 /// ge_p3_dbl: r = 2 * p.
-fn ge_p3_dbl(p: &GeP3) -> GeP1P1 {
+pub(super) fn ge_p3_dbl(p: &GeP3) -> GeP1P1 {
     ge_p2_dbl(&ge_p3_to_p2(p))
 }
 
 /// ge_madd: r = p + q.
-fn ge_madd(p: &GeP3, q: &GePrecomp) -> GeP1P1 {
+pub(super) fn ge_madd(p: &GeP3, q: &GePrecomp) -> GeP1P1 {
     let rx = fe_add(&p.y, &p.x);
     let ry = fe_sub(&p.y, &p.x);
     let tr_z = fe_mul_impl(&rx.0, &q.yplusx.0);
@@ -423,7 +423,7 @@ fn table_select(pos: usize, b: i8) -> GePrecomp {
 
 /// x25519_ge_scalarmult_base: a times the Ed25519 base point B, for a[31] <= 127, in radix-16 signed digits
 /// with the precomputed table.
-fn x25519_ge_scalarmult_base(a: &[u8; 32]) -> GeP3 {
+pub(super) fn x25519_ge_scalarmult_base(a: &[u8; 32]) -> GeP3 {
     debug_assert!(a[31] <= 127, "the scalar is below 2^255");
     let mut e = [0i8; 64];
     for (i, &byte) in a.iter().enumerate() {

@@ -575,7 +575,7 @@ machine is a MITM that no sandbox contains.
 - **G2: verification.** Run against Chromium's net/data and BoringSSL's pki/testdata chains, and differential
   against Chrome 155 on chains and real sites. Its criteria are in docs/net-stack-verify-design.md §5.
 - **G3: crypto vectors.** Every crypto primitive the stack uses runs on Wycheproof vectors where they exist,
-  and on NIST ACVP/KAT vectors for ML-KEM and ML-DSA (src/vectors.rs, testing/net_stack_vectors.sh).
+  and on NIST ACVP/KAT vectors for ML-KEM and ML-DSA (crypto/src/vectors.rs, src/vectors.rs, testing/net_stack_vectors.sh).
 - **G4: fuzzing.** A cargo-fuzz target for every parser of server bytes, in host/net_stack/fuzz.
   - The parsers: the record layer, the handshake messages, certificate DER and the pki parsers, HTTP/1.1
     heads, HTTP/2 frames, HPACK, QUIC frames and QPACK.

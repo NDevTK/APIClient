@@ -111,7 +111,7 @@ fn bn_mont_n0(n: &Bignum) -> BnUlong {
 
 /// bn_neg_inv_mod_u64: -1/`n` mod 2^64 for odd `n`. If r = -1/n mod m then r(rn + 2) = -1/n mod m², and r = -n
 /// holds mod 8, so five steps reach 2^64.
-fn bn_neg_inv_mod_u64(n: u64) -> u64 {
+pub(super) fn bn_neg_inv_mod_u64(n: u64) -> u64 {
     debug_assert!(n % 2 == 1);
     let mut r = 0u64.wrapping_sub(n);
     for _ in 0..5 {

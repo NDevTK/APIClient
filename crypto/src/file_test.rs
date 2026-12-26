@@ -133,14 +133,17 @@ impl FileTest {
         self.convert_to_bytes(key, self.get(key))
     }
 
-    /// GetInstructionBytes: the instruction `key`, which must be in force, converted as GetBytes converts.
-    pub fn get_instruction_bytes(&self, key: &str) -> Vec<u8> {
+    /// GetInstruction: the instruction `key`, which must be in force.
+    pub fn get_instruction(&self, key: &str) -> &str {
         self.unused_instructions.borrow_mut().remove(key);
-        let value = self
-            .instructions
+        self.instructions
             .get(key)
-            .unwrap_or_else(|| panic!("line {}: missing instruction {key}", self.start_line));
-        self.convert_to_bytes(key, value)
+            .unwrap_or_else(|| panic!("line {}: missing instruction {key}", self.start_line))
+    }
+
+    /// GetInstructionBytes: the instruction `key`, converted as GetBytes converts.
+    pub fn get_instruction_bytes(&self, key: &str) -> Vec<u8> {
+        self.convert_to_bytes(key, self.get_instruction(key))
     }
 
     /// ConvertToBytes: a value in double quotes is its bytes, any other is hex.
@@ -161,6 +164,17 @@ impl FileTest {
                 })
             })
             .collect()
+    }
+
+    /// IgnoreAllUnusedInstructions, and of the attributes too.
+    pub fn ignore_all_unused(&self) {
+        self.unused_attributes.borrow_mut().clear();
+        self.unused_instructions.borrow_mut().clear();
+    }
+
+    pub fn has_instruction(&self, key: &str) -> bool {
+        self.unused_instructions.borrow_mut().remove(key);
+        self.instructions.contains_key(key)
     }
 
     pub fn has_attribute(&self, key: &str) -> bool {

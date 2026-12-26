@@ -5,10 +5,14 @@
 //! signature's verification reads public values only, while RSA_encrypt (rsa_crypt.rs) raises a
 //! secret message, which the exponentiation's Montgomery steps keep out of every branch and index.
 
+pub mod keygen;
 pub mod padding;
+pub mod private;
 pub mod rsa_asn1;
 pub mod rsa_crypt;
 mod rsa_impl;
+#[cfg(test)]
+mod rsa_test;
 
 use std::sync::OnceLock;
 
@@ -48,6 +52,13 @@ pub enum RsaError {
     SlenCheckFailed,
     DataTooLargeForKeySize,
     DigestTooBigForRsaKey,
+    DOutOfRange,
+    NNotEqualPQ,
+    DENotCongruentTo1,
+    CrtValuesIncorrect,
+    OaepDecodingError,
+    TooManyIterations,
+    InternalError,
 }
 
 /// RSA, as a public key: the modulus n and exponent e, and n's Montgomery context, made on first use as
