@@ -171,12 +171,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             "cors" => Mode::Cors,
             mode => unreachable!("a page asks nothing with the mode {mode}"),
         },
-        credentials: match *credentials {
-            "omit" => Credentials::Omit,
-            "same-origin" => Credentials::SameOrigin,
-            "include" => Credentials::Include,
-            credentials => unreachable!("no credentials mode is {credentials}"),
-        },
+        credentials: credentials_mode(credentials),
         cache: match *cache {
             "default" => Cache::Default,
             "no-store" => Cache::NoStore,
@@ -221,4 +216,13 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
         messages.push(ToHost::AskBytes { request, bytes });
     }
     Some(messages)
+}
+
+pub fn credentials_mode(of: &str) -> Credentials {
+    match of {
+        "omit" => Credentials::Omit,
+        "same-origin" => Credentials::SameOrigin,
+        "include" => Credentials::Include,
+        of => unreachable!("no credentials mode is {of}"),
+    }
 }

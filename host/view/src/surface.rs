@@ -295,21 +295,13 @@ pub struct SentHere {
     pub headers: Vec<(String, String)>,
 }
 
-/// The request a request finding's fire observed leaving for the attacker's host, with the
-/// egress signals the zone computes from it.
+/// The request of the page that goes to the attacker's server.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LeftRequest {
     pub method: String,
     pub url: String,
-    /// What the URL's bytes are: `concrete` or `example`.
-    pub address_class: String,
-    /// Fetch §2.2.5 Requests' destination, the empty string included, and the egress policy's destination signal
-    /// over it.
-    pub destination: String,
-    pub destination_signal: &'static str,
     /// Fetch §2.2.5 Requests' credentials mode.
-    pub credentials: String,
-    pub url_authority: UrlAuthority,
+    pub credentials: &'static str,
 }
 
 /// An attack that ran its program on the page: a SinkFinding, or a RequestFinding, whose sink is a request that an attacker's source sends

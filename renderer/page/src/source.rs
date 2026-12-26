@@ -36,6 +36,24 @@ const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.
 const REFERRER: &str = "^(?:https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}\\/\
 (?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?(?:\\?[!$-&(-;=?-~]*)?)?$";
 
+/// Where an attacker's server answers. The name is of those that RFC 6761 §6.2 keeps for tests, so that no request of an attack that
+/// left by mistake would reach anybody.
+pub const ATTACKER: &str = "attacker.test";
+
+/// Whether the address is one of the attacker's server.
+pub fn is_attackers(address: &str) -> bool {
+    let url = url::Url::parse(address, None);
+    let host = url.as_ref().and_then(|url| url.host_str());
+    let before = host.and_then(|host| host.strip_suffix(ATTACKER));
+    before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+}
+
+/// The method and the address of the request that a source of this name is the reply to.
+pub fn replied(name: &str) -> Option<(&str, &str)> {
+    let (_, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
+    request.split_once(' ')
+}
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
@@ -57,7 +75,11 @@ pub fn source(name: &str) -> Source {
             true => (Class::Attacker, Some(ORIGIN)),
             false => (Class::Attacker, None),
         },
-        _ => (Class::Other, None),
+        // What a server answers is the attacker's where the server is.
+        name => match replied(name) {
+            Some((_, address)) if is_attackers(address) => (Class::Attacker, None),
+            _ => (Class::Other, None),
+        },
     };
     Source { class, texts }
 }

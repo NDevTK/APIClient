@@ -922,6 +922,7 @@ fn stand_in(mode: &str) -> ! {
                 sink: Str::new("eval").expect("short"),
                 sources: List::new(Vec::new()).expect("short"),
                 steps: List::new(Vec::new()).expect("short"),
+                request: None,
                 not_asked: false,
             },
         }),

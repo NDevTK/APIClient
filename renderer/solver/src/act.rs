@@ -30,14 +30,14 @@ pub(crate) struct Target {
     selector: String,
 }
 
-/// The name of a message, or of a value in one, without the number of the message; any other name as it is.
+/// The name of a message or of a reply, or of a value in one, without its number; any other name as it is.
 pub(crate) fn of_any(store: &Store, name: Name) -> Name {
     let text = store.text(name).to_string();
-    let Some(rest) = text.strip_prefix("message ") else {
-        return name;
-    };
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-    store.name(&format!("message{rest}"))
+    let numbered = ["message", "reply"].iter().find_map(|kind| {
+        let rest = text.strip_prefix(kind)?.strip_prefix(' ')?;
+        Some((kind, rest.trim_start_matches(|c: char| c.is_ascii_digit())))
+    });
+    numbered.map_or(name, |(kind, rest)| store.name(&format!("{kind}{rest}")))
 }
 
 impl Act {
@@ -160,7 +160,6 @@ impl Explorer<'_> {
         if self.person.is_some() || here.aim.is_some() || here.is_made_again() {
             return;
         }
-        self.frames(here);
         if !self.taken(here).is_empty() {
             self.waits_for(here, 0);
         }

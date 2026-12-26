@@ -503,12 +503,6 @@ impl<'s> Pages<'s> {
         all.into_iter().map(of).collect()
     }
 
-    /// The addresses of frames that hold something unknown.
-    pub fn framed(&mut self, world: &World) -> Vec<Value> {
-        self.interpreter.stand(&world.mem, Self::path(world));
-        person::framed(&self.interpreter, &world.mem)
-    }
-
     /// The person clicks the element there, as [`Rest::Acts`] says once it is laid out. Whether one stands there.
     pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
         let document = world.mem.get(world.anchor::<Page>()).document;

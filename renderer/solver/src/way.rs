@@ -9,7 +9,7 @@ use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
 use renderer_js::store::{Name, Store};
-use renderer_page::source::Class;
+use renderer_page::source::{Class, replied};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -295,6 +295,19 @@ impl Unforced<'_> {
 
     pub fn acts(&self, store: &Store) -> impl Iterator<Item = step::Step> {
         self.0.acts.iter().map(|act| act.step(store, self.0))
+    }
+
+    /// What the attacker's server answers the scripts that read its replies.
+    pub fn replies(&self, store: &Store) -> impl Iterator<Item = step::Step> {
+        self.0.read().filter_map(|of| {
+            let name = store.text(of.name).to_string();
+            let (method, address) = replied(&name).filter(|_| of.class.is_attackers())?;
+            Some(step::Step::Serve {
+                method: method.to_owned(),
+                address: address.to_owned(),
+                body: of.held.to_string(),
+            })
+        })
     }
 
     /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the

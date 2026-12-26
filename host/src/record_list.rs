@@ -1599,11 +1599,7 @@ mod tests {
         let left = LeftRequest {
             method: "POST".to_owned(),
             url: "https://attacker.test/x".to_owned(),
-            address_class: "concrete".to_owned(),
-            destination: String::new(),
-            destination_signal: "value",
-            credentials: "include".to_owned(),
-            url_authority: UrlAuthority::Found("token".to_owned()),
+            credentials: "include",
         };
         feed.upsert(finding_row(1, Some(left), false));
         l.fold(&feed);

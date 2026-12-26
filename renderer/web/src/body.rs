@@ -3,7 +3,10 @@
 //! The bytes of a body are a text whose units are the bytes, so that what an unknown had a part in still says so.
 //!
 
-//! Residual: a reply is what came on the visit and not a source of its own: no path asks what the page does with another one.
+//! The text of a reply is a source as `location.hash` is: who runs the page is asked for it as the first script reads it.
+//!
+//! Residual: a reply that is read as bytes, as a blob, as a form or as a stream is what came on the visit and no source. The diff that has a
+//! source of bytes makes it one; it shows as a page that reads its data by `arrayBuffer()` and has no path for other data.
 
 use crate::address::{self, Resolved};
 use crate::blob;
@@ -47,6 +50,10 @@ record! {
         redirected: u32,
         /// 1 once its body was read.
         is_used: u32,
+        /// Of what came over the network for a script: the name of the source that its text is.
+        source: Value,
+        /// That text once it was read, and until then a hole.
+        text: Value,
     }
 }
 
@@ -108,8 +115,42 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Val
     (new.kind, new.status) = (reply.kind as u16, reply.status.into());
     (new.url, new.status_text, new.body) = (url, status_text, body);
     (new.headers, new.headers_object) = (headers, Value::HOLE);
+    (new.source, new.text) = (Value::HOLE, Value::HOLE);
     new.redirected = reply.redirected.into();
     value(r)
+}
+
+/// The reply to a request is for a script to read.
+pub fn is_for_scripts(store: &Store, mem: &mut Mem, r: Ref<Response>, to: Ref<Request>) {
+    let of = mem.get(to);
+    let spelled = [of.method, of.address].map(|v| text::whole(store, mem, v).to_string());
+    let source = store.name(&format!("reply {} to {}", of.id, spelled.join(" ")));
+    mem.edit(r).source = Value::name(source.0);
+}
+
+/// Has a machine read the text of a reply into the cell where it is a source that no script has read yet: `was_read` takes it from there.
+pub fn asks(s: &mut Step<'_, '_>, r: Ref<Response>, into: usize, then: i32) -> Option<Next> {
+    let of = s.mem.get(r);
+    let (source, body) = (of.source, of.body);
+    if !s.interpreter.asks_sources || source == Value::HOLE || of.text != Value::HOLE {
+        return None;
+    }
+    let example = match body {
+        Value::NULL => Value::name(Name::EMPTY.0),
+        // Residual: once a script asked for the stream of it, the bytes of that are read.
+        body if body.as_object().is_some() => return None,
+        body => decoded(s.interpreter.store, s.mem, body),
+    };
+    Some(s.run(Machine::ReadSource, [source, example], into, then))
+}
+
+pub fn was_read(mem: &mut Mem, r: Ref<Response>, text: Value) {
+    mem.edit(r).text = text;
+}
+
+/// The text of a reply that was read as a source.
+pub fn read_text(mem: &Mem, r: Ref<Response>) -> Option<Value> {
+    Some(mem.get(r).text).filter(|text| *text != Value::HOLE)
 }
 
 pub fn of(v: Value) -> Ref<Response> {
@@ -410,6 +451,9 @@ impl Whose {
     }
 }
 
+/// In the number of how a body is read: it is a text already, and no bytes.
+const IS_READ: i32 = 1 << 3;
+
 pub const TEXT: i32 = 0;
 const JSON: i32 = 1;
 pub const BUFFER: i32 = 2;
@@ -421,6 +465,14 @@ const FORM: i32 = 5;
 fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
     let whose = Whose::of(s.interpreter, s.mem, s.this_node());
     let mut body = whose.body(s.mem);
+    if s.stage() != 0 {
+        let (Whose::Response(r), text) = (whose, s.at(OWN)) else {
+            unreachable!("only a reply is a source");
+        };
+        was_read(s.mem, r, text);
+        let kind = whose.kind(s.interpreter.store, s.mem);
+        return Next::Return(reads(s.interpreter, s.mem, text, how | IS_READ, kind));
+    }
     if body != Value::NULL {
         if whose.is_used(s.mem) {
             return next_type_error(s, "body stream already read");
@@ -438,6 +490,17 @@ fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
             }
         }
         whose.uses(s.mem);
+    }
+    if let Whose::Response(r) = whose
+        && matches!(how, TEXT | JSON)
+    {
+        if let Some(next) = asks(s, r, OWN, 1) {
+            return next;
+        }
+        if let Some(text) = read_text(s.mem, r) {
+            let kind = whose.kind(s.interpreter.store, s.mem);
+            return Next::Return(reads(s.interpreter, s.mem, text, how | IS_READ, kind));
+        }
     }
     let kind = whose.kind(s.interpreter.store, s.mem);
     Next::Return(reads(s.interpreter, s.mem, body, how, kind))
@@ -542,13 +605,22 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         }
         0 => {
             let body = s.at(B);
+            let how = s.at(C).as_int().expect("how a body is read");
             let text = match body {
                 Value::NULL => Value::name(Name::EMPTY.0),
+                text if how & IS_READ != 0 => {
+                    if how & !IS_READ != JSON {
+                        return s
+                            .run_last(Machine::Settle, [s.at(A), text, Value::FALSE, Value::TRUE]);
+                    }
+                    s.catch_at(THREW);
+                    return s.run(Machine::ReadJson, [text], OWN, READ);
+                }
                 body => decoded(s.interpreter.store, s.mem, body),
             };
             s.work
                 .charge(text::len(s.interpreter.store, s.mem, text).into());
-            if s.at(C) == Value::int(JSON) {
+            if how == JSON {
                 if text::len(s.interpreter.store, s.mem, text) == 0 {
                     let why = "Unexpected end of input";
                     let error = s
@@ -584,8 +656,8 @@ pub const BODY: &[Built] = &[
     steps("bytes", 0, |s| consume(s, BYTES)),
     steps("blob", 0, |s| consume(s, BLOB)),
     steps("formData", 0, |s| consume(s, FORM)),
-    steps("text", 0, |s| consume(s, TEXT)),
-    steps("json", 0, |s| consume(s, JSON)),
+    steps("text", 1, |s| consume(s, TEXT)),
+    steps("json", 1, |s| consume(s, JSON)),
 ];
 
 fn this(call: &Call<'_, '_>) -> Ref<Response> {
@@ -641,6 +713,7 @@ fn initialized(
     (new.kind, new.status, new.status_text) = (Filter::Default as u16, status, status_text);
     (new.url, new.body) = (Value::name(Name::EMPTY.0), bytes);
     (new.headers, new.headers_object) = (list, Value::HOLE);
+    (new.source, new.text) = (Value::HOLE, Value::HOLE);
     Ok(r)
 }
 
@@ -670,6 +743,7 @@ pub const RESPONSE: &[Built] = &[
         let (r, new) = call.mem.make::<Response>(0);
         (new.kind, new.url, new.status_text) = (Filter::Error as u16, empty, empty);
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
+        (new.source, new.text) = (Value::HOLE, Value::HOLE);
         Ok(Value::object(object(call.interpreter, call.mem, r)))
     }),
     does("redirect", |call| {
@@ -698,6 +772,7 @@ pub const RESPONSE: &[Built] = &[
         (new.kind, new.status) = (Filter::Default as u16, status);
         (new.url, new.status_text, new.body) = (empty, empty, Value::NULL);
         (new.headers, new.headers_object) = (headers, Value::HOLE);
+        (new.source, new.text) = (Value::HOLE, Value::HOLE);
         Ok(Value::object(object(call.interpreter, call.mem, r)))
     }),
     does("type", |call| {
@@ -741,12 +816,13 @@ pub const RESPONSE: &[Built] = &[
         whose.set_body(s.mem, old);
         let of = s.mem.get(r);
         let (kind, status, redirected) = (of.kind, of.status, of.redirected);
-        let (url, status_text) = (of.url, of.status_text);
+        let (url, status_text, source, text) = (of.url, of.status_text, of.source, of.text);
         let headers = Headers::copy(s.mem, of.headers);
         let (r, new) = s.mem.make::<Response>(0);
         (new.kind, new.status, new.redirected) = (kind, status, redirected);
         (new.url, new.status_text, new.body) = (url, status_text, body);
         (new.headers, new.headers_object) = (headers, Value::HOLE);
+        (new.source, new.text) = (source, text);
         Next::Return(Value::object(object(s.interpreter, s.mem, r)))
     }),
 ];

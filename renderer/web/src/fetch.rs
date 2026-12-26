@@ -111,6 +111,13 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         how.redirect = word(store, call.mem, redirect, &REDIRECTS);
     }
     let r = Request::new(call.interpreter, call.mem, address, how);
+    let written = match from {
+        Some(from) => call.mem.get(from).written,
+        None => input,
+    };
+    if written != Value::HOLE {
+        request::keep_written(store, call.mem, r, written);
+    }
     if let Some(from) = from {
         let of = call.mem.get(from);
         let (method, integrity, signal) = (of.method, of.integrity, of.signal);
@@ -281,11 +288,13 @@ pub const REQUEST: &[Built] = &[
         let of = s.mem.get(r);
         let (address, how, method) = (of.address, of.how(), of.method);
         let (integrity, signal, keepalive) = (of.integrity, of.signal, of.keepalive);
+        let written = of.written;
         let headers = Headers::copy(s.mem, of.headers);
         let r = Request::new(s.interpreter, s.mem, address, how);
         let new = s.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
         (new.integrity, new.signal, new.keepalive) = (integrity, signal, keepalive);
+        new.written = written;
         let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
         Next::Return(Value::object(r))
     }),
@@ -379,6 +388,7 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
         ..How::FETCH
     };
     let r = Request::new(s.interpreter, s.mem, to, how);
+    request::keep_written(store, s.mem, r, address);
     let headers = s.mem.get(r).headers;
     if let Some(kind) = kind {
         body::typed(store, s.mem, headers, &kind);

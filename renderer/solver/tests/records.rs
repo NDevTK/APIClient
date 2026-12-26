@@ -296,3 +296,24 @@ fn json_is_built_by_what_reads_it() {
     let expected = "item/{?: window.name /items/0/id} where";
     assert!(all.iter().any(|of| of.starts_with(expected)), "{all:?}");
 }
+
+/// What the page does with another reply than the visit's: a request of a path that no visit takes, with what the reply has to be.
+#[test]
+fn another_reply_leads_to_another_request() {
+    let script = "fetch('me').then(r => r.json()).then(me => { if (me.role === 'admin') fetch('admin/' + me.id); })";
+    let xhr = "var x = new XMLHttpRequest; x.open('GET', 'me'); x.send(); x.onload = () => { var me = JSON.parse(x.responseText); if (me.role === 'admin') fetch('admin/' + me.id); }";
+    for script in [script, xhr] {
+        let (records, _) = records(script, r#"{"role":"user","id":7}"#);
+        let [_, record] = &records[..] else {
+            panic!("two requests: {records:?}")
+        };
+        let needs = record.needs.iter();
+        let needs: Vec<_> = needs
+            .map(|of| need(record, of).replace(ADDRESS, ""))
+            .collect();
+        let address = spelled(record, &record.address).replace(ADDRESS, "");
+        assert_eq!(address, "admin/{7: reply 1 to GET me /id!}", "{script}");
+        let admin = "{admin: reply 1 to GET me /role} is \"admin\"";
+        assert_eq!(needs.last().map(|need| &need[..]), Some(admin), "{script}");
+    }
+}

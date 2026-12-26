@@ -11,10 +11,11 @@
 use crate::breakout::NOTHING;
 use crate::counts::Counts;
 use crate::explorer::{Did, Explorer, Here, Waiting};
-use crate::step::{ATTACKER, Step};
+use crate::step::Step;
 use crate::trail::Trail;
 use crate::way::Way;
-use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Reply, Sent};
+use renderer_page::source::is_attackers;
+use renderer_page::{Aim, Answer, Asked, Filter, Leaves, Pages, Reply, Sent, Use};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -234,10 +235,13 @@ impl Explorer<'_> {
             return true;
         }
         if let Some(written) = self.pages.parts(&self.world, asked).written
-            && asked.purpose.runs()
             && !here.is_made_again()
         {
-            self.loads(here, written);
+            if asked.purpose.runs() {
+                self.loads(here, written);
+            } else if is_of_a_script(asked.purpose) {
+                self.sends(here, written);
+            }
         }
         let marks = Marks::of(&here.way);
         let at = self.time();
@@ -262,33 +266,42 @@ impl Explorer<'_> {
         entry.is_some()
     }
 
-    /// Whether an attack led the path to ask the attacker's own server for a script: then that answers with the attack's program, and
-    /// nobody is asked.
+    /// Whether the path asks the attacker's own server for something: a script, which is the attack's program, or what a script reads, whose
+    /// text is a source. Then nobody is asked.
     fn serves(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
-        let Some(attack) = here.attack().filter(|_| asked.purpose.runs()) else {
-            return false;
-        };
-        let host = url::Url::parse(&sent.address, None);
-        let host = host.as_ref().and_then(|url| url.host_str());
-        let is_attackers = |host: &str| {
-            let before = host.strip_suffix(ATTACKER);
-            before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
-        };
-        if !host.is_some_and(is_attackers) {
+        if !is_attackers(&sent.address) {
             return false;
         }
-        let body = format!("alert({})", attack.number);
-        here.way.served.push(Step::Serve {
-            address: sent.address.clone(),
-            body: body.clone(),
-        });
+        let (kind, body) = match here.attack() {
+            Some(attack) if asked.purpose.runs() => {
+                let body = format!("alert({})", attack.number);
+                here.way.served.push(Step::Serve {
+                    method: sent.method.clone(),
+                    address: sent.address.clone(),
+                    body: body.clone(),
+                });
+                ("text/javascript", body)
+            }
+            _ if is_of_a_script(asked.purpose) => {
+                if here.attack().is_none() && !here.is_made_again() {
+                    self.asks_attackers(here, sent);
+                }
+                // An example that is a text as well as JSON, as that of a message is.
+                ("text/html", "\"\"".to_owned())
+            }
+            _ => return false,
+        };
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let origin = url::Url::parse(&self.address, None);
+        let origin = origin.map_or("null".to_owned(), |url| url.origin().to_string());
         let reply = Reply {
             url: sent.address.clone(),
             status: 200,
+            kind: Filter::Cors,
             headers: vec![
-                header("Content-Type", "text/javascript"),
-                header("Access-Control-Allow-Origin", "*"),
+                header("Content-Type", kind),
+                header("Access-Control-Allow-Origin", &origin),
+                header("Access-Control-Allow-Credentials", "true"),
             ],
             body: body.into_bytes(),
             ..Reply::default()
@@ -464,6 +477,14 @@ impl Requests {
         let found = found.into_iter().map(|open| Open { entry: is, ..open });
         self.open.extend(found);
     }
+}
+
+/// Whether a script of the page asks for it as it likes, and hears what comes.
+fn is_of_a_script(purpose: Use) -> bool {
+    matches!(
+        purpose,
+        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon
+    )
 }
 
 /// Whether a request is one that a server answers. Fetch §4.3 "scheme fetch" gives every other scheme but a few a network error, and

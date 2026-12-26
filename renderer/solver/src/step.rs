@@ -3,9 +3,7 @@
 //! Residual: the person does nothing but click, by the keys where it has to be. Typing, another key, a drop and a scroll come with the diffs that make them; until then the result
 //! says of a page that listens for one that it was not done.
 
-/// Where an attacker's server answers. The name is of those that RFC 6761 §6.2 keeps for tests, so that no request of an attack that
-/// left by mistake would reach anybody.
-pub const ATTACKER: &str = "attacker.test";
+pub use renderer_page::source::ATTACKER;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Step {
@@ -16,8 +14,12 @@ pub enum Step {
         name: Option<String>,
         referrer: Option<String>,
     },
-    /// The attacker's server answers the address with this script.
-    Serve { address: String, body: String },
+    /// The attacker's server answers a request for the address with this.
+    Serve {
+        method: String,
+        address: String,
+        body: String,
+    },
     /// The attacker's page posts a message to the page that it opened, once that stands: the value that this JSON text spells. `from`: the
     /// origin that it has to have.
     Post { data: String, from: String },

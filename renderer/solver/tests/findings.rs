@@ -332,6 +332,7 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
     let mut steps = Vec::new();
     if !served.is_empty() {
         steps.push(Step::Serve {
+            method: "GET".to_owned(),
             address: served.to_owned(),
             body: "alert(1)".to_owned(),
         });
@@ -681,6 +682,45 @@ fn an_address_that_a_page_came_from_runs() {
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
+/// An address that the page asks a server at is the attacker's server's, and so is what comes from there.
+#[test]
+fn a_reply_of_the_attackers_server_runs() {
+    let store = renderer_page::store();
+    for script in [
+        "fetch(name).then(r => r.text()).then(t => { p.innerHTML = t })",
+        "fetch(name).then(r => r.json()).then(t => { p.innerHTML = t.html })",
+        "var x = new XMLHttpRequest; x.open('GET', name); x.onload = () => { p.innerHTML = x.responseText }; x.send()",
+    ] {
+        let visit = [VISIT, &[("location.href", "https://a.test/p")]].concat();
+        let explorer = solved(&store, script, &visit);
+        let found: Vec<_> = explorer.findings.iter().collect();
+        let [asks, runs] = &found[..] else {
+            panic!("{script}: {found:?} {:?}", explorer.unsought());
+        };
+        let sent = asks.request.as_ref().expect("the page asks");
+        let sent = (&*sent.method, &*sent.address);
+        assert_eq!(
+            (asks.sink, sent),
+            (Sink::Request, ("GET", "https://attacker.test/"))
+        );
+        assert_eq!((runs.sink, &runs.request), (Sink::InnerHtml, &None));
+        let [
+            Step::Serve {
+                address,
+                body,
+                method: _,
+            },
+            Step::Open { name, .. },
+        ] = &runs.steps[..]
+        else {
+            panic!("{script}: {runs:?}");
+        };
+        assert_eq!(address, "https://attacker.test/");
+        assert!(body.contains("onerror=alert("), "{body}");
+        assert_eq!(name.as_deref(), Some("https://attacker.test/"));
+    }
+}
+
 /// An address is a program itself: a label and a comment, which a line break ends.
 #[test]
 fn a_program_stands_behind_what_the_text_begins_with() {
@@ -707,9 +747,10 @@ fn what_is_not_sought_is_said() {
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
     assert_eq!(of(load), [""; 0]);
     let framed = "var f = document.createElement('iframe'); f.src = name.slice(0, 5); p.append(f);";
+    assert_eq!(of(framed), [""; 0]);
     let comes =
-        "an attacker's text comes to iframe.src, and none was found that runs a program there";
-    assert_eq!(of(framed), [comes]);
+        "an attacker's text comes to innerHTML, and none was found that runs a program there";
+    assert_eq!(of("p.innerHTML = name.toUpperCase()"), [comes]);
     assert_eq!(
         of("p.onkeydown = print; p.onclick = print"),
         ["an act of the person was not done: keydown"]

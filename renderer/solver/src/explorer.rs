@@ -689,6 +689,14 @@ impl<'s> Explorer<'s> {
             let put = within(&of, &value, Some(&literal));
             return self.put(put, of, arm, aim);
         }
+        // With the text that the path has it goes where that went, and with those of the visit where the visit goes. A value in JSON
+        // comes to either that is spelled so already.
+        let known = of.source(source).expect("a plan is for a source");
+        let mut others = of.read().filter(|of| of.name != source);
+        let is_visits = known.visit == held && others.all(|of| of.held == of.visit);
+        if known.held == held || is_visits && !of.has_acts() {
+            return self.give(&mut aim);
+        }
         aim.led += 1;
         let stand = self.back(&of, source, held);
         if let Some(from) = aim.fills {
