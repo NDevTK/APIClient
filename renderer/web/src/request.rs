@@ -259,7 +259,7 @@ impl Request {
         (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
-        (new.module, new.aim) = (Value::HOLE, Value::HOLE);
+        (new.module, new.aim, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
         new.realm = interpreter.realm;
@@ -341,6 +341,13 @@ pub enum Filter {
     /// Nothing at all, though an element may use it.
     Opaque,
     OpaqueRedirect,
+}
+
+/// Keeps what the page wrote as the address of a request, where an unknown has a part in it: see [`Request::written`].
+pub fn keep_written(store: &Store, mem: &mut Mem, r: Ref<Request>, given: Value) {
+    if text::has_parts(store, mem, given) {
+        mem.edit(r).written = given;
+    }
 }
 
 /// Asks for an element's address, or none where it is none.
@@ -610,6 +617,13 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
     mem.edit(site).open -= u32::from(mem.get(r).is_left == 0);
     if matches!(mem.get(r).purpose(), Use::Image | Use::LazyImage) {
         image::list(interpreter, mem, r, answer);
+    }
+    let is_scripts = matches!(
+        mem.get(r).purpose(),
+        Use::Fetch | Use::Exchange | Use::Pauses
+    );
+    if is_scripts && is_told(mem, r) && answer != Value::NULL {
+        body::is_for_scripts(interpreter.store, mem, body::of(answer), r);
     }
     let links = std::mem::take(&mut mem.edit(r).links);
     if !links.is_empty() {

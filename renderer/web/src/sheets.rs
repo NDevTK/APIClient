@@ -63,6 +63,8 @@ pub struct Read {
     sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
+    /// The browser's own sheet. Its rows are found by its place, so all have the one.
+    own: Option<Arc<Sheet>>,
     /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory and the size of the window.
     browser: Option<Arc<Rules>>,
     trees: HashMap<(Vec<Place>, [u32; 2]), Arc<Rules>, Seeded>,
@@ -315,6 +317,13 @@ pub fn parsed(interpreter: &mut Interpreter<'_>, text: &Text, quirks: bool) -> A
         .clone()
 }
 
+fn browsers(interpreter: &mut Interpreter<'_>) -> Arc<Sheet> {
+    let store: &Store = interpreter.store;
+    let own = &mut thread(interpreter).sheets.own;
+    own.get_or_insert_with(|| renderer_css::browser_sheet::read(store))
+        .clone()
+}
+
 /// cssom-1 §6.2 "final CSS style sheets" of a document or a shadow root, but for those that are disabled and those whose media do not
 /// hold, behind the browser's own, and all elements that may have one.
 ///
@@ -333,7 +342,7 @@ fn sheets(
     let quirks = mem.get(document).has(flag::QUIRKS);
     let mut used = vec![Used {
         origin: Origin::Browser,
-        sheet: renderer_css::browser_sheet::read(store),
+        sheet: browsers(interpreter),
         base: None,
     }];
     let owners = owners(mem, scope);
@@ -607,7 +616,7 @@ fn within(
     old: Option<(&[Ref<Node>], &Styled)>,
 ) -> Vec<Within> {
     if thread(interpreter).sheets.browser.is_none() {
-        let sheet = renderer_css::browser_sheet::read(interpreter.store);
+        let sheet = browsers(interpreter);
         let used = Used {
             origin: Origin::Browser,
             sheet,

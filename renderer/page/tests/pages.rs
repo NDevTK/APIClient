@@ -362,33 +362,6 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
     assert_eq!(told, expected);
 }
 
-/// A script that comes to what is not built rests by its name, and the page is none the worse for it.
-#[test]
-fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
-    let store = renderer_page::store();
-    let mut pages = Pages::new(&store);
-    let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &Visit::of(&[]));
-    let markup = "<script>document.createElement(unknown('tag'))</script>";
-    let parser = Pages::parser(&world);
-    let markup = Value::name(store.name(markup).0);
-    Parser::feed(&mut world.mem, parser, markup);
-    let rest = loop {
-        match pages.run(&mut world, &mut Work::new(1 << 20)) {
-            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
-                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
-            }
-            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
-            rest => break rest,
-        }
-    };
-    let expected = "Web IDL: an unknown without an example as a text";
-    assert!(
-        matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what == expected),
-        "{rest:?}"
-    );
-}
-
 /// What is unknown stays so on its way through bytes: an encoder, a stream, and a decoder.
 #[test]
 fn bytes_say_what_of_them_is_unknown() {

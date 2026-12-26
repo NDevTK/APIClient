@@ -3,7 +3,7 @@
 //! unknown: a part that has none says so.
 
 use crate::field::{choice, record};
-use crate::{Field, List, Piece, Str, Wrong, visit};
+use crate::{Credentials, Field, List, Piece, Str, Wrong, visit};
 
 /// The most bytes of a record. One that has more is not said but as a gap.
 pub const LONGEST: usize = 2 * 1024 * 1024;
@@ -236,8 +236,19 @@ record! {
         pub sources: List<Text, 1024>,
         /// How that is done: one of them at least opens the page.
         pub steps: List<Step, 1024>,
+        /// What the page asks the attacker's server for, where that is all that was found.
+        pub request: Option<Left>,
         /// Whether one of them is an address that the server was not asked for, which may answer another document there.
         pub not_asked: bool,
+    }
+}
+
+record! {
+    /// A request of the page that goes to the attacker's server.
+    pub struct Left {
+        pub method: Text,
+        pub address: Text,
+        pub credentials: Credentials,
     }
 }
 
@@ -247,8 +258,8 @@ choice! {
         /// The page opens the address, in a window of this name where that matters, and from this address of its own, all of which it has
         /// the browser send.
         Open { address: Text, name: Option<Text>, referrer: Option<Text>, } = 1,
-        /// The server answers the address with this script.
-        Serve { address: Text, body: Text, } = 2,
+        /// The server answers a request for the address with this.
+        Serve { method: Text, address: Text, body: Text, } = 2,
         /// The page posts to the one that it opened, once that stands, the value that this JSON text spells. `from`: the origin that it
         /// has to have.
         Post { data: Text, from: Text, } = 3,
@@ -301,6 +312,7 @@ mod tests {
             referrer: None,
         };
         let serve = Step::Serve {
+            method: text("GET"),
             address: text("//b.test/"),
             body: text("alert(1)"),
         };
@@ -308,6 +320,11 @@ mod tests {
             sink: Str::new("script.src").unwrap(),
             sources: List::new(vec![text("window.name")]).unwrap(),
             steps: List::new(vec![open, serve]).unwrap(),
+            request: Some(Left {
+                method: text("POST"),
+                address: text("https://b.test/"),
+                credentials: Credentials::Omit,
+            }),
             not_asked: true,
         };
         let long = Long::Finding { finding };

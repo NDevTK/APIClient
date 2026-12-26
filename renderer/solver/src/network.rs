@@ -9,11 +9,13 @@
 //! timers are due.
 
 use crate::breakout::NOTHING;
+use crate::counts::Counts;
 use crate::explorer::{Did, Explorer, Here, Waiting};
-use crate::step::{ATTACKER, Step};
+use crate::step::Step;
 use crate::trail::Trail;
 use crate::way::Way;
-use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Reply, Sent};
+use renderer_page::source::is_attackers;
+use renderer_page::{Aim, Answer, Asked, Filter, Leaves, Pages, Reply, Sent, Use};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -233,10 +235,13 @@ impl Explorer<'_> {
             return true;
         }
         if let Some(written) = self.pages.parts(&self.world, asked).written
-            && asked.purpose.runs()
             && !here.is_made_again()
         {
-            self.loads(here, written);
+            if asked.purpose.runs() {
+                self.loads(here, written);
+            } else if is_of_a_script(asked.purpose) {
+                self.sends(here, written);
+            }
         }
         let marks = Marks::of(&here.way);
         let at = self.time();
@@ -261,33 +266,42 @@ impl Explorer<'_> {
         entry.is_some()
     }
 
-    /// Whether an attack led the path to ask the attacker's own server for a script: then that answers with the attack's program, and
-    /// nobody is asked.
+    /// Whether the path asks the attacker's own server for something: a script, which is the attack's program, or what a script reads, whose
+    /// text is a source. Then nobody is asked.
     fn serves(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
-        let Some(attack) = here.attack().filter(|_| asked.purpose.runs()) else {
-            return false;
-        };
-        let host = url::Url::parse(&sent.address, None);
-        let host = host.as_ref().and_then(|url| url.host_str());
-        let is_attackers = |host: &str| {
-            let before = host.strip_suffix(ATTACKER);
-            before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
-        };
-        if !host.is_some_and(is_attackers) {
+        if !is_attackers(&sent.address) {
             return false;
         }
-        let body = format!("alert({})", attack.number);
-        here.way.served.push(Step::Serve {
-            address: sent.address.clone(),
-            body: body.clone(),
-        });
+        let (kind, body) = match here.attack() {
+            Some(attack) if asked.purpose.runs() => {
+                let body = format!("alert({})", attack.number);
+                here.way.served.push(Step::Serve {
+                    method: sent.method.clone(),
+                    address: sent.address.clone(),
+                    body: body.clone(),
+                });
+                ("text/javascript", body)
+            }
+            _ if is_of_a_script(asked.purpose) => {
+                if here.attack().is_none() && !here.is_made_again() {
+                    self.asks_attackers(here, sent);
+                }
+                // An example that is a text as well as JSON, as that of a message is.
+                ("text/html", "\"\"".to_owned())
+            }
+            _ => return false,
+        };
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let origin = url::Url::parse(&self.address, None);
+        let origin = origin.map_or("null".to_owned(), |url| url.origin().to_string());
         let reply = Reply {
             url: sent.address.clone(),
             status: 200,
+            kind: Filter::Cors,
             headers: vec![
-                header("Content-Type", "text/javascript"),
-                header("Access-Control-Allow-Origin", "*"),
+                header("Content-Type", kind),
+                header("Access-Control-Allow-Origin", &origin),
+                header("Access-Control-Allow-Credentials", "true"),
             ],
             body: body.into_bytes(),
             ..Reply::default()
@@ -465,98 +479,18 @@ impl Requests {
     }
 }
 
+/// Whether a script of the page asks for it as it likes, and hears what comes.
+fn is_of_a_script(purpose: Use) -> bool {
+    matches!(
+        purpose,
+        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon
+    )
+}
+
 /// Whether a request is one that a server answers. Fetch §4.3 "scheme fetch" gives every other scheme but a few a network error, and
 /// an address that is none has one too.
 /// The browser answers a `data:` and a `blob:` one itself, of which nobody is told.
 fn leaves(sent: &Sent) -> bool {
     debug_assert!(!NOTHING.starts_with("http"), "an attack's image fails");
     sent.address.starts_with("http:") || sent.address.starts_with("https:")
-}
-
-/// How often each number was counted. Two paths share what they have in common, and what one counts copies as many levels as
-/// there are.
-#[derive(Clone, Default)]
-struct Counts(Option<Rc<All>>);
-
-type All = Level<Level<Level<Level<Counted>>>>;
-
-/// So many numbers, by the last of their digits.
-const WIDE: u32 = 32;
-
-#[derive(Clone, Default)]
-struct Counted([u32; WIDE as usize]);
-
-#[derive(Clone)]
-struct Level<T>([Option<Rc<T>>; WIDE as usize]);
-
-impl<T> Default for Level<T> {
-    fn default() -> Level<T> {
-        Level([const { None }; WIDE as usize])
-    }
-}
-
-/// A part of the counts, for the numbers below `MOST`.
-trait Digits: Clone + Default {
-    const MOST: u32;
-    fn get(&self, number: u32) -> u32;
-    fn set(&mut self, number: u32, is: u32);
-}
-
-impl Digits for Counted {
-    const MOST: u32 = WIDE;
-
-    fn get(&self, number: u32) -> u32 {
-        self.0[number as usize]
-    }
-
-    fn set(&mut self, number: u32, is: u32) {
-        self.0[number as usize] = is;
-    }
-}
-
-impl<T: Digits> Digits for Level<T> {
-    const MOST: u32 = WIDE * T::MOST;
-
-    fn get(&self, number: u32) -> u32 {
-        let below = self.0[(number % WIDE) as usize].as_ref();
-        below.map_or(0, |below| below.get(number / WIDE))
-    }
-
-    fn set(&mut self, number: u32, is: u32) {
-        let below = &mut self.0[(number % WIDE) as usize];
-        Rc::make_mut(below.get_or_insert_default()).set(number / WIDE, is);
-    }
-}
-
-impl Counts {
-    fn get(&self, number: u32) -> u32 {
-        self.0.as_ref().map_or(0, |all| all.get(number))
-    }
-
-    fn set(&mut self, number: u32, is: u32) {
-        assert!(number < All::MOST, "more requests than memory holds");
-        Rc::make_mut(self.0.get_or_insert_default()).set(number, is);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Counts;
-
-    #[test]
-    fn counts_are_kept_apart() {
-        let numbers = || (0..100).map(|i| i * 331);
-        let mut all = vec![Counts::default()];
-        for number in numbers() {
-            let mut next = all.last().unwrap().clone();
-            next.set(number, number + 1);
-            all.push(next);
-        }
-        for (count, counts) in all.iter().enumerate() {
-            for (i, number) in numbers().enumerate() {
-                let is = if i < count { number + 1 } else { 0 };
-                assert_eq!(counts.get(number), is);
-            }
-        }
-    }
 }

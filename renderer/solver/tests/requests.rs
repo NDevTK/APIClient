@@ -65,7 +65,13 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
         }
     }
     let ended = explorer.ended.iter();
-    let mut printed: Vec<_> = ended.map(|end| end.printed.clone()).collect();
+    // What was read of a reply prints as an unknown with its text.
+    let text = |line: &String| match line.strip_prefix("unknown(reply ") {
+        Some(rest) => rest.split_once(") ").expect("its text").1.to_owned(),
+        None => line.clone(),
+    };
+    let printed = ended.map(|end| end.printed.iter().map(text).collect::<Vec<_>>());
+    let mut printed: Vec<_> = printed.collect();
     assert_eq!(explorer.threw, []);
     let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
     assert_eq!(gaps, [""; 0]);

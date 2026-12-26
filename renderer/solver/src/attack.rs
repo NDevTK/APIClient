@@ -9,6 +9,7 @@ use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
+use crate::queue::Rank;
 use crate::step::{self, ATTACKER};
 use crate::trail::Trail;
 use crate::units;
@@ -21,6 +22,7 @@ use renderer_js::origin::Bound;
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
+use renderer_page::Sent;
 use renderer_page::source::Class;
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
@@ -38,6 +40,7 @@ pub(crate) struct Attack {
     turn: usize,
     /// Whether one of them before was given up without a proof that no text brings it there.
     is_open: bool,
+    pub rank: Rank,
 }
 
 impl Attack {
@@ -84,10 +87,9 @@ pub enum Sink {
     /// The address that a form is sent to.
     Form,
     /// The address of a frame.
-    ///
-    /// Residual: no frame has a document yet, so no program in one runs. The diff that builds them fires these too; until then the result
-    /// says that an attacker's text comes there.
     Frame,
+    /// The address that a script of the page asks for something: what comes from there is the attacker's.
+    Request,
     /// The address that a script is loaded from.
     Script,
     /// The text that a script element holds.
@@ -114,6 +116,7 @@ impl Sink {
             Sink::Link => "a.href",
             Sink::Form => "form.action",
             Sink::Frame => "iframe.src",
+            Sink::Request => "the address of a request",
             Sink::Script => "script.src",
             Sink::ScriptText => "script.text",
             Sink::Eval => "eval",
@@ -158,7 +161,7 @@ enum Takes<'a> {
 fn addresses(sink: Sink, before: &str, program: &str) -> Vec<String> {
     // URL §4.4: what stands before an address and is no more than U+0020 is dropped.
     let begins = before.trim_matches(|c| c <= ' ');
-    if sink != Sink::Script {
+    if !matches!(sink, Sink::Script | Sink::Request) {
         // The second passes a filter that looks for the scheme as it is written: the parser drops what is no letter in it.
         let schemes = ["javascript:", "\u{1}jAva\tscript:"];
         let schemes = schemes.iter().filter(|_| begins.is_empty());
@@ -193,12 +196,23 @@ pub(crate) struct Site {
     steps: Vec<Step>,
 }
 
+/// Which request of the page it is, whatever its address.
+#[derive(PartialEq, Eq, Hash)]
+struct SentFrom {
+    method: String,
+    /// What the attacker sets for it.
+    names: Vec<String>,
+    calls: Vec<(u32, u32)>,
+}
+
 /// The uses that were attacked. Of a site where a program ran no other is tried, and paths that differ in nothing an attack
 /// could meet come to it once.
 #[derive(Default)]
 pub(crate) struct Sites {
     /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
     fired: HashSet<Rc<Site>>,
+    /// The requests to the attacker's server that were stated.
+    sent: HashSet<SentFrom>,
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
@@ -248,6 +262,8 @@ pub struct Finding {
     pub set: Vec<(String, String)>,
     /// How that is done.
     pub steps: Vec<step::Step>,
+    /// What a script asks the attacker's server for, where that is all that is found.
+    pub request: Option<Sent>,
     /// Whether one of them is an address that the server was not asked for, which may answer another document there.
     pub not_asked: bool,
 }
@@ -290,11 +306,9 @@ impl Explorer<'_> {
         self.reach(here, Sink::Script, text, &Takes::Address);
     }
 
-    /// The page stands, with the frames that it has.
-    pub(crate) fn frames(&mut self, here: &Here) {
-        for address in self.pages.framed(&self.world) {
-            self.reach(here, Sink::Frame, address, &Takes::Address);
-        }
+    /// A script asks for what is at the address `text`. A path goes on with each address of the attacker's server that fits there.
+    pub(crate) fn sends(&mut self, here: &Here, text: Value) {
+        self.reach(here, Sink::Request, text, &Takes::Address);
     }
 
     /// The page makes a program of the text `given`.
@@ -407,8 +421,14 @@ impl Explorer<'_> {
         if self.sites.fired.contains(&site) || !self.sites.is_new(tried, asked) {
             return;
         }
+        if let (Sink::Request, Stands::Address(before)) = (sink, &site.place) {
+            for address in addresses(sink, before, "") {
+                self.leads(&way, steps.clone(), &address, at);
+            }
+            return;
+        }
         if at == end && self.sites.filled.insert(site.clone()) {
-            self.fills(&way, steps.clone(), at);
+            self.leads(&way, steps.clone(), "1", at);
         }
         self.attacks += 1;
         self.seek_attack(Attack {
@@ -423,13 +443,14 @@ impl Explorer<'_> {
             }),
             turn: 0,
             is_open: false,
+            rank: Rank::default(),
         });
     }
 
-    /// What the attacker sets is empty on the path, so no unit of it says what the page does with it from here on, such as the code of a
-    /// listener or the address of a link. Another path goes on with a text there.
-    fn fills(&mut self, way: &Way, steps: Vec<Step>, at: u32) {
-        let fact = Fact::holding(Text::from("1"), Place::At(at), steps);
+    /// Another path goes on with this text there. Where what the attacker sets is empty, no unit of it says what the page does with it from
+    /// here on, such as the code of a listener or the address of a link.
+    fn leads(&mut self, way: &Way, steps: Vec<Step>, text: &str, at: u32) {
+        let fact = Fact::holding(Text::from(text), Place::At(at), steps);
         let sought = way.seeking(fact.clone());
         let aim = Aim::fill(way.questions());
         self.seek(way, &sought, Some(&Learned::Text(fact)), aim);
@@ -523,6 +544,7 @@ impl Explorer<'_> {
             of.map(|(_, text)| text.clone())
         };
         let mut steps: Vec<step::Step> = path.served().to_vec();
+        steps.extend(path.replies(self.store));
         steps.push(step::Step::Open {
             address: opened(&self.address, &set),
             name: held("window.name"),
@@ -531,10 +553,29 @@ impl Explorer<'_> {
         steps.extend(path.acts(self.store));
         Some(Finding {
             sink,
+            request: None,
             not_asked: of.iter().any(|of| of.class == Class::Address),
             set,
             steps,
         })
+    }
+
+    /// The path has a script ask the attacker's server for something.
+    pub(crate) fn asks_attackers(&mut self, here: &Here, sent: &Sent) {
+        let finding = here.way.unforced();
+        let Some(finding) = finding.and_then(|path| self.finding(&path, Sink::Request)) else {
+            return;
+        };
+        let names = finding.set.iter().map(|(name, _)| name.clone()).collect();
+        let site = SentFrom {
+            method: sent.method.clone(),
+            names,
+            calls: self.calls(),
+        };
+        if self.sites.sent.insert(site) {
+            let request = Some(sent.clone());
+            self.findings.push(Finding { request, ..finding });
+        }
     }
 
     /// The program of an attack ran. Whether the path ends with that: it goes on, and the next text is tried behind it, where

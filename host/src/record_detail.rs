@@ -268,23 +268,12 @@ fn authority(u: &UrlAuthority) -> &str {
     }
 }
 
-/// A request finding's request that left, and the egress signals the zone computed from it: the destination as
-/// the egress policy's signal beside Fetch's word, which may be the empty string.
+/// The request of a request finding.
 fn left_request(l: &mut Lines, r: &LeftRequest) {
-    l.heading("Request that left");
+    l.heading("The request");
     l.field("method", &r.method);
     l.field("address", &r.url);
-    l.field("address class", &r.address_class);
-    l.heading("Egress signals");
-    l.field(
-        "destination",
-        &format!(
-            "{} (Fetch destination \"{}\")",
-            r.destination_signal, r.destination
-        ),
-    );
-    l.field("credentials", &r.credentials);
-    l.field("URL authority", authority(&r.url_authority));
+    l.field("credentials", r.credentials);
 }
 
 /// What the page's checks and the form control ask of a value, a claim each.
@@ -821,7 +810,10 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.field(
         "how",
-        "the solver delivered this payload, and it ran in this browser",
+        match f.request {
+            Some(_) => "the solver did these steps, and the page asked the attacker's server",
+            None => "the solver delivered this payload, and it ran in this browser",
+        },
     );
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
@@ -1020,21 +1012,15 @@ mod tests {
         assert_eq!(bytes(&a), []);
     }
 
-    /// A request finding states the request that left and its egress signals, the destination as the signal
-    /// beside Fetch's word, the empty string spelled as such.
     #[test]
-    fn a_request_finding_states_its_egress_signals() {
+    fn a_request_finding_states_its_request() {
         let mut l = Lines::new(COLUMNS);
         left_request(
             &mut l,
             &LeftRequest {
                 method: "GET".to_owned(),
                 url: "https://attacker.test/x".to_owned(),
-                address_class: "concrete".to_owned(),
-                destination: String::new(),
-                destination_signal: "value",
-                credentials: "include".to_owned(),
-                url_authority: UrlAuthority::Unknown,
+                credentials: "include",
             },
         );
         let v: Vec<(bool, &str, &str)> =
@@ -1044,14 +1030,10 @@ mod tests {
         assert_eq!(
             v,
             [
-                (true, "Request that left", ""),
+                (true, "The request", ""),
                 (false, "method", "GET"),
                 (false, "address", "https://attacker.test/x"),
-                (false, "address class", "concrete"),
-                (true, "Egress signals", ""),
-                (false, "destination", "value (Fetch destination \"\")"),
                 (false, "credentials", "include"),
-                (false, "URL authority", "unknown"),
             ]
         );
     }

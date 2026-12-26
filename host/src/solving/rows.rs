@@ -17,8 +17,8 @@ use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, AttackerPart, AttackerRoots, Construct, Domain, Example, FindingRow,
-    Header, InputClass, Param, PartKind, Provenance, RecordClass, RequestPart, Root, Segment,
-    SentHere, SourceInput, UrlAuthority,
+    Header, InputClass, LeftRequest, Param, PartKind, Provenance, RecordClass, RequestPart, Root,
+    Segment, SentHere, SourceInput, UrlAuthority,
 };
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{operation, sent_body};
@@ -74,8 +74,12 @@ fn step(of: &Step) -> attack::Step {
             place: attack::Place::Window(name.as_ref().map(|name| name.to_string())),
             from: referrer.as_ref().map(|from| from.to_string()),
         },
-        Step::Serve { address, body } => attack::Step::Serve {
-            method: "GET".to_owned(),
+        Step::Serve {
+            method,
+            address,
+            body,
+        } => attack::Step::Serve {
+            method: method.to_string(),
             address: address.to_string(),
             body: body.to_string(),
         },
@@ -119,11 +123,18 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
     FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
-        class: RecordClass::SinkFinding,
+        class: match finding.request {
+            Some(_) => RecordClass::RequestFinding,
+            None => RecordClass::SinkFinding,
+        },
         sink: sink.to_owned(),
         source: names.join(" and "),
         poc: opened.expect("the conversation heard no other"),
-        request: None,
+        request: finding.request.as_ref().map(|left| LeftRequest {
+            method: left.method.to_string(),
+            url: left.address.to_string(),
+            credentials: credentials(&left.credentials),
+        }),
         input_class: names
             .iter()
             .map(|name| SourceInput {

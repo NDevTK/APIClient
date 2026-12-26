@@ -325,19 +325,6 @@ pub fn takes_clicks(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref
     all
 }
 
-/// The addresses of the frames in the document that hold something from outside.
-pub fn framed(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
-    let store: &Store = interpreter.store;
-    let states = States { store, mem };
-    let is_one = |r: &Ref<Node>| states.is_one(*r, &["iframe", "frame"]);
-    let all = states.tree(window::document(interpreter, mem));
-    let all = all.filter(|r| mem.get(*r).is_a(Kind::Element));
-    let addresses = all.filter(is_one).filter_map(|r| states.value(r, "src"));
-    addresses
-        .filter(|address| text::has_parts(store, mem, *address))
-        .collect()
-}
-
 /// Where a node stands below the document: its number among the children of each that it stands in.
 pub fn place(mem: &Mem, r: Ref<Node>) -> Vec<u32> {
     let mut place = Vec::new();

@@ -15,7 +15,7 @@ use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
-use renderer_js::spot;
+use renderer_js::spot::{self, Sort};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Question, as_unknown};
@@ -202,7 +202,8 @@ fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
 }
 
 /// An unknown as a type that keeps it. As a text it is the text of the unknown, with the example's units, each of which says where
-/// it came from, so that a text of the DOM is always one.
+/// it came from, so that a text of the DOM is always one. Without an example it has no unit, and says all the same that the unknown's stand
+/// there.
 ///
 /// Residual: beside a text only `any` is taken. The diff that asks (`Next::Ask`) for a truth or a number has their arms here;
 /// until then such an argument ends its path by this name.
@@ -231,9 +232,11 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
         return Now::Asks(asks);
     }
     let Some(example) = unknown::example(mem, v) else {
-        return Now::Gap("Web IDL: an unknown without an example as a text");
+        let text = unknown::as_text(store, mem, v, Value::name(Name::EMPTY.0));
+        return Now::Is(unknown::example(mem, text).expect("it has no units"));
     };
-    if text::is_text(example) {
+    // One of an open sort may turn out to be no text on this path, when what was made of its text stays.
+    if unknown::sort(mem, v) == Some(Sort::Text) && text::is_text(example) {
         let of = as_unknown(v).expect("an unknown");
         return Now::Is(text::part(store, mem, of, example));
     }

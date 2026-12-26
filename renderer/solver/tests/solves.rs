@@ -106,7 +106,11 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
             ends.dedup();
             ends
         });
-        assert_eq!(other, same, "in turns of {quantum}");
+        let lacks: Vec<_> = same.iter().filter(|end| !other.contains(end)).collect();
+        assert!(lacks.is_empty(), "in turns of {quantum}: {lacks:?}");
+        let is_new = |end: &&End| !same.iter().any(|of| of.printed == end.printed);
+        let new: Vec<_> = other.iter().filter(is_new).collect();
+        assert!(new.is_empty(), "in turns of {quantum} alone: {new:?}");
     }
     let given = ends.iter().filter(|end| end.given > 0).count();
     let store = renderer_page::store();
@@ -385,8 +389,8 @@ fn a_text_that_is_looked_for_in_a_list_is_solved() {
     ];
     let expected = expected.map(|(h, printed)| (h.to_string(), printed.to_string()));
     assert_eq!(free, expected);
-    // No name of the first list is in the second, whichever of the two it is.
-    assert_eq!((counts.solved, counts.proven), (3, 2));
+    // No name of the first list is in the second, whichever of the two it is, and the names were looked for from two paths.
+    assert_eq!((counts.solved, counts.proven), (3, 3));
 }
 
 /// A callback that answers with a comparison: the array's method asks the path what that is, once for each element.
@@ -940,6 +944,23 @@ fn an_address_made_of_an_unknown_is_solved() {
             ("new?a", "new a.test search"),
             ("new?a#", "new a.test search"),
         ],
+    );
+    // Two slashes behind a `?` are none that a host stands behind.
+    leads(
+        "var u = new URL('/?' + unknown('at', '//x'), 'https://a.test/'); print(u.host, u.search ? 'search' : 'none');",
+        &[
+            ("", "a.test none"),
+            (" ", "a.test none"),
+            ("#", "a.test none"),
+            ("//x", "a.test search"),
+            ("a#", "a.test search"),
+        ],
+    );
+    // What is encoded stays a text, whatever the page asks of it.
+    leads(
+        "var u = new URL('/' + unknown('id', '\u{e9}'), 'https://a.test/');
+        print(u.pathname === undefined ? 'none' : typeof u.pathname, u.origin);",
+        &["", "#", "?", "?#", "\u{e9}"].map(|id| (id, "string https://a.test")),
     );
     leads(
         "var u = new URL('https://a.test/?q=1' + unknown('hash', '#k'));

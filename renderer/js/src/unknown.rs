@@ -296,9 +296,11 @@ pub fn sort(mem: &Mem, v: Value) -> Option<Sort> {
     }
 }
 
-/// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself.
+/// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself. One that need not be a text is not its own text:
+/// the path may still settle it to be something else, and a text that was made of it before stays one.
 pub fn of_text(mem: &Mem, v: Value) -> Value {
     let of = text::unknown_of(mem, v).map(Value::handle::<{ tag::UNKNOWN }, _>);
+    let of = of.filter(|of| sort(mem, *of) == Some(Sort::Text));
     of.map_or(v, |of| known(mem, of).unwrap_or(of))
 }
 

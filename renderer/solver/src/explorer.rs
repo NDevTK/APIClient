@@ -12,6 +12,7 @@ use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
+use crate::queue::{Arm, Queue, Rank};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::stand::{Replay, Stand};
@@ -43,6 +44,7 @@ pub(crate) struct Waiting {
     /// place all are this path's: a text that makes other structures may lead the page past some.
     others: Vec<(u32, u32)>,
     pub aim: Option<Aim>,
+    pub rank: Rank,
 }
 
 impl Waiting {
@@ -53,6 +55,7 @@ impl Waiting {
             stand,
             others: Vec::new(),
             aim: None,
+            rank: Rank::default(),
         }
     }
 }
@@ -75,6 +78,7 @@ pub(crate) struct Aim {
     mark: Mark,
     /// The path is to run this program instead of coming to a question.
     attack: Option<Attack>,
+    rank: Rank,
     /// The path is only to find the text, and is one like any other with it, whose questions are new behind so many.
     fills: Option<u32>,
 }
@@ -102,6 +106,7 @@ impl Aim {
             first: None,
             mark: Mark::default(),
             attack: Some(attack),
+            rank: Rank::default(),
             fills: None,
         }
     }
@@ -119,6 +124,7 @@ impl Aim {
             first: None,
             mark: Mark::default(),
             attack: None,
+            rank: Rank::default(),
             fills: Some(questions),
         }
     }
@@ -171,6 +177,24 @@ pub(crate) enum Item {
     Seek(Box<Seek>),
     /// Its next text is to be sought.
     Attack(Box<Attack>),
+}
+
+impl Item {
+    pub fn rank(&self) -> &Rank {
+        match self {
+            Item::World(path) => &path.rank,
+            Item::Seek(seek) => &seek.aim.rank,
+            Item::Attack(attack) => &attack.rank,
+        }
+    }
+
+    pub fn rank_mut(&mut self) -> &mut Rank {
+        match self {
+            Item::World(path) => &mut path.rank,
+            Item::Seek(seek) => &mut seek.aim.rank,
+            Item::Attack(attack) => &mut attack.rank,
+        }
+    }
 }
 
 /// Those of them that a click causes.
@@ -295,7 +319,8 @@ pub struct Explorer<'s> {
     /// opened the page waits for it, and a script of it that never ends holds no other path.
     pub(crate) visit: Option<Box<Waiting>>,
     had_visit: bool,
-    pub(crate) queue: VecDeque<Item>,
+    spent: u64,
+    pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
     /// The paths that go on with an act from outside, those with fewer acts first, and whether one had the last turn that was left to
     /// them and to `again`.
@@ -378,6 +403,7 @@ impl<'s> Explorer<'s> {
             from: 0,
             others: Vec::new(),
             aim: None,
+            rank: Rank::default(),
         };
         Explorer {
             store,
@@ -388,7 +414,8 @@ impl<'s> Explorer<'s> {
             first: Some(kept),
             visit: Some(first.into()),
             had_visit: false,
-            queue: VecDeque::new(),
+            spent: 0,
+            queue: Queue::default(),
             again: VecDeque::new(),
             later: VecDeque::new(),
             had_later: false,
@@ -470,13 +497,24 @@ impl<'s> Explorer<'s> {
         self.visit_at
     }
 
+    /// How many answers there are to what the page's code asked so far, and how many of them were a path's to look at: those that the page
+    /// gave by itself are not.
+    pub fn arms(&self) -> [usize; 2] {
+        self.queue.arms()
+    }
+
+    /// The work of the last turn, which may have come to its end before it had all that it was given.
+    pub fn spent(&self) -> u64 {
+        self.spent
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         let mut work = Work::new(quantum);
         self.had_visit = self.visit.is_some() && (!self.had_visit || self.queue.is_empty());
         let next = match self.had_visit {
             true => self.visit.take().map(Item::World),
-            false => self.queue.pop_front(),
+            false => self.queue.take(),
         };
         let next = next.or_else(|| {
             self.had_later = !self.later.is_empty() && (!self.had_later || self.again.is_empty());
@@ -494,6 +532,7 @@ impl<'s> Explorer<'s> {
             Some(Item::Seek(seek)) => self.search(seek, &mut work),
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
+        self.spent = work.charged();
         self.listens.extend(self.pages.listens());
         if let Some(waits) = self.person_waits() {
             return waits;
@@ -525,7 +564,7 @@ impl<'s> Explorer<'s> {
     /// Puts a search where it waits.
     fn wait(&mut self, mut seek: Box<Seek>) {
         if seek.aim.led < 2 {
-            self.queue.push_back(Item::Seek(seek));
+            self.queue.put(Item::Seek(seek));
         } else {
             self.give_arm(&mut seek.aim);
             self.again.push_back(seek);
@@ -567,7 +606,7 @@ impl<'s> Explorer<'s> {
             {
                 if let Some(attack) = seek.aim.attack.take() {
                     let next = attack.next(true);
-                    self.queue.push_back(Item::Attack(next.into()));
+                    self.queue.put(Item::Attack(next.into()));
                     return;
                 }
                 if cfg!(debug_assertions) {
@@ -600,7 +639,7 @@ impl<'s> Explorer<'s> {
         match aim.attack.take() {
             Some(attack) => {
                 let next = attack.next(false);
-                self.queue.push_back(Item::Attack(next.into()));
+                self.queue.put(Item::Attack(next.into()));
             }
             None => self.give_arm(aim),
         }
@@ -610,7 +649,7 @@ impl<'s> Explorer<'s> {
     fn give_arm(&mut self, aim: &mut Aim) {
         if let Some(arm) = aim.arm.take() {
             self.counts.given += 1;
-            self.queue.push_back(Item::World(arm));
+            self.queue.put(Item::World(arm));
         }
     }
 
@@ -650,23 +689,33 @@ impl<'s> Explorer<'s> {
             let put = within(&of, &value, Some(&literal));
             return self.put(put, of, arm, aim);
         }
+        // With the text that the path has it goes where that went, and with those of the visit where the visit goes. A value in JSON
+        // comes to either that is spelled so already.
+        let known = of.source(source).expect("a plan is for a source");
+        let mut others = of.read().filter(|of| of.name != source);
+        let is_visits = known.visit == held && others.all(|of| of.held == of.visit);
+        if known.held == held || is_visits && !of.has_acts() {
+            return self.give(&mut aim);
+        }
         aim.led += 1;
         let stand = self.back(&of, source, held);
         if let Some(from) = aim.fills {
-            self.queue.push_back(Item::World(Box::new(Waiting {
+            self.queue.put(Item::World(Box::new(Waiting {
                 stand,
                 from,
                 others: Vec::new(),
                 aim: None,
+                rank: aim.rank,
             })));
             return;
         }
         let from = aim.question.saturating_add(1);
         let others = of.places(from);
-        self.queue.push_back(Item::World(Box::new(Waiting {
+        self.queue.put(Item::World(Box::new(Waiting {
             stand,
             from,
             others,
+            rank: aim.rank.clone(),
             aim: Some(aim),
         })));
     }
@@ -829,6 +878,7 @@ impl<'s> Explorer<'s> {
             from,
             others,
             aim,
+            rank: Rank::default(),
         }
     }
 
@@ -850,7 +900,7 @@ impl<'s> Explorer<'s> {
 
     fn queues(&mut self, waiting: Box<Waiting>) {
         match waiting.stand.owed > 0 {
-            true => self.queue.push_front(Item::World(waiting)),
+            true => self.queue.put_first(Item::World(waiting)),
             false => self.goes_on(waiting),
         }
     }
@@ -863,7 +913,12 @@ impl<'s> Explorer<'s> {
             from,
             others,
             aim,
+            mut rank,
         } = here;
+        // One that is led to an arm is there for that until it came.
+        if aim.is_none() {
+            (rank.met, rank.asked) = (way.met.clone(), way.questions());
+        }
         let done = work.charged();
         let replay = replay.filter(|replay| !replay.is_there(&way));
         let owed = match replay {
@@ -880,6 +935,7 @@ impl<'s> Explorer<'s> {
             from,
             others,
             aim,
+            rank,
         })
     }
 
@@ -891,7 +947,7 @@ impl<'s> Explorer<'s> {
             let other = self.visit.replace(waiting);
             debug_assert!(other.is_none(), "two paths go where the visit does");
         } else {
-            self.queue.push_back(Item::World(waiting));
+            self.queue.put(Item::World(waiting));
         }
     }
 
@@ -912,8 +968,10 @@ impl<'s> Explorer<'s> {
             from,
             others,
             aim,
+            rank,
         } = *waiting;
         let mut here = self.stand(stand, from, others, aim);
+        here.rank = rank;
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         let mut gap = None;
         let mut counted = 0;
@@ -1118,6 +1176,7 @@ impl<'s> Explorer<'s> {
             from: here.from,
             others: here.others,
             aim: here.aim,
+            rank: here.rank,
         };
         self.rest_for(entry, path);
     }
@@ -1249,6 +1308,8 @@ impl<'s> Explorer<'s> {
         let place = interpret::asks_at(&self.world.mem, &self.world.stack);
         let place = place.unwrap_or((u32::MAX, 0));
         here.way.asked_at(place);
+        let [no, yes] = [false, true].map(|answer| self.queue.arm(place, answer));
+        let arm_of = |answer| if answer { yes } else { no };
         if here
             .others
             .get(number as usize)
@@ -1264,6 +1325,7 @@ impl<'s> Explorer<'s> {
         if let Some(replay) = &here.replay {
             if let Some(answer) = replay.next(&here.way) {
                 here.way = here.way.with(answer, likely, fact(answer));
+                here.way.met.take(arm_of(answer));
                 let path = Pages::path(&self.world);
                 self.world.mem.edit(path).answer(answer);
                 return Forked::Settled;
@@ -1299,7 +1361,8 @@ impl<'s> Explorer<'s> {
                 }
             }
         }
-        let arm = here.way.with(!answer, likely, other.clone());
+        let mut arm = here.way.with(!answer, likely, other.clone());
+        arm.met.take(arm_of(!answer));
         if let Some(aim) = again {
             let known = aim.free || aim.led > 1;
             self.seek_again((&here.way, &arm, other.as_ref()), aim);
@@ -1308,12 +1371,13 @@ impl<'s> Explorer<'s> {
             }
         }
         if number >= here.from {
-            let mut aim = self.arm(&here.way, arm.clone(), !answer);
+            let mut aim = self.arm(&here.way, arm.clone(), !answer, arm_of(!answer));
             let first = other.clone();
             aim.first = first.map(|last| Rc::new((here.way.clone(), arm.clone(), last)));
             self.seek(&here.way, &arm, other.as_ref(), aim);
         }
         here.way = here.way.with(answer, likely, mine);
+        here.way.met.take(arm_of(answer));
         let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
         match number >= here.from {
@@ -1323,7 +1387,13 @@ impl<'s> Explorer<'s> {
     }
 
     /// The side of a question that the path `from` does not take: with its answer it is `way`.
-    fn arm(&mut self, from: &Way, mut way: Way, answer: bool) -> Aim {
+    fn arm(&mut self, from: &Way, mut way: Way, answer: bool, arm: Arm) -> Aim {
+        let rank = Rank {
+            arm: Some(arm),
+            met: way.met.clone(),
+            asked: way.questions(),
+            turns: 0,
+        };
         let other = self.world.fork();
         let mine = self.world.switch(other);
         let path = Pages::path(&self.world);
@@ -1337,8 +1407,10 @@ impl<'s> Explorer<'s> {
             others: Vec::new(),
             stand: Stand::at(root, way),
             aim: None,
+            rank: rank.clone(),
         };
         Aim {
+            rank,
             question: from.questions(),
             before: from.answers().clone(),
             answer,
@@ -1469,6 +1541,7 @@ pub(crate) struct Here {
     from: u32,
     others: Vec<(u32, u32)>,
     pub aim: Option<Aim>,
+    rank: Rank,
 }
 
 impl Here {

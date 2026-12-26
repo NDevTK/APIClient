@@ -4,10 +4,11 @@ use crate::fact::{self, Named};
 use crate::record::Kept;
 use renderer_base::{Text, decode};
 use renderer_heap::{Mem, Ref, Value};
+use renderer_js::object::tag;
 use renderer_js::origin::Cutting;
 use renderer_js::store::{Name, Store};
 use renderer_js::text::{self, Made};
-use renderer_js::unknown::Unknown;
+use renderer_js::unknown::{self, Unknown};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -27,6 +28,8 @@ enum Origin {
     One(Stretch),
     /// It was made of all these, and which of them say it is not known.
     Many(Rc<[Stretch]>),
+    /// The same, and no text of it is known.
+    Unread(Rc<[Stretch]>),
 }
 
 /// A unit of a text and where it came from. One without a unit says where some would be that another text of its source has.
@@ -80,11 +83,12 @@ impl Texts {
         self.0.push(units);
     }
 
-    /// Units that were made of all these.
-    fn made(&mut self, units: &Text, of: Vec<Stretch>) {
-        let from = match of.is_empty() {
-            true => Origin::Page,
-            false => Origin::Many(of.into()),
+    /// Units that were made of all these, or that nobody knows.
+    fn made(&mut self, units: &Text, of: Vec<Stretch>, is_known: bool) {
+        let from = match is_known {
+            _ if of.is_empty() => Origin::Page,
+            true => Origin::Many(of.into()),
+            false => Origin::Unread(of.into()),
         };
         let mut all: Vec<Option<u16>> = units.units().map(Some).collect();
         if all.is_empty() {
@@ -164,7 +168,7 @@ impl Texts {
         let Some(decoded) = decode::places(units, plus) else {
             let of = of.iter().flat_map(|unit| stretches(&unit.from));
             let of = joined(of);
-            return self.made(&Text::from(""), of);
+            return self.made(&Text::from(""), of, true);
         };
         if decoded.is_empty() {
             self.0.push(of);
@@ -223,7 +227,10 @@ impl Texts {
             parts.push((unit.is.into_iter().collect(), unit.from));
         }
         let part = |(units, from): (Vec<u16>, Origin)| Part {
-            text: Some(Text::from_units(&units)),
+            text: match from {
+                Origin::Unread(_) => None,
+                _ => Some(Text::from_units(&units)),
+            },
             from: stretches(&from).cloned().collect(),
         };
         parts.into_iter().map(part).collect()
@@ -234,7 +241,7 @@ fn stretches(from: &Origin) -> impl Iterator<Item = &Stretch> {
     match from {
         Origin::Page => [].iter(),
         Origin::One(one) => std::slice::from_ref(one).iter(),
-        Origin::Many(all) => all.iter(),
+        Origin::Many(all) | Origin::Unread(all) => all.iter(),
     }
 }
 
@@ -242,7 +249,9 @@ fn stretches(from: &Origin) -> impl Iterator<Item = &Stretch> {
 fn behind(first: &Origin, second: &Origin) -> Option<Origin> {
     match (first, second) {
         (Origin::Page, Origin::Page) => Some(Origin::Page),
-        (Origin::Many(a), Origin::Many(b)) if a == b => Some(first.clone()),
+        (Origin::Many(a), Origin::Many(b)) | (Origin::Unread(a), Origin::Unread(b)) if a == b => {
+            Some(first.clone())
+        }
         (Origin::One(a), Origin::One(b))
             // The units that one escape spells name the same units.
             if a.source == b.source && (a.units.end == b.units.start || a == b) =>
@@ -323,7 +332,11 @@ pub(crate) fn parts(
                     one.kept = Kept::Made;
                 }
                 let of = joined(of.iter());
-                texts.made(&text::whole(store, mem, v), of.clone());
+                texts.made(
+                    &text::whole(store, mem, v),
+                    of.clone(),
+                    is_known(mem, unknown),
+                );
                 made.insert(unknown, of);
                 continue;
             }
@@ -349,7 +362,8 @@ pub(crate) fn parts(
             Made::Other(unknown) => (unknown, false),
         };
         if let Some(of) = made.get(&unknown) {
-            texts.made(&text::whole(store, mem, v), of.clone());
+            let is_known = is_known(mem, unknown);
+            texts.made(&text::whole(store, mem, v), of.clone(), is_known);
             continue;
         }
         if let Some(spot) = mem.get(unknown).spot.some().filter(|_| is_whole) {
@@ -370,6 +384,15 @@ pub(crate) fn parts(
         }
     }
     texts.parts()
+}
+
+/// Whether the text of an unknown is one that it may have: not where it was made of one that has no example.
+fn is_known(mem: &Mem, unknown: Ref<Unknown>) -> bool {
+    let of = mem
+        .get(unknown)
+        .made_of()
+        .map(Value::handle::<{ tag::UNKNOWN }, _>);
+    of.into_iter().all(|of| unknown::example(mem, of).is_some())
 }
 
 /// What an unknown was made of: texts that say it of their units, and sources. `is_whole`: its own text says nothing else than that

@@ -1058,7 +1058,17 @@ impl Interpreter<'_> {
     /// The operator, on values of which some may be unknown but none is an object.
     pub fn math(&mut self, mem: &mut Mem, math: Math, a: Value, b: Value) -> Result<Value, Fault> {
         let store = self.store;
-        let of = [a, b];
+        let mut of = [a, b];
+        // What is known of the whole stays so beside a part that no text is known of.
+        for i in [0, 1] {
+            let is_text = |v| unknown::sort(mem, v) == Some(Sort::Text);
+            if math == Math::Add
+                && unknown::example(mem, of[i]).is_none()
+                && (is_text(of[i]) || is_text(of[1 - i]))
+            {
+                of[i] = unknown::as_text(store, mem, of[i], Value::name(Name::EMPTY.0));
+            }
+        }
         let v = unknown::operate(mem, of, |mem, [a, b]| {
             if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
                 let [a, b] = [(of[0], a), (of[1], b)].map(|(of, is)| said_of(store, mem, of, is));
