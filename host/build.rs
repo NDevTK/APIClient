@@ -1,11 +1,7 @@
-//! The host binary's build script: the source revision (build_revision.rs), and on Windows its delay-loaded
-//! system DLLs. Every sandboxed role runs this same binary, and a role under win32k lockdown cannot initialize
+//! The host binary's build script: on Windows its delay-loaded system DLLs. Every sandboxed role runs this same binary, and a role under win32k lockdown cannot initialize
 //! user32.dll, which the window's crates import, so the process would end before main (STATUS_DLL_INIT_FAILED).
 //! The DLLs that load user32 are delay-loaded instead, as Chromium's build/config/win/BUILD.gn requires of
 //! chrome.exe, and load at their first call, which only the zone's window makes.
-
-#[path = "build_revision.rs"]
-mod build_revision;
 
 /// build/config/win/BUILD.gn's delayloads_except_dbghelp at Chromium 159.0.8154.112: "to avoid unconditionally
 /// loading user32.dll - we require that the following dlls are all delayloaded".
@@ -28,7 +24,7 @@ const LOADS_USER32: &[&str] = &[
 ];
 
 fn main() {
-    build_revision::main();
+    println!("cargo::rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         for dll in LOADS_USER32 {
             println!("cargo::rustc-link-arg=/DELAYLOAD:{dll}");

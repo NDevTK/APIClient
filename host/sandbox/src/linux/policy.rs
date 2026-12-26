@@ -43,7 +43,7 @@ fn common() -> Filter {
         f.allow(nr);
     }
     // Rust's OwnedFd drop checks the descriptor is open with F_GETFD before it closes it where debug
-    // assertions are armed (the host-dev regime), which the probe's sealed renderer role measured.
+    // assertions are armed, which the probe's sealed renderer role measured.
     f.allow_if(
         libc::SYS_mmap,
         &[read_write, ArgMask::clear(3, !mapped as u64)],

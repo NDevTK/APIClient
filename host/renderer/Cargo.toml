@@ -5,7 +5,6 @@ name = "apiclient-renderer"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-build = "../build_revision.rs"
 
 [dependencies]
 apiclient-messages.workspace = true

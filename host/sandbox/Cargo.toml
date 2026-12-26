@@ -4,7 +4,6 @@ name = "apiclient-sandbox"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-build = "../build_revision.rs"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

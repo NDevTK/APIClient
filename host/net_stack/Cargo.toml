@@ -7,7 +7,6 @@ name = "apiclient-net-stack"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-build = "../build_revision.rs"
 
 [lib]
 path = "src/lib.rs"
@@ -43,7 +42,7 @@ elliptic-curve = { version = "=0.14.3", default-features = false }
 yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "derive"] }
 # registry_controlled_domains' GetCanonicalHostRegistry, which X509Certificate::VerifyHostname's wildcard
 # rule reads.
-public_suffix = { path = "../modules/public_suffix" }
+public_suffix.workspace = true
 # Addresses and their hosts, read as the zone reads them, and NFC (HttpAuthHandlerBasic's realm).
 url.workspace = true
 unicode.workspace = true

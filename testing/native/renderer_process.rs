@@ -4,7 +4,7 @@
 //! not run it all. Then stand-ins in its place, which are this program, send what is no message, or one that they may not send:
 //! each is ended, and a renderer beside it goes on.
 //!
-//!   cd renderer_process && cargo test
+//!   cargo test -p apiclient-renderer-process
 
 use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile};

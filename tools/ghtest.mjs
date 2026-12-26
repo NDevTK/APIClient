@@ -13,7 +13,7 @@ const die = (...m) => { console.error("[ghtest] " + m.join("\n[ghtest] ")); proc
 const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
 const ok = (...a) => spawnSync("git", a, { stdio: "ignore" }).status === 0;
 
-const LIMIT = 5, WORKFLOWS = ["programs", "test262", "host-matrix", "renderer", "host", "heap"];
+const LIMIT = 5, WORKFLOWS = ["programs", "test262", "host-matrix", "tests", "heap"];
 const args = process.argv.slice(2), at_lane = args.indexOf("--lane");
 const lane = at_lane < 0 ? "" : args.splice(at_lane, 2)[1] || "";
 const sandbox = args.includes("--sandbox"), [rev, ...rest] = args.filter((a) => a !== "--sandbox");

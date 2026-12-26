@@ -2,14 +2,12 @@
 # path, so that who decides over a request and who sends it read an address the same. It depends on `unicode` alone.
 [package]
 name = "url"
-version = "0.0.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"
 
 [dependencies]
-unicode = { path = "../unicode" }
-
-[workspace]
+unicode.workspace = true

@@ -18,6 +18,6 @@ renderer-js.workspace = true
 unicode.workspace = true
 
 [dev-dependencies]
-fonts = { path = "../../fonts" }
+fonts.workspace = true
 renderer-html.workspace = true
 url.workspace = true

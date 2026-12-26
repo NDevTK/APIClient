@@ -59,9 +59,9 @@ use apiclient_sandbox::Channel;
 use apiclient_sandbox::socket::Inbox;
 
 fn main() {
-    // The source revision this binary was compiled from (build_revision.rs), as apiclient-host states its own.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("apiclient-net-process {}", env!("APICLIENT_REVISION"));
+        let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
+        println!("apiclient-net-process {revision}");
         return;
     }
     apiclient_check::install();

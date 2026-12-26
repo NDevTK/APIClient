@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs apiclient-host (beside this script) as /etc/apparmor.d/apiclient-host for the binaries named by the
-# AppArmor path pattern $1 (for a build tree, e.g. '/home/me/APIClient/host/target/host-dev/**'), and loads it.
+# AppArmor path pattern $1 (for a build tree, e.g. '/home/me/APIClient/target/debug/**'), and loads it.
 # Needs root. Only systems that restrict unprivileged user namespaces need it; elsewhere it changes nothing.
 set -eu
 pattern="$1"

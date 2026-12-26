@@ -24,7 +24,5 @@ while read -r digest path; do
   echo "$digest  $dir/$path" | sha256sum -c --quiet -
 done < "$here/net_stack_vectors.sha256"
 unzip -oq "$dir/cavp/shabytetestvectors.zip" -d "$dir/cavp"
-cd "$here/../host"
-APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)"
-export APICLIENT_REVISION
+cd "$here/.."
 NET_STACK_VECTORS="$dir" cargo test --locked --release -p apiclient-net-stack -- --ignored --nocapture vectors::

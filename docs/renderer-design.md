@@ -308,10 +308,10 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 
 - **Messages between two processes, both ways, and no calls.** The renderer runs its own loop and sends what it has. No handler of the
   host waits for an answer, so no renderer holds a frame, an input, another renderer or the person who quits.
-- **One crate states the types**: `messages/`, at the top of the repository, a workspace of its own without dependencies, which `host/`
+- **One crate states the types**: `messages/`, at the top of the repository, without dependencies, which `host/`
   and `renderer/` take by path, so neither depends on the other. A field that one side lacks does not compile. A macro over plain structs
   and enums derives writing, reading and the largest size of each kind; no text formats, and no library. The program that joins the
-  renderer, the messages and the OS sandbox is `renderer_process/`, a workspace of its own for the same reason; the zone's side of it is
+  renderer, the messages and the OS sandbox is `renderer_process/`, beside both for the same reason; the zone's side of it is
   `host/renderer`, which starts one, keeps the record of its documents and judges what it says.
 - **Each kind has its largest size at compile time**, from the limits of its fields: a text, a list or a map without a limit does not
   compile. None is over 64 KiB. What is larger is shared memory of a length the zone set, made by the zone and counted against the
@@ -551,7 +551,7 @@ Blink's paint property trees. Scrolling, a transform's or an opacity's animation
 fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
 while the page runs on.
 
-**The rasterizer**, `raster/` at the top of the repository, a workspace of its own without dependencies, takes such a list and
+**The rasterizer**, `raster/` at the top of the repository, without dependencies, takes such a list and
 draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it
 inside the trusted zone.
 

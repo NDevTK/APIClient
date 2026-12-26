@@ -1,4 +1,4 @@
-//! The time that the syntax of some sheets takes: `cargo run --release -p renderer-css --example parse -- <file>...`.
+//! The time that the syntax of some sheets takes: `cargo run --release -p renderer-css --example parse_sheet -- <file>...`.
 
 use renderer_base::Work;
 use renderer_css::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};

@@ -34,12 +34,10 @@ jobs:
       - name: Toolchain
         run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - name: Stacked borrows, five orders of threads
-        working-directory: renderer
         run: cargo miri test --locked -p renderer-heap --lib --tests
         env:
           MIRIFLAGS: -Zmiri-many-seeds=0..5
       - name: Tree borrows
-        working-directory: renderer
         run: cargo miri test --locked -p renderer-heap --lib --tests
         env:
           MIRIFLAGS: -Zmiri-tree-borrows

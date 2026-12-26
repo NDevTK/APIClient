@@ -1,4 +1,4 @@
-//! Which elements of a page each selector matches: `matches <page.html> < <selectors>`, a line for each selector with the numbers of its
+//! Which elements of a page each selector matches: `style_matches <page.html> < <selectors>`, a line for each selector with the numbers of its
 //! elements in the order of the tree; for a comparison with `querySelectorAll` over what `DOMParser` makes of the page.
 
 #[path = "../tests/common/page.rs"]
