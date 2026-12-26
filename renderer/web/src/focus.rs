@@ -115,6 +115,14 @@ impl States<'_> {
         self.mem.get(r).name() == QName::svg(self.store.name("a"))
     }
 
+    /// Whether the element is an `a` or an `area` that leads somewhere.
+    pub fn is_link(self, r: Ref<Node>) -> bool {
+        let xlink = QName::new(Space::XLink, self.store.name("href"));
+        let is_named = || self.has(r, "href");
+        self.is_one(r, &["a", "area"]) && is_named()
+            || self.is_svg_link(r) && (is_named() || attributes::get(self.mem, r, xlink).is_some())
+    }
+
     /// Whether `tabIndex` is 0 without the attribute. Chrome 159 has it so of audio and video too, and of any `a`.
     fn is_reached(self, r: Ref<Node>) -> bool {
         const NAMES: [&str; 12] = [
@@ -160,11 +168,8 @@ impl States<'_> {
         if is(&["area"]) && has("href") {
             return self.image_of(r).map_or(Able::No, Able::ByImage);
         }
-        let xlink = QName::new(Space::XLink, self.store.name("href"));
-        let leads = has("href") || attributes::get(self.mem, r, xlink).is_some();
         let is_able = self.tab_index(r).is_some()
-            || is(&["a"]) && has("href")
-            || self.is_svg_link(r) && leads
+            || self.is_link(r)
             || is(&["iframe"])
             || is(&["object"]) && self.mem.get(r).first().is_none()
             || is(&["embed"]) && (has("src") || has("type"))

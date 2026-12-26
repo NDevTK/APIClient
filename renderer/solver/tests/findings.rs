@@ -665,6 +665,35 @@ fn a_click_of_the_person_runs() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A link in an image has no box here, and its key comes to it as to any other link.
+#[test]
+fn a_link_of_an_image_is_pressed() {
+    let store = renderer_page::store();
+    let link =
+        "p.innerHTML = '<svg><a><text y=20>b</text></a></svg>'; var a = p.querySelector('a');";
+    for href in [
+        "a.setAttribute('href', name)",
+        "a.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', name)",
+    ] {
+        let explorer = solved(&store, &format!("{link} {href}"), VISIT);
+        let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
+        assert!(
+            matches!(
+                steps[..],
+                [[
+                    ..,
+                    Step::Press {
+                        key: Key::Enter,
+                        ..
+                    }
+                ]]
+            ),
+            "{href}: {steps:?} {:?}",
+            explorer.unsought()
+        );
+    }
+}
+
 /// What nobody can click is no finding, and is said.
 #[test]
 fn what_nobody_can_click_is_said() {
