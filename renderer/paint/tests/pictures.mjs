@@ -9,6 +9,8 @@
 // Of the pages of cases/, drawn with Ahem alone, it writes the corner of Chrome's picture beside them, for `cargo test -p renderer-paint`:
 //
 //   node renderer/paint/tests/pictures.mjs <chrome> --cases [<name>]...
+//
+// With --in renderer/page/tests/pictures it does so for the pages there, whose frames are drawn as well.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +21,7 @@ import { crc32, deflateSync, inflateSync } from "node:zlib";
 const [WIDTH, HEIGHT] = [1280, 720];
 const args = process.argv.slice(2);
 const option = name => { const at = args.indexOf(name); return at < 0 ? undefined : args.splice(at, 2)[1]; };
-const out = option("--out"), font = option("--font");
+const out = option("--out"), font = option("--font"), folder = option("--in");
 const [chrome, program, ...pages] = args;
 
 // Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
@@ -69,8 +71,16 @@ const show = async (html, css, font) => {
   sheet.replaceSync(css + (font ? "* { font-family: Given !important }" : ""));
   document.adoptedStyleSheets = [sheet];
   await document.fonts.ready;
+  const isThere = frame => frame.contentDocument.readyState === "complete" && (!frame.srcdoc || frame.contentDocument.URL === "about:srcdoc")
+    && [...frame.contentDocument.querySelectorAll("iframe")].every(isThere);
+  while (![...document.querySelectorAll("iframe")].every(isThere)) await new Promise(resolve => setTimeout(resolve, 10));
   await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // Of a change Chrome draws anew only what it touched, cut there, and an edge at an angle is then another one by a little. So the last
+  // change is one of the whole page.
+  for (const opacity of ["0", ""]) {
+    document.documentElement.style.opacity = opacity;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
 };
 
 // The pixels of a PNG of eight bits without interlace, four bytes each.
@@ -125,7 +135,7 @@ async function draw(page, name, css, font) {
 async function writeCases(page, names) {
   // As large as every case is, which tests/pictures.rs has as well.
   const [width, height] = [200, 240];
-  const cases = fileURLToPath(new URL("cases/", import.meta.url)), ahem = fileURLToPath(new URL("../../layout/tests/Ahem.ttf", import.meta.url));
+  const cases = folder ? join(folder, "/") : fileURLToPath(new URL("cases/", import.meta.url)), ahem = fileURLToPath(new URL("../../layout/tests/Ahem.ttf", import.meta.url));
   const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
   for (const file of readdirSync(cases).filter(file => file.endsWith(".html") && (!names.length || names.includes(file.slice(0, -5))))) {
     const { pixels } = await draw(page, cases + file, undefined, ahem);
