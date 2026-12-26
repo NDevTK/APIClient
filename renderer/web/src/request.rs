@@ -105,9 +105,11 @@ pub enum Use {
     Image,
     /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
     LazyImage,
-    /// HTML §4.6.7.21 Link type "stylesheet", and one of a link that the parser made: scripts behind that wait for it.
+    /// HTML §4.6.7.21 Link type "stylesheet"; one of a link that the parser made, which scripts behind it wait for; and one of those that
+    /// stand before the body, which the first picture waits for as well (§3.1.6 Render-blocking mechanism).
     Style,
     BlockingStyle,
+    RenderBlockingStyle,
     /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
     Module,
     JsonModule,
@@ -136,7 +138,16 @@ pub enum Use {
     Shown,
 }
 
-const USES: [Use; 23] = [
+impl Use {
+    pub fn is_style(self) -> bool {
+        matches!(
+            self,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle
+        )
+    }
+}
+
+const USES: [Use; 24] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -145,6 +156,7 @@ const USES: [Use; 23] = [
     Use::LazyImage,
     Use::Style,
     Use::BlockingStyle,
+    Use::RenderBlockingStyle,
     Use::Module,
     Use::JsonModule,
     Use::TextModule,
@@ -170,7 +182,7 @@ impl Use {
             Use::Image => 2,
             Use::Module => 3,
             Use::JsonModule => 8,
-            Use::Style | Use::BlockingStyle => 4,
+            Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => 4,
             Use::Fetch | Use::Exchange => 5,
             Use::Font => 6,
             Use::Track => 7,
@@ -728,7 +740,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             frames::is_loaded(interpreter, mem, r);
         }
-        Use::Style | Use::BlockingStyle => {
+        Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => {
             sheets::answered(interpreter, mem, r, answer);
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
         }
@@ -876,7 +888,7 @@ impl Sent {
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage => Destination::Image,
-                Use::Style | Use::BlockingStyle => Destination::Style,
+                Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle => Destination::Style,
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,

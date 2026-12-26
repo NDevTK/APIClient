@@ -7,6 +7,7 @@
 //! text without them.
 
 use crate::boxes::{Layouts, Making};
+use crate::document;
 use crate::frames;
 use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};
@@ -176,6 +177,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
 
 /// "Fetch and process the linked resource" of a link element that is connected. `by_parser`: the parser made it, so scripts that the
 /// parser meets behind it wait for its sheet.
+///
+/// Residual. Not covered: Chrome 159 reads no further behind a link that stands in the body until its sheet is there. The next diff has
+/// the parser rest at one. Absence shows as: what stands behind such a link is seen without its styles, and moves into them.
 pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_parser: bool) {
     if mem.get(r).owner() != window::document(interpreter, mem) {
         return;
@@ -186,9 +190,7 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
         if mem.get(old).answer == Value::HOLE {
             let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
             request::cancel(interpreter, mem, old);
-            let of = mem.edit(all);
-            of.sheets -= 1;
-            of.blocking -= u32::from(purpose == Use::BlockingStyle);
+            mem.edit(all).sheet_ends(purpose);
         }
         // What came for the element before holds no longer.
         mem.edit(old).answer = Value::FALSE;
@@ -200,10 +202,11 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     let store: &Store = interpreter.store;
     let href = attributes::get(mem, r, QName::plain(store.name("href")));
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
-    let purpose = if by_parser && applies(interpreter, mem, r) {
-        Use::BlockingStyle
-    } else {
-        Use::Style
+    let document = window::document(interpreter, mem);
+    let purpose = match by_parser && applies(interpreter, mem, r) {
+        false => Use::Style,
+        true if document::body(mem, document).is_none() => Use::RenderBlockingStyle,
+        true => Use::BlockingStyle,
     };
     let href = href.expect("it names a sheet");
     let Some(new) = request::ask_for(interpreter, mem, purpose, r, href, how) else {
@@ -211,9 +214,7 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     };
 
     let all = tasks::of(interpreter, mem);
-    let of = mem.edit(all);
-    of.sheets += 1;
-    of.blocking += u32::from(purpose == Use::BlockingStyle);
+    mem.edit(all).sheet_begins(purpose);
     platform::keep(interpreter, mem, r, key, request::value(new));
 }
 

@@ -514,6 +514,11 @@ fn a_script_animates_as_in_chrome() {
 }
 
 #[test]
+fn no_frame_comes_before_the_sheets_of_the_head() {
+    check("transitions-load");
+}
+
+#[test]
 fn shadow_trees_and_frames_animate_as_in_chrome() {
     check("animations-in-trees");
 }

@@ -4,6 +4,7 @@
 //!
 //! Time is the path's own: it stands still while nothing asks for it, and goes on to the next task when no other is left.
 
+use crate::document;
 use crate::event;
 use crate::fonts;
 use crate::fragment::Why;
@@ -14,7 +15,7 @@ use crate::member::{Built, does, web};
 use crate::platform;
 use crate::refresh;
 use crate::rendering::{self, Frames};
-use crate::request::{self, Request};
+use crate::request::{self, Request, Use};
 use crate::visit::{self, Happened};
 use crate::window;
 use renderer_dom::node::Node;
@@ -85,6 +86,9 @@ record! {
         /// How many style sheets wait, which delays the load event, and for how many of them a script of the parser waits.
         pub sheets: u32,
         pub blocking: u32,
+        /// HTML §3.1.6 "render-blocking element set": how many of those also stand before the body.
+        rendering: u32,
+        gap: u32,
         /// HTML §8.4.3 "ignore-destructive-writes counter".
         pub keeps: u32,
         /// HTML §3.1.3 "document readiness", a `Ready`.
@@ -96,6 +100,20 @@ record! {
 }
 
 impl Loop {
+    /// A style sheet is asked for.
+    pub fn sheet_begins(&mut self, purpose: Use) {
+        self.sheets += 1;
+        self.blocking += u32::from(purpose != Use::Style);
+        self.rendering += u32::from(purpose == Use::RenderBlockingStyle);
+    }
+
+    /// It is there, or nobody waits for it any more.
+    pub fn sheet_ends(&mut self, purpose: Use) {
+        self.sheets -= 1;
+        self.blocking -= u32::from(purpose != Use::Style);
+        self.rendering -= u32::from(purpose == Use::RenderBlockingStyle);
+    }
+
     /// HTML §13.2.7 step 8: whether something delays the load event.
     pub fn delays_load(&self) -> bool {
         self.scripts != 0 || self.images != 0 || self.sheets != 0 || self.frames_open != 0
@@ -112,6 +130,16 @@ pub enum Ready {
     Loading = 0,
     Interactive,
     Complete,
+}
+
+/// HTML §3.1.6 "render-blocked": no frame comes and nothing is shown.
+///
+/// Residual. Not covered: `blocking="render"` of a script or a style, and the time behind which Chrome shows a page all the same. The next
+/// diff counts the first with the sheets. Absence shows as: a page that is seen before the script that it holds its picture up for.
+pub fn is_render_blocked(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let of = mem.get(of(interpreter, mem));
+    let is_before_body = || document::body(mem, window::document(interpreter, mem)).is_none();
+    of.rendering != 0 || of.ready == Ready::Loading as u16 && is_before_body()
 }
 
 /// Whether the page's document has been read to its end.

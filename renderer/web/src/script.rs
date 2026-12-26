@@ -400,8 +400,9 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let (all, purpose) = (tasks::of(s.interpreter, s.mem), s.mem.get(r).purpose());
     let of = s.mem.edit(all);
     of.images -= u32::from(purpose == Use::Image);
-    of.sheets -= u32::from(matches!(purpose, Use::Style | Use::BlockingStyle));
-    of.blocking -= u32::from(purpose == Use::BlockingStyle);
+    if purpose.is_style() {
+        of.sheet_ends(purpose);
+    }
     Next::Return(Value::UNDEFINED)
 }
 
@@ -543,8 +544,9 @@ pub fn abandoned(interpreter: &Interpreter<'_>, mem: &mut Mem, running: Ref<Requ
     let of = mem.edit(all);
     of.scripts -= u32::from(matches!(purpose, Some(Use::Async | Use::Ordered)));
     of.images -= u32::from(purpose == Some(Use::Image));
-    of.sheets -= u32::from(matches!(purpose, Some(Use::Style | Use::BlockingStyle)));
-    of.blocking -= u32::from(purpose == Some(Use::BlockingStyle));
+    if let Some(purpose) = purpose.filter(|purpose| purpose.is_style()) {
+        of.sheet_ends(purpose);
+    }
     (of.script, of.keeps) = (Value::NULL, 0);
     let window = window::window(interpreter, mem);
     let window = mem.edit(window);
