@@ -158,7 +158,7 @@ impl Explorer<'_> {
                 return true;
             }
         }
-        for item in self.queue.iter_mut().rev() {
+        for item in self.queue.items() {
             item.let_go();
             if has_room() {
                 return true;

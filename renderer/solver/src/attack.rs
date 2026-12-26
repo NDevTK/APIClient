@@ -9,6 +9,7 @@ use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
+use crate::queue::Rank;
 use crate::step::{self, ATTACKER};
 use crate::trail::Trail;
 use crate::units;
@@ -38,6 +39,7 @@ pub(crate) struct Attack {
     turn: usize,
     /// Whether one of them before was given up without a proof that no text brings it there.
     is_open: bool,
+    pub rank: Rank,
 }
 
 impl Attack {
@@ -423,6 +425,7 @@ impl Explorer<'_> {
             }),
             turn: 0,
             is_open: false,
+            rank: Rank::default(),
         });
     }
 

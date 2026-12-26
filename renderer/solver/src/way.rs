@@ -3,6 +3,7 @@
 use crate::act::Act;
 use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
+use crate::queue::Met;
 use crate::step;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
@@ -64,6 +65,8 @@ pub(crate) struct Way {
     pub acts: Vec<Act>,
     pub due: Vec<Act>,
     pub printed: Vec<String>,
+    /// The arms that it took.
+    pub met: Met,
     /// What the page did on it.
     pub work: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.

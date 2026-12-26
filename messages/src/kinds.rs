@@ -32,7 +32,7 @@ choice! {
         Commit {
             document: Document,
             paths: Paths,
-            /// In the solver's units (renderer/base/src/work.rs), each turn of the solver counted whole.
+            /// In the solver's units (renderer/base/src/work.rs).
             work: u32,
         } = 1,
         /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
