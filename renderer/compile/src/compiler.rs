@@ -70,12 +70,13 @@ pub struct Compiler {
     stage: Stage,
 }
 
-/// Work a path is charged for each unit of a text it evaluates: reading it and making all its code.
-const WORK_PER_UNIT: u64 = 3;
+/// How many units of a text a path evaluates for a unit of work. Reading one took 0.11 to 0.2 microseconds on the scripts of react.dev
+/// (`syntax sources`, 2026-12-26), where a unit of work takes half of one, and the paths that evaluate a text read it once for all.
+const UNITS_PER_WORK: u64 = 4;
 
 /// What a path is charged when it evaluates a text of `length` units.
 pub fn cost(length: usize) -> u64 {
-    1 + length as u64 * WORK_PER_UNIT
+    1 + length as u64 / UNITS_PER_WORK
 }
 
 impl Compiler {
