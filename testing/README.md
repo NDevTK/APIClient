@@ -37,18 +37,18 @@ request the page makes twice; given `--chrome` alone, each reads the same page i
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
 requests.
 
-## The standing census and its differential oracle
+## Real sites
 
-`testing/census/` runs the native host over the seed list `testing/census/seeds.json` (its source is named in
-the file; the user sets it), loads each seed twice in Chrome for Testing 155.0.8059.84 just before, and writes
-the crash table (`census.md`) and the oracle's divergences (`oracle.md`) per SHA:
+`testing/sites.mjs` opens each site of `testing/sites.json`, or those it is given, once for a minute, and writes a table: the endpoints that
+the page's own code asked, those that only other paths of it compose, the attacks proven, the processes that ended before their time,
+what scripts threw and what is not built. With `--chrome` it says too which requests Chrome makes and we do not, and the other way round.
 
 ```
-node testing/census/census.mjs build <sha> <artifacts-root>          # prints the artifacts directory
-node testing/census/census.mjs run <artifacts-dir> <out-dir> --backstop-s 300
-testing/census/standing.sh <out-root> --backstop-s 300 &             # every newest origin/main, in turn
-kill -TERM $(cat <out-root>/standing.pid)                            # stops it at the running seed
+node tools/host_build.mjs                 # or node tools/getbuild.mjs <sha> <dir>, which fetches what GitHub built
+node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/chrome linear=https://linear.app/
 ```
+
+`testing/usecounters.mjs` ranks what is not built by Chrome's use counters.
 
 ## Proofs in real Chrome
 

@@ -1,10 +1,10 @@
 /* Chrome's use counters, which rank what is built next, and Blink's IDL files, which name the counter of a member.
- *   node testing/census/usecounters.mjs fetch <dir>          chromestatus's feature and CSS popularity, dated
- *   node testing/census/usecounters.mjs blink <dir>          Blink's IDL files at the followed Chromium's tag
+ *   node testing/usecounters.mjs fetch <dir>          chromestatus's feature and CSS popularity, dated
+ *   node testing/usecounters.mjs blink <dir>          Blink's IDL files at the followed Chromium's tag
  * A file's fetch date is its `.fetched.json` sidecar's; the file itself carries only each counter's last reported day. Blink
  * generates a [Measure] member's counter name: V8<Interface>_<Member>_<AttributeGetter|AttributeSetter|Method> with the member's first
  * letter upper-cased, and V8<Interface>_Constructor. A [MeasureAs=<name>] member's counter is that name.
- *   node testing/census/usecounters.mjs lacks <dir> <chrome> <visit> [<saved>...]
+ *   node testing/usecounters.mjs lacks <dir> <chrome> <visit> [<saved>...]
  * says which members Chrome's globals and prototypes have and the renderer's lack, the most used first. <dir> holds the counters and
  * Blink's files, <visit> is the renderer's example of that name, and <saved> are directories of pages' scripts:  a member without a
  * counter comes behind those with one, by how many of these name it, and last if the renderer has the name on another interface, for
@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE = 'https://chromestatus.com/data/featurepopularity';
 const CSS_SOURCE = 'https://chromestatus.com/data/csspopularity';
 const die = (msg) => { console.error('[usecounters] ' + msg); process.exit(2); };
@@ -134,7 +134,7 @@ function namedIn(dirs) {
 }
 
 async function lacks([dir, chrome, visit, ...saved]) {
-  const { ask } = await import(new URL('../../renderer/idl/ask.mjs', import.meta.url));
+  const { ask } = await import(new URL('../renderer/idl/ask.mjs', import.meta.url));
   const theirs = await ask(chrome, `${MEMBERS} return [...seen];`);
   const scratch = mkdtempSync(join(os.tmpdir(), 'usecounters-'));
   writeFileSync(join(scratch, 'page.html'), `<!doctype html><script>{${MEMBERS} print("MEMBERS " + [...seen].join(" "));}</script>`);

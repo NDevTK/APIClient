@@ -33,7 +33,7 @@ Several agents share one repository, one object store and one machine.
 
 - Banned: `git reset --hard`, `git checkout -- <paths>`, `git stash`, `git clean`, a private index (`GIT_INDEX_FILE`), `git add -A`, `git add .`. They destroy or sweep other agents' uncommitted work with no record. Restore a tracked file with `git show HEAD:<path> > <path>`.
 - Stage only your own hunks (`git diff -- <files> | git apply --cached -`) and commit in the same uninterrupted operation, bare (a pathspec re-reads the working tree), with `git commit -F <lane-named file>`.
-- Publishing, landing tests and the standing census are the coordinator's, in `docs/coordination.md`.
+- Publishing, landing tests and the reading of real sites are the coordinator's, in `docs/coordination.md`.
 - Read tree claims at `origin/main` (`git show origin/main:<path>`); a checkout may be behind it.
 - When the stop hook reports uncommitted changes, commit only your own and report the rest.
 - Commit work in progress early in your own worktree: a container restart keeps commits and loses processes and uncommitted files.
@@ -131,7 +131,7 @@ These hold rules that bind one area. Before changing code in an area, read its f
 - `docs/spec/scheduler.md`: flow and document ordering, value, the frontier, acts and jobs.
 - `docs/spec/network-stack.md`: the host's network stack.
 - `docs/spec/host.md`: the host's platform layer, process layout and UI.
-- `docs/coordination.md`: publishing, landing tests and the census (the coordinator's).
+- `docs/coordination.md`: publishing, landing tests and real sites (the coordinator's).
 - `docs/scheduler-policy.md`: the current Level 1 and Level 2 policies.
 
 ## Security → SECURITY.md
