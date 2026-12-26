@@ -132,6 +132,8 @@ choice! {
         Window { window: Window, } = 1,
         Pointer { pointer: Pointer, } = 2,
         Key { key: Key, } = 3,
+        /// They go to another entry of the session history that is of this document.
+        Goes { delta: Delta, } = 4,
     }
 }
 

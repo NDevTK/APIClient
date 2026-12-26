@@ -34,6 +34,8 @@ pub struct Entry {
     pub by: Option<DocumentRecord>,
     /// Whether the document came of a request with a body, which a reload would send again.
     pub is_posted: bool,
+    /// The navigation that brought the document that stood here last: its other entries have the same.
+    pub document: Option<NavigationId>,
 }
 
 /// How a page came to another entry of its own document.
@@ -110,6 +112,14 @@ impl NavigationController {
         Some((self.begin(Application::Traverse(target), is_person), entry))
     }
 
+    /// Whether the entry so many from the current one is of the same document, which then goes there without a load: §7.4.4.3 "apply
+    /// the history step". A navigation that is under way is replaced by one of its own kind.
+    pub fn is_within(&self, delta: i32) -> bool {
+        let of = |at: usize| self.entries[at].document;
+        let target = self.at(delta).map(of);
+        self.ongoing.is_none() && target.is_some() && target == self.current.map(of)
+    }
+
     /// The index of the entry so many from the current one.
     fn at(&self, delta: i32) -> Option<usize> {
         let target = self.current?.checked_add_signed(delta as isize)?;
@@ -133,9 +143,10 @@ impl NavigationController {
     }
 
     /// The document of the ongoing navigation becomes the traversable's, at this entry.
-    pub fn finalize(&mut self, entry: Entry) {
+    pub fn finalize(&mut self, mut entry: Entry) {
         let of = self.ongoing.take();
         let of = of.expect("a document commits for the ongoing navigation");
+        entry.document = Some(of.id);
         let at = match (of.application, self.current) {
             (Application::Push, Some(current)) => {
                 self.entries.truncate(current + 1);

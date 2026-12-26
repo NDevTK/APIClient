@@ -30,6 +30,8 @@ const PICTURES = image('/pixel.png', 200) + image(`data:image/png;base64,${png(I
 const BANDS = ['c80000', '00c800', '0000c8', 'c8c800'];
 const TALL = `<!doctype html><title>tall</title><body style="margin:0">${BANDS.map((c, i) => `<div style="height:400px;background:#${c}">${i ? '' : PICTURES}</div>`).join('')}
 <script>let n = 0; for (const k of 'abcdefghijklmnop') if (new URLSearchParams(location.search).get(k)) n++; document.title += n;</script>`;
+// The first band is a link to the third.
+const PARTS = `<!doctype html><title>parts</title><body style="margin:0">${BANDS.map((c, i) => `<a id="b${i}" href="#b2" style="display:block;height:400px;background:#${c}"></a>`).join('')}<div style="height:900px"></div>`;
 // Green and red halves of the window, which one that is narrow has blue, and each new width is told.
 const SIZED = `<!doctype html><title>sized</title><style>body { margin: 0 } div { width: 50%; height: 400px; background: #00c800; border-right: 50vw solid #c80000 }
 @media (max-width: 800px) { div { background: #0000c8 } }</style><body><div></div><script>
@@ -38,7 +40,7 @@ const asked = [];
 const server = createServer((req, res) => {
   asked.push({ what: `${req.method} ${req.url}`, cache: req.headers['cache-control'] ?? '' });
   if (req.url === '/pixel.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(png(IMAGES[0])); }
-  const page = { '/': FIRST, '/second': '<!doctype html><title>second</title><p>second', '/tall': TALL, '/sized': SIZED }[req.url];
+  const page = { '/': FIRST, '/second': '<!doctype html><title>second</title><p>second', '/tall': TALL, '/parts': PARTS, '/sized': SIZED }[req.url];
   res.writeHead(200, { 'Content-Type': page ? 'text/html' : 'application/json' });
   res.end(page ?? '{"hidden":true}');
 });
@@ -76,6 +78,9 @@ const ACTS = [
   'key F12 F12 123', 'wait 500', ...picture('closed'), 'key F12 F12 123', 'resize 700 500', 'wait 500', ...picture('small'),
   'resize 1400 900', ...click(...ADDRESS), ...type(`127.0.0.1:${port}/tall`), 'key Enter Enter 13', 'wait 4000', ...seen('top'),
   'move 100 300', 'wheel 0 500', 'wait 1000', ...seen('down'), 'wheel 0 9000', 'wait 1000', ...seen('end'),
+  // Back within a page is no load.
+  ...click(...ADDRESS), ...type(`127.0.0.1:${port}/parts`), 'key Enter Enter 13', 'wait 2000', 'move 100 300', 'press', 'release', 'wait 1000', ...seen('part'),
+  ...click(...BACK), 'wait 1000', ...seen('back'),
   ...click(...ADDRESS), ...type(`127.0.0.1:${port}/sized`), 'key Enter Enter 13', 'wait 3000', ...seen('narrow'),
   'key F12 F12 123', 'wait 2000', ...seen('whole'), 'resize 1000 700', 'wait 2000', 'close',
 ];
@@ -102,6 +107,7 @@ const first = await session(ACTS), second = await session([...FIND, 'close']);
 server.close();
 if (args.log) writeFileSync(args.log, `== session 1\n${first.text}\n== session 2\n${second.text}`);
 const bands = ['top', 'down', 'end'].map((name) => pixel(name, 100, 300)).join(', ');
+const parts = ['part', 'back'].map((name) => pixel(name, 100, 300)).join(', ');
 const sized = [pixel('narrow', 100, 300), pixel('whole', 600, 300), pixel('whole', 1300, 300)].join(', ');
 const images = [25, 75].map((y) => pixel('top', 225, 44 + y)).join(', ');
 const kept = readFileSync(join(dir, 'profile', 'Default', 'Panel Width'), 'utf8').trim().split('\n').pop();
@@ -110,9 +116,10 @@ const visits = first.asked.filter((r) => r !== 'GET /favicon.ico' && !r.startsWi
 const widths = first.asked.filter((r) => r.startsWith('GET /width')).map((r) => r.slice(11));
 report([
   ['the first session ends with status 0', first.code === 0, `status ${first.code}`],
-  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /sized']), visits.join(', ')],
+  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /parts', 'GET /sized']), visits.join(', ')],
   ['the reload alone asks past the cache', JSON.stringify(first.caches.slice(0, 4)) === JSON.stringify(['', '', '', 'max-age=0']), JSON.stringify(first.caches)],
   ['the window shows the page, and the wheel scrolls it to its end', bands === [BANDS[0], BANDS[1], BANDS[2]].join(', '), bands],
+  ['a link goes to a part of the page, and Back to where it was', parts === [BANDS[2], BANDS[0]].join(', '), parts],
   ['the page has the window that the closed panel leaves it', sized === '0000c8, 00c800, c80000', sized],
   ['the page hears of each new width', JSON.stringify(widths) === JSON.stringify(['1400false', '1000false']), widths.join(', ')],
   ['the images of the page are drawn, that of the server and its own', images === IMAGES.join(', '), images],
