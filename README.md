@@ -19,8 +19,9 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 ## The window
 
 The page's title stands on top, and below it back, forward, reload or stop, and the address, which you can type in. The count at
-the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it
-wider. The page stands beside it and scrolls with the wheel. It takes no clicks and no keys yet, and images are not drawn.
+the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to
+make it wider. The page stands beside it and scrolls with the wheel. It takes no clicks and no keys yet. Of images it draws PNG,
+JPEG, GIF and WebP, the first picture of an animation; AVIF and SVG are not built.
 
 | Tab | What it lists |
 |---|---|
@@ -37,8 +38,8 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: clicks and keys in the page, its images, more than one tab, the places that attacker input reached without a proof, the
-events that others can cause, and a view of the worlds a run forked.
+Not built yet: clicks and keys in the page, AVIF and SVG images, more than one tab, the places that attacker input reached
+without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
@@ -123,7 +124,7 @@ The packages for Linux, Windows and macOS are built by GitHub (`.github/workflow
 out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --window --seed https://example.com/
 ```
 
-The engine is new: the window shows pages without their images, and takes no clicks in them yet.
+The engine is new: the window shows no SVG yet, and takes no clicks in a page.
 
 Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
 

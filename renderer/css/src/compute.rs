@@ -337,6 +337,12 @@ impl Computed {
 
     /// The same for a part of a value.
     pub fn length_of(values: &Values, items: &[Item], whole: f64) -> f64 {
+        let all = Computed::lengths_of(values, items, whole);
+        all.first().copied().unwrap_or(0.0)
+    }
+
+    /// The same for each length of a list.
+    pub fn lengths_of(values: &Values, items: &[Item], whole: f64) -> Vec<f64> {
         let environment = Environment::default();
         let context = Context {
             whole: Some(whole),
@@ -351,8 +357,13 @@ impl Computed {
             base: None,
         };
         let items = computing.held(Holds::default(), items);
-        let length = items.first().and_then(|item| computing.to.number(*item));
-        length.map_or(0.0, |(length, _)| length)
+        let numbers = items.iter().map(|item| computing.to.number(*item));
+        let length = |number: Option<(f64, Unit)>| match number {
+            Some((percent, Unit::Percent)) => percent / 100.0 * whole,
+            Some((length, _)) => length,
+            None => 0.0,
+        };
+        numbers.map(length).collect()
     }
 }
 

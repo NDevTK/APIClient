@@ -34,6 +34,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | png (the image-rs crate) | 0.18.1, at Chromium 159.0.8154.112 | `host/images/src/png`, whose reading of damaged and cut files follows `src/decoder/{mod,stream,zlib,unfiltering_buffer}.rs` and `src/adam7.rs` | MIT OR Apache-2.0; used under MIT |
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/compression/src/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
 | libjpeg-turbo (the Independent JPEG Group's library), as Chromium carries it | 3.1.0 (640f254ad0fa03f6b1f29f89b7dd9366f2f6e533), at Chromium 159.0.8154.112 | `host/images/src/jpeg`, whose reading of whole, cut and damaged files follows `src/{jdapimin,jdapistd,jdcoefct,jdcolor,jddiffct,jdhuff,jdinput,jdlhuff,jdlossls,jdmainct,jdmarker,jdmaster,jdphuff,jdsample,jstdhuff}.c` and `simd/x86_64/jidctint-avx2.asm` | IJG |
+| libwebp, as Chromium carries it | 68dd1c3040d500f56fe7ffb754b1813fb64b5887, at Chromium 159.0.8154.112 | `host/images/src/webp`, whose arithmetic and reading of damaged and cut files follow `src/dec`, `src/dsp`, `src/utils` and `src/demux/demux.c`, and `tables.rs`, whose numbers are those files' | BSD-3-Clause, with its patent grant |
 | Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 159.0.8154.112 | `host/compression/src/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
@@ -1029,6 +1030,66 @@ software".
 We specifically permit and encourage the use of this software as the basis of
 commercial products, provided that all warranty or liability claims are
 assumed by the product vendor.
+```
+
+### libwebp
+
+```
+Copyright (c) 2010, Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
 ```
 
 ### Zstandard

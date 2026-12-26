@@ -1,13 +1,14 @@
 //! A page's boxes to a picture's items, in the order that order.rs gives.
 //!
-//! Residual. Not covered: what `Painted::gaps` names, each of which is left out of the picture; pictures; and scrolling, so a page stands
-//! at its beginning. The next diffs build: pictures with their pixels; corners, shadows and pictures behind a box; transforms and opacity
-//! as nodes of the list. Absence shows as: a gap beside the picture, and an area that is empty.
+//! Residual. Not covered: what `Painted::gaps` names, each of which is left out of the picture; and scrolling, so a page stands at its
+//! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
+//! empty.
 
 use crate::border;
 use crate::corners::Rounded;
 use crate::decoration;
 use crate::glyphs;
+use crate::image;
 use crate::style::{color, unpainted};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
@@ -22,7 +23,8 @@ use renderer_layout::lines::Faces;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::stacking::{is, is_visible, opacity};
-use renderer_layout::tree::{Content, Item as OfText};
+use renderer_layout::style::{BOTTOM, LEFT, RIGHT, TOP};
+use renderer_layout::tree::{Content, Item as OfText, Natural};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::BTreeSet;
 use std::task::Poll;
@@ -97,6 +99,21 @@ fn background(style: &Style) -> Option<[u8; 4]> {
     color(style, "background-color").filter(|color| color[3] > 0)
 }
 
+/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
+fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Option<u32> {
+    let size = of.fragment(laid).size;
+    let shape = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
+    if shape.is_square() {
+        return of.clip;
+    }
+    found.clips.push(Clip {
+        parent: of.clip,
+        of,
+        is_of_content: true,
+    });
+    Some(found.clips.len() as u32 - 1)
+}
+
 impl Painter {
     pub fn new(page: Page<'_>) -> Painter {
         Painter {
@@ -129,17 +146,22 @@ impl Painter {
             }
         }
         let clip = |clip: &Clip| {
-            let (own, size) = (clip.of.style(page.laid), clip.of.fragment(page.laid).size);
-            // css-overflow-3 §3.2: the edge of the padding box, round where the border is.
+            let (own, fragment) = (clip.of.style(page.laid), clip.of.fragment(page.laid));
+            let size = fragment.size;
+            // css-overflow-3 §3.2: the edge of the padding box, round where the border is, or of the content box.
             let area = pixels(clip.of.at, size);
             let outer = match &clip.of.shown(page.laid).style {
                 Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
                 None => Rounded::square(area),
             };
+            let edges = [0, 1, 2, 3].map(|side| match clip.is_of_content {
+                true => own.border[side] + fragment.padding[side],
+                false => own.border[side],
+            });
             list::Clip {
                 parent: clip.parent,
                 transform: clip.of.space.transform,
-                shape: outer.inside(own.border.map(LayoutUnit::float)).shape(),
+                shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
             }
         };
         drawing.fold();
@@ -171,8 +193,8 @@ impl Eye for Hand<'_> {
         self.drawing.enter(laid, unit)
     }
 
-    fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
-        self.drawing.paint_block(laid, unit);
+    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
+        self.drawing.paint_block(laid, found, unit);
     }
 
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
@@ -259,10 +281,13 @@ impl Drawing {
                 continue;
             };
             let item = &mut list.items[item];
-            if let Paint::Color([.., alpha]) = &mut item.paint {
-                *alpha = (f32::from(*alpha) * group.opacity).round() as u8;
-                item.group = group.parent;
-            }
+            let alpha = match &mut item.paint {
+                Paint::Color([.., alpha]) => alpha,
+                Paint::Image(picture) => &mut picture.alpha,
+                _ => continue,
+            };
+            *alpha = (f32::from(*alpha) * group.opacity).round() as u8;
+            item.group = group.parent;
         }
     }
 
@@ -284,7 +309,7 @@ impl Drawing {
         Some(of)
     }
 
-    fn paint_block(&mut self, laid: Laid<'_>, unit: Unit) {
+    fn paint_block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
         let shown = unit.shown(laid);
         let Some(style) = shown.style.as_deref() else {
             return;
@@ -293,14 +318,36 @@ impl Drawing {
         if !is_visible(style) {
             return;
         }
-        if let Content::Replaced(_) = laid.contents.get(unit.of).content {
-            self.painted
-                .gaps
-                .insert("a picture or what else is replaced");
-        }
         let is_canvas = self.canvas == Some(Some(shown.of));
         let area = [unit.at, fragment.size];
         self.paint_box(style, area, (unit.space, unit.clip), [true; 2], is_canvas);
+        if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
+            let clip = image_clip(style, laid, found, unit);
+            self.paint_image(laid, (unit, clip), style, natural);
+        }
+    }
+
+    /// What a replaced element shows, in its content box.
+    fn paint_image(
+        &mut self,
+        laid: Laid<'_>,
+        (unit, clip): (Unit, Option<u32>),
+        style: &Style,
+        natural: &Natural,
+    ) {
+        if natural.image.is_none() {
+            self.painted.gaps.insert("what a replaced element shows");
+        }
+        let (border, fragment) = (unit.style(laid).border, unit.fragment(laid));
+        let edge = |side: usize| border[side] + fragment.padding[side];
+        let at = [unit.at[0] + edge(LEFT), unit.at[1] + edge(TOP)];
+        let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
+        let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
+        let Some((to, picture)) = image::placed(style, natural, [at, size]) else {
+            return;
+        };
+        let picture = Paint::Image(Box::new(picture));
+        self.put_with((unit.space, clip), Shape::Rect(to), picture);
     }
 
     /// A box with its background and borders, but for the left or right ones where it goes on in another line.

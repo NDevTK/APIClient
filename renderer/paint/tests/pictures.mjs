@@ -62,13 +62,14 @@ const show = async (html, css, font) => {
   const parsed = new DOMParser().parseFromString(html, "text/html");
   for (const e of parsed.querySelectorAll("style, script, noscript")) e.textContent = "";
   for (const e of parsed.querySelectorAll("link")) e.removeAttribute("href");
-  for (const e of parsed.querySelectorAll("iframe, img, video")) e.removeAttribute("src");
+  for (const e of parsed.querySelectorAll("iframe, video, img:not([src^='data:'])")) e.removeAttribute("src");
   document.replaceChild(document.adoptNode(parsed.documentElement), document.documentElement);
   if (font) document.fonts.add(await new FontFace("Given", `url(data:font/ttf;base64,${font})`).load());
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css + (font ? "* { font-family: Given !important }" : ""));
   document.adoptedStyleSheets = [sheet];
   await document.fonts.ready;
+  await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 };
 

@@ -1,0 +1,98 @@
+//! css-images-3 §5 Sizing: where the picture of a replaced element goes, as ImagePainter::PaintReplaced has it.
+//!
+//! Residual. Not covered: `object-view-box`, `image-orientation: none`, an image that did not come, with its frame and its text, and what
+//! else is replaced than an image. The next diffs build: the words and the broken picture as boxes of the element's own shadow tree, and
+//! a canvas, an SVG and a video as the images they show. Absence shows as: `what a <…> shows` among the gaps, and an empty place where
+//! Chrome has a frame.
+
+use crate::paint::pixels;
+use crate::style::has;
+use raster::image::Stretched;
+use raster::path::Rect;
+use renderer_css::style::{Computed, Style};
+use renderer_layout::fragment::Point;
+use renderer_layout::tree::Natural;
+use renderer_layout::unit::LayoutUnit;
+
+/// §5.5 `object-fit` and §5.6 `object-position`: the place of what has this size in the content box.
+fn fitted(style: &Style, natural: Point, [at, size]: [Point; 2]) -> [Point; 2] {
+    let is = |word: &str| has(style, "object-fit", word);
+    let fit = |grows: bool| {
+        let height = size[0].scaled(natural[1], natural[0]);
+        let is_less = if grows {
+            height < size[1]
+        } else {
+            height > size[1]
+        };
+        match is_less {
+            true => [size[1].scaled(natural[0], natural[1]), size[1]],
+            false => [size[0], height],
+        }
+    };
+    let own = match () {
+        _ if natural.iter().any(|side| *side <= LayoutUnit::ZERO) => return [at, size],
+        () if is("contain") => fit(false),
+        () if is("cover") => fit(true),
+        () if is("none") => natural,
+        () if is("scale-down") => {
+            let less = fit(false);
+            if less[0] <= natural[0] { less } else { natural }
+        }
+        () => size,
+    };
+    let place = style.named("object-position");
+    let place = [0, 1].map(|axis| {
+        let free = size[axis] - own[axis];
+        let lengths = Computed::lengths_of(place.values(), place.items(), free.pixels());
+        at[axis] + LayoutUnit::of(lengths.get(axis).copied().unwrap_or(0.0) as f32)
+    });
+    [place, own]
+}
+
+/// The picture, and the whole pixels that it is drawn over. None where nothing of it shows.
+pub fn placed(style: &Style, natural: &Natural, content: [Point; 2]) -> Option<(Rect, Stretched)> {
+    let image = natural.image?;
+    let size = natural.size.map(|side| side.unwrap_or(LayoutUnit::ZERO));
+    let [at, own] = fitted(style, size, content);
+    let whole = pixels(at, own);
+    let seen = pixels(content[0], content[1]);
+    let shown = Rect::new(
+        whole.left.max(seen.left),
+        whole.top.max(seen.top),
+        whole.right.min(seen.right),
+        whole.bottom.min(seen.bottom),
+    );
+    if shown.is_empty() {
+        return None;
+    }
+    // gfx::MapRect of what is seen, from where it is drawn to the picture.
+    let size = size.map(LayoutUnit::float);
+    let by = [
+        size[0] / (whole.right - whole.left),
+        size[1] / (whole.bottom - whole.top),
+    ];
+    let from = match shown == whole {
+        true => Rect::new(0.0, 0.0, size[0], size[1]),
+        false => {
+            let (left, top) = (
+                (shown.left - whole.left) * by[0],
+                (shown.top - whole.top) * by[1],
+            );
+            let width = (shown.right - shown.left) * by[0];
+            let height = (shown.bottom - shown.top) * by[1];
+            Rect::new(left, top, left + width, top + height)
+        }
+    };
+    let nearest = ["pixelated", "crisp-edges"];
+    let is_smooth = !nearest
+        .iter()
+        .any(|word| has(style, "image-rendering", word));
+    let stretched = Stretched {
+        image,
+        size,
+        from,
+        is_smooth,
+        alpha: 255,
+    };
+    Some((shown, stretched))
+}

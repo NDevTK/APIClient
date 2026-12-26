@@ -1,5 +1,6 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
+use crate::images::Files;
 use crate::visit::{Found, did, done};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Input, Opens};
@@ -11,6 +12,7 @@ use renderer_solver::Finding;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Picture};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 enum State<'s> {
     /// What it finds comes, as so many bytes of an `Opens` so far.
@@ -107,7 +109,13 @@ impl<'s> Document<'s> {
     ///
     /// Residual: every document is read as UTF-8. HTML §13.2.3.2 "Determining the character encoding" comes with a decoder for
     /// each encoding; until then a page in another shows U+FFFD where its letters are beyond ASCII.
-    pub fn body(&mut self, store: &'s Store, faces: &Shared, bytes: &[u8], last: bool) {
+    pub fn body(
+        &mut self,
+        store: &'s Store,
+        (faces, files): (&Shared, &Arc<Files>),
+        bytes: &[u8],
+        last: bool,
+    ) {
         let State::Loading {
             opens,
             decoder,
@@ -124,6 +132,8 @@ impl<'s> Document<'s> {
             let found = Found::new(opens);
             let mut explorer = Explorer::new(store, markup, &found.visit(is_visit));
             explorer.measures_with(Box::new(faces.clone()));
+            let files = files.clone();
+            explorer.reads_images_with(Box::new(move |file| files.read(file)));
             if is_visit {
                 explorer.paints_with(faces.clone());
             }

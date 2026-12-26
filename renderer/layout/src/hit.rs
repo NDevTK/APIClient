@@ -123,7 +123,7 @@ impl Eye for Looks<'_> {
         Some(unit)
     }
 
-    fn block(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) {
+    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
         let (shown, size) = (unit.shown(laid), unit.fragment(laid).size);
         let is_one = |style: &Style| (self.takes)(shown.of, style);
         if shown.style.as_deref().is_some_and(is_one)

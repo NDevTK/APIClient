@@ -321,6 +321,8 @@ pub struct Thread {
     pub scrolled: Name,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
+    /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
+    pub images: Option<Box<ReadsImage>>,
     /// The faces of a document's texts were there once.
     pub has_measured: bool,
     pub handlers: handler::Names,
@@ -333,6 +335,10 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
 }
+
+/// The size of an image by its file, and the number that who draws the page knows it by, or none for bytes that are none. The same
+/// bytes have the same size at any time.
+pub type ReadsImage = dyn Fn(Vec<u8>) -> Option<([u32; 2], u32)> + Send;
 
 pub fn web(store: &Store) -> &Web {
     let web = store.tables.more.downcast_ref();
@@ -1145,6 +1151,7 @@ pub fn tables() -> Tables {
             image: platform::own_name(store, "image"),
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
+            images: None,
             has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),

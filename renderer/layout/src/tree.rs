@@ -53,11 +53,16 @@ pub struct Natural {
     pub size: [Option<LayoutUnit>; 2],
     /// Where it has one that does not follow from its size.
     pub ratio: Option<Float>,
+    /// By which who draws it knows the picture that is shown.
+    pub image: Option<u32>,
 }
 
 impl Natural {
     pub fn of(size: [Option<LayoutUnit>; 2]) -> Natural {
-        Natural { size, ratio: None }
+        Natural {
+            size,
+            ..Natural::default()
+        }
     }
 }
 
@@ -901,6 +906,7 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
             Natural {
                 size: [number("width"), number("height")],
                 ratio,
+                image: None,
             }
         }
         _ => Natural::default(),

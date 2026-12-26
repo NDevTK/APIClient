@@ -19,7 +19,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::frames::Frame;
-pub use renderer_web::member::Faces;
+pub use renderer_web::member::{Faces, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
@@ -219,8 +219,8 @@ pub enum Leaves {
 pub enum Answer {
     /// What came over the network, whatever its status.
     Reply(Reply),
-    /// An image of so many pixels.
-    Image(u32, u32),
+    /// An image of this size, by the number that who draws the page knows it by.
+    Image { size: [u32; 2], name: u32 },
     /// Nothing, or not what was asked for.
     Failed,
 }
@@ -268,6 +268,11 @@ impl<'s> Pages<'s> {
     }
 
     /// Gives the pages what their texts are measured with. Without it nothing in them has a size, and each says so.
+    /// Has the images of `data:` and `blob:` addresses read so.
+    pub fn reads_images_with(&mut self, reads: Box<ReadsImage>) {
+        thread(&mut self.interpreter).images = Some(reads);
+    }
+
     pub fn measures_with(&mut self, faces: Box<dyn Faces + Send>) {
         thread(&mut self.interpreter).faces = Some(faces);
     }
@@ -517,7 +522,7 @@ impl<'s> Pages<'s> {
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
             Answer::Failed => Value::NULL,
-            Answer::Image(width, height) => request::size(mem, width, height),
+            Answer::Image { size, name } => request::image(mem, size, name),
         };
         request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();

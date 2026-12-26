@@ -2,6 +2,7 @@
 //! gradient by `SkRasterPipelineBlitter.cpp`. Measured in Chrome 159, whose canvas drew in software.
 
 use crate::gradient::Shades;
+use crate::image::Made;
 use crate::lanes::{Lanes, Once, lanes};
 use crate::path::Area;
 use crate::rows::Sink;
@@ -53,6 +54,7 @@ pub enum Ink<'s> {
     Glyph(Pixel),
     /// With what is left of its alpha.
     Shades(&'s Shades, f32),
+    Image(&'s Made),
 }
 
 /// The product of two numbers of 255 parts, rounded.
@@ -103,6 +105,34 @@ fn cover_with(color: Pixel, cover: u8, pixels: &mut [Pixel]) {
                 lay(byte, color);
             }
         }
+    }
+}
+
+/// Lays pixels over others, all with the same coverage: SkARGB32_Shader_Blitter, for a picture that may let something through, which
+/// any is taken to do.
+fn lay_row(own: &[Pixel], cover: u8, pixels: &mut [Pixel]) {
+    let part = u32::from(cover) + 1;
+    for (pixel, own) in pixels.iter_mut().zip(own) {
+        let rest = match cover {
+            255 => 256 - u32::from(own[3]),
+            _ => {
+                let rest = 0xFFFF - u32::from(own[3]) * part;
+                (rest + (rest >> 8)) >> 8
+            }
+        };
+        *pixel = std::array::from_fn(|i| {
+            let (own, below) = (u32::from(own[i]), u32::from(pixel[i]));
+            ((own * part + below * rest) >> 8) as u8
+        });
+    }
+}
+
+/// The same by SkRasterPipeline's stages of low precision.
+fn lay_turned(own: &[Pixel], cover: u8, pixels: &mut [Pixel]) {
+    let part = |a: u8, b: u8| (u32::from(a) * u32::from(b)).div_ceil(256) as u8;
+    for (pixel, own) in pixels.iter_mut().zip(own) {
+        let own = own.map(|v| part(v, cover));
+        *pixel = std::array::from_fn(|i| own[i] + product(pixel[i], 255 - own[3]));
     }
 }
 
@@ -221,11 +251,20 @@ pub struct Painter<'t> {
 }
 
 impl Painter<'_> {
-    fn span(&mut self, y: i32, left: i32, right: i32, cover: u8) {
+    fn span(&mut self, y: i32, [left, right]: [i32; 2], first: i32, cover: u8) {
         let pixels = self.tile.row(y, left, right);
         match self.ink {
             Ink::Flat(color) => cover_with(color, cover, pixels),
             Ink::Glyph(color) => pixels.iter_mut().for_each(|p| mask_one(color, cover, p)),
+            Ink::Image(made) => {
+                let mut own = vec![[0; 4]; pixels.len()];
+                let [x, y] = [left - self.origin[0], y - self.origin[1]];
+                made.row([x, y], first, &mut own);
+                match made.is_straight() {
+                    true => lay_row(&own, cover, pixels),
+                    false => lay_turned(&own, cover, pixels),
+                }
+            }
             Ink::Shades(shades, alpha) => {
                 let shading = Shading {
                     shades,
@@ -252,24 +291,47 @@ impl Painter<'_> {
 
 impl Sink for Painter<'_> {
     fn row(&mut self, x: i32, y: i32, cover: &[u8]) {
-        let Some((mut x, y, cover)) = self.part(x, y, cover) else {
+        let y = y + self.origin[1];
+        let area = self.tile.area;
+        if y < area.top || y >= area.bottom {
             return;
-        };
+        }
+        let mut first = x;
         for same in cover.chunk_by(|a, b| a == b) {
-            let end = x + same.len() as i32;
-            if same[0] > 0 {
-                self.span(y, x, end, same[0]);
+            let end = first + same.len() as i32;
+            let [left, right] = [first, end].map(|x| x + self.origin[0]);
+            let (left, right) = (left.max(area.left), right.min(area.right));
+            if same[0] > 0 && left < right {
+                self.span(y, [left, right], first, same[0]);
             }
-            x = end;
+            first = end;
+        }
+    }
+
+    fn small(&mut self, x: i32, y: i32, cover: &[u8]) {
+        let Ink::Image(made) = self.ink else {
+            return self.row(x, y, cover);
+        };
+        if let Some((left, down, cover)) = self.part(x, y, cover) {
+            let mut own = vec![[0; 4]; cover.len()];
+            made.row([left - self.origin[0], y], x, &mut own);
+            let pixels = self.tile.row(down, left, left + cover.len() as i32);
+            for ((pixel, own), cover) in pixels.iter_mut().zip(own).zip(cover) {
+                match made.is_straight() {
+                    true => mask_one(own, *cover, pixel),
+                    false => lay_turned(&[own], *cover, std::slice::from_mut(pixel)),
+                }
+            }
         }
     }
 
     fn block(&mut self, area: Area, cover: u8) {
         let [x, y] = self.origin;
+        let first = area.left;
         let area = area.shifted(x, y).meet(self.tile.area);
-        if area.left < area.right {
+        if area.left < area.right && cover > 0 {
             for y in area.top..area.bottom {
-                self.span(y, area.left, area.right, cover);
+                self.span(y, [area.left, area.right], first, cover);
             }
         }
     }

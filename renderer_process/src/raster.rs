@@ -2,14 +2,17 @@
 //! draws what the zone wants of them into the memory that both share. So a person who scrolls sees more of the page while its scripts
 //! or the solver run.
 
+use crate::images::Files;
 use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, Tile as Place, UNSHOWN};
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::Tile;
+use raster::image::Album;
 use raster::list::{List as Items, Picture};
 use raster::path::Area as Part;
 use renderer_solver::Picture as Page;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 /// How many pictures of a page wait to be drawn at most, the last of them the newest. The page's own clock may be ahead of the person's,
@@ -56,7 +59,7 @@ fn whole(side: u32) -> i32 {
 }
 
 impl Now {
-    fn of((at, page): (u32, Box<Page>)) -> Now {
+    fn of((at, page): (u32, Box<Page>), album: &Arc<Album>) -> Now {
         let Page {
             painted,
             size,
@@ -72,7 +75,7 @@ impl Now {
             at,
             size,
             scrolled,
-            picture: Picture::new(Box::new(painted.list), all),
+            picture: Picture::with_images(Box::new(painted.list), all, album.clone()),
         }
     }
 }
@@ -91,9 +94,15 @@ impl Drawing {
     }
 
     /// The next frame, where there is something new to be seen.
-    fn draw(&mut self, places: &mut BTreeSet<u32>, memory: &Region) -> Option<Frame> {
+    fn draw(
+        &mut self,
+        places: &mut BTreeSet<u32>,
+        memory: &Region,
+        album: &Arc<Album>,
+    ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
-            self.now = Some(Now::of(self.waiting.pop_front()?));
+            self.now = Some(Now::of(self.waiting.pop_front()?, album));
+            album.turn();
             // They are free once the frames that have them are gone.
             self.tiles.clear();
             self.is_new = true;
@@ -168,7 +177,9 @@ fn tiles_of(wants: &Area, size: [u32; 2]) -> Vec<At> {
 }
 
 /// Draws until the process ends.
-pub fn run(from: &Receiver<Told>, memory: &Region, say: &dyn Fn(&ToHost)) {
+pub fn run(from: &Receiver<Told>, memory: &Region, files: Arc<Files>, say: &dyn Fn(&ToHost)) {
+    let album = Album::new(Box::new(move |image| files.pixels(image)));
+    let album = Arc::new(album);
     let count = u32::try_from(memory.len() / TILE_BYTES).expect("a few hundred tiles");
     let mut documents: HashMap<Document, Drawing> = HashMap::new();
     while let Ok(first) = from.recv() {
@@ -189,7 +200,7 @@ pub fn run(from: &Receiver<Told>, memory: &Region, say: &dyn Fn(&ToHost)) {
             let mut places: BTreeSet<u32> = (0..count).filter(|at| !held.contains(at)).collect();
             let mut said = false;
             for (document, of) in documents.iter_mut().filter(|(_, of)| of.has_turn()) {
-                if let Some(frame) = of.draw(&mut places, memory) {
+                if let Some(frame) = of.draw(&mut places, memory, &album) {
                     let document = *document;
                     say(&ToHost::Drawn { document, frame });
                     said = true;

@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { hostArguments, report } from './host_session.mjs';
 
 const args = hostArguments('window_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
@@ -18,9 +19,16 @@ const FIRST = `<!doctype html><title>first</title><script>
 if (new URLSearchParams(location.search).get('admin') === 'yes') fetch('/hidden?by=1');
 document.write('<p>' + decodeURIComponent(location.hash.slice(1)) + '</p>');
 </script>`;
+// An image of one pixel, a PNG, that the server has, and another one that stands in the page itself.
+const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), ends = Buffer.alloc(8);
+  ends.writeUInt32BE(data.length); ends.writeUInt32BE(crc32(body), 4); return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]); };
+const png = (color) => Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0])),
+  chunk('IDAT', deflateSync(Buffer.concat([Buffer.of(0), Buffer.from(color, 'hex')]))), chunk('IEND', Buffer.alloc(0))]);
+const IMAGES = ['102030', '405060'], image = (src, left) => `<img src="${src}" style="display:block;width:50px;height:50px;margin-left:${left}px">`;
+const PICTURES = image('/pixel.png', 200) + image(`data:image/png;base64,${png(IMAGES[1]).toString('base64')}`, 200);
 // Bands of 400 pixels, each of one colour, on a page whose solver has paths to go on with.
 const BANDS = ['c80000', '00c800', '0000c8', 'c8c800'];
-const TALL = `<!doctype html><title>tall</title><body style="margin:0">${BANDS.map((c) => `<div style="height:400px;background:#${c}"></div>`).join('')}
+const TALL = `<!doctype html><title>tall</title><body style="margin:0">${BANDS.map((c, i) => `<div style="height:400px;background:#${c}">${i ? '' : PICTURES}</div>`).join('')}
 <script>let n = 0; for (const k of 'abcdefghijklmnop') if (new URLSearchParams(location.search).get(k)) n++; document.title += n;</script>`;
 // Green and red halves of the window, which one that is narrow has blue, and each new width is told.
 const SIZED = `<!doctype html><title>sized</title><style>body { margin: 0 } div { width: 50%; height: 400px; background: #00c800; border-right: 50vw solid #c80000 }
@@ -29,6 +37,7 @@ addEventListener('resize', () => fetch('/width?' + innerWidth + matchMedia('(max
 const asked = [];
 const server = createServer((req, res) => {
   asked.push({ what: `${req.method} ${req.url}`, cache: req.headers['cache-control'] ?? '' });
+  if (req.url === '/pixel.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(png(IMAGES[0])); }
   const page = { '/': FIRST, '/second': '<!doctype html><title>second</title><p>second', '/tall': TALL, '/sized': SIZED }[req.url];
   res.writeHead(200, { 'Content-Type': page ? 'text/html' : 'application/json' });
   res.end(page ?? '{"hidden":true}');
@@ -94,17 +103,19 @@ server.close();
 if (args.log) writeFileSync(args.log, `== session 1\n${first.text}\n== session 2\n${second.text}`);
 const bands = ['top', 'down', 'end'].map((name) => pixel(name, 100, 300)).join(', ');
 const sized = [pixel('narrow', 100, 300), pixel('whole', 600, 300), pixel('whole', 1300, 300)].join(', ');
+const images = [25, 75].map((y) => pixel('top', 225, 44 + y)).join(', ');
 const kept = readFileSync(join(dir, 'profile', 'Default', 'Panel Width'), 'utf8').trim().split('\n').pop();
 rmSync(dir, { recursive: true, force: true });
 const visits = first.asked.filter((r) => r !== 'GET /favicon.ico' && !r.startsWith('GET /width'));
 const widths = first.asked.filter((r) => r.startsWith('GET /width')).map((r) => r.slice(11));
 report([
   ['the first session ends with status 0', first.code === 0, `status ${first.code}`],
-  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /sized']), visits.join(', ')],
+  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1', 'GET /tall', 'GET /pixel.png', 'GET /sized']), visits.join(', ')],
   ['the reload alone asks past the cache', JSON.stringify(first.caches.slice(0, 4)) === JSON.stringify(['', '', '', 'max-age=0']), JSON.stringify(first.caches)],
   ['the window shows the page, and the wheel scrolls it to its end', bands === [BANDS[0], BANDS[1], BANDS[2]].join(', '), bands],
   ['the page has the window that the closed panel leaves it', sized === '0000c8, 00c800, c80000', sized],
   ['the page hears of each new width', JSON.stringify(widths) === JSON.stringify(['1400false', '1000false']), widths.join(', ')],
+  ['the images of the page are drawn, that of the server and its own', images === IMAGES.join(', '), images],
   ['the profile keeps the width that the person gave the panel', kept === String(WIDTH - 400), kept],
   ['the solver found the attack on the page', /@FOUND /.test(first.text), ''],
   ['the second session on the profile ends with status 0', second.code === 0 && second.asked.length === 1, `status ${second.code}; ${second.asked.join(', ')}`],

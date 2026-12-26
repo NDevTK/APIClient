@@ -58,6 +58,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(ahem::Ahem::read()));
+    pages.reads_images_with(Box::new(|_| Some(([1; 2], 1))));
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
     let address = format!(
@@ -111,7 +112,10 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     place => std::fs::read(root.join(&place[1..])),
                 };
                 let answer = match found {
-                    Ok(_) if asked.purpose == Use::Image => Answer::Image(1, 1),
+                    Ok(_) if asked.purpose == Use::Image => Answer::Image {
+                        size: [1; 2],
+                        name: 1,
+                    },
                     Ok(body) => Answer::Reply(Reply {
                         url: sent.address.clone(),
                         status: 200,

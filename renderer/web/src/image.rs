@@ -372,6 +372,16 @@ pub fn shown_size(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[
     Some([(down * width / height).floor() / 64.0, down / 64.0])
 }
 
+/// The number that who draws the page knows the image by that an element shows. `key`: `Thread::image`.
+pub fn shown_name(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<u32> {
+    let kept = property::kept(store, mem, r, key)?;
+    let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
+    let shown = mem.get(mem.get(kept).shown.some()?).answer;
+    let image = mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let name = image.get(mem, 2).and_then(Value::as_number);
+    Some(name.expect("request::image gives it one") as u32)
+}
+
 /// What Chrome 159 has for `width` and `height` of an image without a box: the size as it is in the file.
 fn own_size(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[f64; 2]> {
     let kept = loader(interpreter, mem, r)?;
