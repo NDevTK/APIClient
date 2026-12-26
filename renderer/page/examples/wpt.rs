@@ -117,7 +117,9 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     "/resources/testharnessreport.js" => Ok(REPORT.as_bytes().to_vec()),
                     place => std::fs::read(root.join(&place[1..])),
                 };
+                let is_far = sent.loads != 0 || sent.frame.is_some() && sent.is_far(HOST);
                 let answer = match found {
+                    _ if is_far => Answer::Elsewhere,
                     Ok(_) if asked.purpose == Use::Image => Answer::Image {
                         size: [1; 2],
                         name: 1,
@@ -132,7 +134,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     }),
                     Err(_) => Answer::Failed,
                 };
-                pages.answer(&mut world, asked.id, answer);
+                pages.answer(&mut world, asked.id, asked.id, answer);
             }
             Rest::Waits { requests: 0, time } => {
                 waited += time.unwrap_or(0.0);

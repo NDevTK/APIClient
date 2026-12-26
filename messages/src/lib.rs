@@ -15,4 +15,6 @@ pub mod visit;
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};
 pub use frame::{LARGEST, Reader, frame};
 pub use kinds::{Document, On, Paths, ToHost, ToRenderer, Waits};
-pub use requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
+pub use requests::{
+    Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
+};

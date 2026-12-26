@@ -10,7 +10,7 @@ mod replay;
 mod requests;
 mod rows;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -34,7 +34,7 @@ use crate::page_view::{Picture, Sees};
 use replay::{Has, Replay};
 use rows::{AskedFor, Solved};
 
-/// The one document of each renderer. A document that another one makes comes with the frames.
+/// The page's own document in each of its renderers.
 const DOCUMENT: Document = Document(1);
 
 /// The work that a page is given at once, in the solver's units.
@@ -134,6 +134,8 @@ pub struct Gone {
 struct Worker {
     renderer: Renderer,
     state: State,
+    /// The zone's records of the documents that its frames have here.
+    frames: HashMap<Document, DocumentRecord>,
     /// How many slices of work it was given, and how many inputs of the person.
     slices: u64,
     inputs: u32,
@@ -290,6 +292,7 @@ impl Worker {
         Ok(Worker {
             renderer,
             state: State::Runs,
+            frames: HashMap::new(),
             slices: 1,
             inputs: 0,
             open: 0,
@@ -308,11 +311,41 @@ impl Worker {
         });
     }
 
-    fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) {
+    /// `page`: the zone's record of the page's own document.
+    ///
+    /// Residual. Not covered: a frame's document of another origin, or of one that is no one else's, which nobody loads: its frame is told
+    /// at once that it is loaded elsewhere. The next diff builds: the renderer that has it. Absence shows as: an embedded player whose
+    /// place on the page is empty.
+    fn answer(&mut self, asked: &Asked, answer: Answer, took: u32, page: &DocumentRecord) {
         self.open -= 1;
-        if self.state != State::Ends {
-            self.renderer.answer(asked.request, answer, took);
-            self.goes_on();
+        if self.state == State::Ends {
+            return;
+        }
+        let address = match &answer {
+            Answer::Reply(reply) => reply.address.clone(),
+            _ => String::new(),
+        };
+        let is_far = answer == Answer::Elsewhere;
+        if let Some(document) = self.renderer.answer(asked, answer, took) {
+            let record = DocumentRecord {
+                url: address,
+                ..self.record(asked.document, page).clone()
+            };
+            self.frames.insert(document, record);
+        }
+        if is_far {
+            let request = asked.request;
+            let loaded = ToRenderer::FrameLoaded { request, took: 0 };
+            self.renderer.say(&loaded);
+        }
+        self.goes_on();
+    }
+
+    /// The zone's record of a document of this renderer.
+    fn record<'a>(&'a self, document: Document, page: &'a DocumentRecord) -> &'a DocumentRecord {
+        match document {
+            DOCUMENT => page,
+            document => &self.frames[&document],
         }
     }
 
@@ -571,12 +604,12 @@ impl Solving {
                 match has {
                     Has::Answer(answer, took) => {
                         if let Some(solver) = &mut page.solver {
-                            solver.answer(&asked, answer, took);
+                            solver.answer(&asked, answer, took, &page.document);
                         }
                     }
                     Has::Nothing => {
                         let began = page.fetches(who, asked, None, zone);
-                        owed.push(began.expect("a request that was looked at as it came"));
+                        owed.extend(began.expect("a request that was looked at as it came"));
                     }
                 }
             }
@@ -594,9 +627,7 @@ impl Solving {
         if let Some(place) = owed.place {
             page.replay.answered(place, answer.clone(), took);
         }
-        if let Some(worker) = page.worker(owed.who.is_visits) {
-            worker.answer(&owed.asked, answer, took);
-        }
+        page.answers(owed.who.is_visits, &owed.asked, answer, took);
     }
 
     /// The answer to what a page's renderer asked of the machine's fonts.
@@ -726,6 +757,13 @@ impl Solving {
 }
 
 impl Visited {
+    fn answers(&mut self, is_visits: bool, asked: &Asked, answer: Answer, took: u32) {
+        let page = self.document.clone();
+        if let Some(worker) = self.worker(is_visits) {
+            worker.answer(asked, answer, took, &page);
+        }
+    }
+
     fn worker(&mut self, is_visits: bool) -> &mut Option<Worker> {
         match is_visits {
             true => &mut self.visit,
@@ -788,6 +826,8 @@ impl Visited {
                 heard.fonts.push(font_service::Asked::Bytes(file));
                 return None;
             }
+            // No renderer has what a frame showed from elsewhere.
+            Event::Said(ToHost::FrameGone { .. }) => return None,
             Event::Said(message) => unreachable!("{message:?} is a part of a request"),
             Event::Asked(asked) => {
                 worker.open += 1;
@@ -799,7 +839,7 @@ impl Visited {
                     Err(why) => self.breaks(is_visits, &why),
                 };
             }
-            Event::Long(_, long) => match *long {
+            Event::Long(document, long) => match *long {
                 Long::Record { record } => {
                     let asked = record.asked.and_then(|number| self.asked.get(&number));
                     let row = self.solved(|of| rows::record(of, &record, asked));
@@ -809,7 +849,7 @@ impl Visited {
                 // parameter with one value where the page compares it with several.
                 Long::Sighting { .. } => return None,
                 Long::Did { at, did } => {
-                    let done = self.did(at, did);
+                    let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
@@ -855,16 +895,31 @@ impl Visited {
         self.replay.passes(at);
     }
 
-    /// Keeps what the visit did until its moment. The zone's record of the page follows its address, which stays in its origin:
+    /// Keeps what the visit did until its moment. The zone's record of a document follows its address, which stays in its origin:
     /// HTML §7.2.5 "can have its URL rewritten". Why not, where no page of ours comes to that.
-    fn did(&mut self, at: u32, did: Did) -> Result<(), String> {
+    fn did(&mut self, document: Document, at: u32, did: Did) -> Result<(), String> {
+        let visit = self.visit.as_mut().expect("the visit did it");
+        let record = match document {
+            DOCUMENT => &mut self.document,
+            document => visit
+                .frames
+                .get_mut(&document)
+                .expect("it is one of a frame"),
+        };
         if let Did::Entry { address, .. } = &did {
             let is = Url::parse(address, None).ok_or("an address that is none")?;
-            let was = Url::parse(&self.document.url, None).expect("the zone's record has a URL");
+            let was = Url::parse(&record.url, None).expect("the zone's record has a URL");
             if !is_near(&is, &was) {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
-            self.document.url = is.to_string();
+            record.url = is.to_string();
+        }
+        let record = record.clone();
+        // Residual. Not covered: an entry of a frame's document is none of the session history, and neither is one that a frame went to.
+        // The next diff builds: the entries of each navigable under those of the page. Absence shows as: a person who goes back and
+        // leaves the page, where Chrome has the frame go back.
+        if document != DOCUMENT && matches!(did, Did::Entry { .. }) {
+            return Ok(());
         }
         if let Did::Cursor { name } = &did
             && cursor(name).is_none()
@@ -876,7 +931,7 @@ impl Visited {
         if self.acts_size > AHEAD_BYTES {
             return Err("more than the zone keeps of what is to come".to_owned());
         }
-        self.acts.push_back((at, did, self.document.clone()));
+        self.acts.push_back((at, did, record));
         Ok(())
     }
 
@@ -897,7 +952,7 @@ impl Visited {
         if who.is_visits {
             self.comes(asked.at);
             let place = self.replay.makes((*asked).clone());
-            return self.fetches(who, asked, Some(place), zone).map(Some);
+            return self.fetches(who, asked, Some(place), zone);
         }
         let of = AskedFor {
             destination: requests::destination(&asked.destination),
@@ -906,9 +961,11 @@ impl Visited {
         };
         self.asked.insert(asked.request.0, of);
         if asked.way.forced || asked.way.pinned {
-            return self.fetches(who, asked, None, zone).map(Some);
+            return self.fetches(who, asked, None, zone);
         }
-        requests::request(&asked, &self.document, false, self.began)?;
+        if !requests::is_far(&asked, &self.document) {
+            requests::request(&asked, &self.document, false, self.began)?;
+        }
         self.replay.asks(asked);
         Ok(None)
     }
@@ -921,9 +978,22 @@ impl Visited {
         asked: Box<Asked>,
         place: Option<usize>,
         zone: &mut Zone<'_>,
-    ) -> Result<(FetchId, Owed), String> {
+    ) -> Result<Option<(FetchId, Owed)>, String> {
+        if requests::is_far(&asked, &self.document) {
+            if let Some(place) = place {
+                self.replay.answered(place, Answer::Elsewhere, 0);
+            }
+            self.answers(who.is_visits, &asked, Answer::Elsewhere, 0);
+            return Ok(None);
+        }
         let since = Instant::now().max(self.moment(asked.at));
-        let request = requests::request(&asked, &self.document, who.is_visits, since)?;
+        let worker = match who.is_visits {
+            true => self.visit.as_ref(),
+            false => self.solver.as_ref(),
+        };
+        let worker = worker.expect("a renderer that asks");
+        let record = worker.record(asked.document, &self.document);
+        let request = requests::request(&asked, record, who.is_visits, since)?;
         let site = Some(self.top_level_site.clone());
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {
@@ -932,6 +1002,6 @@ impl Visited {
             place,
             since,
         };
-        Ok((fetch, owed))
+        Ok(Some((fetch, owed)))
     }
 }

@@ -309,6 +309,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
+                        _ if sent.loads != 0 => Answer::Elsewhere,
+                        _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
                         Err(_)
                             if asked.purpose == Use::Fetch
@@ -340,7 +342,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         }
                     };
                     pages.pass(&mut world, passes);
-                    pages.answer(&mut world, asked.id, answer);
+                    pages.answer(&mut world, asked.id, asked.id, answer);
                 }
             }
             Rest::Done => {

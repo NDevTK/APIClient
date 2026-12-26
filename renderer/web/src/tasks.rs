@@ -751,7 +751,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
         2 | 3 => {
             came(s, LOAD + 1);
             if frames::is_top(s.interpreter, s.mem) {
-                visit::happened(s.interpreter, || Happened::Loaded);
+                visit::happened(s.interpreter, s.mem, || Happened::Loaded);
             }
             let given = [("persisted", Value::FALSE)];
             let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
@@ -774,7 +774,7 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         came(s, LOADED + 1);
         if frames::is_top(s.interpreter, s.mem) {
-            visit::happened(s.interpreter, || Happened::ContentLoaded);
+            visit::happened(s.interpreter, s.mem, || Happened::ContentLoaded);
         }
         let given = [
             Value::HOLE,

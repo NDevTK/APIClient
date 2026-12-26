@@ -4,7 +4,9 @@
 use crate::field::choice;
 use crate::fonts::{File, Font, Question};
 use crate::picture::{Area, Frame};
-use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
+use crate::requests::{
+    Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
+};
 use crate::visit::Input;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -108,6 +110,11 @@ choice! {
             at: u32,
             input: Input,
         } = 12,
+        /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
+        /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
+        FrameIs { request: Request, document: Document, } = 13,
+        /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
+        FrameLoaded { request: Request, took: u32, } = 14,
     }
 }
 
@@ -166,6 +173,8 @@ choice! {
             destination: Destination,
             /// Fetch §2.2.5 "initiator" is "prefetch".
             is_prefetch: bool,
+            /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
+            frame: Option<FrameOf>,
             integrity: Str<{ 8 * 1024 }>,
             headers: u32,
             /// None for a request without a body.
@@ -202,6 +211,8 @@ choice! {
             document: Document,
             frame: Frame,
         } = 11,
+        /// No frame of the visit shows any more what this request led to in another renderer.
+        FrameGone { document: Document, request: Request, } = 12,
     }
 }
 

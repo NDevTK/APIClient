@@ -89,7 +89,7 @@ fn main() {
                         Answer::Failed
                     }
                 };
-                pages.answer(&mut world, asked.id, answer);
+                pages.answer(&mut world, asked.id, asked.id, answer);
                 None
             }
             // A page that waits for nothing but time after its load event goes on without end.

@@ -31,7 +31,7 @@ use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{
-    Act, Browser, Changed, Entry, Happened, Hints, How, Key, Keys, Pointer, Visit, Window,
+    Act, Browser, Changed, Entry, Happened, Hints, How, Key, Keys, Noted, Pointer, Visit, Window,
 };
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
@@ -227,6 +227,8 @@ pub enum Answer {
     Image { size: [u32; 2], name: u32 },
     /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
     Media(Option<([u32; 2], f64)>),
+    /// The document of a frame is in another renderer, or one there is loaded.
+    Elsewhere,
     /// Nothing, or not what was asked for.
     Failed,
 }
@@ -407,8 +409,10 @@ impl<'s> Pages<'s> {
 
     /// What the page did since this was asked last, in its order: asked behind each run of a world with [`Pages::notes`], since it is
     /// kept outside of worlds.
-    pub fn happened(&mut self, world: &mut World) -> Vec<Happened> {
+    pub fn happened(&mut self, world: &mut World) -> Vec<Noted> {
         let mut all = std::mem::take(&mut thread(&mut self.interpreter).happened);
+        // A title and an icon are those of the page's own document.
+        let own = |what| Noted { document: 0, what };
         let page = world.anchor::<Page>();
         let of = world.mem.get(page);
         let (document, before, icon) = (of.document, of.title, of.icon);
@@ -423,7 +427,7 @@ impl<'s> Pages<'s> {
             let told = (icon != Value::HOLE).then(|| text::whole(self.store, &world.mem, icon));
             if told.is_none_or(|told| told.to_string() != now) {
                 world.mem.edit(page).icon = Value::name(self.store.name(&now).0);
-                all.push(Happened::Icon(now));
+                all.push(own(Happened::Icon(now)));
             }
         }
         if self.notes && is_other {
@@ -432,7 +436,7 @@ impl<'s> Pages<'s> {
             let [is, was] = [now, before].map(|v| text::whole(self.store, &world.mem, v));
             if is != was {
                 world.mem.edit(page).title = now;
-                all.push(Happened::Title(is.to_string()));
+                all.push(own(Happened::Title(is.to_string())));
             }
         }
         all
@@ -534,8 +538,9 @@ impl<'s> Pages<'s> {
         Parts::of(&world.mem, asked.request)
     }
 
-    /// Answers the request of this number. One that nobody waits for any more is left as it is.
-    pub fn answer(&mut self, world: &mut World, id: u32, answer: Answer) {
+    /// Answers the request `id`, whose document, where it is one of a frame, is `number` from then on ([`Sent::document`]), any from 1 on that no
+    /// other has. One that nobody waits for any more is left as it is.
+    pub fn answer(&mut self, world: &mut World, id: u32, number: u32, answer: Answer) {
         self.interpreter.stand(&world.mem, Self::path(world));
         let mem = &mut world.mem;
         let answer = match answer {
@@ -543,7 +548,9 @@ impl<'s> Pages<'s> {
             Answer::Failed => Value::NULL,
             Answer::Image { size, name } => request::image(mem, size, name),
             Answer::Media(facts) => request::media(mem, facts),
+            Answer::Elsewhere => Value::TRUE,
         };
+        request::numbered(&self.interpreter, mem, id, number);
         request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;

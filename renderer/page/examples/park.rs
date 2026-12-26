@@ -54,7 +54,7 @@ fn main() {
                     world.mem.edit(path).answer(likely.unwrap_or(true));
                 }
                 Rest::Script(Script::Gap(_)) => pages.abandon(&mut world),
-                Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+                Rest::Ask(asked) => pages.answer(&mut world, asked.id, 0, Answer::Failed),
                 Rest::Waits { .. } => left -= 1,
                 Rest::Done => break,
                 _ => {}

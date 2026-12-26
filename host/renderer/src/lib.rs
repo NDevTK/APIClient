@@ -12,7 +12,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
-use apiclient_messages::{Bytes, Document, Paths, Request, ToHost, ToRenderer, frame};
+use apiclient_messages::{Bytes, Document, Paths, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
@@ -38,6 +38,8 @@ pub struct Renderer {
     peer: Peer,
     conversation: Conversation,
     is_broken: bool,
+    /// The greatest number that a document has here.
+    last: u32,
     paths: Paths,
     memory: Option<Arc<Region>>,
 }
@@ -74,6 +76,7 @@ impl Renderer {
             peer: pump.add(child, ours),
             conversation: Conversation::default(),
             is_broken: false,
+            last: 0,
             paths,
             memory: memory.map(Arc::new),
         })
@@ -97,6 +100,7 @@ impl Renderer {
 
     /// Gives it a document whole, with what that finds, to run for as much work.
     pub fn open(&mut self, document: Document, work: u32, opens: &Opens, body: &[u8]) {
+        self.last = self.last.max(document.0);
         self.say(&ToRenderer::Commit {
             document,
             paths: self.paths.clone(),
@@ -140,11 +144,19 @@ impl Renderer {
         }
     }
 
-    /// Answers a request of this renderer, which took so many milliseconds.
-    pub fn answer(&mut self, request: Request, answer: Answer, took: u32) {
+    /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one of a frame.
+    pub fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) -> Option<Document> {
+        let request = asked.request;
+        let is_one = asked.frame.is_some() && matches!(answer, Answer::Reply(_));
+        let document = is_one.then(|| Document(self.last + 1));
+        if let Some(document) = document {
+            self.last = document.0;
+            self.say(&ToRenderer::FrameIs { request, document });
+        }
         for message in requests::messages(request, answer, took) {
             self.say(&message);
         }
+        document
     }
 
     /// What this event of its peer says.

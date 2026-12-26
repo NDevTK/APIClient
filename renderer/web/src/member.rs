@@ -5,7 +5,7 @@ use crate::animation;
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::visit::Happened;
+use crate::visit::Noted;
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
     platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
@@ -313,7 +313,7 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
-    pub happened: Vec<Happened>,
+    pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
     pub html: Html,

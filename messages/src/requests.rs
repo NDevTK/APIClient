@@ -2,7 +2,7 @@
 //! §2.2.6 Responses.
 
 use crate::field::{choice, record};
-use crate::{Field, Piece, Wrong};
+use crate::{Field, Piece, Str, Wrong};
 
 /// The number that a renderer gives a request, from 1 on, each greater than all before it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
@@ -38,11 +38,29 @@ record! {
 }
 
 choice! {
-    /// "Mode". A navigation is no request of a page.
+    /// "Mode".
     pub enum Mode {
         SameOrigin = 1,
         NoCors = 2,
         Cors = 3,
+        /// Of a frame that goes to an address, and of no other request.
+        Navigate = 4,
+    }
+}
+
+record! {
+    /// HTML §7.4.2.2 "navigate" of a frame: what its container and the navigation say of the document that comes.
+    pub struct FrameOf {
+        /// §7.3.1 "target name", which `window.name` begins with.
+        pub name: Str<{ 4 * 1024 }>,
+        /// The `sandbox` attribute, if it has one: §7.1.5 Sandboxing.
+        pub sandbox: Option<Str<1024>>,
+        /// The `allow` attribute: Permissions Policy §9.5.
+        pub allow: Str<{ 8 * 1024 }>,
+        /// The referrer policy that the element states, or empty.
+        pub policy: Str<64>,
+        /// The history entry that it has takes the place of the one that was.
+        pub replaces: bool,
     }
 }
 
@@ -90,7 +108,7 @@ choice! {
         Font = 7,
         /// Of a text track.
         Track = 8,
-        /// Of the document of an iframe, which the renderer asks for only at its page's own origin.
+        /// Of the document of an iframe. With the address `about:srcdoc` the body is its text, of a document that no other origin has.
         Frame = 9,
         /// Of a sound and of a video, whose renderer reads what the file says of itself.
         Audio = 10,
@@ -118,5 +136,7 @@ choice! {
         Failed = 2,
         /// The request did not leave the machine, and what a server would have said is not known.
         Unsent = 3,
+        /// Of a frame's document: it is in another renderer, and a `FrameLoaded` says when it is loaded.
+        Elsewhere = 4,
     }
 }

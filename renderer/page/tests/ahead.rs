@@ -77,7 +77,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                         ..Reply::default()
                     }),
                 };
-                pages.answer(&mut world, of.id, answer);
+                pages.answer(&mut world, of.id, of.id, answer);
             }
             Rest::Done => break,
             rest => panic!("{rest:?}"),

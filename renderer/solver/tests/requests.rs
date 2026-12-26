@@ -200,7 +200,7 @@ fn the_visit_alone_says_what_it_does() {
     let (mut happened, mut left) = (Vec::new(), Vec::new());
     for (_, did) in &explorer.did {
         match did {
-            Did::Here(of) => happened.push(of),
+            Did::Here(of) => happened.push(&of.what),
             Did::Left(Left::To { sent, .. }) => {
                 left.push(sent.address.trim_start_matches(ADDRESS));
             }
@@ -231,6 +231,7 @@ fn what_a_proof_runs_is_not_the_visit() {
     let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
     while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
     assert!(explorer.counts.proven > 0, "{:?}", explorer.counts);
-    let is_load = |(_, did): &&(f64, Did)| *did == Did::Here(Happened::Loaded);
+    let is_load =
+        |(_, did): &&(f64, Did)| matches!(did, Did::Here(of) if of.what == Happened::Loaded);
     assert_eq!(explorer.did.iter().filter(is_load).count(), 1);
 }

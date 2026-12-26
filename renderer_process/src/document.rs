@@ -1,8 +1,7 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::Files;
-use crate::visit::{Found, did, done};
-use apiclient_messages::records::Long;
+use crate::visit::{Found, Told, did, done};
 use apiclient_messages::visit::{Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use renderer_faces::Shared;
@@ -32,8 +31,8 @@ pub struct Document<'s> {
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
-    gaps: Told,
-    threw: Told,
+    gaps: Known,
+    threw: Known,
     /// How many inputs it was given.
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
@@ -48,9 +47,9 @@ pub enum Said {
 
 /// What was said already, and whether of the visit.
 #[derive(Default)]
-struct Told(HashMap<Str<256>, bool>);
+struct Known(HashMap<Str<256>, bool>);
 
-impl Told {
+impl Known {
     /// What is to be said of it now, if anything.
     fn of(&mut self, what: &str, is_visits: bool) -> Option<(Str<256>, On)> {
         let what = Str::cut(what);
@@ -82,8 +81,8 @@ impl<'s> Document<'s> {
             paths,
             work,
             state: State::Opening(Vec::new()),
-            gaps: Told::default(),
-            threw: Told::default(),
+            gaps: Known::default(),
+            threw: Known::default(),
             inputs: 0,
             runs: false,
         }
@@ -208,7 +207,7 @@ impl<'s> Document<'s> {
     }
 
     /// What the page did on the visit since this was asked last, in its order, none for what is longer than there may be.
-    pub fn did(&mut self) -> Vec<Option<Long>> {
+    pub fn did(&mut self) -> Vec<Told> {
         let all = std::mem::take(&mut self.solver().did);
         match self.paths {
             Paths::Visit => all.into_iter().map(did).collect(),

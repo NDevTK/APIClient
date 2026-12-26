@@ -13,15 +13,16 @@ use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, fr
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
 use images::Files;
-use raster::Told;
+use raster::Told as Draws;
 use renderer_faces::Shared;
 use renderer_solver::Came;
-use requests::Requests;
+use requests::{Asks, Requests};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use visit::Told;
 
 /// Work of one turn, behind which the messages that came are taken. It is as small as the solver's own tests use, since a turn
 /// costs little and a message waits for no more than one.
@@ -48,7 +49,7 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
     std::process::abort();
 }
 
-fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Told>>) {
+fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Draws>>) {
     let mut channel = CHANNEL.get().expect("it is set before anything runs");
     let mut reader = Reader::default();
     let mut bytes = vec![0; 64 * 1024];
@@ -66,7 +67,7 @@ fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Told>>) {
                     wants,
                 } => {
                     let draw = draw.expect("the zone is shown what it gave memory for");
-                    draw.send(Told::Shown(document, frame, wants)).is_ok()
+                    draw.send(Draws::Shown(document, frame, wants)).is_ok()
                 }
                 message => to.send(message).is_ok(),
             };
@@ -75,7 +76,20 @@ fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Told>>) {
     }
 }
 
-fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>, files: &Arc<Files>) -> ! {
+/// Says what a page did on the visit.
+fn say_did(requests: &mut Requests, page: Number, told: Told) {
+    match told {
+        Told::Did(document, did) => {
+            let document = requests.document(page, document);
+            records::said(document, did.map(|did| *did))
+                .iter()
+                .for_each(say);
+        }
+        Told::Gone(number) => requests.gone(page, number).iter().for_each(say),
+    }
+}
+
+fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Draws>>, files: &Arc<Files>) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
@@ -158,7 +172,7 @@ fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>, files: &Arc<Fil
                 for (number, of) in &mut documents {
                     let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
                     if let Some((at, picture)) = picture {
-                        let told = Told::Page(*number, at, picture);
+                        let told = Draws::Page(*number, at, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");
@@ -174,19 +188,21 @@ fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>, files: &Arc<Fil
                 let asks = of.asks();
                 let mut did = of.did().into_iter();
                 let mut done = 0;
-                let mut say_did = |did| records::said(document, did).iter().for_each(say);
                 for ask in asks {
-                    did.by_ref().take(ask.behind - done).for_each(&mut say_did);
+                    let before = did.by_ref().take(ask.behind - done);
+                    before.for_each(|did| say_did(&mut requests, document, did));
                     done = ask.behind;
                     match requests.ask(document, &ask) {
-                        Some(messages) => messages.iter().for_each(say),
-                        None => {
+                        Asks::Zone(messages) => messages.iter().for_each(say),
+                        Asks::Waits => {}
+                        Asks::Came(came) => of.came(ask.number, came),
+                        Asks::Unsaid => {
                             say(&gap("a request that no message holds").of(document));
                             of.came(ask.number, Came::Unsent);
                         }
                     }
                 }
-                did.for_each(say_did);
+                did.for_each(|did| say_did(&mut requests, document, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
                 let (records, sightings) = of.records();

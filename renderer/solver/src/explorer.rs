@@ -27,7 +27,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
 use renderer_page::source::source as source_of;
-use renderer_page::{Faces, Happened, Pages, ReadsImage, Rest, Visit};
+use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -293,7 +293,7 @@ pub struct End {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Did {
     /// In its document.
-    Here(Happened),
+    Here(Noted),
     Left(Left),
 }
 

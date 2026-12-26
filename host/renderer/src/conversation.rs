@@ -4,7 +4,9 @@ use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step};
-use apiclient_messages::{Document, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame};
+use apiclient_messages::{
+    Destination, Document, End, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
+};
 use std::collections::{HashMap, HashSet};
 
 /// How a renderer broke the conversation.
@@ -56,7 +58,7 @@ pub enum Heard {
 
 /// What is being said in more than one message, which nothing else comes between.
 enum Half {
-    Asking(Asking),
+    Asking(Box<Asking>),
     Long(Document, Vec<u8>),
 }
 
@@ -77,9 +79,13 @@ pub struct Conversation {
     /// Those of which it runs the visit alone, and those of which it runs all paths.
     paths: HashMap<Document, Paths>,
     half: Option<Half>,
+    /// The page that each document of a frame is in, by the number of its own document.
+    pages: HashMap<Document, Document>,
     /// The number of the last request, and those that have no answer yet.
     last: Request,
-    open: HashSet<Request>,
+    open: HashMap<Request, Open>,
+    /// Those whose documents its frames show from other renderers, by the documents that asked.
+    far: HashMap<Request, Document>,
     /// The number of its last question about fonts, those that have no answer yet, and the files it was given and has not asked for.
     last_ask: u32,
     asks: HashSet<u32>,
@@ -88,6 +94,13 @@ pub struct Conversation {
     frames: HashMap<Document, [u32; 2]>,
     /// How many inputs each document was given.
     inputs: HashMap<Document, u32>,
+}
+
+/// A request without its answer: who asked, and whether for the document of a frame, with the number that this has once it is there.
+struct Open {
+    document: Document,
+    is_frames: bool,
+    comes: Option<Document>,
 }
 
 /// What a renderer did with a font file that it knows.
@@ -105,13 +118,38 @@ impl Conversation {
             ToRenderer::Answered { request, .. }
             | ToRenderer::AnswerHeader { request, .. }
             | ToRenderer::AnswerBytes { request, .. } => {
-                assert!(self.open.contains(request), "{request:?} has its answer");
+                let open = self.open.get(request).expect("it has its answer");
+                assert_eq!(open.is_frames, open.comes.is_some(), "of a frame alone");
                 return;
             }
-            ToRenderer::Ended { request, .. } => {
-                assert!(self.open.remove(request), "{request:?} has its answer");
+            ToRenderer::FrameIs { request, document } => {
+                let is_known = self.documents.contains_key(document);
+                assert!(
+                    !is_known && !self.pages.contains_key(document),
+                    "{document:?}"
+                );
+                let open = self.open.get_mut(request).expect("it has its answer");
+                assert!(open.is_frames && open.comes.is_none(), "{message:?}");
+                open.comes = Some(*document);
                 return;
             }
+            ToRenderer::Ended { request, end, .. } => {
+                let open = self.open.remove(request).expect("it has its answer");
+                match (end, open.comes) {
+                    (End::Whole, Some(document)) => {
+                        let page = self.page(open.document);
+                        self.pages.insert(document, page);
+                    }
+                    (End::Elsewhere, comes) => {
+                        assert!(open.is_frames && comes.is_none(), "{message:?}");
+                        self.far.insert(*request, open.document);
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            // It may be gone by what the renderer said meanwhile.
+            ToRenderer::FrameLoaded { .. } => return,
             ToRenderer::Face { ask, font } => {
                 assert!(self.asks.remove(ask), "the question {ask} has its answer");
                 if let Some(font) = font {
@@ -200,7 +238,10 @@ impl Conversation {
     /// goes once it is done.
     fn judge_size(&mut self, message: &ToHost) -> Result<(), Broken> {
         let size = match message {
-            ToHost::AskBytes { .. } | ToHost::Resting { .. } | ToHost::Drawn { .. } => 0,
+            ToHost::AskBytes { .. }
+            | ToHost::Resting { .. }
+            | ToHost::Drawn { .. }
+            | ToHost::FrameGone { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -229,8 +270,10 @@ impl Conversation {
                     document,
                     request,
                     way: Way { forced, pinned },
+                    ref destination,
                     ..
                 } => {
+                    let is_frames = *destination == Destination::Frame;
                     self.judge(document, &message)?;
                     if forced || pinned {
                         self.judge_paths(document, Paths::All)?;
@@ -239,7 +282,13 @@ impl Conversation {
                         return Err(Broken::Request(request));
                     }
                     self.last = request;
-                    Half::Asking(Asking::new(message)?)
+                    let open = Open {
+                        document,
+                        is_frames,
+                        comes: None,
+                    };
+                    self.open.insert(request, open);
+                    Half::Asking(Box::new(Asking::new(message)?))
                 }
                 ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. } => {
                     return Err(Broken::Request(request));
@@ -263,6 +312,14 @@ impl Conversation {
                     self.judge(document, &message)?;
                     return self.part(document, Vec::new(), &message);
                 }
+                ToHost::FrameGone { document, request } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
+                    if self.far.remove(&request) != Some(document) {
+                        return Err(Broken::Request(request));
+                    }
+                    return Ok(Some(Heard::Said(message)));
+                }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
@@ -274,7 +331,6 @@ impl Conversation {
         };
         match half {
             Half::Asking(asking) if asking.is_whole() => {
-                self.open.insert(asking.request());
                 Ok(Some(Heard::Asked(Box::new(asking.whole()))))
             }
             half => {
@@ -340,16 +396,26 @@ impl Conversation {
         Ok(())
     }
 
+    /// The page that a document is in, which is itself but for that of a frame.
+    fn page(&self, document: Document) -> Document {
+        self.pages.get(&document).copied().unwrap_or(document)
+    }
+
     /// Whether it runs these paths of a document that it was given.
     fn judge_paths(&self, document: Document, paths: Paths) -> Result<(), Broken> {
-        let is_its = self.paths.get(&document) == Some(&paths);
+        let is_its = self.paths.get(&self.page(document)) == Some(&paths);
         is_its.then_some(()).ok_or(Broken::Paths(document))
     }
 
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
+        // The document of a frame does not rest by itself.
+        let page = match message {
+            ToHost::Resting { .. } => document,
+            _ => self.page(document),
+        };
         let state = self
             .documents
-            .get_mut(&document)
+            .get_mut(&page)
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
             // A page is painted at rest as well, and its picture may lack something.
@@ -375,7 +441,8 @@ mod tests {
     use super::*;
     use apiclient_messages::picture::Area;
     use apiclient_messages::{
-        Bytes, Cache, Credentials, Destination, End, List, Mode, On, Redirect, Str, Waits, Way,
+        Bytes, Cache, Credentials, Destination, End, FrameOf, List, Mode, On, Redirect, Str, Waits,
+        Way,
     };
 
     /// Document 1 has its bytes and is visited, and document 2 waits for more and is solved.
@@ -422,7 +489,55 @@ mod tests {
             redirect: Redirect::Follow,
             destination: Destination::None,
             is_prefetch: false,
+            frame: None,
             integrity: Str::new("").unwrap(),
+            headers,
+            bytes,
+        }
+    }
+
+    fn frame_goes(document: u32, request: u32) -> ToHost {
+        let ToHost::Ask {
+            document,
+            request,
+            way,
+            at,
+            method,
+            address,
+            credentials,
+            cache,
+            redirect,
+            is_prefetch,
+            integrity,
+            headers,
+            bytes,
+            ..
+        } = ask(document, request, 0, None)
+        else {
+            unreachable!("it is one");
+        };
+        let empty = Str::new("").unwrap();
+        ToHost::Ask {
+            document,
+            request,
+            way,
+            at,
+            method,
+            address,
+            mode: Mode::Navigate,
+            credentials,
+            cache,
+            redirect,
+            destination: Destination::Frame,
+            is_prefetch,
+            frame: Some(FrameOf {
+                name: Str::new("").unwrap(),
+                sandbox: None,
+                allow: Str::new("").unwrap(),
+                policy: empty,
+                replaces: true,
+            }),
+            integrity,
             headers,
             bytes,
         }
@@ -692,6 +807,72 @@ mod tests {
         conversation.say(&ended(1));
         let again = std::panic::AssertUnwindSafe(|| conversation.say(&ended(1)));
         assert!(std::panic::catch_unwind(again).is_err());
+    }
+
+    /// The document of a frame is spoken of once all of it came, by the paths and the state of its page.
+    #[test]
+    fn a_document_of_a_frame_is_one_of_its_page() {
+        let mut conversation = conversation();
+        let hear = |conversation: &mut Conversation, message| conversation.hear(&frame(&message)).1;
+        let is = ToRenderer::FrameIs {
+            request: Request(1),
+            document: Document(3),
+        };
+        assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
+        conversation.say(&is);
+        assert_eq!(
+            hear(&mut conversation, gap(3)),
+            Err(Broken::Unknown(Document(3)))
+        );
+        conversation.say(&ended(1));
+        for message in [gap(3), frame_goes(3, 2), resting(1)] {
+            assert_eq!(hear(&mut conversation, message), Ok(()));
+        }
+        assert_eq!(
+            hear(&mut conversation, threw(3)),
+            Err(Broken::Order(Document(3)))
+        );
+        assert_eq!(
+            hear(&mut conversation, resting(3)),
+            Err(Broken::Unknown(Document(3)))
+        );
+    }
+
+    /// What a frame shows from another renderer is named by who asked for it, until no frame shows it.
+    #[test]
+    fn a_far_document_is_named_by_its_request() {
+        let mut conversation = conversation();
+        let hear = |conversation: &mut Conversation, message| conversation.hear(&frame(&message)).1;
+        let gone = |document, request| ToHost::FrameGone {
+            document: Document(document),
+            request: Request(request),
+        };
+        let wrong = |request| Err(Broken::Request(Request(request)));
+        assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
+        assert_eq!(hear(&mut conversation, gone(1, 1)), wrong(1));
+        conversation.say(&ToRenderer::Ended {
+            request: Request(1),
+            end: End::Elsewhere,
+            took: 0,
+        });
+        // The other document is one of all paths.
+        assert_eq!(
+            hear(&mut conversation, gone(2, 1)),
+            Err(Broken::Paths(Document(2)))
+        );
+        let mut conversation = self::conversation();
+        assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
+        conversation.say(&ToRenderer::Ended {
+            request: Request(1),
+            end: End::Elsewhere,
+            took: 0,
+        });
+        assert_eq!(hear(&mut conversation, gone(1, 1)), Ok(()));
+        conversation.say(&ToRenderer::FrameLoaded {
+            request: Request(1),
+            took: 5,
+        });
+        assert_eq!(hear(&mut conversation, gone(1, 1)), wrong(1));
     }
 
     /// The messages of an answer: what no message holds has failed, and is never cut.
