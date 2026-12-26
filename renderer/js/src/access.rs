@@ -33,9 +33,9 @@ record! {
 
 impl Lexical {
     /// Of a binding that another module exports, for the cell of the name that imports it.
-    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u16) -> Value {
+    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u32) -> Value {
         let (r, new) = mem.make::<Lexical>(0);
-        (new.constant, new.index, new.home) = (1, index.into(), home);
+        (new.constant, new.index, new.home) = (1, index, home);
         Value::handle::<{ tag::STATE }, _>(r)
     }
 }
@@ -47,7 +47,7 @@ pub fn imported(mem: &Mem, cell: Value) -> Value {
     match cell.as_handle::<{ tag::STATE }, Lexical>() {
         Some(r) => {
             let of = mem.get(r);
-            Environment::get(mem, of.home, of.index as u16)
+            Environment::get(mem, of.home, of.index)
         }
         None => cell,
     }
@@ -553,7 +553,7 @@ impl Interpreter<'_> {
     ) -> Slow<Value> {
         if let Some(r) = self.lexical(mem, name) {
             let of = mem.get(r);
-            let value = Environment::get(mem, of.home, of.index as u16);
+            let value = Environment::get(mem, of.home, of.index);
             if value == Value::HOLE {
                 return Err(Leave::Throw(self.early(mem, Value::name(name.0))));
             }
@@ -599,7 +599,7 @@ impl Interpreter<'_> {
     ) -> Slow<()> {
         if let Some(r) = self.lexical(mem, name) {
             let of = mem.get(r);
-            let (home, index, constant) = (of.home, of.index as u16, of.constant != 0);
+            let (home, index, constant) = (of.home, of.index, of.constant != 0);
             if Environment::get(mem, home, index) == Value::HOLE {
                 return Err(Leave::Throw(self.early(mem, Value::name(name.0))));
             }
@@ -679,7 +679,7 @@ impl Interpreter<'_> {
         mem: &mut Mem,
         name: Name,
         home: Ref<Environment>,
-        index: u16,
+        index: u32,
         constant: bool,
     ) -> Slow<()> {
         let key = Key::Name(name);
@@ -691,7 +691,7 @@ impl Interpreter<'_> {
             return Err(self.declared(mem, name));
         }
         let (r, new) = mem.make::<Lexical>(0);
-        (new.constant, new.index, new.home) = (u16::from(constant), u32::from(index), home);
+        (new.constant, new.index, new.home) = (u16::from(constant), index, home);
         let lexicals = mem.get(self.realm).lexicals;
         let v = Value::handle::<{ tag::STATE }, _>(r);
         self.add(mem, lexicals, key, v, PLAIN);

@@ -574,24 +574,24 @@ impl Environment {
     }
 
     #[inline(always)]
-    pub fn get(mem: &Mem, r: Ref<Environment>, index: u16) -> Value {
+    pub fn get(mem: &Mem, r: Ref<Environment>, index: u32) -> Value {
         if (index as usize) < Self::NEAR {
             mem.get(r).cells[index as usize]
         } else {
             Self::far(mem, r)
                 .0
-                .get(mem, u32::from(index) - Self::NEAR as u32)
+                .get(mem, index - Self::NEAR as u32)
                 .unwrap_or_default()
         }
     }
 
     #[inline(always)]
-    pub fn set(mem: &mut Mem, r: Ref<Environment>, index: u16, value: Value) {
+    pub fn set(mem: &mut Mem, r: Ref<Environment>, index: u32, value: Value) {
         if (index as usize) < Self::NEAR {
             mem.edit(r).cells[index as usize] = value;
         } else {
             let (list, _) = Self::far(mem, r);
-            list.set(mem, u32::from(index) - Self::NEAR as u32, value);
+            list.set(mem, index - Self::NEAR as u32, value);
         }
     }
 

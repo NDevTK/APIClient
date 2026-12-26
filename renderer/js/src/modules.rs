@@ -91,7 +91,7 @@ fn module_of(v: Value) -> Ref<Module> {
 #[derive(Clone, Copy, PartialEq)]
 enum Resolved {
     /// A cell of a module's environment.
-    Binding(Ref<Module>, u16),
+    Binding(Ref<Module>, u32),
     Namespace(Ref<Module>),
 }
 
@@ -394,7 +394,7 @@ impl<'s> Interpreter<'s> {
             let (home, index) = match resolved {
                 Resolved::Binding(of, index) => {
                     let environment = mem.get(of).environment;
-                    (environment, Value::int(index.into()))
+                    (environment, Value::int(index as i32))
                 }
                 Resolved::Namespace(of) => (handle(of), Value::HOLE),
             };
@@ -416,7 +416,7 @@ impl<'s> Interpreter<'s> {
         let map = exports_of(mem, r);
         let entry = Map::get(self.store, mem, map, Value::name(name.0))?;
         let value = match entry.beside.as_int() {
-            Some(index) => Environment::get(mem, environment_of(entry.value), index as u16),
+            Some(index) => Environment::get(mem, environment_of(entry.value), index as u32),
             None => self.namespace(mem, module_of(entry.value)),
         };
         Some(Property::of_export(self, mem, name, value))

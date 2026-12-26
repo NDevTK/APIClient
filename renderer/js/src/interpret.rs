@@ -157,6 +157,24 @@ pub struct Interpreter<'s> {
     pub seed: u64,
 }
 
+/// The keys that a rest leaves out, in so many cells or in an array.
+#[cold]
+fn left_out(mem: &Mem, frame: &[Value; FRAME], at: (Reg, u8), work: &mut Work) -> Vec<Value> {
+    let (keys, count) = at;
+    if count != SPREADS {
+        return frame[keys as usize..][..count as usize].to_vec();
+    }
+    let keys = elements_of(mem, frame[keys as usize]);
+    work.charge(u64::from(keys.len() / 8));
+    (0..keys.len()).filter_map(|i| keys.get(mem, i)).collect()
+}
+
+/// The elements of an array that only the code itself has.
+fn elements_of(mem: &Mem, array: Value) -> List {
+    let r = array.as_object().expect("an array that the code made");
+    mem.get(array_elements(mem.get(r))).list
+}
+
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
         let ordinary = ShapeId::root(0);
@@ -578,6 +596,54 @@ impl<'s> Interpreter<'s> {
             if first {
                 return false;
             }
+        }
+    }
+
+    /// The instructions of a function that has more of something than a frame has cells.
+    #[cold]
+    #[inline(never)]
+    fn wide(&mut self, mem: &mut Mem, frame: &mut [Value; FRAME], op: Op, work: &mut Work) {
+        match op {
+            Op::Argument { to, array, index } => {
+                let elements = elements_of(mem, frame[array as usize]);
+                let v = elements.get(mem, index).unwrap_or(Value::UNDEFINED);
+                frame[to as usize] = v;
+            }
+            Op::ArgumentsFrom { to, array, from } => {
+                let elements = elements_of(mem, frame[array as usize]);
+                work.charge(u64::from(elements.len() / 8));
+                let left = (from..elements.len()).filter_map(|i| elements.get(mem, i));
+                let left: Vec<Value> = left.collect();
+                let list = List::default().extend(mem, left);
+                frame[to as usize] = self.array(mem, list);
+            }
+            Op::Spill {
+                from,
+                count,
+                value,
+                to,
+            } => {
+                let value = frame[value as usize];
+                let cells = &frame[from as usize..][..count as usize];
+                let kept = List::default().extend(mem, cells.iter().copied());
+                frame[from as usize] = Row::value(Row::of(mem, kept));
+                frame[to as usize] = value;
+            }
+            Op::Unspill {
+                from,
+                count,
+                value,
+                to,
+            } => {
+                let value = frame[value as usize];
+                let kept = mem.get(Row::at(frame[from as usize])).cells;
+                for i in 0..count {
+                    let cell = kept.get(mem, u32::from(i));
+                    frame[usize::from(from + i)] = cell.expect("a cell that was kept");
+                }
+                frame[to as usize] = value;
+            }
+            op => unreachable!("{op:?} is no such instruction"),
         }
     }
 
@@ -1136,6 +1202,13 @@ impl<'s> Interpreter<'s> {
                     share(mem, r, at!(cell::ENVIRONMENT), parameter, index);
                     made!();
                 }
+                Op::Argument { .. }
+                | Op::ArgumentsFrom { .. }
+                | Op::Spill { .. }
+                | Op::Unspill { .. } => {
+                    self.wide(mem, frame, op, work);
+                    made!();
+                }
                 Op::BigInt { to, site } => {
                     let digits = code.sites[site as usize].name;
                     at!(to) = bigint::of_literal(store, mem, digits);
@@ -1157,6 +1230,7 @@ impl<'s> Interpreter<'s> {
                     constant,
                 } => {
                     let name = code.sites[site as usize].name;
+                    let index = at!(index).as_int().expect("a cell's number") as u32;
                     let home = environment_of(at!(cell::ENVIRONMENT));
                     done!(self.declare_lexical(mem, name, home, index, constant));
                     made!();
@@ -1444,7 +1518,7 @@ impl<'s> Interpreter<'s> {
                 Op::CopyRest {
                     from, keys, count, ..
                 } => {
-                    let keys = &frame[keys as usize..keys as usize + count as usize];
+                    let keys = left_out(mem, frame, (keys, count), work);
                     let keys: Vec<Value> = keys.iter().map(|v| self.key(mem, *v).kept()).collect();
                     let list = List::default().extend(mem, keys);
                     let left_out = Row::value(Row::of(mem, list));

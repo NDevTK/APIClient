@@ -1,7 +1,7 @@
 //! ECMAScript §8.6.2 Runtime Semantics: BindingInitialization and §13.15.5 Destructuring Assignment.
 
 use super::{Emitter, NO_JUMP, Task};
-use renderer_content::code::{Op, Reg};
+use renderer_content::code::{Op, Reg, SPREADS};
 use renderer_content::store::Name;
 use renderer_content::tree::{At, List, Node};
 use renderer_heap::Value;
@@ -14,11 +14,25 @@ pub(super) struct Apart {
     pub at: u32,
     /// The cell of the value, or the first of its iterator.
     pub from: Reg,
-    /// The first cell of the keys met so far, where a rest leaves them out.
-    pub keys: Option<Reg>,
+    /// Where the keys met so far are that a rest leaves out.
+    pub keys: Keys,
     /// Whether the targets get their first value.
     pub declares: bool,
 }
+
+/// The keys that an object pattern met before its rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Keys {
+    /// Nobody asks for them.
+    None,
+    /// In the cells from this one on.
+    Cells(Reg),
+    /// In the array in the cell.
+    Array(Reg),
+}
+
+/// Keys that lie in cells.
+const KEYS: u32 = 16;
 
 impl Emitter<'_> {
     /// Gives the targets of a pattern what the value has for them.
@@ -32,13 +46,23 @@ impl Emitter<'_> {
                     .checked_sub(1)
                     .map(|i| self.items(list)[i as usize]);
                 let rest = last.is_some_and(|at| matches!(self.node(at), Node::Rest(_)));
-                let keys = rest.then(|| {
-                    let first = self.free;
-                    (1..list.count).for_each(|_| {
-                        self.take();
-                    });
-                    first as Reg
-                });
+                let keys = match list.count - u32::from(rest) {
+                    _ if !rest => Keys::None,
+                    0 => Keys::Cells(0),
+                    count @ ..=KEYS => {
+                        let first = self.take();
+                        (1..count).for_each(|_| {
+                            self.take();
+                        });
+                        Keys::Cells(first)
+                    }
+                    _ => {
+                        let to = self.take();
+                        let (from, count) = (to, 0);
+                        self.emit(Op::Array { to, from, count });
+                        Keys::Array(to)
+                    }
+                };
                 let apart = Apart {
                     list,
                     at: 0,
@@ -56,7 +80,7 @@ impl Emitter<'_> {
                     list,
                     at: 0,
                     from: iterator,
-                    keys: None,
+                    keys: Keys::None,
                     declares,
                 };
                 let is_async = false;
@@ -67,13 +91,12 @@ impl Emitter<'_> {
                         iterator,
                         jump: NO_JUMP,
                         is_async,
+                        from,
                     },
                     Task::Place(from),
                     Task::Item(apart),
-                    Task::Place(to),
-                    Task::EndLoop,
                 ]);
-                tasks.extend(self.closes(iterator, is_async, [from, to, at], saved, thrown));
+                tasks.extend(self.closes(iterator, is_async, [to, at], saved, thrown));
                 tasks.extend([
                     Task::Close {
                         iterator,
@@ -100,28 +123,36 @@ impl Emitter<'_> {
             Node::Rest(target) => {
                 let place = self.target(target, apart.declares, &mut tasks);
                 let to = self.take();
+                let (keys, count) = match apart.keys {
+                    Keys::Cells(first) => (first, apart.at as u8),
+                    Keys::Array(array) => (array, SPREADS),
+                    Keys::None => unreachable!("the rest is the last part"),
+                };
                 tasks.push(Task::Emit(Op::CopyRest {
                     to,
                     from: object,
-                    keys: apart.keys.unwrap_or(0),
-                    count: apart.at as u8,
+                    keys,
+                    count,
                 }));
                 self.give(target, place, to, apart.declares, &mut tasks);
             }
             Node::Property { key, value, .. } => {
                 // The key is converted before the target is looked at.
-                let kept = apart.keys.map(|keys| keys + apart.at as Reg);
                 let name = match self.node(key) {
                     Node::Text(name) if self.store.index(name).is_none() => Some(name),
                     _ => None,
                 };
-                let key_cell = match (kept, name) {
-                    (Some(kept), _) => kept,
-                    (None, Some(_)) => 0,
-                    (None, None) => self.take(),
+                let key_cell = match (apart.keys, name) {
+                    (Keys::Cells(first), _) => first + apart.at as Reg,
+                    (Keys::None, Some(_)) => 0,
+                    _ => self.take(),
                 };
-                if kept.is_some() || name.is_none() {
+                if apart.keys != Keys::None || name.is_none() {
                     self.key(key, key_cell, &mut tasks);
+                }
+                if let Keys::Array(array) = apart.keys {
+                    let value = key_cell;
+                    tasks.push(Task::Emit(Op::Push { array, value }));
                 }
                 let (target, default) = self.with_default(value);
                 let place = self.target(target, apart.declares, &mut tasks);

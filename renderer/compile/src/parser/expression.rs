@@ -855,13 +855,23 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn argument(&mut self, work: &mut Work, start: u32, to: Arguments) -> Step {
         if self.is(mark(")")) {
-            let arguments = self.list(start, work);
+            let arguments = self.call_list(start, work)?;
             self.apply(to, arguments);
             return self.advance();
         }
         let arguments = to;
         self.plan(&[Goal::ArgumentNext, Goal::Argument { start, arguments }]);
         self.spread_or_one(false)
+    }
+
+    /// The arguments of a call, of which Chrome 159 takes no more than of parameters.
+    fn call_list(&mut self, start: u32, work: &mut Work) -> Result<List, SyntaxError> {
+        let list = self.list(start, work);
+        if list.count > super::MOST_GIVEN {
+            let what = "Too many arguments in function call (only 65525 allowed)";
+            self.error(what)?;
+        }
+        Ok(list)
     }
 
     /// An AssignmentExpression, or one behind `...`.
@@ -1042,7 +1052,7 @@ impl<U: Unit> Parser<U> {
         }
         if paren.is_async {
             let callee = self.reference(Name::ASYNC, paren.from)?;
-            let arguments = self.list(paren.start, work);
+            let arguments = self.call_list(paren.start, work)?;
             self.push(Node::Call { callee, arguments }, paren.from);
         } else {
             if self.start() > paren.start + 1 {
