@@ -48,6 +48,12 @@ impl Rounded {
         Rounded { rect, radii }
     }
 
+    /// With this radius at every corner.
+    pub fn alike(rect: Rect, radius: f32) -> Rounded {
+        let radii = [[radius; 2]; 4];
+        Rounded { rect, radii }.within()
+    }
+
     /// css-break-3 §5.4 `box-decoration-break: slice`: no corner is round where the box goes on in another line.
     pub fn cut(&mut self, [begins, ends]: [bool; 2]) {
         for (corner, is_there) in [begins, ends, ends, begins].into_iter().enumerate() {
@@ -91,6 +97,36 @@ impl Rounded {
             }
         });
         Rounded { rect, radii }
+    }
+
+    /// The same corners for a rectangle that is somewhere else.
+    pub fn with(self, rect: Rect) -> Rounded {
+        Rounded { rect, ..self }
+    }
+
+    /// css-backgrounds-3 §6.1.1: the edge so far around this one. A small radius becomes larger by less, so that a sharp corner stays
+    /// one, as FloatRoundedRect::OutsetForMarginOrShadow has it.
+    pub fn outside(self, by: f32) -> Rounded {
+        if by <= 0.0 {
+            return self.inside([-by; 4]);
+        }
+        let Rounded { rect, radii } = self;
+        let radii = radii.map(|radius| {
+            radius.map(|r| match r < by {
+                true => {
+                    let less = r / by - 1.0;
+                    r + by * (1.0 + less * less * less)
+                }
+                false => r + by,
+            })
+        });
+        let rect = Rect::new(
+            rect.left - by,
+            rect.top - by,
+            rect.right + by,
+            rect.bottom + by,
+        );
+        Rounded { rect, radii }.within()
     }
 
     pub fn is_square(&self) -> bool {

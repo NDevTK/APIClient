@@ -233,4 +233,22 @@ impl Source for Styled<'_> {
             _ => renderer_layout::tree::natural(store, mem, element),
         }
     }
+
+    fn value(&mut self, element: Ref<Node>) -> Vec<u16> {
+        let (store, mem) = (&self.page.store, &self.page.world.mem);
+        let name = store.text(mem.get(element).name().local()).to_string();
+        let inside = |r| renderer_layout::fields::label(store, mem, r);
+        match &name[..] {
+            "textarea" => inside(element),
+            "select" => {
+                let is_one = |r: &Ref<Node>| mem.get(*r).is_a(renderer_dom::Kind::Element);
+                let first = renderer_dom::node::children(mem, element).find(is_one);
+                first.map_or(Vec::new(), inside)
+            }
+            _ => {
+                let value = attributes::get(mem, element, QName::plain(store.name("value")));
+                value.map_or(Vec::new(), |value| text::units(store, mem, value))
+            }
+        }
+    }
 }

@@ -13,7 +13,7 @@ use renderer_heap::World;
 use renderer_layout::lines::There;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-use renderer_paint::{Page, Painted, Painter};
+use renderer_paint::{Caret, Page, Painted, Painter};
 use renderer_web::boxes::{self, View};
 use renderer_web::{document, sheets};
 use std::task::Poll;
@@ -106,6 +106,7 @@ impl Pages<'_> {
         let styled = sheets::styled(interpreter, &mut world.mem);
         let mem = &world.mem;
         let of = mem.get(world.anchor::<crate::Page>()).document;
+        let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
@@ -114,6 +115,8 @@ impl Pages<'_> {
             let window = view.window();
             let size = [0, 1].map(|axis: usize| whole(window.area[axis].max(window.size[axis])));
             let page = Page {
+                caret: boxes::caret(store, mem, of).map(|(of, at)| Caret { of, at }),
+                look: &|r| boxes::look(store, mem, r),
                 laid: view.laid(),
                 body: document::body(mem, of).some(),
                 canvas: Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32),

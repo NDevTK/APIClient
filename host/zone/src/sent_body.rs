@@ -3,8 +3,9 @@
 //! is one text, and one that is no text is its bytes. The bytes are the page's, so nothing here recurses to a depth or
 //! asserts on them.
 
-use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Span};
+use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue};
 use apiclient_view::surface::{Body, BodyContent, Domain};
+use apiclient_view::unknown::Span;
 use mime_sniff::MimeType;
 
 /// What the page wrote as a leaf: no part of it is an unknown.
@@ -12,10 +13,7 @@ fn leaf(kind: LeafKind, text: String) -> NodeValue {
     NodeValue::Leaf(Box::new(Leaf {
         kind,
         example_kind: None,
-        spans: vec![Span {
-            text: Some(text),
-            unknown: None,
-        }],
+        spans: vec![Span::own(text)],
         domain: Domain::default(),
         others: Vec::new(),
     }))

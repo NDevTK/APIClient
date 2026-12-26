@@ -10,7 +10,7 @@ use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{
     Basis, GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
 };
-use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provenance};
+use apiclient_view::surface::{Body, BodyContent, Domain, Example, Location, Param, Provenance};
 use url::Url;
 
 use crate::operation::Stated;
@@ -54,11 +54,11 @@ fn kind_of(x: &Exchange) -> RequestKind {
     }
 }
 
-fn param(name: &str, location: &str, value: &str) -> Param {
+fn param(name: &str, location: Location, value: &str) -> Param {
     Param {
         name: name.to_owned(),
-        location: location.to_owned(),
-        value_class: "concrete".to_owned(),
+        location,
+        unknown: None,
         examples: vec![example(value)],
         domain: Domain::default(),
     }
@@ -71,7 +71,7 @@ fn query(q: Option<&str>) -> Vec<Param> {
         .filter(|p| !p.is_empty())
         .map(|p| {
             let (name, value) = p.split_once('=').unwrap_or((p, ""));
-            param(name, "query", value)
+            param(name, Location::Query, value)
         })
         .collect()
 }
@@ -99,7 +99,7 @@ fn path_params(template: &[Part], address: &str) -> Vec<Param> {
                     .and_then(|v| v.strip_suffix(&**behind));
                 let own =
                     own.expect("an address of the template holds the bytes around its unknown");
-                Some(param(name, "path", own))
+                Some(param(name, Location::Path, own))
             }
         })
         .collect()
@@ -121,7 +121,7 @@ enum Place {
 
 impl Place {
     fn of(p: &Param) -> Place {
-        if p.location == "path" {
+        if p.location == Location::Path {
             Place::Path
         } else {
             Place::Query
@@ -550,7 +550,7 @@ pub mod tests {
         assert!(!add(&mut e, at(8), None));
         let p = &e.row.requests[0].params[0];
         let values: Vec<&str> = p.examples.iter().map(|e| e.text.as_str()).collect();
-        assert_eq!((p.name.as_str(), p.location.as_str()), ("users id", "path"));
+        assert_eq!((p.name.as_str(), p.location), ("users id", Location::Path));
         assert_eq!(values, ["8", "7"]);
     }
 

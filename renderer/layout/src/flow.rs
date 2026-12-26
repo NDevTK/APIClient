@@ -6,10 +6,11 @@
 //! each of the others. Absence shows as: a page whose columns stand one below the other.
 
 use crate::away::{Placed, Placing, Waits};
+use crate::fields::Field;
 use crate::form;
 use crate::fragment::{Away, Fragment, FragmentId, Line, Loose, Parts, Piece, Point, Shows, Strut};
 use crate::grid::{self, Drawn};
-use crate::lines::{Boxed, Breaker, Faces, Measured, aligned, intrinsic};
+use crate::lines::{Boxed, Breaker, Faces, Measured, aligned, intrinsic, line_height};
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
@@ -516,6 +517,13 @@ impl Layouter {
                     self.lay(run, *kid, space);
                     return;
                 }
+                if let Some(field) = &node.field {
+                    let rows = field.rows.map(|rows| {
+                        let line = line_height(faces.metrics(&node.text), &node.text);
+                        line.times(rows as f32)
+                    });
+                    state.settle(field, layout.space, rows);
+                }
                 let content = state.down;
                 state.finish(layout.space, content, None)
             }
@@ -566,7 +574,12 @@ impl Layouter {
                     boxes: &state.boxes,
                 };
                 let mut broken = breaker.lines(faces);
-                let corner = [state.edges[LEFT], state.edges[TOP]];
+                let mut corner = [state.edges[LEFT], state.edges[TOP]];
+                if node.field.as_ref().is_some_and(|field| field.is_middle) {
+                    let around = state.edges[TOP] + state.edges[BOTTOM] + state.bars[1];
+                    let height = state.outer_height(layout.space, broken.height + around) - around;
+                    corner[1] += (height - broken.height).or_zero().half();
+                }
                 for line in &mut broken.lines {
                     line.top += corner[1];
                     line.baseline += corner[1];
@@ -724,7 +737,9 @@ impl Layouter {
             .filter(|_| is_open)
             .and_then(|height| form::by_ratio(style, &edges, 0, height));
         let holds = by_ratio.is_some() && form::holds_content(style, 0);
-        let asks = space.fits && by_ratio.is_none() && style.size[0] == Size::Auto
+        // A field is as wide as it is by itself, be it a block or not.
+        let fits = space.fits || node.field.is_some();
+        let asks = fits && by_ratio.is_none() && style.size[0] == Size::Auto
             || holds
             || [&style.size[0], &style.least[0], &style.most[0]]
                 .into_iter()
@@ -744,7 +759,7 @@ impl Layouter {
             Size::Of(length) => Some(bordered(style, length.get(space.width), across)),
         };
         let width = by_ratio.or(of(&style.size[0]));
-        let width = width.unwrap_or(if space.fits { fitting } else { rest });
+        let width = width.unwrap_or(if fits { fitting } else { rest });
         let further = match is_open && by_ratio.is_none() {
             true => form::widths(style, &edges, space),
             false => [holds.then_some(content[0]), None],
@@ -802,6 +817,29 @@ impl Layouter {
         faces: &mut dyn Faces,
     ) {
         let node = contents.get(measure.id);
+        if let Some(Field {
+            columns: Some(columns),
+            ..
+        }) = node.field
+        {
+            // Chrome 159 adds what the widest character has beyond the others, and room for the scroll bar that may come.
+            let own = faces.metrics(&node.text);
+            let more = if own.average > 0.0 {
+                own.span - own.average
+            } else {
+                0.0
+            };
+            let width = LayoutUnit::of((own.average * columns as f32).ceil() + more);
+            let scrolls = matches!(node.style.overflow[1], Overflow::Auto | Overflow::Scroll);
+            let bar = if scrolls {
+                node.style.bar
+            } else {
+                LayoutUnit::ZERO
+            };
+            self.widths.insert(measure.id, [width + bar; 2]);
+            return;
+        }
+        let widest = node.field.as_ref().and_then(|field| field.widest);
         match &node.content {
             Content::Replaced(natural) => {
                 let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
@@ -822,7 +860,11 @@ impl Layouter {
                 }
             }
             Content::Blocks(kids) => {
-                while let Some(kid) = kids.get(measure.at) {
+                while let Some(kid) = widest
+                    .as_ref()
+                    .filter(|_| measure.at == 0)
+                    .or(kids.get(measure.at))
+                {
                     if !contents.get(*kid).style.is_out_of_flow() {
                         let place = run.stack.len();
                         let widths = self.contribution(&mut run.stack, contents, *kid);
@@ -1038,8 +1080,9 @@ pub(crate) fn replaced_size(
 
 fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
     let style: &BoxStyle = &state.style;
+    let size = replaced_size(style, natural, space, &state.edges);
     Fragment {
-        size: replaced_size(style, natural, space, &state.edges),
+        size,
         parts: Parts::Blocks(Vec::new()),
         bars: [LayoutUnit::ZERO; 2],
         reach: [LayoutUnit::ZERO; 2],
@@ -1051,7 +1094,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         before: state.before,
         behind: Strut::of(margin(style, BOTTOM, space.width)),
         is_through: false,
-        baselines: [None; 2],
+        baselines: [natural.above.map(|above| size[1] - above); 2],
         loose: Vec::new(),
         away: Vec::new(),
         drawn: None,
@@ -1078,6 +1121,28 @@ pub fn left_of(style: &BoxStyle, width: LayoutUnit, whole: LayoutUnit) -> Layout
 }
 
 impl State {
+    /// The text of a field stands where it does, and the field is as high as it is by itself. `rows`: how high that is, where it is not
+    /// that of the text.
+    fn settle(&mut self, field: &Field, space: Space, rows: Option<LayoutUnit>) {
+        let own = self.down - self.edges[TOP];
+        let content = rows.unwrap_or(own);
+        let around = self.edges[TOP] + self.edges[BOTTOM] + self.bars[1];
+        let height = self.outer_height(space, content + around) - around;
+        let shift = match field.is_middle {
+            true => (height - own).half(),
+            false => LayoutUnit::ZERO,
+        };
+        for (at, _) in &mut self.kids {
+            at[1] += shift;
+        }
+        // One without a line in it stands on the line with its content box.
+        let end = field.is_middle.then_some(self.edges[TOP] + height);
+        self.baselines = self.baselines.map(|of| of.map(|of| of + shift).or(end));
+        self.reach[1] += shift;
+        (self.down, self.end) = (self.edges[TOP] + content, Some(self.down));
+        self.is_through = false;
+    }
+
     /// Puts a child below those before it: CSS 2 §8.3.1 Collapsing margins.
     fn place(&mut self, style: &BoxStyle, id: FragmentId, kid: &Fragment) {
         let whole = self.inner.width;

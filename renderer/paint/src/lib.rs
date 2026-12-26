@@ -2,12 +2,16 @@
 //! Appendix E Elaborate description of Stacking Contexts, as the display list that `raster` draws.
 #![forbid(unsafe_code)]
 
+mod background;
 mod border;
+mod control;
 mod corners;
 mod decoration;
 mod glyphs;
+mod gradient;
 mod image;
 mod paint;
+mod shadow;
 mod style;
 
-pub use paint::{Page, Painted, Painter};
+pub use paint::{Caret, Page, Painted, Painter};

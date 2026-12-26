@@ -9,9 +9,10 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Feed, FindingRow, Param, PartKind, Provenance, RecordClass, Row,
-    RowKey,
+    ApiRow, Body, BodyContent, Feed, FindingRow, Location, Param, PartKind, Provenance,
+    RecordClass, Row, RowKey,
 };
+use apiclient_view::unknown::spelled;
 
 use crate::panel_state::{RowRef, RowTone, RowView, Section};
 use crate::poc_steps;
@@ -59,7 +60,10 @@ pub fn attacker_part(a: &ApiRow) -> Option<String> {
         return Some("an attacker can make the page send this".to_owned());
     }
     let r = a.attacker.as_ref()?;
-    let mut parts: Vec<String> = r.address.iter().map(|_| "address".to_owned()).collect();
+    let mut parts: Vec<String> = Vec::new();
+    if !r.address.is_empty() {
+        parts.push("address".to_owned());
+    }
     parts.extend(r.headers.iter().map(|(name, _)| format!("header {name}")));
     if !r.body.is_empty() {
         parts.push("body".to_owned());
@@ -182,7 +186,8 @@ pub fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
     let said = when_sent(a);
-    let mut engine: Vec<&str> = vec![&a.address, &a.partition, &a.door, &r.address];
+    let spelled = spelled(&a.address);
+    let mut engine: Vec<&str> = vec![&spelled, &a.partition, &a.door, &r.address];
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
     for h in &a.headers {
         engine.push(&h.name);
@@ -249,7 +254,7 @@ pub fn finding(f: &FindingRow) -> Record {
         &view.main,
         &said.join("\n"),
         &f.sink,
-        &f.source,
+        &f.sources.join("\n"),
         &f.poc,
         &f.partition,
         "proven",
@@ -283,7 +288,7 @@ fn with_names(main: &str, names: &BTreeSet<&str>) -> String {
 }
 
 fn query_names(params: &[Param]) -> BTreeSet<&str> {
-    let query = params.iter().filter(|p| p.location == "query");
+    let query = params.iter().filter(|p| p.location == Location::Query);
     query.map(|p| p.name.as_str()).collect()
 }
 

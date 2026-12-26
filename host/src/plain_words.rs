@@ -1,7 +1,8 @@
 //! What the solver panel calls the engine's terms: the one table a person's words come from, so a word means one thing on
-//! every tab. The engine's own spelling of a value stands wherever this table does not know it.
+//! every tab. The renderer's own name of a source stands wherever this table does not know it.
 
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
+use apiclient_view::unknown::{How, Unknown};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -60,213 +61,136 @@ pub fn refusal(signal: &str, value: &str) -> String {
     }
 }
 
-/// `%XX` in `s` decoded, or `s` where that is no UTF-8.
-fn percent_decoded(s: &str) -> String {
-    let mut out = Vec::with_capacity(s.len());
-    let mut rest = s.as_bytes();
-    while let Some((&b, tail)) = rest.split_first() {
-        let hex = |k: usize| tail.get(k).and_then(|c| char::from(*c).to_digit(16));
-        match (b, hex(0), hex(1)) {
-            (b'%', Some(h), Some(l)) => {
-                out.push((h * 16 + l) as u8);
-                rest = &tail[2..];
-            }
-            _ => {
-                out.push(b);
-                rest = tail;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+/// The method and the address of the request that a source of this name is the reply to.
+fn replied(name: &str) -> Option<(&str, &str)> {
+    let (_, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
+    request.split_once(' ')
 }
 
-/// What a function of the page answered, `f(ob@1#1).a`, and which field of it, less the engine's names of what it was given.
-fn called(name: &str) -> Option<String> {
-    let (function, rest) = name.split_once('(')?;
-    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
-    if function.is_empty() || !function.chars().all(word) {
-        return None;
-    }
-    let field = rest.rsplit_once(')')?.1.trim_start_matches('.');
-    // `f(…).headers(…).Accept`: what is read of the first answer on the way to the last.
-    let through = rest.split(").").skip(1).filter_map(|p| p.split_once('('));
-    let mut path: Vec<&str> = through.map(|(m, _)| m).collect();
-    path.extend((!field.is_empty()).then_some(field));
-    let of = format!("what the page's function `{function}` answers");
-    Some(if path.is_empty() {
-        of
-    } else {
-        format!("{of}, field {}", path.join("."))
-    })
-}
-
-/// What the engine's name of a source is, a reply's address shown without `origin` where it is the record's own.
-fn base(name: &str, origin: &str) -> String {
-    let url = percent_decoded(name);
-    if url.starts_with("http://") || url.starts_with("https://") {
-        let own = url.strip_prefix(origin).filter(|r| r.starts_with('/'));
-        return format!("the reply of {}", own.unwrap_or(&url));
-    }
-    if let Some(at) = name.strip_prefix("orphan") {
-        let hole = at.split_once('.').map_or("", |(_, h)| h);
-        let function = "of a function the page defines and did not call";
-        return match hole.strip_prefix("arg").and_then(|n| n.parse::<u32>().ok()) {
-            Some(n) => format!("argument {} {function}", u64::from(n) + 1),
-            None => format!("`{hole}` {function}"),
+/// What the renderer's name of a source is, a reply's address shown without `origin` where it is the record's own.
+pub fn source(name: &str, origin: &str) -> String {
+    if let Some((method, address)) = replied(name) {
+        let own = address.strip_prefix(origin).filter(|r| r.starts_with('/'));
+        let address = own.unwrap_or(address);
+        return match method {
+            "GET" => format!("the reply of {address}"),
+            _ => format!("the reply of {method} {address}"),
         };
     }
-    if let Some(at) = name.strip_prefix("user-input:") {
-        return format!("what a person enters in the field {at}");
+    if let Some(number) = name.strip_prefix("message ") {
+        return match number.ends_with(" origin") {
+            true => "the site that posts a message",
+            false => "a message another site posts",
+        }
+        .to_owned();
     }
-    // Each message a run delivers is a source of its own, `message.data:<id>`.
-    let name = match name.split_once(':') {
-        Some((known @ ("message.data" | "message.origin"), _)) => known,
-        _ => name,
-    };
+    let saved = ["localStorage.", "sessionStorage."];
+    if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
+        return format!("what the page saved in the browser as `{key}`");
+    }
     match name {
         "location.hash" => "the text after # in the page's address",
         "location.search" => "the query of the page's address",
         "location.pathname" => "the path of the page's address",
-        "location.href" | "document.URL" => "the page's address",
+        name if name.starts_with("location.") => "the page's address",
         "document.referrer" => "the address of the page that linked here",
         "document.cookie" => "the page's cookies",
         "window.name" => "the window's name",
-        "localStorage" | "sessionStorage" => "what the page saved in the browser",
-        "message.data" | "event.data" => "a message another site posts",
-        "message.origin" => "the site that posts a message",
-        "Date.now" | "Date.now()" => "the current time",
-        "Math.random" | "Math.random()" => "a random number",
-        _ => return called(name).unwrap_or_else(|| format!("`{name}`")),
+        _ => return format!("`{name}`"),
     }
     .to_owned()
 }
 
-/// Where a source's text enters, without what the page did to it since.
-pub fn entrance(shape: &str, origin: &str) -> String {
-    let words = source(shape, origin);
-    match words.split_once(", after ") {
-        Some((from, _)) => from.to_owned(),
-        None => words,
-    }
-}
-
-/// Where the first unknown a spelling holds begins, less the braces of the texts it quotes.
-fn unknown_at(shape: &str) -> Option<usize> {
-    let (mut quoted, mut escaped) = (false, false);
-    shape.char_indices().find_map(|(k, c)| {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            '{' if !quoted => return Some(k),
-            _ => {}
+/// Several sources by their names, each once.
+pub fn sources(names: &[String], origin: &str) -> String {
+    let mut all: Vec<String> = Vec::new();
+    for said in names.iter().map(|name| source(name, origin)) {
+        if !all.contains(&said) {
+            all.push(said);
         }
-        None
-    })
+    }
+    all.join(", and ")
 }
 
-/// The engine's spelling of an unknown in words: `{location.search}[role]` is a field of the page's query. A spelling of
-/// another form stands as it is.
-pub fn source(shape: &str, origin: &str) -> String {
-    // Several sources, each by its name.
-    if shape.contains(" & ") && !shape.contains('"') {
-        let each = shape.split(" & ").map(|s| source(s, origin));
-        return each.collect::<Vec<_>>().join(", and ");
+/// What an unknown was read from: a field of a reply, or what the page computed from it.
+pub fn unknown(of: &Unknown, origin: &str) -> String {
+    let each = of.reads.iter().map(|read| {
+        let from = source(&read.source, origin);
+        let from = match read.path.is_empty() {
+            true => from,
+            false => format!("{from}, field {}", read.path.join(".")),
+        };
+        match read.how {
+            How::Same | How::Decoded => from,
+            How::Made => format!("computed from {from}"),
+        }
+    });
+    let mut all: Vec<String> = Vec::new();
+    for said in each {
+        if !all.contains(&said) {
+            all.push(said);
+        }
     }
-    let Some(at) = unknown_at(shape) else {
-        return base(shape, origin);
-    };
-    let (before, rest) = (&shape[..at], &shape[at + 1..]);
-    let Some((name, tail)) = rest.split_once('}') else {
-        return shape.to_owned();
-    };
-    let from = base(name, origin);
-    let tail = tail
-        .strip_prefix(".JSON.parse()")
-        .or_else(|| tail.strip_prefix(".json()"))
-        .unwrap_or(tail);
-    if !before.is_empty() {
-        return format!("computed from {from}");
+    match all.is_empty() {
+        true => "computed by the page's code".to_owned(),
+        false => all.join(", and "),
     }
-    if tail.is_empty() {
-        return from;
-    }
-    // A path of members, `.a.b[c]`, and nothing a call or an operator did.
-    if tail.starts_with(['.', '[']) && !tail.contains(['(', '{', ' ', '"']) {
-        let field = tail
-            .trim_start_matches('.')
-            .replace('[', ".")
-            .replace(']', "");
-        return format!("{from}, field {}", field.trim_start_matches('.'));
-    }
-    // An algorithm of the engine's own, which it names in words, and a read with another unknown in it say nothing here.
-    let engine = |t: &str| {
-        ["{", "\u{1f}", "orphan", "ob@", "ar@"]
-            .iter()
-            .any(|n| t.contains(n))
-    };
-    if engine(tail) || tail.split('(').next().is_some_and(|t| t.contains(' ')) {
-        return format!("computed from {from}");
-    }
-    format!("{from}, after {}", tail.trim_start_matches('.'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::unknown::Read;
 
     #[test]
     fn sources_in_words() {
-        for (shape, words) in [
+        for (name, words) in [
             ("location.hash", "the text after # in the page's address"),
             (
-                "{location.search}[role]",
-                "the query of the page's address, field role",
+                "reply 7 to GET http://a.test/api/orders?limit=20",
+                "the reply of /api/orders?limit=20",
             ),
             (
-                "{http%3A%2F%2Fa.test%2Fapi%2Forders%3Flimit%3D20}.JSON.parse().user.role",
-                "the reply of /api/orders?limit=20, field user.role",
+                "reply 2 to POST https://b.test/x",
+                "the reply of POST https://b.test/x",
             ),
+            ("message 1", "a message another site posts"),
+            ("message 1 origin", "the site that posts a message"),
             (
-                "{https%3A%2F%2Fb.test%2Fx}",
-                "the reply of https://b.test/x",
+                "localStorage.token",
+                "what the page saved in the browser as `token`",
             ),
-            (
-                "{orphand5380f1ece278327.arg0}",
-                "argument 1 of a function the page defines and did not call",
-            ),
-            (
-                "{location.hash}.slice(1)",
-                "the text after # in the page's address, after slice(1)",
-            ),
-            (
-                "encodeURIComponent({location.hash})",
-                "computed from the text after # in the page's address",
-            ),
-            ("{state}.id", "`state`, field id"),
-            (
-                "{o(ob@1f#1).headers(ob@1f#2).Accept}",
-                "what the page's function `o` answers, field headers.Accept",
-            ),
-            (
-                "{o(ob@1f#1).method}.normalize a method()",
-                "computed from what the page's function `o` answers, field method",
-            ),
-            (
-                "{message.data:df8e4bc09b430302}.payload",
-                "a message another site posts, field payload",
-            ),
-            ("{torn", "{torn"),
-            (
-                "JSON.stringify(\"{\", \"q\", {body(ob@1f#1).q})",
-                "computed from what the page's function `body` answers, field q",
-            ),
-            (
-                "body(ob@1f#1).q & location.pathname",
-                "what the page's function `body` answers, field q, and the path of the page's address",
-            ),
+            ("something.new", "`something.new`"),
         ] {
-            assert_eq!(source(shape, "http://a.test"), words, "{shape}");
+            assert_eq!(source(name, "http://a.test"), words, "{name}");
         }
+        let two = ["message 1", "message 2", "location.search"].map(str::to_owned);
+        assert_eq!(
+            sources(&two, ""),
+            "a message another site posts, and the query of the page's address"
+        );
+    }
+
+    #[test]
+    fn unknowns_in_words() {
+        let read = |source: &str, path: &[&str], how| Read {
+            source: source.to_owned(),
+            is_attackers: false,
+            path: path.iter().map(|name| (*name).to_owned()).collect(),
+            how,
+        };
+        let of = |reads| unknown(&Unknown { reads }, "http://a.test");
+        let user = read(
+            "reply 1 to GET http://a.test/me",
+            &["user", "role"],
+            How::Same,
+        );
+        let query = read("location.search", &[], How::Made);
+        assert_eq!(of(vec![user.clone()]), "the reply of /me, field user.role");
+        assert_eq!(
+            of(vec![user, query]),
+            "the reply of /me, field user.role, and computed from the query of the page's address"
+        );
+        assert_eq!(of(Vec::new()), "computed by the page's code");
     }
 }

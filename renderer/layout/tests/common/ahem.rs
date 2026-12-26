@@ -29,6 +29,8 @@ impl Faces for Ahem {
             descent: whole(-own.descent),
             gap: whole(own.line_gap),
             x_height: own.x_height.expect("it says one") * scale,
+            average: (own.average * scale).round(),
+            span: (own.span * scale).round(),
         }
     }
 

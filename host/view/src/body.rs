@@ -1,7 +1,8 @@
 //! A request body as the structure the page composed it from. The nodes stand in one list,
 //! a container before what it holds, since the page decides how deep they nest.
 
-use crate::surface::{Domain, Root};
+use crate::surface::Domain;
+use crate::unknown::{Span, Unknown};
 
 /// How the body's text writes the structure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,20 +21,6 @@ pub enum Encoding {
     Grpc,
     /// The same in base64.
     GrpcText,
-}
-
-/// An unknown a value holds: the source its bytes entered through, never `Root::Literal`, and the engine's spelling of it.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Unknown {
-    pub root: Root,
-    pub shape: String,
-}
-
-/// Part of a text: the page's own, or an unknown's, whose text is its example and None where it has none.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Span {
-    pub text: Option<String>,
-    pub unknown: Option<Unknown>,
 }
 
 /// Part of a buffer, its bytes None where they are an unknown's that nobody wrote.

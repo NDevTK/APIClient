@@ -4,11 +4,14 @@
 //! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
 //! empty.
 
+use crate::background::{self, Ground};
 use crate::border;
+use crate::control;
 use crate::corners::Rounded;
 use crate::decoration;
 use crate::glyphs;
 use crate::image;
+use crate::shadow;
 use crate::style::{color, unpainted};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
@@ -18,6 +21,7 @@ use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
+use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Line, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
@@ -40,6 +44,19 @@ pub struct Page<'a> {
     pub body: Option<Ref<Node>>,
     /// The area that the page's background fills.
     pub canvas: Rect,
+    pub caret: Option<Caret>,
+    /// What this element is, if it is a control.
+    pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
+}
+
+/// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
+///
+/// Residual. Not covered: that it blinks, and what is selected. The next diff builds: both with the selection of a document. Absence shows
+/// as: a caret that stands still, and Control and A that change nothing to be seen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Caret {
+    pub of: Ref<Node>,
+    pub at: u32,
 }
 
 #[derive(Default, Debug)]
@@ -68,6 +85,7 @@ struct Drawing {
 
 /// What draws with the page's faces.
 struct Hand<'a> {
+    page: Page<'a>,
     drawing: &'a mut Drawing,
     faces: &'a mut FaceTable,
 }
@@ -140,6 +158,7 @@ impl Painter {
                 return Poll::Pending;
             }
             let hand = &mut Hand {
+                page,
                 drawing: &mut *drawing,
                 faces: &mut *faces,
             };
@@ -206,11 +225,12 @@ impl Eye for Hand<'_> {
     }
 
     fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
-        self.drawing.paint_block(laid, found, unit);
+        self.drawing.paint_block(laid, found, unit, self.page.look);
     }
 
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
-        self.drawing.paint_piece(laid, found, of, self.faces, work);
+        self.drawing
+            .paint_piece(laid, found, (of, self.page.caret), self.faces, work);
     }
 }
 
@@ -313,15 +333,40 @@ impl Drawing {
         let body = body
             .into_iter()
             .find(|kid| Some(kid.of) == page.body && kid.style.is_some());
-        let (of, color) = [Some(root), body].into_iter().flatten().find_map(|shown| {
-            let color = background(shown.style.as_deref()?)?;
-            Some((shown.of, color))
+        let (of, style, ground) = [Some(root), body].into_iter().flatten().find_map(|shown| {
+            let style = shown.style.as_deref()?;
+            let color = background(style);
+            let has_layers = !is(style.named("background-image"), "none");
+            (has_layers || color.is_some()).then_some(())?;
+            Some((shown.of, style, color))
         })?;
-        self.put((Space::default(), None), Shape::Rect(page.canvas), color);
+        let place_in = (Space::default(), None);
+        if let Some(color) = ground {
+            self.put(place_in, Shape::Rect(page.canvas), color);
+        }
+        let laid = page.laid;
+        let fragment = laid.layouter.get(laid.run.fragment());
+        let corner = laid.run.corner(laid.contents, fragment);
+        let ground = Ground {
+            area: Rounded::square(pixels(corner, fragment.size)),
+            border: border::widths(style),
+            padding: fragment.padding.map(LayoutUnit::float),
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let gaps = &mut self.painted.gaps;
+        for (shape, paint) in background::layers(style, ground, Some(page.canvas), current, gaps) {
+            self.put_with(place_in, shape, paint);
+        }
         Some(of)
     }
 
-    fn paint_block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
+    fn paint_block(
+        &mut self,
+        laid: Laid<'_>,
+        found: &mut Found,
+        unit: Unit,
+        look: &dyn Fn(Ref<Node>) -> Option<Look>,
+    ) {
         let shown = unit.shown(laid);
         let Some(style) = shown.style.as_deref() else {
             return;
@@ -332,7 +377,20 @@ impl Drawing {
         }
         let is_canvas = self.canvas == Some(Some(shown.of));
         let area = [unit.at, fragment.size];
-        self.paint_box(style, area, (unit.space, unit.clip), [true; 2], is_canvas);
+        let place_in = (unit.space, unit.clip);
+        let look = match is(style.named("appearance"), "none") {
+            true => None,
+            false => look(shown.of),
+        };
+        let drawn = look.map(|look| control::shapes(look, style, pixels(unit.at, fragment.size)));
+        let (is_whole, shapes) = drawn.unwrap_or_default();
+        if !is_whole {
+            let padding = fragment.padding.map(LayoutUnit::float);
+            self.paint_box(style, (area, padding), place_in, [true; 2], is_canvas);
+        }
+        for (shape, color) in shapes {
+            self.put(place_in, shape, color);
+        }
         if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
             let clip = image_clip(style, laid, found, unit);
             self.paint_image(laid, (unit, clip), style, natural);
@@ -366,7 +424,7 @@ impl Drawing {
     fn paint_box(
         &mut self,
         style: &Style,
-        [at, size]: [Point; 2],
+        ([at, size], padding): ([Point; 2], [f32; 4]),
         clip: In,
         ends: [bool; 2],
         is_canvas: bool,
@@ -377,8 +435,31 @@ impl Drawing {
         area.cut(ends);
         let borders = border::Borders::of(style, ends, &mut self.painted.gaps);
         let ground = background(style).filter(|_| !is_canvas && !area.rect.is_empty());
+        let whole = Ground {
+            area,
+            border: border::widths(style),
+            padding,
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let covers = ground.is_some_and(|color| color[3] == 255);
+        for (shape, paint) in shadow::shadows(style, area, [false, covers], current) {
+            self.put_with(clip, shape, paint);
+        }
         if let Some(color) = ground {
-            self.put(clip, borders.around(area).shape(), color);
+            let filled = background::of_color(style, whole);
+            let filled = filled.unwrap_or_else(|| borders.around(area));
+            self.put(clip, filled.shape(), color);
+        }
+        if !is_canvas && !area.rect.is_empty() {
+            let gaps = &mut self.painted.gaps;
+            for (shape, paint) in background::layers(style, whole, None, current, gaps) {
+                self.put_with(clip, shape, paint);
+            }
+        }
+        for (shape, paint) in
+            shadow::shadows(style, area.inside(whole.border), [true, covers], current)
+        {
+            self.put_with(clip, shape, paint);
         }
         for (shape, color) in borders.shapes(area, &mut self.painted.gaps) {
             self.put(clip, shape, color);
@@ -389,7 +470,7 @@ impl Drawing {
         &mut self,
         laid: Laid<'_>,
         found: &Found,
-        of: PieceOf<'_>,
+        (of, caret): (PieceOf<'_>, Option<Caret>),
         faces: &mut FaceTable,
         work: &mut Work,
     ) {
@@ -411,6 +492,29 @@ impl Drawing {
         }
         let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
         let inline = unit.inline(laid);
+        if let Shows::Text(from, to) = piece.shows
+            && let Some(caret) = caret.filter(|caret| caret.of == laid.boxes.shown(shown).of)
+            && (from..to).contains(&caret.at)
+        {
+            let text = match &inline.items[piece.item as usize] {
+                OfText::Text(.., text) => text,
+                _ => &laid.contents.get(unit.of).text,
+            };
+            let mut all = Vec::new();
+            faces.advances(
+                text,
+                &inline.units[from as usize..caret.at as usize],
+                &mut all,
+            );
+            let own = faces.metrics(text);
+            let across = LayoutUnit::of(all.iter().sum::<f32>());
+            let size = [LayoutUnit::whole(1), own.ascent + own.descent];
+            let color = color(style, "caret-color").or_else(|| color(style, "color"));
+            if let Some(color) = color {
+                let rect = pixels([at[0] + across, at[1]], size);
+                self.put(place_in, Shape::Rect(rect), color);
+            }
+        }
         match (piece.shows, &inline.items[piece.item as usize]) {
             (Shows::Text(from, to), OfText::Text(.., text)) => {
                 work.charge(u64::from(to - from));
@@ -439,8 +543,9 @@ impl Drawing {
                     over.splice(0..0, above);
                     decoration = of.parent;
                 }
-                if !is(style.named("text-shadow"), "none") {
-                    self.painted.gaps.insert("`text-shadow`");
+                let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+                for (shape, paint) in shadow::of_text(style, &outlines, current) {
+                    self.put_with(place_in, shape, paint);
                 }
                 under
                     .into_iter()
@@ -478,7 +583,11 @@ impl Drawing {
                 };
                 let before = line.checked_sub(1).and_then(|line| lines.get(line));
                 let ends = [!has(before), !has(lines.get(line + 1))];
-                self.paint_box(style, [at, piece.size], place_in, ends, false);
+                let padding = ["top", "right", "bottom", "left"].map(|side| {
+                    let of = style.named(&format!("padding-{side}")).number();
+                    of.map_or(0.0, |(width, _)| width as f32)
+                });
+                self.paint_box(style, ([at, piece.size], padding), place_in, ends, false);
             }
             _ => unreachable!("a text is of an item that is one"),
         }

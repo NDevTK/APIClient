@@ -60,10 +60,12 @@ cases! {
     borders,
     effects,
     flex,
+    gradients,
     images,
     layers,
     lines,
     order,
     placed,
+    shadows,
     text,
 }

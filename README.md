@@ -20,9 +20,8 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 
 The page's title stands on top, and below it back, forward, reload or stop, and the address, which you can type in. The count at
 the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to
-make it wider. The page stands beside it and takes clicks, the wheel and the keys, once you have clicked in it. What you type
-into a field is not drawn yet. Of images it draws PNG, JPEG, GIF and WebP, the first picture of an animation; AVIF and SVG are
-not built.
+make it wider. The page stands beside it and takes clicks, the wheel and the keys, once you have clicked in it. Of images
+it draws PNG, JPEG, GIF and WebP, the first picture of an animation; AVIF and SVG are not built.
 
 | Tab | What it lists |
 |---|---|
@@ -39,9 +38,8 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: fields that show their text, selecting and copying in the page, web fonts and the pictures that a style sheet names,
-AVIF and SVG images, more than one tab, the places that attacker input reached without a proof, the events that others can cause, and a
-view of the worlds a run forked.
+Not built yet: selecting and copying in the page, web fonts and the pictures that a style sheet names, AVIF and SVG images, more than one
+tab, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 

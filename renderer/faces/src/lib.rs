@@ -378,6 +378,8 @@ impl Faces for FaceTable {
                 descent: LayoutUnit::ZERO,
                 gap: LayoutUnit::ZERO,
                 x_height: 0.0,
+                average: 0.0,
+                span: 0.0,
             };
         };
         let own = face.metrics();
@@ -388,6 +390,8 @@ impl Faces for FaceTable {
             descent: whole(-own.descent),
             gap: whole(own.line_gap),
             x_height: own.x_height.unwrap_or(own.units_per_em / 2.0) * scale,
+            average: (own.average * scale).round(),
+            span: (own.span * scale).round(),
         }
     }
 

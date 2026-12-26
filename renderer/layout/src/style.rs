@@ -409,6 +409,14 @@ impl Styles {
         }
     }
 
+    pub fn text(&mut self, style: TextStyle) -> One<TextStyle> {
+        self.texts.put(style)
+    }
+
+    pub fn own(&mut self, style: BoxStyle) -> One<BoxStyle> {
+        self.boxes.put(style)
+    }
+
     /// That of an anonymous box: css-display-3 §2, a block that inherits and has nothing of its own.
     pub fn anonymous(&mut self) -> One<BoxStyle> {
         self.boxes.put(BoxStyle::anonymous())

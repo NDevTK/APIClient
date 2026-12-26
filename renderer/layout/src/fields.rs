@@ -1,0 +1,209 @@
+//! HTML §15.5 Widgets: what stands in the box of a field, and how large that is where the style does not say.
+//!
+//! Residual. Not covered: a field of a date, a file or a colour, a select that is a list, `field-sizing`, and a text that is longer than its
+//! field, which shows its beginning wherever the caret is. The next diffs build: the parts of a date; the button and the name of a file;
+//! the options as boxes; and the text as what its field scrolls. Absence shows as: a file chooser without a button, and a caret that is out
+//! of sight.
+
+use crate::store::BoxId;
+use crate::style::{BoxStyle, Collapse, Length, TextStyle};
+use crate::tree::Natural;
+use crate::unit::LayoutUnit;
+use renderer_dom::node::{self, Node};
+use renderer_dom::{Kind, QName, Tree, attributes};
+use renderer_heap::{Mem, Ref};
+use renderer_js::store::Store;
+use renderer_js::text;
+
+/// How large the inside of a field is by itself. A box of it is a block with this one box in it, which has the text, and that of a `button`
+/// has what is in the element.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Field {
+    /// So many characters wide.
+    pub columns: Option<u32>,
+    /// So many lines high, and not as its text.
+    pub rows: Option<u32>,
+    /// As wide as this box, and not as its text.
+    pub widest: Option<BoxId>,
+    /// The text stands in the middle of its height.
+    pub is_middle: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Drawn {
+    Button,
+    /// Of one line or of several.
+    Field,
+    Select,
+    Checkbox,
+    Radio,
+}
+
+/// What a control is to be drawn as, where its box says no more than how large it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Look {
+    pub kind: Drawn,
+    pub is_on: bool,
+    /// Neither on nor off.
+    pub is_mixed: bool,
+    pub is_disabled: bool,
+}
+
+/// What a control has in its box.
+pub enum Control {
+    /// This text, or its placeholder where there is none.
+    Text { units: Vec<u16>, field: Field },
+    /// One of these is the text, and it is as wide as the widest.
+    Choice(Vec<Vec<u16>>),
+    /// Something that no box is made of yet.
+    Other(Natural),
+}
+
+fn attribute(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
+    let value = attributes::get(mem, r, QName::plain(store.name(name)))?;
+    Some(text::whole(store, mem, value).to_string())
+}
+
+/// HTML §2.3.4.2 Non-negative integers, of an attribute that is limited to more than zero.
+fn count(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<u32> {
+    let value = attribute(store, mem, r, name)?;
+    let value = value.trim_ascii_start().trim_start_matches('+');
+    let end = value.find(|c: char| !c.is_ascii_digit());
+    let count = value[..end.unwrap_or(value.len())].parse().ok();
+    count.filter(|count| *count > 0)
+}
+
+/// What the element is by its attributes, if it is a control that is made of no element of the page. `value`: what stands in it.
+pub fn control(
+    store: &Store,
+    mem: &Mem,
+    r: Ref<Node>,
+    value: impl FnOnce() -> Vec<u16>,
+) -> Option<Control> {
+    let name = mem.get(r).name();
+    if !name.is_html() {
+        return None;
+    }
+    let line = |columns: Option<u32>, units: Vec<u16>| Control::Text {
+        units,
+        field: Field {
+            columns,
+            is_middle: true,
+            ..Field::default()
+        },
+    };
+    let kind = attribute(store, mem, r, "type").unwrap_or_default();
+    let kind = kind.to_ascii_lowercase();
+    let whole = |sides: [i32; 2]| Natural::of(sides.map(|side| Some(LayoutUnit::whole(side))));
+    // Chrome 159 has these stand on the line without their margins, and a colour with the edge of what is in it.
+    let standing = |sides: [i32; 2], above: i32| Natural {
+        above: Some(LayoutUnit::whole(above)),
+        ..whole(sides)
+    };
+    Some(match &store.text(name.local()).to_string()[..] {
+        "input" => match &kind[..] {
+            // Its size is that of an image, as an `img` has one.
+            "image" => return None,
+            "checkbox" | "radio" => Control::Other(standing([13; 2], 0)),
+            "range" => Control::Other(standing([129, 16], 0)),
+            "color" => Control::Other(standing([0; 2], 6)),
+            "file" | "date" | "datetime-local" | "month" | "time" | "week" => {
+                Control::Other(Natural::of([Some(LayoutUnit::ZERO); 2]))
+            }
+            "submit" | "reset" | "button" => {
+                let said = attribute(store, mem, r, "value");
+                let label = said.unwrap_or_else(|| {
+                    let label = match &kind[..] {
+                        "submit" => "Submit",
+                        "reset" => "Reset",
+                        _ => "",
+                    };
+                    label.to_owned()
+                });
+                line(None, label.encode_utf16().collect())
+            }
+            _ => {
+                let mut units = value();
+                if kind == "password" {
+                    units.fill(0x2022);
+                }
+                line(Some(count(store, mem, r, "size").unwrap_or(20)), units)
+            }
+        },
+        "textarea" => Control::Text {
+            units: value(),
+            field: Field {
+                columns: Some(count(store, mem, r, "cols").unwrap_or(20)),
+                rows: Some(count(store, mem, r, "rows").unwrap_or(2)),
+                ..Field::default()
+            },
+        },
+        "select" => {
+            let is_list = attribute(store, mem, r, "multiple").is_some()
+                || count(store, mem, r, "size").is_some_and(|size| size > 1);
+            if is_list {
+                return Some(Control::Other(whole([0; 2])));
+            }
+            let mut all = vec![value()];
+            let mut at = r;
+            while let Some((next, _)) = node::after(mem, r, at) {
+                at = next;
+                let own = mem.get(at);
+                if own.is_a(Kind::Element) && own.name() == QName::html(store.name("option")) {
+                    all.push(label(store, mem, at));
+                }
+            }
+            Control::Choice(all)
+        }
+        "meter" | "progress" => Control::Other(whole([0; 2])),
+        _ => return None,
+    })
+}
+
+/// HTML §4.10.10 `label`, with the spaces of its text collapsed.
+pub fn label(store: &Store, mem: &Mem, option: Ref<Node>) -> Vec<u16> {
+    let said = attribute(store, mem, option, "label").filter(|label| !label.is_empty());
+    let whole = said.unwrap_or_else(|| {
+        let mut whole = String::new();
+        let mut at = option;
+        while let Some((next, _)) = node::after(mem, option, at) {
+            at = next;
+            if mem.get(at).is_a(Kind::Text) {
+                whole += &text::whole(store, mem, mem.get(at).data()).to_string();
+            }
+        }
+        whole
+    });
+    let words: Vec<&str> = whole.split_ascii_whitespace().collect();
+    words.join(" ").encode_utf16().collect()
+}
+
+/// The placeholder that is seen in the field where nothing stands in it.
+pub fn placeholder(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Vec<u16>> {
+    let said = attribute(store, mem, r, "placeholder").filter(|said| !said.is_empty())?;
+    let is_area = mem.get(r).name() == QName::html(store.name("textarea"));
+    let said = if is_area {
+        said
+    } else {
+        said.replace(['\r', '\n'], "")
+    };
+    Some(said.encode_utf16().collect())
+}
+
+/// How a text is laid out in a field of one line.
+pub fn in_line(style: &TextStyle) -> TextStyle {
+    TextStyle {
+        collapse: Collapse::Preserve,
+        wraps: false,
+        ..style.clone()
+    }
+}
+
+/// Beside the text of a select, as Chrome 159 has it: the arrow stands behind it.
+pub fn of_choice() -> BoxStyle {
+    let whole = |side| Length::Of(LayoutUnit::whole(side));
+    BoxStyle {
+        padding: [whole(1), whole(16), whole(1), whole(4)],
+        ..BoxStyle::anonymous()
+    }
+}

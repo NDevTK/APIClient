@@ -19,6 +19,7 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
+use apiclient_view::unknown::spelled;
 use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
@@ -619,7 +620,7 @@ impl Session {
             solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
-                    json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": &row.source,
+                    json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty())
                 );
                 self.store.proven(*row);
@@ -628,7 +629,7 @@ impl Session {
                 eprintln!(
                     "[host] @RECORD {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
-                                       "method": &row.method, "address": &row.address, "resolved": row.resolved.as_ref(),
+                                       "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance))
                 );
                 let speaker = Speaker {

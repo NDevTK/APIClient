@@ -3,6 +3,7 @@
 
 mod away;
 mod breaks;
+pub mod fields;
 mod flex;
 pub mod flow;
 mod form;
