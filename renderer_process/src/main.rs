@@ -117,10 +117,22 @@ fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>) -> ! {
                     running.push_back(document);
                 }
             }
-            Some(ToRenderer::Solve { document, work }) => {
+            Some(ToRenderer::Solve { document, work, at }) => {
                 let of = documents.get_mut(&document);
-                of.expect("it was committed").solve(work);
+                of.expect("it was committed").solve(work, at);
                 running.push_back(document);
+            }
+            Some(ToRenderer::Input {
+                document,
+                at,
+                input,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.person(at, &input);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
             }
             Some(message) => {
                 let Some(message) = faces::hear(&mut faces.table(), message) else {
@@ -196,6 +208,7 @@ fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>) -> ! {
                         document,
                         waits,
                         at,
+                        inputs: of.inputs,
                     });
                 }
             }

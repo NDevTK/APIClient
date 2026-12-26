@@ -122,7 +122,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         class: RecordClass::SinkFinding,
         sink: sink.to_owned(),
         source: names.join(" and "),
-        poc: opened.expect("an attack opens the page"),
+        poc: opened.expect("the conversation heard no other"),
         request: None,
         input_class: names
             .iter()

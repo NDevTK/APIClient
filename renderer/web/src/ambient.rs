@@ -3,7 +3,7 @@
 
 use crate::frames;
 use crate::given::Given;
-use crate::member::{Built, does, steps, window_of};
+use crate::member::{Built, does, steps};
 use crate::visit::Window;
 use crate::{platform, window};
 use renderer_heap::{List, Value};
@@ -98,16 +98,15 @@ pub const NAVIGATOR: &[Built] = &[
 
 /// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels, as `visit::Window` has them.
 ///
-/// Residual: a window that nothing resizes, and whose size is no unknown. The next diffs build: the person's resize as an input of the
-/// page, with its event; and the width as a source, so that a path takes the arm of another one. Absence shows as: a page that stays as
-/// wide as it was when it opened, and a request that only a narrow window makes and that has no record.
+/// Residual. Not covered: a size as an unknown. The next diff builds: the width as a source, so that a path takes the arm of another one.
+/// Absence shows as: a request that only a narrow window makes and that has no record.
 fn sizes(call: &Call<'_, '_>) -> Window {
-    window_of(call.interpreter, call.mem)
+    window::sizes(call.interpreter, call.mem)
 }
 
 fn inner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     need!(frames::measures(s));
-    let side = window_of(s.interpreter, s.mem).view[AXIS];
+    let side = window::sizes(s.interpreter, s.mem).view[AXIS];
     Next::Return(Value::int(side as i32))
 }
 

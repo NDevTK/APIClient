@@ -3,9 +3,10 @@
 //! before an answer only where nothing that is still under way could have come first, so what a path does follows from what it
 //! was given and never from which path ran before.
 //!
-//! Residual: a request that a server leaves open holds the paths that wait for it, and their timers, until who sends it gives up:
-//! how long an answer takes is known only once it is there. The next diff has the driver say how long a request has been open, which
-//! an answer is no sooner than. It shows as a page with a long poll that rests while its timers are due.
+//! Residual: a request that a server leaves open holds the solver's paths that wait for it, and their timers, until who sends it gives
+//! up: how long an answer takes is known only once it is there. The next diff has the driver say how long a request has been open, which
+//! an answer is no sooner than, as a visit has it (`person`). It shows as a page with a long poll whose forced paths rest while their
+//! timers are due.
 
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Waiting};
@@ -111,7 +112,7 @@ pub(crate) struct Open {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Given {
     open: Open,
-    at: f64,
+    pub at: f64,
 }
 
 /// What a path knows of its requests.
@@ -201,6 +202,7 @@ impl Explorer<'_> {
         of.came = Some(came);
         let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
         let waiting = std::mem::take(&mut of.waiting);
+        self.wakes();
         for path in waiting {
             self.goes_on(path.into());
         }
@@ -339,26 +341,10 @@ impl Explorer<'_> {
         if here.is_made_again() && passes.is_some() {
             return Then::Goes;
         }
-        let of = &mut here.way.requests;
-        let entries = &self.network.entries;
-        let mut unsent = of.unsent.clone();
-        of.open.retain(|open| {
-            let is_unsent = matches!(entries[open.entry as usize].came, Some(Came::Unsent));
-            if is_unsent {
-                unsent = unsent.with(*open);
-            }
-            !is_unsent
-        });
-        of.unsent = unsent;
-        let mut next: Option<Given> = None;
-        for open in &of.open {
-            let Some(Came::Answer { took, .. }) = &entries[open.entry as usize].came else {
-                return Then::Rests(open.entry);
-            };
-            let at = (open.at + took).max(now);
-            if next.is_none_or(|next| at < next.at) {
-                next = Some(Given { open: *open, at });
-            }
+        let next = self.next_answer(here);
+        let of = &here.way.requests;
+        if let Some(open) = of.open.iter().find(|open| self.awaits_at(open.entry)) {
+            return Then::Rests(open.entry);
         }
         match (next, passes) {
             (Some(next), passes) => {
@@ -375,7 +361,44 @@ impl Explorer<'_> {
         }
     }
 
-    fn give_answer(&mut self, here: &mut Here, given: Given) {
+    /// The first answer that the path has of its requests, no sooner than now, as far as they are known. Those that did not leave are not
+    /// open any more.
+    pub(crate) fn next_answer(&mut self, here: &mut Here) -> Option<Given> {
+        let now = self.time();
+        let of = &mut here.way.requests;
+        let entries = &self.network.entries;
+        let mut unsent = of.unsent.clone();
+        let mut next: Option<Given> = None;
+        of.open.retain(|open| {
+            match entries[open.entry as usize].came {
+                None => {}
+                Some(Came::Answer { took, .. }) => {
+                    let at = (open.at + took).max(now);
+                    if next.is_none_or(|next| at < next.at) {
+                        next = Some(Given { open: *open, at });
+                    }
+                }
+                Some(Came::Unsent) => {
+                    unsent = unsent.with(*open);
+                    return false;
+                }
+            }
+            true
+        });
+        of.unsent = unsent;
+        next
+    }
+
+    /// Whether the request at this place may have an answer yet.
+    fn awaits_at(&self, entry: u32) -> bool {
+        self.network.entries[entry as usize].came.is_none()
+    }
+
+    pub(crate) fn awaits_of(&self, of: &Requests) -> bool {
+        of.open.iter().any(|open| self.awaits_at(open.entry))
+    }
+
+    pub(crate) fn give_answer(&mut self, here: &mut Here, given: Given) {
         let of = &mut here.way.requests;
         of.open.retain(|open| open.id != given.open.id);
         of.given = of.given.with(given);
@@ -423,6 +446,11 @@ impl Network {
 }
 
 impl Requests {
+    /// Whether one of them did not leave, for which a path waits for good.
+    pub fn waits(&self) -> bool {
+        self.unsent.iter().next().is_some()
+    }
+
     /// The request at the place `was` is the one at the place `is`, which was answered.
     fn finds(&mut self, was: u32, is: u32) {
         let (found, rest): (Vec<Open>, Vec<Open>) =

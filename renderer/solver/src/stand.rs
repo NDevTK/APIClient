@@ -170,6 +170,10 @@ impl Explorer<'_> {
                 return true;
             }
         }
+        if self.person.is_some() {
+            // What the person did to it would not be done to it again.
+            return false;
+        }
         let visit = self.visit.iter_mut().map(|path| &mut **path);
         let outside = self.outside.iter_mut();
         for path in self.network.paths().chain(outside).chain(visit) {

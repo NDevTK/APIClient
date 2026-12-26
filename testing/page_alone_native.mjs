@@ -1,10 +1,10 @@
 // A page and the solver's work on it are in two processes (host/src/solving/mod.rs): each is killed in turn, and the other goes on.
-// The solver has the replies that the visit was given, so the server is asked for nothing twice. Linux alone, whose /proc names the
-// processes; the solver's is the one that yields to the person's work.
+// The solver has the replies that the visit was given, so the server is asked for nothing twice. Of a page's two renderers the solver's is
+// the one that yields to the person's work, as each system's own list of processes says.
 //
 //   node testing/page_alone_native.mjs --host <apiclient-host> [--log <file>]
 "use strict";
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -29,20 +29,34 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const dir = mkdtempSync(join(tmpdir(), 'window-'));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
 
-function children(of) {
-  const all = readdirSync('/proc').filter((p) => /^\d+$/.test(p)).flatMap((pid) => {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'latin1'), at = stat.lastIndexOf(')'), fields = stat.slice(at + 2).split(' ');
-      return [{ pid: Number(pid), name: stat.slice(stat.indexOf('(') + 1, at), parent: Number(fields[1]), nice: Number(fields[16]) }];
-    } catch { return []; }
+// The processes of the machine: number, parent, name, and a priority that is greater for the one that comes first.
+function processes() {
+  if (process.platform === 'linux') {
+    return readdirSync('/proc').filter((p) => /^\d+$/.test(p)).flatMap((pid) => {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'latin1'), at = stat.lastIndexOf(')'), fields = stat.slice(at + 2).split(' ');
+        return [{ pid: Number(pid), name: stat.slice(stat.indexOf('(') + 1, at), parent: Number(fields[1]), priority: -Number(fields[16]) }];
+      } catch { return []; }
+    });
+  }
+  const lines = process.platform === 'win32'
+    ? execFileSync('powershell', ['-NoProfile', '-Command',
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Priority) $($_.Name)" }'], { encoding: 'utf8' })
+    : execFileSync('ps', ['-axo', 'pid=,ppid=,pri=,comm='], { encoding: 'utf8' });
+  return lines.split(/\r?\n/).flatMap((line) => {
+    const of = /^\s*(\d+)\s+(\d+)\s+(\d+)\S*\s+(.*)$/.exec(line);
+    return of ? [{ pid: Number(of[1]), parent: Number(of[2]), priority: Number(of[3]), name: of[4].split('/').pop() }] : [];
   });
-  const found = [];
-  for (let level = [of]; level.length;) {
+}
+// The two renderers of the page, that of the visit first, which come of the host's process or of one that it started.
+function renderers(host) {
+  const all = processes(), found = [];
+  for (let level = [host]; level.length;) {
     const next = all.filter((p) => level.includes(p.parent));
     found.push(...next);
     level = next.map((p) => p.pid);
   }
-  return found.filter((p) => p.name.startsWith('apiclient-rend'));
+  return found.filter((p) => p.name.startsWith('apiclient-rend')).sort((a, b) => b.priority - a.priority);
 }
 function pixel(name, x, y) {
   const bytes = readFileSync(join(dir, name)), [head, width] = /^P6\s(\d+)\s\d+\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
@@ -61,7 +75,8 @@ async function session(name, kill) {
   host.stdout.on('data', (d) => { text += d; });
   host.stderr.on('data', (d) => { text += d; });
   setTimeout(() => {
-    for (const p of children(host.pid).filter(kill)) { process.kill(p.pid, 'SIGKILL'); killed++; }
+    const [visit, ...solver] = renderers(host.pid);
+    for (const p of { visit: [visit], solver }[kill] ?? []) { process.kill(p.pid, 'SIGKILL'); killed++; }
   }, 5000);
   const stop = setTimeout(() => host.kill('SIGKILL'), 60000);
   const code = await new Promise((r) => host.on('close', (c, signal) => r(signal ?? c)));
@@ -69,7 +84,7 @@ async function session(name, kill) {
   return { text, code, killed, words: asked.filter((url) => url === '/words').length, color: pixel(name, 100, 300) };
 }
 
-const none = await session('none', () => false), solver = await session('solver', (p) => p.nice > 0), page = await session('page', (p) => p.nice <= 0);
+const none = await session('none'), solver = await session('solver', 'solver'), page = await session('page', 'visit');
 server.close();
 if (args.log) writeFileSync(args.log, [none, solver, page].map((s) => s.text).join('\n==\n'));
 rmSync(dir, { recursive: true, force: true });

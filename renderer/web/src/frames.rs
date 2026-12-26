@@ -301,8 +301,6 @@ fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, ad
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, name, address);
-        let own = window::window(interpreter, mem);
-        mem.edit(own).view = [300, 150];
     });
     mem.edit(frame).realm = realm;
 }
@@ -711,19 +709,12 @@ pub fn container(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[Value; 3]>
     Some([realm_value(realm), machine, value(frame)])
 }
 
-/// How large the window of the frame is whose realm runs, or none for the page's own.
-pub fn view(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[u32; 2]> {
-    let window = window::window(interpreter, mem);
-    let is_inner = !mem.get(mem.get(window).frame).element.is_none();
-    is_inner.then(|| mem.get(window).view)
-}
-
 /// Has the window of the frame whose realm runs the size of the box that its container has now, or what the machine is to do before it asks
 /// again: to go on with the boxes of the documents around it. One that was never shown is as large as a container without a size.
 ///
-/// Residual. Not covered: the event `resize` of the frame's window, and matchMedia() before something else asked for a size. The next diff
-/// builds: a look at each frame in the "update the rendering" of the document around it. Absence shows as: a frame that stays laid out for
-/// the width that it had first.
+/// Residual. Not covered: a frame whose size nothing in it asks for as its container changes, and an `@media` in it before that. The next
+/// diff builds: a look at each frame in the "update the rendering" of the document around it. Absence shows as: a listener of `resize` in
+/// a frame that is not called.
 pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
     let up = |frame: &Ref<Frame>| above(s.mem, *frame);
     let own = current(s.interpreter, s.mem);
@@ -739,7 +730,8 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         let document = s.mem.get(around).document;
         let count = Changes::count(s.mem, document).wrapping_add(1).max(1);
         let window = window::of_realm(s.mem, s.mem.get(frame).realm);
-        if s.mem.get(window).measured == count {
+        let extent = s.mem.get(window).extent;
+        if s.mem.get(extent).measured == count {
             continue;
         }
         let realm = node::realm_of(s.mem, document).expect("a window has one");
@@ -755,8 +747,10 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
         });
         s.interpreter.enter_realm(s.mem, home);
         let size = found?;
-        let of = s.mem.edit(window);
-        (of.view, of.measured) = (size.unwrap_or(of.view), count);
+        if s.mem.edit(extent).measure(size, count) {
+            let realm = s.mem.get(frame).realm;
+            within(s.interpreter, s.mem, realm, window::is_resized);
+        }
     }
     Ok(())
 }

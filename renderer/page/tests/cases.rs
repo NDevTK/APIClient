@@ -8,7 +8,7 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Leaves, Pages, Reply, Rest, Sent, Use, Visit};
+use renderer_page::{Answer, Asked, Changed, Leaves, Pages, Reply, Rest, Sent, Use, Visit, Window};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -100,11 +100,24 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     }
 }
 
+/// The sizes that the page's window takes one after the other, once it has nothing left to do, as `chrome.mjs` has them.
+fn sizes(markup: &str) -> Vec<[u32; 2]> {
+    let named = markup.split_once("<!-- window ");
+    let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
+    let side = |side: &str| side.parse().expect("a number of pixels");
+    let size = |size: &str| {
+        let (width, height) = size.split_once('x').expect("two sides");
+        [side(width), side(height)]
+    };
+    named.map_or(Vec::new(), |(all, _)| all.split(' ').map(size).collect())
+}
+
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
+    let mut sizes = sizes(&markup).into_iter();
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
@@ -217,6 +230,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
+                if let Some(view) = sizes.next() {
+                    let window = Window {
+                        view,
+                        ..Window::default()
+                    };
+                    pages.changed(&mut world, &Changed::Window(window));
+                    continue;
+                }
                 return pages.interpreter.printed;
             }
             // These print no place of what layout does not build.
@@ -257,6 +278,16 @@ fn check(name: &str) {
         );
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
+}
+
+#[test]
+fn a_page_hears_of_its_windows_size_as_in_chrome() {
+    check("resized");
+}
+
+#[test]
+fn a_frame_has_the_size_of_its_container_as_that_is_now() {
+    check("resized-frame");
 }
 
 #[test]

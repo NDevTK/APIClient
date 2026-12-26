@@ -1,11 +1,14 @@
 //! HTML §8.1.7.3 Processing model, "update the rendering": the task of a frame, which there is once something asked for it.
 //!
-//! Residual. Not covered: the steps of a window that is resized, and of media queries that turn. The next
-//! diffs build: each with what makes it. Absence shows as: a page that waits for a `resize` waits for ever.
+//! Residual. Not covered: the event of a visual viewport that a scroll bar makes narrower; and an image whose `srcset` has a better one
+//! for the window's new size. The next diffs build: each with what makes it. Absence shows as: a blurred picture in a window that was
+//! made larger.
 
 use crate::animation;
 use crate::event;
+use crate::media;
 use crate::member::web;
+use crate::platform;
 use crate::tasks::{self, FRAME};
 use crate::window;
 use renderer_dom::focus as kept;
@@ -15,7 +18,8 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step};
-use renderer_js::object::{Class, ObjectValue, Row};
+use renderer_js::map::Map;
+use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::PLAIN;
@@ -56,6 +60,8 @@ record! {
         pub begun: f64,
         /// See `animation::clock`.
         pub clock: f64,
+        /// The MediaQueryLists that something listens at: see `media::heeds`.
+        pub queries: Ref<Map>,
     }
 }
 
@@ -178,6 +184,14 @@ fn row(mem: &mut Mem, list: List<Value>) -> Value {
     Row::value(Row::of(mem, list))
 }
 
+/// Tells an object of the window's new size, and goes on at the stage `then`.
+fn resize(s: &mut Step<'_, '_>, target: Ref<Object>, got: usize, then: i32) -> Next {
+    let new = event::create(s.interpreter, s.mem, Home::Event, "resize", 0, &[]);
+    let outside = Value::int(crate::target::OUTSIDE);
+    let given = [Value::object(new), Value::object(target), outside];
+    s.run(web(s.interpreter.store).dispatch, given, got, then)
+}
+
 /// The task of a frame.
 pub fn frame(s: &mut Step<'_, '_>) -> Next {
     /// The scrolls that the frame tells of, and how many had their turn.
@@ -198,6 +212,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const TELLS: i32 = 10;
     const MOVED: i32 = 11;
     const RESTS: i32 = 12;
+    const RESIZES: i32 = 13;
+    const RESIZES_VIEW: i32 = 14;
+    const QUERIES: i32 = 15;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -206,8 +223,32 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             s.mem.edit(all).is_framed = 0;
             let document = window::document(s.interpreter, s.mem);
             match kept::has_candidates(s.mem, document) {
-                true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, BEGINS),
-                false => s.to(BEGINS),
+                true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, RESIZES),
+                false => s.to(RESIZES),
+            }
+        }
+        // cssom-view-1 §13.1 "run the resize steps".
+        RESIZES => {
+            let window = window::window(s.interpreter, s.mem);
+            let extent = s.mem.get(window).extent;
+            let now = s.mem.get(extent).sizes().view;
+            if s.mem.get(extent).framed == now {
+                return s.to(BEGINS);
+            }
+            s.mem.edit(extent).framed = now;
+            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+            resize(s, global, GOT, RESIZES_VIEW)
+        }
+        RESIZES_VIEW => {
+            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+            let key = platform::own_name(s.interpreter.store, "visualViewport");
+            // One that no script asked for has no listener.
+            match s.interpreter.own_name(s.mem, global, key) {
+                Some(kept) => {
+                    let view = kept.value.as_object().expect("it is kept there");
+                    resize(s, view, GOT, BEGINS)
+                }
+                None => s.to(BEGINS),
             }
         }
         BEGINS => {
@@ -233,7 +274,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
                 s.set_number(DONE, 0.0);
-                return s.to(if stage == SCROLLED { ENDS } else { MOVES });
+                return s.to(if stage == SCROLLED { ENDS } else { QUERIES });
             };
             s.set_number(DONE, f64::from(done + 1));
             let target = cell(s.mem, now, TARGET);
@@ -255,6 +296,17 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let outside = Value::int(crate::target::OUTSIDE);
             let given = [Value::object(new), target, outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, stage)
+        }
+        QUERIES => {
+            let from = s.number(DONE) as u32;
+            let Some((next, event, list)) = media::turned(s.interpreter, s.mem, from) else {
+                s.set_number(DONE, 0.0);
+                return s.to(MOVES);
+            };
+            s.set_number(DONE, f64::from(next));
+            let outside = Value::int(crate::target::OUTSIDE);
+            let given = [Value::object(event), Value::object(list), outside];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
         }
         // Web Animations §4.4 "update animations and send events".
         MOVES => match animation::update_all(s.interpreter, s.mem) {

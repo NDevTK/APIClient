@@ -1,11 +1,13 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Size, Target};
+use apiclient_messages::visit::{
+    Area, Delta, Did, Header, How, Input as Given, Item, Opens, Size, Target, Window as Sizes,
+};
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
-    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Left, Sent,
-    Visit, Window,
+    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input, Left,
+    Sent, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -74,11 +76,7 @@ impl<'a> Found<'a> {
                     wow64: self.of.browser.hints.wow64,
                 },
             },
-            window: Window {
-                view: size(&self.of.window.page),
-                outer: size(&self.of.window.whole),
-                screen: size(&self.of.window.screen),
-            },
+            window: sizes(&self.of.window),
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,
             seed: Some(self.of.seed),
@@ -90,6 +88,21 @@ impl<'a> Found<'a> {
 
 fn size(of: &Size) -> [u32; 2] {
     [of.width, of.height]
+}
+
+fn sizes(of: &Sizes) -> Window {
+    Window {
+        view: size(&of.page),
+        outer: size(&of.whole),
+        screen: size(&of.screen),
+    }
+}
+
+/// What the person did.
+pub fn done(input: &Given) -> Input {
+    match input {
+        Given::Window { window } => Input::Window(sizes(window)),
+    }
 }
 
 /// What the page did at this moment, or none where it is longer than there may be.

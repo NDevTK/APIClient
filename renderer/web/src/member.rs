@@ -5,11 +5,11 @@ use crate::animation;
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::visit::{Happened, Window};
+use crate::visit::Happened;
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
     platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
-    url_record,
+    url_record, window,
 };
 use renderer_dom::custom::Registry;
 use renderer_dom::node::{constructor_home, prototype_home};
@@ -152,6 +152,8 @@ pub struct Web {
     /// Those of `tasks` and `script`.
     pub timer: Machine,
     pub frame: Machine,
+    /// `window::resizes`.
+    pub resizes: Machine,
     /// What a frame does, and the task that `intersection` queues.
     pub callbacks: Machine,
     pub resized: Machine,
@@ -317,8 +319,6 @@ pub struct Thread {
     pub image: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
-    /// How large the page's window is.
-    pub window: Window,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
     /// The faces of a document's texts were there once.
@@ -332,18 +332,6 @@ pub struct Thread {
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
-}
-
-/// How large the window of the realm that runs is.
-pub fn window_of(interpreter: &Interpreter<'_>, mem: &Mem) -> Window {
-    let thread = interpreter.thread.downcast_ref::<Thread>();
-    let page = thread
-        .expect("an interpreter of a store with this crate's tables")
-        .window;
-    match crate::frames::view(interpreter, mem) {
-        Some(view) => Window { view, ..page },
-        None => page,
-    }
 }
 
 pub fn web(store: &Store) -> &Web {
@@ -786,6 +774,7 @@ pub fn tables() -> Tables {
     );
     let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
+    let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let tells = machine(
         &mut tables,
@@ -1041,6 +1030,7 @@ pub fn tables() -> Tables {
         finish_all,
         keyframe,
         keyframes,
+        resizes,
         tells,
         fire,
         becomes,
@@ -1156,7 +1146,6 @@ pub fn tables() -> Tables {
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             has_measured: false,
-            window: Window::default(),
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),

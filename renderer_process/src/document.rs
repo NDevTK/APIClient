@@ -1,8 +1,8 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
-use crate::visit::{Found, did};
+use crate::visit::{Found, did, done};
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::Opens;
+use apiclient_messages::visit::{Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use renderer_faces::Shared;
 use renderer_html::Decoder;
@@ -32,6 +32,8 @@ pub struct Document<'s> {
     state: State<'s>,
     gaps: Told,
     threw: Told,
+    /// How many inputs it was given.
+    pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
 }
@@ -80,6 +82,7 @@ impl<'s> Document<'s> {
             state: State::Opening(Vec::new()),
             gaps: Told::default(),
             threw: Told::default(),
+            inputs: 0,
             runs: false,
         }
     }
@@ -158,10 +161,18 @@ impl<'s> Document<'s> {
         Some((at as u32, Box::new(picture)))
     }
 
-    /// The document at rest goes on for as much work.
-    pub fn solve(&mut self, work: u32) {
+    /// The document at rest goes on for as much work, so many milliseconds after the page began.
+    pub fn solve(&mut self, work: u32, at: u32) {
+        self.solver().clock(at.into());
         self.work = work;
         self.runs = true;
+    }
+
+    /// The person does this now. The document goes on with it once it has work.
+    pub fn person(&mut self, at: u32, input: &Input) {
+        self.inputs += 1;
+        self.solver().does(at.into(), done(input));
+        self.runs = self.work > 0;
     }
 
     /// How many milliseconds old the page is on the visit, by its own clock.
@@ -264,8 +275,12 @@ impl<'s> Document<'s> {
             },
             renderer_solver::Waits::Nothing => Waits::Nothing,
             renderer_solver::Waits::Answers => Waits::Answers,
+            renderer_solver::Waits::Time(at) => Waits::Time {
+                at: at.ceil() as u32,
+            },
         };
-        self.runs = self.work > 0 && !matches!(waits, Waits::Nothing | Waits::Answers);
+        let is_over = matches!(waits, Waits::Nothing | Waits::Answers | Waits::Time { .. });
+        self.runs = self.work > 0 && !is_over;
         waits
     }
 

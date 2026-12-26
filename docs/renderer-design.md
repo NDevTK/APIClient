@@ -345,12 +345,12 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 | Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` go, and `host/renderer` gathers a request before anything judges it. Redirects stay in the zone |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are `web_storage.rs` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font | `host/fonts` chooses, on a thread of `font_service.rs`. The renderer keeps the answers for all its paths in `renderer/faces` |
-| Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
+| Input and the window | `Input`, with its moment on the page's clock: the window's sizes so far; pointer, wheel, key, text, editing command, display, visibility | `Resting`: how many inputs it had by then; `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
 | Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles | `page_view.rs` in the window's thread, which scrolls what it has |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | `host/src/solving` makes the panel's rows of the typed values; the record store and the panel stay |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | the store that keeps them and the division of work by what pages found are written anew |
 | Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
-| Work, memory and life | `Solve` and `Commit`: for how much work; `Ceiling`, `End` | `Resting`: what waits; `Holds`, `Wants`, `Crashed` | how the zone divides memory stays |
+| Work, memory and life | `Solve` and `Commit`: for how much work, and how far a visit's clock may go; `Ceiling`, `End` | `Resting`: what waits, or when the visit goes on by itself; `Holds`, `Wants`, `Crashed` | how the zone divides memory stays |
 
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
 side makes room for; a download is a request whose answer the zone keeps for the person and only names to the renderer.
@@ -373,6 +373,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
   matched in their order by what was asked, each as long behind as the visit's was, so it goes the same way and nothing is asked twice;
   what it asks for there and the visit did not is the tool's request. Either may end without the other, and memory is won back from the
   solvers.
+- **A visit's clock goes with the person's.** Each message to it says how many milliseconds are gone since the page began, and it does
+  what is due by then and rests until the next. So an input comes to the page as it is at that moment, and a request that has no answer
+  yet holds no timer up. The solver's clock goes by itself: it passes what nothing is due in.
 - **A document is solved for the work it was given.** A page may have paths without end, so a solving renderer rests when its work is
   done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
   found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.

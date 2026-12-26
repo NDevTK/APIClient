@@ -16,11 +16,11 @@ fi
 # The sandbox probe and its controls, which only the probe feature builds (host/sandbox/Cargo.toml).
 step "clippy (probe)" cargo clippy --locked -p apiclient-sandbox --features probe --all-targets -- -D warnings
 # A Linux runner that restricts unprivileged user namespaces gets the AppArmor profile a person's install
-# would carry (host/sandbox/apparmor), for this build tree's binaries and the drivers the wire step installs
-# (tools/host_build.mjs's drivers), before anything starts a sandbox.
+# would carry (host/sandbox/apparmor), for this build tree's binaries and what tools/host_build.mjs installs,
+# before anything starts a sandbox.
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
   step "apparmor profile" sudo bash host/sandbox/apparmor/install.sh \
-    "$PWD/target/debug/** $PWD/out/drivers/*"
+    "$PWD/target/debug/** $PWD/out/**"
 fi
 [ "$part" = all ] && step "test" cargo test --locked --workspace --no-fail-fast
 step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
@@ -32,6 +32,8 @@ step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --
 step "hostile engine" cargo run --locked -p apiclient-sandbox --example hostile_engine
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
 [ "$part" = all ] || step "renderer process" cargo test --locked -p apiclient-renderer-process
+# A page and the solver's work on it, each ended while the other goes on, in a window with no screen.
+step "page alone" bash -c 'node tools/host_build.mjs dev && node testing/page_alone_native.mjs --host out/apiclient-host'
 # The network process's wire against the followed Chrome on this OS (testing/wire_native.mjs): Chrome for Testing
 # navigates, the same requests are replayed through the sandboxed network process, and the two captures are
 # compared. The capture's certificate takes OpenSSL 1.1.1 or later (Homebrew's on macOS).

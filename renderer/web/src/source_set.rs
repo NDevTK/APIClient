@@ -2,9 +2,9 @@
 
 use crate::links;
 use crate::media;
-use crate::member::window_of;
 use crate::sheets;
 use crate::style::tokenized;
+use crate::window;
 use renderer_css::media::source_size;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
@@ -182,7 +182,7 @@ fn chosen(
     let store = interpreter.store;
     let units = text::units(store, mem, srcset);
     let all = parsed(&units);
-    let machine = media::machine(window_of(interpreter, mem));
+    let machine = media::machine(window::sizes(interpreter, mem));
     let is_wide = |of: &Candidate| matches!(of.is, Descriptor::Width(_));
     let size = match sizes.given {
         Some(sizes_given) if all.iter().any(is_wide) => {
