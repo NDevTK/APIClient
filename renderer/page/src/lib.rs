@@ -656,6 +656,7 @@ impl<'s> Pages<'s> {
         machine: Machine,
         given: &machine::Operands,
     ) {
+        renderer_web::animation::begins(&self.interpreter, &mut world.mem);
         let page = world.anchor::<Page>();
         let web = web(self.store);
         let running = match machine {
@@ -806,7 +807,7 @@ impl<'s> Pages<'s> {
         let mut first: Option<((f64, f64), Ref<Frame>)> = None;
         for frame in all {
             self.enter(world, *frame);
-            rendering::wake(&self.interpreter, &mut world.mem);
+            rendering::wake(&mut self.interpreter, &mut world.mem);
             let place = tasks::place(&self.interpreter, &mut world.mem);
             let is_before = |place| first.is_none_or(|(least, _)| place < least);
             if let Some(place) = place.filter(|place| is_before(*place)) {

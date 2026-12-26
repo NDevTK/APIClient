@@ -16,10 +16,13 @@ use url::Url;
 /// §3.1 and §3.2: whose sheet it is. What HTML's attributes say of the looks of an element is the author's, before all else of theirs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
 pub enum Origin {
+    /// Of css-transitions-1, whose declarations are all important, and stronger than any other that is.
+    Transition,
     #[default]
     Browser,
     Hints,
     Author,
+    Animation,
 }
 
 /// The layer of the rules in none, behind all others of their origin, and that of the element's own `style`.

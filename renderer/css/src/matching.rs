@@ -4,6 +4,7 @@
 //! For the rules of a shadow tree the tree stands on its host, which is featureless there (css-scoping-1 §3.2.1): nothing matches it but
 //! `:host`, `:host()` and `:host-context()`. What `::slotted()` and `::part()` ask is in `resolver`.
 
+use crate::effects::Layer;
 use crate::memo::{Chain, ChainId, Memo};
 use crate::pseudo::State;
 use crate::selector::{Attribute, Combinator, Complex, ListId, Prefix, Selectors, Simple, Test};
@@ -36,6 +37,16 @@ pub trait Elements {
     /// of its own. Nothing else is asked, and nobody who has only one path needs to answer.
     fn passes(&self, _test: &UnknownTest<'_>, example: bool) -> bool {
         example
+    }
+
+    /// The declarations of its `style` attribute with all the digits that a script gave them, where the attribute's text has fewer.
+    fn exact_style(&self, _element: Ref<Node>) -> Option<Text> {
+        None
+    }
+
+    /// What animations and transitions make of the element now, the strongest last. One for which it is another is a changed node.
+    fn effects(&self, _element: Ref<Node>, _pseudo: Option<crate::pseudo::Element>) -> Vec<Layer> {
+        Vec::new()
     }
 }
 

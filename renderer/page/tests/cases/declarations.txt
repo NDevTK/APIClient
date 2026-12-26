@@ -1,0 +1,53 @@
+# Google Chrome for Testing 159.0.8154.112
+t set 1 color: red;
+t same 0 color: red;
+t same by its name 0 color: red;
+t important 1 color: red !important;
+t important again 0 color: red !important;
+t back 1 color: red;
+t margin 1 color: red; margin: 1px;
+t same margin 0 color: red; margin: 1px;
+t a part of it 0 color: red; margin: 1px;
+t another part 1 color: red; margin: 2px 1px 1px;
+t text 1 color: red;
+t same text 1 color: red;
+t long 1 color: red; width: 33.3333px;
+t longer 1 color: red; width: 33.3333px;
+t nothing to remove 0 color: red; width: 33.3333px;
+t custom 1 color: red; width: 33.3333px; --a: 1;
+t same custom 0 color: red; width: 33.3333px; --a: 1;
+t waits 1 color: red; width: 33.3333px; --a: 1; padding: var(--b);
+t waits for the same 0 color: red; width: 33.3333px; --a: 1; padding: var(--b);
+t waits for another 1 color: red; width: 33.3333px; --a: 1; padding: var(--c);
+t refused 0 color: red; width: 33.3333px; --a: 1; padding: var(--c);
+u set 0 color:red ;
+u same 0 color:red ;
+u same by its name 0 color:red ;
+u important 1 color: red !important;
+u important again 0 color: red !important;
+u back 1 color: red;
+u margin 1 color: red; margin: 1px;
+u same margin 0 color: red; margin: 1px;
+u a part of it 0 color: red; margin: 1px;
+u another part 1 color: red; margin: 2px 1px 1px;
+u text 1 color: red;
+u same text 1 color: red;
+u long 1 color: red; width: 33.3333px;
+u longer 1 color: red; width: 33.3333px;
+u nothing to remove 0 color: red; width: 33.3333px;
+u custom 1 color: red; width: 33.3333px; --a: 1;
+u same custom 0 color: red; width: 33.3333px; --a: 1;
+u waits 1 color: red; width: 33.3333px; --a: 1; padding: var(--b);
+u waits for the same 0 color: red; width: 33.3333px; --a: 1; padding: var(--b);
+u waits for another 1 color: red; width: 33.3333px; --a: 1; padding: var(--c);
+u refused 0 color: red; width: 33.3333px; --a: 1; padding: var(--c);
+12345.6789px width: 12345.7px; | 12345.7px 1 12345.671875
+1234.56789px width: 1234.57px; | 1234.56px 1 1234.5625
+calc(100px / 3 * 3) width: calc(100px); | 100px 1 100
+333333.3125px width: 333333px; | 333333px 1 333333.3125
+opacity width: 333333px; opacity: 0.123457; | 333333px 0.123457 333333.3125
+beside a shorthand width: 333333px; opacity: 0.123457; border: 1px solid; | 333333px 0.123457 333335.3125
+beside one that waits width: 333333px; opacity: 0.123457; border: 1px solid; padding: var(--none, 1px); | 333333px 0.123457 333337.3125
+its own text width: 333333px; opacity: 0.123457; border: 1px solid; padding: var(--none, 1px); | 333333px 0.123457 333337.3125
+without  | 20px 1 20
+width: 2345.68px; #w { width: 2345.68px; } 2345.67px

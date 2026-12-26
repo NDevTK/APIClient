@@ -1,0 +1,209 @@
+# Google Chrome for Testing 159.0.8154.112
+opacity | 0 | 1 | 0 | 0.3 | 0.6 | 1
+left | 10px | 20px | 10px | 13px | 16px | 20px
+left | 10px | 50% | 10px | 52px | 94px | 150px
+left | auto | 10px | 0px | 0px | 10px | 10px
+left | calc(10% + 5px) | 20px | 35px | 30.5px | 26px | 20px
+width | 10px | auto | 10px | 10px | 20px | 20px
+width | 0px | 50% | 0px | 45px | 90px | 150px
+height | 1em | 3em | 20px | 32px | 44px | 60px
+margin-left | -5px | 5px | -5px | -2px | 1px | 5px
+margin-top | 10% | 30% | 30px | 48px | 66px | 90px
+color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+color | rgba(255,0,0,.5) | rgba(0,0,255,1) | rgba(255, 0, 0, 0.5) | rgba(138, 0, 117, 0.65) | rgba(64, 0, 191, 0.8) | rgb(0, 0, 255)
+color | transparent | red | rgba(0, 0, 0, 0) | rgba(255, 0, 0, 0.3) | rgba(255, 0, 0, 0.6) | rgb(255, 0, 0)
+background-color | transparent | #fff | rgba(0, 0, 0, 0) | rgba(255, 255, 255, 0.3) | rgba(255, 255, 255, 0.6) | rgb(255, 255, 255)
+color | currentcolor | red | rgb(0, 0, 0) | rgb(77, 0, 0) | rgb(153, 0, 0) | rgb(255, 0, 0)
+background-color | currentcolor | red | rgb(10, 20, 30) | rgb(84, 14, 21) | rgb(157, 8, 12) | rgb(255, 0, 0)
+color | color(srgb 1 0 0) | blue | oklab(0.628 0.2249 0.1259) | oklab(0.5752 0.1477 -0.0054) | oklab(0.5224 0.0705 -0.1366) | oklab(0.452 -0.0325 -0.3115)
+color | oklch(0.6 0.2 30) | oklch(0.8 0.1 90) | oklab(0.6 0.1732 0.1) | oklab(0.66 0.1212 0.1) | oklab(0.72 0.0693 0.1) | oklab(0.8 0 0.1)
+color | hsl(120 100% 50%) | lab(50 20 30) | oklab(0.8664 -0.2338 0.1795) | oklab(0.7783 -0.148 0.1468) | oklab(0.6901 -0.0622 0.1142) | oklab(0.5726 0.0522 0.0707)
+color | color-mix(in srgb, red, blue) | white | oklab(0.4197 0.1643 -0.1012) | oklab(0.5938 0.115 -0.0708) | oklab(0.7679 0.0657 -0.0405) | oklab(1 0 0)
+transform | none | translate(10px, 20px) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 3, 6) | matrix(1, 0, 0, 1, 6, 12) | matrix(1, 0, 0, 1, 10, 20)
+transform | translate(10px) | translate(50%) | matrix(1, 0, 0, 1, 10, 0) | matrix(1, 0, 0, 1, 37.3, 0) | matrix(1, 0, 0, 1, 64.6, 0) | matrix(1, 0, 0, 1, 101, 0)
+transform | translateX(10px) | translateY(20px) | matrix(1, 0, 0, 1, 10, 0) | matrix(1, 0, 0, 1, 7, 6) | matrix(1, 0, 0, 1, 4, 12) | matrix(1, 0, 0, 1, 0, 20)
+transform | scale(1) | scale(2,3) | matrix(1, 0, 0, 1, 0, 0) | matrix(1.3, 0, 0, 1.6, 0, 0) | matrix(1.6, 0, 0, 2.2, 0, 0) | matrix(2, 0, 0, 3, 0, 0)
+transform | rotate(0deg) | rotate(360deg) | matrix(1, 0, 0, 1, 0, 0) | matrix(-0.309, 0.9511, -0.9511, -0.309, 0, 0) | matrix(-0.809, -0.5878, 0.5878, -0.809, 0, 0) | matrix(1, 0, 0, 1, 0, 0)
+transform | translate(10px) rotate(10deg) | translate(20px) rotate(50deg) | matrix(0.9848, 0.1736, -0.1736, 0.9848, 10, 0) | matrix(0.9272, 0.3746, -0.3746, 0.9272, 13, 0) | matrix(0.829, 0.5592, -0.5592, 0.829, 16, 0) | matrix(0.6428, 0.766, -0.766, 0.6428, 20, 0)
+transform | translate(10px) | rotate(50deg) | matrix(1, 0, 0, 1, 10, 0) | matrix(0.9659, 0.2588, -0.2588, 0.9659, 7, 0) | matrix(0.866, 0.5, -0.5, 0.866, 4, 0) | matrix(0.6428, 0.766, -0.766, 0.6428, 0, 0)
+transform | rotate(50deg) scale(2) | rotate(10deg) | matrix(1.2856, 1.5321, -1.5321, 1.2856, 0, 0) | matrix(1.3396, 1.0466, -1.0466, 1.3396, 0, 0) | matrix(1.2583, 0.6137, -0.6137, 1.2583, 0, 0) | matrix(0.9848, 0.1736, -0.1736, 0.9848, 0, 0)
+transform | matrix(1,0,0,1,0,0) | matrix(2,0,0,2,10,10) | matrix(1, 0, 0, 1, 0, 0) | matrix(1.3, 0, 0, 1.3, 3, 3) | matrix(1.6, 0, 0, 1.6, 6, 6) | matrix(2, 0, 0, 2, 10, 10)
+transform | translate3d(0,0,0) | translate3d(10px,20px,30px) | matrix(1, 0, 0, 1, 0, 0) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 6, 9, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6, 12, 18, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1)
+transform | translate(10px) | translate3d(0,0,10px) | matrix(1, 0, 0, 1, 10, 0) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 7, 0, 3, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 0, 6, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 10, 1)
+transform | rotate3d(1,0,0,40deg) | rotate3d(0,1,0,40deg) | matrix3d(1, 0, 0, 0, 0, 0.766, 0.6428, 0, 0, -0.6428, 0.766, 0, 0, 0, 0, 1) | matrix3d(0.9773, 0.052, -0.2051, 0, 0.052, 0.8806, 0.4711, 0, 0.2051, -0.4711, 0.8579, 0, 0, 0, 0, 1) | matrix3d(0.9113, 0.0596, -0.4073, 0, 0.0596, 0.96, 0.2737, 0, 0.4073, -0.2737, 0.8713, 0, 0, 0, 0, 1) | matrix3d(0.766, 0, -0.6428, 0, 0, 1, 0, 0, 0.6428, 0, 0.766, 0, 0, 0, 0, 1)
+transform | rotateX(10deg) | rotateX(80deg) | matrix3d(1, 0, 0, 0, 0, 0.9848, 0.1736, 0, 0, -0.1736, 0.9848, 0, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 0.8572, 0.515, 0, 0, -0.515, 0.8572, 0, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 0.6157, 0.788, 0, 0, -0.788, 0.6157, 0, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 0.1736, 0.9848, 0, 0, -0.9848, 0.1736, 0, 0, 0, 0, 1)
+transform | perspective(100px) | perspective(200px) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.01, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.0085, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.007, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.005, 0, 0, 0, 1)
+transform | perspective(none) | perspective(200px) | matrix(1, 0, 0, 1, 0, 0) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.0015, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.003, 0, 0, 0, 1) | matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.005, 0, 0, 0, 1)
+transform | skew(10deg) | skewX(20deg) | matrix(1, 0, 0.1763, 1, 0, 0) | matrix(1, 0, 0.2326, 1, 0, 0) | matrix(1, 0, 0.2889, 1, 0, 0) | matrix(1, 0, 0.364, 1, 0, 0)
+transform | rotate(30deg) translate(4px) | none | matrix(0.866, 0.5, -0.5, 0.866, 3.4641, 2) | matrix(0.9336, 0.3584, -0.3584, 0.9336, 2.614, 1.0034) | matrix(0.9781, 0.2079, -0.2079, 0.9781, 1.565, 0.3327) | matrix(1, 0, 0, 1, 0, 0)
+transform | matrix(0,1,-1,0,3,4) | scale(3) | matrix(0, 1, -1, 0, 3, 4) | matrix(0.7264, 1.4256, -1.4256, 0.7264, 2.1, 2.8) | matrix(1.7798, 1.2931, -1.2931, 1.7798, 1.2, 1.6) | matrix(3, 0, 0, 3, 0, 0)
+transform | rotateY(60deg) scale(2) | translate(3px) skewX(4deg) | matrix3d(1, 0, -1.7321, 0, 0, 2, 0, 0, 0.866, 0, 0.5, 0, 0, 0, 0, 1) | matrix3d(1.2633, 0, -1.1375, 0, 0.0265, 1.7, -0.0239, 0, 0.6691, 0, 0.7431, 0, 0.9, 0, 0, 1) | matrix3d(1.279, 0, -0.5694, 0, 0.0537, 1.4, -0.0239, 0, 0.4067, 0, 0.9135, 0, 1.8, 0, 0, 1) | matrix(1, 0, 0.0699, 1, 3, 0)
+transform | scaleX(2) translate(1px) | scale(1) translate(3px) rotate(3deg) | matrix(2, 0, 0, 1, 2, 0) | matrix(1.6998, 0.0157, -0.0267, 0.9999, 2.72, 0) | matrix(1.3993, 0.0314, -0.044, 0.9995, 3.08, 0) | matrix(0.9986, 0.0523, -0.0523, 0.9986, 3, 0)
+translate | none | 10px 20px | 0px | 3px 6px | 6px 12px | 10px 20px
+translate | 10px | 50% 20px 3px | calc(0% + 10px) | calc(15% + 7px) 6px 0.9px | calc(30% + 4px) 12px 1.8px | 50% 20px 3px
+rotate | none | 90deg | 0deg | 27deg | 54deg | 90deg
+rotate | x 30deg | 90deg | x 30deg | 0.6323 0 0.7747 35.3875deg | 0.2422 0 0.9702 56.1698deg | 90deg
+rotate | 10deg | 370deg | 10deg | 118deg | 226deg | 370deg
+scale | none | 2 | 1 | 1.3 | 1.6 | 2
+scale | 1 2 | 3 | 1 2 | 1.6 2.3 | 2.2 2.6 | 3
+scale | 1 1 3 | 2 | 1 1 3 | 1.3 1.3 2.4 | 1.6 1.6 1.8 | 2
+visibility | hidden | visible | hidden | visible | visible | visible
+visibility | visible | hidden | visible | visible | visible | hidden
+visibility | collapse | hidden | collapse | collapse | hidden | hidden
+display | none | block | none | block | block | block
+display | block | none | block | block | block | none
+display | block | flex | block | block | flex | flex
+z-index | 1 | 10 | 1 | 4 | 6 | 10
+z-index | auto | 10 | auto | auto | 10 | 10
+order | 1 | 2 | 1 | 1 | 2 | 2
+font-weight | 400 | 700 | 400 | 490 | 580 | 700
+font-weight | 100 | 450 | 100 | 205 | 310 | 450
+font-size | 10px | 20px | 10px | 13px | 16px | 20px
+font-size | 1em | 200% | 16px | 20.8px | 25.6px | 32px
+line-height | 1 | 2 | 20px | 26px | 32px | 40px
+line-height | normal | 2 | normal | normal | 40px | 40px
+line-height | 20px | 2 | 20px | 20px | 40px | 40px
+line-height | 20px | 40px | 20px | 26px | 32px | 40px
+letter-spacing | normal | 10px | normal | 3px | 6px | 10px
+word-spacing | 0px | 10px | 0px | 3px | 6px | 10px
+text-indent | 0 | 10% | 0% | 3% | 6% | 10%
+font-stretch | 50% | 100% | 50% | 65% | 80% | 100%
+font-style | normal | oblique 20deg | normal | oblique 6deg | oblique 12deg | oblique 20deg
+font-family | a | b | a | a | b | b
+box-shadow | none | 1px 2px 3px 4px red | rgba(0, 0, 0, 0) 0px 0px 0px 0px | rgba(255, 0, 0, 0.3) 0.3px 0.6px 0.9px 1.2px | rgba(255, 0, 0, 0.6) 0.6px 1.2px 1.8px 2.4px | rgb(255, 0, 0) 1px 2px 3px 4px
+box-shadow | 0 0 0 red | 1px 2px 3px 4px blue | rgb(255, 0, 0) 0px 0px 0px 0px | rgb(179, 0, 77) 0.3px 0.6px 0.9px 1.2px | rgb(102, 0, 153) 0.6px 1.2px 1.8px 2.4px | rgb(0, 0, 255) 1px 2px 3px 4px
+box-shadow | inset 0 0 0 red | 1px 2px 3px 4px blue | rgb(255, 0, 0) 0px 0px 0px 0px inset | rgb(255, 0, 0) 0px 0px 0px 0px inset | rgb(0, 0, 255) 1px 2px 3px 4px | rgb(0, 0, 255) 1px 2px 3px 4px
+box-shadow | 1px 1px red, 2px 2px blue | 3px 3px 3px green | rgb(255, 0, 0) 1px 1px 0px 0px, rgb(0, 0, 255) 2px 2px 0px 0px | rgb(179, 38, 0) 1.6px 1.6px 0.9px 0px, rgba(0, 0, 255, 0.7) 1.4px 1.4px 0px 0px | rgb(102, 77, 0) 2.2px 2.2px 1.8px 0px, rgba(0, 0, 255, 0.4) 0.8px 0.8px 0px 0px | rgb(0, 128, 0) 3px 3px 3px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px
+text-shadow | none | 1px 2px 3px red | rgba(0, 0, 0, 0) 0px 0px 0px | rgba(255, 0, 0, 0.3) 0.3px 0.6px 0.9px | rgba(255, 0, 0, 0.6) 0.6px 1.2px 1.8px | rgb(255, 0, 0) 1px 2px 3px
+box-shadow | none | inset 1px 2px 3px 4px | rgba(0, 0, 0, 0) 0px 0px 0px 0px inset | rgba(10, 20, 30, 0.3) 0.3px 0.6px 0.9px 1.2px inset | rgba(10, 20, 30, 0.6) 0.6px 1.2px 1.8px 2.4px inset | rgb(10, 20, 30) 1px 2px 3px 4px inset
+filter | none | blur(10px) | blur(0px) | blur(3px) | blur(6px) | blur(10px)
+filter | blur(2px) opacity(.5) | blur(10px) | blur(2px) opacity(0.5) | blur(4.4px) opacity(0.65) | blur(6.8px) opacity(0.8) | blur(10px) opacity(1)
+filter | blur(2px) | opacity(.5) | blur(2px) | blur(2px) | opacity(0.5) | opacity(0.5)
+filter | brightness(1) contrast(.5) | brightness(2) contrast(1) | brightness(1) contrast(0.5) | brightness(1.3) contrast(0.65) | brightness(1.6) contrast(0.8) | brightness(2) contrast(1)
+filter | drop-shadow(0 0 0 red) | drop-shadow(1px 2px 3px blue) | drop-shadow(rgb(255, 0, 0) 0px 0px 0px) | drop-shadow(rgb(179, 0, 77) 0.3px 0.6px 0.9px) | drop-shadow(rgb(102, 0, 153) 0.6px 1.2px 1.8px) | drop-shadow(rgb(0, 0, 255) 1px 2px 3px)
+filter | hue-rotate(10deg) | none | hue-rotate(10deg) | hue-rotate(7deg) | hue-rotate(4deg) | hue-rotate(0deg)
+filter | grayscale(1) | none | grayscale(1) | grayscale(0.7) | grayscale(0.4) | grayscale(0)
+backdrop-filter | none | blur(4px) | blur(0px) | blur(1.2px) | blur(2.4px) | blur(4px)
+background-position | 0 0 | 10px 50% | 0px 0% | 3px 15% | 6px 30% | 10px 50%
+background-position | 0 0 | right 10px bottom 5px | 0% 0% | calc(30% - 3px) calc(30% - 1.5px) | calc(60% - 6px) calc(60% - 3px) | calc(100% - 10px) calc(100% - 5px)
+background-size | auto | 10px 20px | auto | auto | 10px 20px | 10px 20px
+background-size | 10px 20px | 100% 50% | calc(0% + 10px) calc(0% + 20px) | calc(30% + 7px) calc(15% + 14px) | calc(60% + 4px) calc(30% + 8px) | 100% 50%
+background-size | cover | 10px | cover | cover | 10px auto | 10px auto
+background-image | none | linear-gradient(red,blue) | none | none | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))
+background-position | 0 0, 1px 1px | 10px 20px | 0px 0px, 1px 1px | 3px 6px, 3.7px 6.7px | 6px 12px, 6.4px 12.4px | 10px 20px, 10px 20px
+object-position | 0 0 | 50% 10px | 0% 0px | 15% 3px | 30% 6px | 50% 10px
+transform-origin | 0 0 | 50% 100% | 0px 0px | 30.3px 30.6px | 60.6px 61.2px | 101px 102px
+perspective-origin | 0 0 | 50% 100% | 0px 0px | 30.2969px 30.5938px | 60.5938px 61.1875px | 101px 102px
+perspective | none | 100px | none | none | 100px | 100px
+perspective | 100px | 200px | 100px | 130px | 160px | 200px
+border-top-width | 1px | 5px | 1px | 2px | 3px | 5px
+border-top-width | 1px | 2px | 1px | 1px | 1px | 2px
+border-top-left-radius | 0 | 50% | 0% | 15% | 30% | 50%
+border-top-left-radius | 1px 2px | 10px | 1px 2px | 3.7px 4.4px | 6.4px 6.8px | 10px
+border-radius | 0px | 10px 20px | 0px | 3px 6px | 6px 12px | 10px 20px
+border-color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+border-style | solid | dotted | solid | solid | dotted | dotted
+outline-width | 0 | 10px | 0px | 3px | 6px | 10px
+outline-offset | 0 | 10px | 0px | 3px | 6px | 10px
+border-spacing | 1px 2px | 10px | 1px 2px | 3.6875px 4.3906px | 6.3906px 6.7969px | 10px
+flex-grow | 0 | 2 | 0 | 0.6 | 1.2 | 2
+flex-shrink | 1 | 3 | 1 | 1.6 | 2.2 | 3
+flex-basis | auto | 10px | auto | auto | 10px | 10px
+flex-basis | 0px | 10% | 0% | 3% | 6% | 10%
+flex | 0 0 0px | 2 1 10px | 0 0 0px | 0.6 0.3 3px | 1.2 0.6 6px | 2 1 10px
+column-count | 1 | 4 | 1 | 2 | 3 | 4
+column-count | auto | 4 | auto | auto | 4 | 4
+column-width | auto | 4px | auto | auto | 4px | 4px
+column-gap | normal | 10px | normal | normal | 10px | 10px
+row-gap | 0px | 10% | 0% | 3% | 6% | 10%
+tab-size | 2 | 8 | 2 | 3.8 | 5.6 | 8
+orphans | 1 | 6 | 1 | 3 | 4 | 6
+aspect-ratio | 1/1 | 2/1 | 1 / 1 | 1.2311 / 1 | 1.5157 / 1 | 2 / 1
+aspect-ratio | auto | 2/1 | auto | auto | 2 / 1 | 2 / 1
+clip-path | none | circle(50%) | none | none | circle(50%) | circle(50%)
+clip-path | circle(10px) | circle(50%) | circle(calc(0% + 10px)) | circle(calc(15% + 7px)) | circle(calc(30% + 4px)) | circle(50%)
+clip-path | inset(0) | inset(10px 20%) | inset(0px 0%) | inset(3px 6%) | inset(6px 12%) | inset(10px 20%)
+clip-path | polygon(0 0, 10px 10px) | polygon(5px 5px, 100% 10px) | polygon(0px 0px, calc(0% + 10px) 10px) | polygon(1.5px 1.5px, calc(30% + 7px) 10px) | polygon(3px 3px, calc(60% + 4px) 10px) | polygon(5px 5px, 100% 10px)
+clip-path | polygon(0 0, 10px 10px) | polygon(5px 5px, 100% 10px, 1px 1px) | polygon(0px 0px, 10px 10px) | polygon(0px 0px, 10px 10px) | polygon(5px 5px, 100% 10px, 1px 1px) | polygon(5px 5px, 100% 10px, 1px 1px)
+clip-path | inset(0 round 3px) | inset(10px round 10%) | inset(0px round calc(0% + 3px)) | inset(3px round calc(3% + 2.1px)) | inset(6px round calc(6% + 1.2px)) | inset(10px round 10%)
+clip | rect(0px,1px,2px,3px) | rect(10px,11px,12px,13px) | rect(0px, 1px, 2px, 3px) | rect(3px, 4px, 5px, 6px) | rect(6px, 7px, 8px, 9px) | rect(10px, 11px, 12px, 13px)
+clip | rect(auto,1px,2px,3px) | rect(10px,11px,12px,13px) | rect(auto, 1px, 2px, 3px) | rect(auto, 1px, 2px, 3px) | rect(10px, 11px, 12px, 13px) | rect(10px, 11px, 12px, 13px)
+fill | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+fill | none | red | none | none | rgb(255, 0, 0) | rgb(255, 0, 0)
+stroke-width | 1 | 5px | 1px | 2.2px | 3.4px | 5px
+stroke-dasharray | 1 2 | 3 4 5 | 1px, 2px, 1px, 2px, 1px, 2px | 1.6px, 2.6px, 2.2px, 2.3px, 1.9px, 2.9px | 2.2px, 3.2px, 3.4px, 2.6px, 2.8px, 3.8px | 3px, 4px, 5px, 3px, 4px, 5px
+stroke-dasharray | none | 3 4 | none | none | 3px, 4px | 3px, 4px
+stroke-dashoffset | 0 | 100 | 0px | 30px | 60px | 100px
+stop-color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+fill-opacity | 0 | 1 | 0 | 0.3 | 0.6 | 1
+max-width | none | 100px | none | none | 100px | 100px
+max-height | 0px | 100px | 0px | 30px | 60px | 100px
+min-width | auto | 10px | 0px | 0px | 10px | 10px
+height | 0px | min-content | 0px | 0px | 20px | 20px
+width | min(10px,5%) | 100px | 10px | 37px | 64px | 100px
+--x | 1 | 2 | 1 | 1 | 2 | 2
+--x | red | blue | red | red | blue | blue
+text-decoration-color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+text-underline-offset | auto | 3px | auto | auto | 3px | 3px
+text-decoration-thickness | 1px | 5px | 1px | 2.2px | 3.4px | 5px
+caret-color | auto | red | rgb(10, 20, 30) | rgb(10, 20, 30) | rgb(255, 0, 0) | rgb(255, 0, 0)
+accent-color | auto | red | auto | auto | rgb(255, 0, 0) | rgb(255, 0, 0)
+font-size-adjust | 0.5 | 1 | 0.5 | 0.65 | 0.8 | 1
+font-size-adjust | none | 1 | none | none | 1 | 1
+font-variation-settings | "wght" 100 | "wght" 500 | "wght" 100 | "wght" 220 | "wght" 340 | "wght" 500
+font-variation-settings | normal | "wght" 500 | normal | normal | "wght" 500 | "wght" 500
+grid-template-columns | 10px 1fr | 20px 2fr | 10px 1fr | 13px 1.3fr | 16px 1.6fr | 20px 2fr
+grid-template-columns | 10px | 20px 30px | 10px | 10px | 20px 30px | 20px 30px
+scroll-margin-top | 0 | 10px | 0px | 0px | 10px | 10px
+scroll-padding-top | auto | 10px | auto | auto | 10px | 10px
+shape-outside | none | circle(3px) | none | none | circle(3px) | circle(3px)
+shape-margin | 0 | 10% | 0% | 3% | 6% | 10%
+shape-image-threshold | 0 | 1 | 0 | 0.3 | 0.6 | 1
+offset-distance | 0 | 50% | 0% | 15% | 30% | 50%
+offset-rotate | 0deg | 90deg | 0deg | 27deg | 54deg | 90deg
+offset-rotate | auto 0deg | auto 90deg | auto 0deg | auto 27deg | auto 54deg | auto 90deg
+offset-anchor | auto | 10px 10px | auto | auto | 10px 10px | 10px 10px
+zoom | 1 | 2 | 1 | 1.3 | 1.6 | 2
+content | "a" | "b" | "a" | "a" | "b" | "b"
+position | static | absolute | static | static | absolute | absolute
+overflow | hidden | visible | hidden | hidden | visible | visible
+mask-position | 0 0 | 10px 10px | 0px 0px | 3px 3px | 6px 6px | 10px 10px
+mask-size | auto | 10px | auto | auto | 10px auto | 10px auto
+mask-image | none | linear-gradient(red,blue) | none | none | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))
+vertical-align | baseline | 10px | baseline | baseline | 10px | 10px
+vertical-align | 0px | 10px | 0px | 3px | 6px | 10px
+text-emphasis-color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+column-rule-color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+column-rule-width | 1px | 9px | 1px | 3px | 5px | 9px
+inset | 0 | 10px | 0px | 3px | 6px | 10px
+border-image-slice | 10% | 20% | 10% | 13% | 16% | 20%
+border-image-width | 1 | 3 | 1 | 1.6 | 2.2 | 3
+border-image-outset | 1 | 3px | 1 | 1 | 3px | 3px
+border-image-source | none | linear-gradient(red,blue) | none | none | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) | linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))
+contain-intrinsic-width | 10px | 20px | 10px | 13px | 16px | 20px
+contain-intrinsic-width | none | 20px | none | none | 20px | 20px
+interpolate-size | numeric-only | allow-keywords | numeric-only | numeric-only | numeric-only | numeric-only
+object-fit | fill | cover | fill | fill | cover | cover
+cursor | auto | pointer | auto | auto | pointer | pointer
+pointer-events | none | auto | none | none | auto | auto
+user-select | none | auto | none | none | auto | auto
+will-change | auto | transform | auto | auto | auto | auto
+text-align | left | right | left | left | right | right
+white-space | nowrap | normal | nowrap | nowrap | normal | normal
+float | left | right | none | none | none | none
+transition-duration | 1s | 2s | 0s | 0s | 0s | 0s
+animation-name | a | b | none | none | none | none
+direction | ltr | rtl | ltr | ltr | ltr | ltr
+writing-mode | horizontal-tb | vertical-rl | horizontal-tb | horizontal-tb | horizontal-tb | horizontal-tb
+list-style-type | disc | circle | disc | disc | circle | circle
+widows | 2 | 8 | 2 | 4 | 6 | 8
+line-clamp | 1 | 2 |  |  |  | 
+-webkit-line-clamp | 1 | 5 | none | none | none | none
+-webkit-text-stroke-width | 0 | 4px | 0px | 0px | 0px | 0px
+-webkit-text-fill-color | red | blue | rgb(10, 20, 30) | rgb(10, 20, 30) | rgb(10, 20, 30) | rgb(10, 20, 30)
+lighting-color | red | blue | rgb(255, 0, 0) | rgb(179, 0, 77) | rgb(102, 0, 153) | rgb(0, 0, 255)
+flood-opacity | 0 | 1 | 0 | 0.3 | 0.6 | 1
+r | 1px | 5px | 1px | 2.2px | 3.4px | 5px
+cx | 0 | 50% | 0% | 15% | 30% | 50%
+x | 0 | 50% | 0% | 15% | 30% | 50%
+rx | auto | 5px | auto | auto | 5px | 5px

@@ -7,6 +7,7 @@
 use crate::given::Given;
 use crate::member::{Act, Built, attribute_of_steps};
 use crate::select::Answers;
+use crate::sheets;
 use crate::state::States;
 use crate::tree::{self, Mode, is_connected};
 use crate::{computed, exception, markup, node as nodes, range, window};
@@ -116,7 +117,7 @@ fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<
         shown.units
     });
     if let Err(question) = answers.settled() {
-        s.mem.forget_derived();
+        sheets::forget(s.mem);
         return Err(Next::Ask(question));
     }
     Ok(found)

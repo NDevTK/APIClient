@@ -16,6 +16,7 @@ use crate::given::Given;
 use crate::member::{Built, does, steps, web};
 use crate::reflect::parse_integer;
 use crate::select::Answers;
+use crate::sheets;
 use crate::state::States;
 use crate::tasks;
 use crate::tree::is_connected;
@@ -265,7 +266,7 @@ pub fn is_focusable(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<bool> {
         is_able &= scrolls("overflow-x") || scrolls("overflow-y");
     }
     if let Err(question) = answers.settled() {
-        s.mem.forget_derived();
+        sheets::forget(s.mem);
         return Err(Next::Ask(question));
     }
     if !is_able || able != Able::Scrolls {

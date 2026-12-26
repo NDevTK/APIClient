@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<style>@keyframes a{from{opacity:.1}}@keyframes dup{from{opacity:.2}} .m{transition:color 1s linear;color:rgb(0,0,0)} .on{color:rgb(100,0,0)} body{margin:0}</style>
+<div id="h1" class="m"><b id="lit">x</b></div><div id="h2"></div><iframe id="f" srcdoc="<style>p{transition:width 1s linear;width:10px}</style><p id=p>x</p>"></iframe>
+<script>/*print*/
+let quiet = false;
+const op = (e) => getComputedStyle(e).opacity, color = (e) => getComputedStyle(e).color;
+const slotted = lit, host = h1, r = h1.attachShadow({ mode: "open" });
+r.innerHTML = "<style>@keyframes dup{from{opacity:.3}}@keyframes own{from{opacity:.4}}i{animation:9s paused}:host(.big){width:200px;transition:width 1s linear}::slotted(b){transition:margin-left 1s linear}::slotted(.far){margin-left:100px}</style><i id=a style='animation-name:a'>a</i><i id=b style='animation-name:dup'>b</i><i id=c style='animation-name:own'>c</i><slot></slot>";
+print("names", ...["a", "b", "c"].map((id) => op(r.getElementById(id))), r.getAnimations().length, document.getAnimations().length);
+h2.style.animation = "own 9s paused"; print("a name of nobody", op(h2), h2.getAnimations().length);
+h2.attachShadow({ mode: "open" }).innerHTML = "<style>@keyframes own{from{opacity:.4}}@keyframes in{from{opacity:.6}}:host{animation:in 9s paused}</style>"; print("its rule first", op(h2)); h2.style.animation = ""; print("then that of its tree", op(h2));
+const says = (name) => print(name, color(h1), color(r.getElementById("a")), color(lit), getComputedStyle(lit).marginLeft, [h1, lit, r.getElementById("a")].map((e) => e.getAnimations().length).join());
+for (const e of [h1, lit]) for (const kind of ["transitionrun", "transitionstart", "transitionend", "transitioncancel"]) e.addEventListener(kind, (v) => v.target === e && !quiet && print(e.id, v.type, v.propertyName, v.elapsedTime));
+says("before");
+h1.classList.add("on"); lit.className = "far"; says("begun");
+const run = () => {
+  const d = f.contentDocument, p = d.getElementById("p"), width = () => f.contentWindow.getComputedStyle(p).width;
+  print("in a frame", width()); print("beside it", h1.getAnimations().length, lit.getAnimations().length);
+  p.style.width = "110px"; print("begun", width(), p.getAnimations().length, d.getAnimations().length, document.getAnimations().length > 0);
+  p.addEventListener("transitionend", (e) => print("end", e.propertyName, width()));
+  const t = p.getAnimations()[0]; t.currentTime = 500; print("half", width()); print("still", width(), h1.getAnimations().length);
+  p.addEventListener("transitionend", () => { quiet = true; h1.style.cssText = "transition-duration:5s;color:red"; print("again", h1.getAnimations().length); h1.remove(); print("gone", host.getAnimations().length, slotted.getAnimations().length, r.getAnimations().length); f.remove(); print("without the frame", document.getAnimations().length); });
+};
+onload = () => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(run)));
+</script>

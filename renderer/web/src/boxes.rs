@@ -5,6 +5,7 @@
 //! of either. The next diff builds: a fragment that says that an unknown went into it. Absence shows as: a page that takes one arm for
 //! a width that goes by a text it was sent.
 
+use crate::animation::{self, css};
 use crate::frames;
 use crate::member::{thread, window_of};
 use crate::select::Answers;
@@ -67,6 +68,13 @@ enum Stage {
     Nothing,
 }
 
+/// How far the boxes are to be made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Until {
+    Styles,
+    Lines,
+}
+
 /// The boxes of one `Styled`.
 pub struct Making {
     layouts: Arc<Mutex<Layouts>>,
@@ -112,8 +120,14 @@ impl Making {
     }
 
     /// Goes on with the boxes of a document. They are made once it is ready with `There::Yes`, and behind `There::Comes` it goes on
-    /// where the faces are there.
-    fn step(&self, source: &mut Sized<'_>, faces: &mut dyn Faces, work: &mut Work) -> Poll<There> {
+    /// where the faces are there. `Until::Styles`: it is ready once each element that is shown has its style.
+    fn step(
+        &self,
+        source: &mut Sized<'_>,
+        mut faces: Option<&mut (dyn Faces + Send)>,
+        until: Until,
+        work: &mut Work,
+    ) -> Poll<There> {
         let mut stage = held(&self.stage);
         let States { store, mem } = source.answers.states;
         let document = source.document;
@@ -136,7 +150,15 @@ impl Making {
                         None => Stage::Nothing,
                     }
                 }
+                Stage::Faces(asking, boxes) if until == Until::Styles => {
+                    now = Stage::Faces(asking, boxes);
+                    break Poll::Ready(There::Yes);
+                }
                 Stage::Faces(mut asking, boxes) => {
+                    let Some(faces) = faces.as_deref_mut() else {
+                        now = Stage::Faces(asking, boxes);
+                        break Poll::Ready(There::Never);
+                    };
                     let step = asking.step(&boxes, &layouts.contents, faces, work);
                     let Poll::Ready(There::Yes) = step else {
                         now = Stage::Faces(asking, boxes);
@@ -165,6 +187,10 @@ impl Making {
                     Stage::Faces(Asking::default(), builder.finish())
                 }
                 Stage::Lines(mut run, boxes) => {
+                    let Some(faces) = faces.as_deref_mut() else {
+                        now = Stage::Lines(run, boxes);
+                        break Poll::Ready(There::Never);
+                    };
                     let Layouts {
                         contents, layouter, ..
                     } = &mut *layouts;
@@ -184,7 +210,7 @@ impl Making {
         done
     }
 
-    fn take_examples(&self) {
+    pub fn take_examples(&self) {
         self.by_examples.store(true, Ordering::Relaxed);
     }
 
@@ -254,6 +280,28 @@ pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
 
 /// The same for the window in the size that it was found in last.
 pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
+    styles_ready(s)?;
+    made_ready(s, Until::Lines)
+}
+
+/// Has each element that is shown have its style as it is now, with the animations and transitions that begin by it.
+pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let document = window::document(s.interpreter, s.mem);
+    loop {
+        animation::tick(s.interpreter, s.mem);
+        made_ready(s, Until::Styles)?;
+        let count = Changes::count(s.mem, document);
+        let styled = css::settled(s.interpreter, s.mem);
+        if Changes::count(s.mem, document) == count {
+            styled.forget_past();
+            return Ok(());
+        }
+        // Something began to move, and has another style by that.
+        s.work.charge(CHANGE);
+    }
+}
+
+fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
@@ -263,15 +311,15 @@ pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
         s.work.charge(changes * CHANGE);
     }
     if styled.boxes.took_examples() {
-        s.mem.forget_derived();
+        sheets::forget(s.mem);
         return Err(Next::More);
     }
     if styled.boxes.is_done() {
         return Ok(styled);
     }
-    match go_on(s.interpreter, s.mem, &styled, &mut Work::new(PIECE)) {
+    match go_on(s.interpreter, s.mem, &styled, until, &mut Work::new(PIECE)) {
         Err(question) => {
-            s.mem.forget_derived();
+            sheets::forget(s.mem);
             Err(Next::Ask(question))
         }
         Ok(Poll::Pending) => {
@@ -291,9 +339,10 @@ pub fn for_picture(
     mem: &mut Mem,
     work: &mut Work,
 ) -> Poll<There> {
+    animation::tick(interpreter, mem);
     let styled = sheets::styled(interpreter, mem);
     while !styled.boxes.is_done() {
-        match go_on(interpreter, mem, &styled, work) {
+        match go_on(interpreter, mem, &styled, Until::Lines, work) {
             Err(_) | Ok(Poll::Ready(There::Yes)) => {}
             Ok(step) => return step,
         }
@@ -317,7 +366,13 @@ pub fn faces_come(s: &mut Step<'_, '_>) -> Result<(), Next> {
         return Ok(());
     }
     let styled = sheets::styled(s.interpreter, s.mem);
-    let step = go_on(s.interpreter, s.mem, &styled, &mut Work::new(PIECE));
+    let step = go_on(
+        s.interpreter,
+        s.mem,
+        &styled,
+        Until::Lines,
+        &mut Work::new(PIECE),
+    );
     if step.is_err() {
         styled.boxes.take_examples();
     }
@@ -331,7 +386,7 @@ pub fn faces_come(s: &mut Step<'_, '_>) -> Result<(), Next> {
     }
     thread(s.interpreter).has_measured = true;
     if styled.boxes.took_examples() {
-        s.mem.forget_derived();
+        sheets::forget(s.mem);
     }
     Ok(())
 }
@@ -341,15 +396,14 @@ fn go_on(
     interpreter: &mut Interpreter<'_>,
     mem: &Mem,
     styled: &Styled,
+    until: Until,
     work: &mut Work,
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
     let view = window_of(interpreter, mem).view;
     let of = thread(interpreter);
     let image = of.image;
-    let Some(mut faces) = of.faces.take() else {
-        return Ok(Poll::Ready(There::Never));
-    };
+    let mut faces = of.faces.take();
     let answers = Answers::new(interpreter.store, mem);
     let mut source = Sized {
         styled,
@@ -358,9 +412,16 @@ fn go_on(
         image,
         view,
     };
-    let step = styled.boxes.step(&mut source, &mut *faces, work);
+    let step = styled.boxes.step(
+        &mut source,
+        faces
+            .as_mut()
+            .map(|of| &mut **of as &mut (dyn Faces + Send)),
+        until,
+        work,
+    );
     let settled = answers.settled();
-    thread(interpreter).faces = Some(faces);
+    thread(interpreter).faces = faces;
     settled?;
     if let Some(Stage::Done(_, boxes)) = &*held(&styled.boxes.stage) {
         for gap in &boxes.gaps {
@@ -380,10 +441,16 @@ pub fn used(
     if mem.get(r).owner() != document || !is_connected(mem, r) {
         return None;
     }
-    let styled = sheets::styled(interpreter, mem);
+    let styled = css::settled(interpreter, mem);
     while !styled.boxes.is_done() {
         // Where the path has no answer the example's holds, since nothing can be asked here.
-        let step = go_on(interpreter, mem, &styled, &mut Work::new(u32::MAX));
+        let step = go_on(
+            interpreter,
+            mem,
+            &styled,
+            Until::Lines,
+            &mut Work::new(u32::MAX),
+        );
         match step {
             Ok(Poll::Ready(There::Comes | There::Never)) => return None,
             Ok(_) => {}

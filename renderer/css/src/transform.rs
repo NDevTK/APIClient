@@ -40,7 +40,7 @@ impl Argument<'_> {
     }
 
     /// A number or a share of one, or an angle.
-    fn number(&self) -> f64 {
+    pub(crate) fn number(&self) -> f64 {
         match self {
             Argument::Number(of, Unit::Percent) => of / 100.0,
             _ => self.length(1.0),
@@ -86,7 +86,7 @@ fn turned(degrees: f64) -> [f64; 2] {
 impl Matrix {
     pub const IDENTITY: Matrix = Matrix::scale([1.0; 3]);
 
-    const fn scale([x, y, z]: [f64; 3]) -> Matrix {
+    pub(crate) const fn scale([x, y, z]: [f64; 3]) -> Matrix {
         Matrix([
             [x, 0.0, 0.0, 0.0],
             [0.0, y, 0.0, 0.0],
@@ -95,7 +95,7 @@ impl Matrix {
         ])
     }
 
-    fn shift([x, y, z]: [f64; 3]) -> Matrix {
+    pub(crate) fn shift([x, y, z]: [f64; 3]) -> Matrix {
         let mut own = Matrix::IDENTITY;
         own.0[3] = [x, y, z, 1.0];
         own
@@ -116,6 +116,9 @@ impl Matrix {
         }
         let axis = axis.map(|side| side / long);
         let [sin, cos] = turned(degrees);
+        if axis == [0.0, 0.0, 1.0] {
+            return Matrix::plane([cos, sin, -sin, cos, 0.0, 0.0]);
+        }
         let mut own = Matrix::IDENTITY;
         for column in 0..3 {
             for row in 0..3 {
@@ -151,7 +154,7 @@ impl Matrix {
     }
 
     /// The matrix of one function for a box of a size.
-    fn function(name: &str, all: &[Argument<'_>], [width, height]: [f64; 2]) -> Matrix {
+    pub(crate) fn function(name: &str, all: &[Argument<'_>], [width, height]: [f64; 2]) -> Matrix {
         let none = &Argument::None;
         let at = |i: usize| all.get(i).unwrap_or(none);
         let or = |i: usize, default: f64| all.get(i).map_or(default, Argument::number);
@@ -191,13 +194,16 @@ impl Matrix {
 
     /// The matrix of a computed `transform`, or none where it is `none`.
     pub fn of(value: &Computed, size: [f64; 2]) -> Option<Matrix> {
-        let names = &Grammar::get().keywords;
-        let (items, mut at) = (value.items(), 0);
+        Matrix::of_items(value.values(), value.items(), size)
+    }
+
+    pub(crate) fn of_items(values: &Values, items: &[Item], size: [f64; 2]) -> Option<Matrix> {
+        let (names, mut at) = (&Grammar::get().keywords, 0);
         let mut whole = None;
         while let Some(Item::Function(name, len)) = items.get(at) {
             let own = &items[at + 1..][..*len as usize];
             at += 1 + own.len();
-            let own = arguments(value.values(), own);
+            let own = arguments(values, own);
             let own = Matrix::function(names.name(*name), &own, size);
             whole = Some(whole.map_or(own, |whole: Matrix| whole.after(&own)));
         }

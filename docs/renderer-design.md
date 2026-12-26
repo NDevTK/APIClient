@@ -446,7 +446,8 @@ and from the machine's fonts, an input every world shares, so the answer is the 
 **Animations.** A running animation or transition is a record of the world: its element, its properties, its two values or its
 keyframes, its start on the world's clock. The derived map holds only what the cascade says without them. An element with one
 has a second style, that one with the effects at the clock laid over it, which stands until the clock moves, and what inherits
-from it is found by that second style as by any parent's. The style before a change is asked after the change, and may be asked
+from it is found by that second style as by any parent's. What a child's own transitions are looked for by is what it has from
+the style with the animations and without the transitions, so a colour that moves in a parent begins none in it. The style before a change is asked after the change, and may be asked
 of any element, since the change itself may bring the transition along (css-transitions-1 §3). It is "the computed values of all
 properties on the element as of the previous style change event". The world's map as of that event has them, and keeping it is
 one count more. It is the one derived answer that the tree of now cannot make again, so it is never thrown away under a world

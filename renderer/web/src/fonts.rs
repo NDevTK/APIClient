@@ -9,7 +9,7 @@ use crate::body;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::request::{self, How, Request, Use};
-use crate::{event, exception, platform, style, target, tasks, window};
+use crate::{event, exception, platform, target, tasks, window};
 use renderer_base::Text;
 use renderer_css::block::Of;
 use renderer_css::serialize;
@@ -109,7 +109,7 @@ fn property(store: &Store, name: &str, given: &str) -> Option<String> {
     if is_wide || given.contains([';', '!', '{', '}']) || given.contains("var(") {
         return None;
     }
-    let block = style::read(store, &Text::from(&*format!("{name}:{given}")), false);
+    let block = renderer_css::block::read(store, &Text::from(&*format!("{name}:{given}")), false);
     let units: Vec<u16> = name.encode_utf16().collect();
     let of = Of::named(store, &units).expect("a property");
     let text = String::from_utf16_lossy(&block.text(store, of));
@@ -864,7 +864,7 @@ fn matching(call: &mut Call<'_, '_>, set: Ref<FaceSet>) -> Result<Vec<Ref<Face>>
     let refusal = || format!("Could not resolve '{given}' as a font.");
     let shown = text::whole(store, call.mem, call.given(1)).to_string();
     property(store, "font", &given).ok_or_else(refusal)?;
-    let block = style::read(store, &Text::from(&*format!("font:{given}")), false);
+    let block = renderer_css::block::read(store, &Text::from(&*format!("font:{given}")), false);
     let of = |name: &str| {
         let units: Vec<u16> = name.encode_utf16().collect();
         let of = Of::named(store, &units).expect("a property");

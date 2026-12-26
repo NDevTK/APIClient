@@ -417,7 +417,21 @@ impl Longhands<'_> {
                     if !self.is_reset(place("timeline")?) {
                         return None;
                     }
-                    let part = |place| if self.computed { own(place) } else { at(place) };
+                    let taken = taken_for(at(7));
+                    // A time is the duration first, and a word that is a name as well the other first.
+                    let is_said = |place| {
+                        !self.computed || place == 0 && !own(2).is_empty() || taken == Some(place)
+                    };
+                    let part = |place| {
+                        if is_said(place) {
+                            match at(place) {
+                                "auto" if self.computed => "0s",
+                                text => text,
+                            }
+                        } else {
+                            own(place)
+                        }
+                    };
                     let parts: Vec<&str> = (0..8).map(part).collect();
                     let text = spaced(&parts);
                     if text.is_empty() { "none".into() } else { text }
@@ -430,9 +444,14 @@ impl Longhands<'_> {
                         "delay",
                         "behavior",
                     ];
-                    let parts: Option<Vec<&str>> =
-                        parts.iter().map(|p| place(p).map(own)).collect();
-                    let text = spaced(&parts?);
+                    let parts: Option<Vec<usize>> = parts.iter().map(|p| place(p)).collect();
+                    let parts = parts?;
+                    let part = |(i, place): (usize, &usize)| {
+                        let is_said = self.computed && i == 1 && !own(parts[3]).is_empty();
+                        if is_said { at(*place) } else { own(*place) }
+                    };
+                    let parts: Vec<&str> = parts.iter().enumerate().map(part).collect();
+                    let text = spaced(&parts);
                     if text.is_empty() { "all".into() } else { text }
                 }
                 "background-position" | "mask-position" => spaced(&[at(0), at(1)]),
@@ -703,4 +722,20 @@ impl Longhands<'_> {
             columns => Some(format!("{text} / {columns}")),
         }
     }
+}
+
+/// The place in `animation` that an animation's name would be taken for: css-animations-1 §4.10 has the others read first.
+fn taken_for(name: &str) -> Option<usize> {
+    let words = [
+        (
+            1,
+            "ease ease-in ease-out ease-in-out linear step-start step-end",
+        ),
+        (3, "infinite"),
+        (4, "normal reverse alternate alternate-reverse"),
+        (5, "forwards backwards both"),
+        (6, "running paused"),
+    ];
+    let is_it = |(_, words): &&(usize, &str)| words.split(' ').any(|word| word == name);
+    words.iter().find(is_it).map(|(place, _)| *place)
 }

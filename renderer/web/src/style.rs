@@ -9,6 +9,7 @@
 //! block as a join of the values' own cuts. Absence shows as: a step far longer than its work where a page sets a style of a million
 //! units; and a source that goes unnamed where a page reads its `style` attribute back.
 
+use crate::animation;
 use crate::computed::{self, Subject};
 use crate::element;
 use crate::given::{Given, GivenText};
@@ -16,12 +17,11 @@ use crate::member::{Built, attribute, does, thread, web};
 use crate::{exception, named, platform, stylesheet};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
-use renderer_css::block::{Block, BlockReader, Of, ValueReader};
+use renderer_css::block::{self, Block, Of, ValueReader};
 use renderer_css::parser;
 use renderer_css::properties::{Property, attribute_names, is_descriptor};
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
-use renderer_css::unit::Unit;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes, flag};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -41,18 +41,37 @@ use std::task::Poll;
 /// The members of ElementCSSInlineStyle.
 pub const INLINE: &[Built] = &[does("style", |call| {
     let element = call.this_node();
-    let key = platform::own_name(call.store(), "style");
-    if let Some(kept) = call.interpreter.own_name(call.mem, element, key) {
-        return Ok(kept.value);
-    }
-    let names = names_of_realm(call.interpreter, call.mem);
-    let state = List::default().extend(call.mem, [Value::object(element), names]);
-    let state = Row::value(Row::of(call.mem, state));
-    let r = platform::make(call.interpreter, call.mem, Home::CSSStyleDeclaration, state);
-    let r = Value::object(r);
-    platform::keep(call.interpreter, call.mem, element, key, r);
-    Ok(r)
+    Ok(Value::object(of_element(
+        call.interpreter,
+        call.mem,
+        element,
+    )))
 })];
+
+fn of_element(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>) -> Ref<Object> {
+    let key = platform::own_name(interpreter.store, "style");
+    if let Some(kept) = interpreter.own_name(mem, element, key) {
+        return kept.value.as_object().expect("the style of an element");
+    }
+    let names = names_of_realm(interpreter, mem);
+    let state = List::default().extend(mem, [Value::object(element), names]);
+    let state = Row::value(Row::of(mem, state));
+    let r = platform::make(interpreter, mem, Home::CSSStyleDeclaration, state);
+    platform::keep(interpreter, mem, element, key, Value::object(r));
+    r
+}
+
+/// Sets a declaration in the `style` attribute of an element.
+pub fn put(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    of: Of,
+    value: Value,
+) -> Result<(), Stop> {
+    let style = of_element(interpreter, mem, element);
+    set(interpreter, mem, style, of, value, false)
+}
 
 pub const MEMBERS: &[Built] = &[
     attribute(
@@ -69,8 +88,8 @@ pub const MEMBERS: &[Built] = &[
             let text = text::whole(call.store(), call.mem, call.text_or_empty(0));
             let this = call.this_node();
             let owner = owner(call.interpreter.store, call.mem, this);
-            let block = read(call.interpreter.store, &text, owner.is_quirky(call.mem));
-            write(call.interpreter, call.mem, owner, &block)?;
+            let block = block::read(call.interpreter.store, &text, owner.is_quirky(call.mem));
+            write(call.interpreter, call.mem, this, &block)?;
             Ok(Value::UNDEFINED)
         },
     ),
@@ -224,23 +243,22 @@ pub fn of_rule(interpreter: &mut Interpreter<'_>, mem: &mut Mem, rule: Ref<Objec
     Value::object(made)
 }
 
-fn name(store: &Store) -> QName {
-    QName::plain(store.name("style"))
+/// The cells of an element's `style`, behind its owner, the names of the realm and the hole where a computed style says of what it is: the last text of the attribute that a script's
+/// declarations gave it, and the same with all their digits.
+const WRITTEN: u32 = 3;
+const EXACT: u32 = 4;
+
+/// The declarations that a script gave an element with all their digits, where they are still those of its attribute.
+pub fn exactly(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<Text> {
+    let style = animation::kept(store, mem, element, "style")?.as_object()?;
+    let cells = mem.get(Row::at(platform::state(mem, style))).cells;
+    let written = cells.get(mem, WRITTEN)?;
+    let is_now = attributes::get(mem, element, name(store)) == Some(written);
+    is_now.then(|| text::whole(store, mem, cells.get(mem, EXACT).expect("beside it")))
 }
 
-/// The declarations of a text.
-pub fn read(store: &Store, text: &Text, quirks: bool) -> Block {
-    fn whole<U: Unit>(store: &Store, units: &[U], quirks: bool) -> Block {
-        let mut reader = BlockReader::new(quirks);
-        match reader.step(units, store, &mut Work::new(u32::MAX)) {
-            Poll::Ready(block) => block,
-            Poll::Pending => panic!("a text of 2^32 units"),
-        }
-    }
-    match text {
-        Text::Latin1(units) => whole(store, units, quirks),
-        Text::Units(units) => whole(store, units, quirks),
-    }
+fn name(store: &Store) -> QName {
+    QName::plain(store.name("style"))
 }
 
 /// The declarations of the object's element or rule.
@@ -253,14 +271,15 @@ fn block(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Arc<Bl
     let Some(value) = attributes::get(mem, element, name(store)) else {
         return Arc::default();
     };
-    let key = (text::whole(store, mem, value), owner.is_quirky(mem));
+    let text = exactly(store, mem, element).unwrap_or_else(|| text::whole(store, mem, value));
+    let key = (text, owner.is_quirky(mem));
     let blocks = &mut thread(interpreter).styles;
     if blocks.len() >= KEPT {
         blocks.clear();
     }
     let block = blocks.entry(key);
     block
-        .or_insert_with_key(|(text, quirks)| Arc::new(read(store, text, *quirks)))
+        .or_insert_with_key(|(text, quirks)| Arc::new(block::read(store, text, *quirks)))
         .clone()
 }
 
@@ -299,15 +318,23 @@ fn item(
 fn write(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    owner: Owner,
+    r: Ref<Object>,
     block: &Block,
 ) -> Result<(), Stop> {
-    let element = match owner {
+    let element = match owner(interpreter.store, mem, r) {
         Owner::Element(element) => element,
         Owner::Rule(rule) => return stylesheet::declare(interpreter, mem, rule, block),
     };
     let store = interpreter.store;
     let text = text::of_units(mem, &block.css_text(store));
+    let state = Row::at(platform::state(mem, r));
+    let cells = mem.get(state).cells;
+    let mut cells = cells.cut(mem, WRITTEN - 1);
+    if block.has_long_numbers() {
+        let exact = text::of_units(mem, &block.exact_text(store));
+        cells = cells.extend(mem, [Value::HOLE, text, exact]);
+    }
+    mem.edit(state).cells = cells;
     element::change_of(interpreter, mem, element, name(store), Some(text));
     Ok(())
 }
@@ -320,10 +347,7 @@ fn remove(
 ) -> Result<(), Stop> {
     let mut block = Block::clone(&block(interpreter, mem, r));
     match block.remove(of) {
-        true => {
-            let owner = owner(interpreter.store, mem, r);
-            write(interpreter, mem, owner, &block)
-        }
+        true => write(interpreter, mem, r, &block),
         false => Ok(()),
     }
 }
@@ -355,8 +379,9 @@ fn set(
     });
     match sets {
         Some(sets) => {
-            block.set(of, &sets, important);
-            write(interpreter, mem, owner, &block)?;
+            if block.set(store, of, &sets, important) {
+                write(interpreter, mem, r, &block)?;
+            }
         }
         None => {
             if let Some(gap) = renderer_css::declaration::unbuilt(of, &text) {

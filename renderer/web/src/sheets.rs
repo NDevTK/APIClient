@@ -19,9 +19,12 @@ use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
 use renderer_css::compute::Environment;
+use renderer_css::keyframes;
 use renderer_css::matching::Matching;
 use renderer_css::media::Media;
+use renderer_css::motion;
 use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::recalc::{Moved, Past};
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
 use renderer_css::scopes::Scopes;
@@ -387,32 +390,74 @@ fn whole(store: &Store, text: &Text, quirks: bool) -> Sheet {
     }
 }
 
+/// What a world has of the styles of its documents: those that were asked last, or, where they are made again from none, what they were.
+#[derive(Clone)]
+enum Of {
+    Now(Arc<Styled>),
+    Before(Arc<Past>),
+}
+
+/// The derived answer of a world: each document that a window shows and that was asked has one.
+struct All(Vec<(Ref<Node>, Of)>);
+
+/// Takes them all out, so that what only this world has is taken over and not copied.
+fn taken(mem: &mut Mem) -> Vec<(Ref<Node>, Of)> {
+    let all = mem.derived::<All>();
+    mem.forget_derived();
+    let all = all.map(|all| Arc::try_unwrap(all).map_or_else(|all| all.0.clone(), |all| all.0));
+    all.unwrap_or_default()
+}
+
+/// The styles are made again, by what the path has for an answer then.
+pub fn forget(mem: &mut Mem) {
+    let mut all = taken(mem);
+    for (_, of) in &mut all {
+        if let Of::Now(old) = of {
+            let past = held(&old.resolver).past();
+            *of = Of::Before(Arc::new(past));
+        }
+    }
+    mem.keep_derived(Arc::new(All(all)));
+}
+
 /// The styles of the page's document as it is now.
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let adopted = stylesheet::adopted(interpreter.store, mem, document);
-    let old = mem.derived::<Styled>();
     let window = window_of(interpreter, mem);
-    let old = old.filter(|old| old.document == document && old.window == window);
-    let is_now = |old: &&Arc<Styled>| {
+    let is_now = |old: &Arc<Styled>| {
         let is_same = |of: &Within| {
             let adopted = stylesheet::adopted(interpreter.store, mem, of.root);
             of.adopted == adopted
         };
-        old.seen == seen && old.adopted == adopted && old.trees.iter().all(is_same)
+        old.window == window
+            && old.seen == seen
+            && old.adopted == adopted
+            && old.trees.iter().all(is_same)
     };
-    if let Some(old) = old.as_ref().filter(is_now) {
+    if let Some(all) = mem.derived::<All>()
+        && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
+        && is_now(old)
+    {
         return old.clone();
     }
-    // It is let go of here, so what only this world has is taken over and not copied.
-    mem.forget_derived();
-    let old = old.filter(|old| !old.boxes.took_examples());
-    let old = old.and_then(|old| Some((Changes::since(mem, document, old.seen)?, old)));
+    let mut all = taken(mem);
+    all.retain(|(of, _)| mem.stands(*of) && window::showing(mem, *of).is_some());
+    let own = all.iter().position(|(of, _)| *of == document);
+    let (old, mut before) = match own.map(|own| all.swap_remove(own).1) {
+        Some(Of::Now(old)) => (Some(old), None),
+        Some(Of::Before(past)) => (None, Some(past)),
+        None => (None, None),
+    };
+    let sound = old
+        .as_ref()
+        .filter(|old| old.window == window && !old.boxes.took_examples());
+    let changed = sound.and_then(|old| Changes::since(mem, document, old.seen));
     let base = address::base_of(interpreter, mem, document);
     let base = Url::parse(&text::whole(interpreter.store, mem, base).to_string(), None);
     let is_quirky = mem.get(document).has(flag::QUIRKS);
-    let stand = old.as_ref().filter(|(changed, old)| {
+    let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
             && old.adopted == adopted
@@ -432,19 +477,28 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             (rules, maker, base, owners.into())
         }
     };
+    let is_alike =
+        |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
+    let old = match old {
+        Some(old) if changed.is_some() && is_alike(&old) => Some(old),
+        Some(old) => {
+            before = Some(Arc::new(held(&old.resolver).past()));
+            None
+        }
+        None => None,
+    };
     let trees = match node::has_shadows(mem, document) {
         true => {
             let from = (document, base.as_ref());
-            within(interpreter, mem, from, window, old.as_ref())
+            let old = changed.as_deref().zip(old.as_deref());
+            within(interpreter, mem, from, window, old)
         }
         false => Vec::new(),
     };
     let layouts = &mut thread(interpreter).sheets.layouts;
-    let old =
-        old.filter(|(_, old)| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full());
-    let boxes = Making::new(layouts, old.as_ref().map(|(_, old)| &old.boxes));
+    let boxes = Making::new(layouts, old.as_ref().map(|old| &old.boxes));
     let mut scopes = match &old {
-        Some((_, old)) => old.scopes.clone(),
+        Some(old) => old.scopes.clone(),
         None => Scopes::new(rules.clone()),
     };
     let mut others = Vec::new();
@@ -457,7 +511,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
         }
     }
-    let resolver = match old {
+    let resolver = match changed.zip(old) {
         Some((changed, old)) => {
             let mut resolver = match Arc::try_unwrap(old) {
                 Ok(old) => old
@@ -472,7 +526,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
             resolver
         }
-        None => Resolver::new(mem.heap(), interpreter.store),
+        None => {
+            let mut new = Resolver::new(mem.heap(), interpreter.store);
+            new.set_past(before);
+            new
+        }
     };
     let new = Arc::new(Styled {
         document,
@@ -489,7 +547,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         owners,
         adopted,
     });
-    mem.keep_derived(new.clone());
+    all.push((document, Of::Now(new.clone())));
+    mem.keep_derived(Arc::new(All(all)));
     new
 }
 
@@ -499,7 +558,7 @@ fn within(
     mem: &mut Mem,
     (document, base): (Ref<Node>, Option<&Arc<Url>>),
     window: Window,
-    old: Option<&(Vec<Ref<Node>>, Arc<Styled>)>,
+    old: Option<(&[Ref<Node>], &Styled)>,
 ) -> Vec<Within> {
     if thread(interpreter).sheets.browser.is_none() {
         let sheet = renderer_css::browser_sheet::read(interpreter.store);
@@ -517,6 +576,7 @@ fn within(
         None => vec![document],
         Some((changed, old)) => {
             let kept = old.trees.iter();
+            let kept = kept.filter(|of| mem.stands(of.root));
             let kept = kept.filter(|of| is_connected(mem, mem.get(of.root).host()));
             for of in kept {
                 let known = (&of.owners[..], &of.adopted[..]);
@@ -524,7 +584,7 @@ fn within(
                     && of.adopted == stylesheet::adopted(interpreter.store, mem, of.root);
                 all.push((of.root, is_same.then(|| of.clone())));
             }
-            changed.clone()
+            changed.to_vec()
         }
     };
     while let Some(at) = open.pop() {
@@ -631,6 +691,9 @@ impl Styled {
         let changed: Vec<Ref<Node>> = changed.iter().copied().filter(is_of).collect();
         let resolver = held(&self.resolver);
         let is_reached = |r: &Ref<Node>| {
+            if !mem.stands(*r) {
+                return true;
+            }
             let mut around = std::iter::successors(Some(*r), |r| mem.get(*r).parent().some());
             around.any(|r| changed.contains(&r)) || !is_connected(mem, *r)
         };
@@ -655,6 +718,75 @@ impl Styled {
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);
         step.map(|()| resolver.take_told())
+    }
+
+    /// Has what the changes reach made again.
+    pub fn follow(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<()> {
+        let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let of = self.matching(answers);
+        resolver.follow(&mut maker, &self.scopes, of, work)
+    }
+
+    /// See `Resolver::over`.
+    pub fn over(&self, answers: &Answers<'_>, r: Ref<Node>, text: Text) -> Option<Arc<Style>> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        resolver.over(&mut maker, &self.scopes, self.matching(answers), r, text)
+    }
+
+    /// Each element that is shown has its style: what there was before has no more use.
+    pub fn forget_past(&self) {
+        held(&self.resolver).set_past(None);
+    }
+
+    /// Whether a rule has something move.
+    pub fn moves(&self) -> bool {
+        self.rules.moves || self.trees.iter().any(|of| of.rules.moves)
+    }
+
+    /// See `Resolver::keyframes`.
+    pub fn keyframes(
+        &self,
+        States { store, mem }: States<'_>,
+        element: Ref<Node>,
+        name: Name,
+    ) -> Option<Vec<keyframes::Frame>> {
+        held(&self.resolver).keyframes(&self.scopes, (store, mem), element, name)
+    }
+
+    pub fn has_moved(&self) -> bool {
+        held(&self.resolver).has_moved()
+    }
+
+    /// See `Resolver::take_moved`.
+    pub fn take_moved(&self, mem: &Mem) -> Vec<Moved> {
+        held(&self.resolver).take_moved(mem)
+    }
+
+    pub fn put_back(&self, moved: Moved) {
+        held(&self.resolver).put_back(moved);
+    }
+
+    pub fn animated_in(&self, mem: &Mem, element: Ref<Node>) -> Vec<Moved> {
+        held(&self.resolver).animated_in(mem, element)
+    }
+
+    /// Whether an element is in the document, and none that it is in, nor itself, is `display: none`, but for those of `staying`. One that
+    /// is so by an animation of its own alone counts as shown: that would end itself.
+    pub fn is_shown(
+        &self,
+        States { store, mem }: States<'_>,
+        element: Ref<Node>,
+        staying: &[Ref<Node>],
+    ) -> bool {
+        let resolver = held(&self.resolver);
+        let mut own = std::iter::successors(Some(element), |r| shadow::around(store, mem, *r));
+        let is_none = |r: Ref<Node>| {
+            let is_none = |style: &Arc<Style>| motion::is_none(style);
+            resolver.shown(r).is_some_and(is_none)
+                && (r != element || resolver.plain(r).is_some_and(is_none))
+                && !staying.contains(&r)
+        };
+        is_connected(mem, element) && !own.any(is_none)
     }
 
     fn matching<'a>(&self, answers: &'a Answers<'_>) -> Matching<'a> {

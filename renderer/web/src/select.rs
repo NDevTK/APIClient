@@ -11,14 +11,15 @@
 use crate::given::Given;
 use crate::member::{Built, steps, thread};
 use crate::state::States;
-use crate::{collection, exception};
+use crate::{animation, collection, exception, style};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::code::Compare;
+use renderer_css::effects::Layer;
 use renderer_css::matching::{Elements, Matcher, Matching, UnknownTest};
 use renderer_css::memo::Memo;
 use renderer_css::parser;
-use renderer_css::pseudo::State;
+use renderer_css::pseudo::{Element as Pseudo, State};
 use renderer_css::selector::{ListId, Namespaces, Selectors, Test};
 use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::token::Source;
@@ -251,6 +252,17 @@ impl<'a> Answers<'a> {
 }
 
 impl Elements for Answers<'_> {
+    fn exact_style(&self, element: Ref<Node>) -> Option<Text> {
+        style::exactly(self.states.store, self.states.mem, element)
+    }
+
+    fn effects(&self, element: Ref<Node>, pseudo: Option<Pseudo>) -> Vec<Layer> {
+        match pseudo {
+            None => animation::effects(self.states.store, self.states.mem, element),
+            Some(_) => Vec::new(),
+        }
+    }
+
     fn is(&self, element: Ref<Node>, state: State) -> bool {
         self.states.is(element, state)
     }

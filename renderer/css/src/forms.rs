@@ -65,6 +65,17 @@ pub fn formed(name: &str, mut values: Values, size: f64) -> Values {
             };
             items.into_iter().map(width).collect()
         }
+        // In Chrome 159 a cell's distance is a whole number of the 64 parts of a pixel.
+        "-webkit-border-horizontal-spacing" | "-webkit-border-vertical-spacing" => {
+            let whole = |item: Item| match values.number(item) {
+                Some((length, Unit::Px)) => {
+                    let parts = (length as f32 * 64.0).floor();
+                    values.numeric(f64::from(parts / 64.0), Unit::Px)
+                }
+                _ => item,
+            };
+            items.into_iter().map(whole).collect()
+        }
         "outline-offset" => match items[..] {
             [item] => match values.number(item) {
                 Some((offset, _)) => vec![values.numeric(offset.trunc(), Unit::Px)],
@@ -384,6 +395,21 @@ fn turn(items: Vec<Item>, values: &mut Values) -> Vec<Item> {
     let axis = [number(0), number(1), number(2)].map(|n| n.map(|(value, _)| value));
     match (axis, items.len()) {
         ([Some(0.0), Some(0.0), Some(z)], 4) if z > 0.0 => vec![items[3]],
+        // One around an axis is that one's, the other way round where it points back.
+        ([Some(x), Some(y), Some(z)], 4)
+            if [x, y, z].iter().filter(|side| **side != 0.0).count() == 1 =>
+        {
+            let back = if x + y + z < 0.0 { -1.0 } else { 1.0 };
+            let Some((angle, unit)) = values.number(items[3]) else {
+                return items;
+            };
+            let angle = values.numeric(angle * back, unit);
+            match (x, y) {
+                (0.0, 0.0) => vec![angle],
+                (0.0, _) => vec![Item::Keyword(kw::Y), angle],
+                _ => vec![Item::Keyword(kw::X), angle],
+            }
+        }
         _ => items,
     }
 }

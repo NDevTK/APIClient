@@ -432,7 +432,7 @@ fn shows(store: &Store, mem: &mut Mem, root: Ref<Node>, name: Name, slots: &[Ref
 }
 
 /// Whether `a` stands before `b` in their tree.
-fn precedes(mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> bool {
+pub fn precedes(mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> bool {
     let above = |r: Ref<Node>| {
         let up = |r: &Ref<Node>| mem.get(*r).parent().some();
         let mut all: Vec<_> = std::iter::successors(Some(r), up).collect();

@@ -38,16 +38,28 @@ struct Writer<'a> {
     items: &'a [Item],
     to: Vec<u16>,
     in_color: bool,
+    /// Each number has all its digits.
+    is_exact: bool,
 }
 
 /// The value as the CSSOM writes it. Its items name what stands in `values`.
 pub fn write(store: &Store, values: &Values, items: &[Item]) -> Vec<u16> {
+    text(store, values, items, false)
+}
+
+/// The same with numbers that say all that they are, for a value that is to be read again.
+pub fn write_exactly(store: &Store, values: &Values, items: &[Item]) -> Vec<u16> {
+    text(store, values, items, true)
+}
+
+fn text(store: &Store, values: &Values, items: &[Item], is_exact: bool) -> Vec<u16> {
     let mut writer = Writer {
         store,
         values,
         items,
         to: Vec::new(),
         in_color: false,
+        is_exact,
     };
     writer.write();
     writer.to
@@ -248,7 +260,9 @@ impl Writer<'_> {
                 text.push_str(" * 1");
             }
         } else {
-            if self.in_color {
+            if self.is_exact {
+                text = format!("{value}");
+            } else if self.in_color {
                 numeric::write_as_script(value, &mut text);
             } else {
                 numeric::write(value, &mut text);

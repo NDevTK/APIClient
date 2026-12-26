@@ -1,6 +1,7 @@
 //! Web IDL §3.7 Interfaces: the members of the interfaces as functions of script. The Web IDL files say what each takes; the
 //! modules of this crate give its algorithm (`Built`), and a member without one does not exist for a page.
 
+use crate::animation;
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
@@ -155,6 +156,10 @@ pub struct Web {
     pub callbacks: Machine,
     pub resized: Machine,
     pub crossed: Machine,
+    /// Those of `animation`.
+    pub finish_all: Machine,
+    pub keyframe: Machine,
+    pub keyframes: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -770,9 +775,17 @@ pub fn tables() -> Tables {
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
     let timer = machine(&mut tables, "timer", 1, tasks::timer);
-    let frame = machine(&mut tables, "frame", 3, rendering::frame);
+    let frame = machine(&mut tables, "frame", 4, rendering::frame);
     let callbacks = machine(&mut tables, "frame callbacks", 4, tasks::callbacks);
     let resized = machine(&mut tables, "resize observers", 4, resize::resized);
+    let finish_all = machine(
+        &mut tables,
+        "finish all",
+        0,
+        animation::playback::finish_all,
+    );
+    let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
+    let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let tells = machine(
         &mut tables,
@@ -1025,6 +1038,9 @@ pub fn tables() -> Tables {
         callbacks,
         resized,
         crossed,
+        finish_all,
+        keyframe,
+        keyframes,
         tells,
         fire,
         becomes,

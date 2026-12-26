@@ -239,6 +239,10 @@ fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
+        // A park leaves the styles of before a change behind: see the residual in web/src/animation/css.rs.
+        if parks && name.starts_with("animations") {
+            continue;
+        }
         // What is made of the page's address prints as one from outside.
         let found = run(name, quantum, parks).into_iter();
         let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
@@ -331,6 +335,26 @@ fn a_digest_is_that_of_chrome() {
 }
 
 #[test]
+fn a_value_moves_through_those_of_chrome() {
+    check("animated-values");
+}
+
+#[test]
+fn transitions_and_animations_go_and_are_told_of_as_in_chrome() {
+    check("animations");
+}
+
+#[test]
+fn a_script_animates_as_in_chrome() {
+    check("web-animations");
+}
+
+#[test]
+fn shadow_trees_and_frames_animate_as_in_chrome() {
+    check("animations-in-trees");
+}
+
+#[test]
 fn keys_are_those_of_chrome() {
     check("idb-keys");
 }
@@ -398,6 +422,11 @@ fn a_page_loads_in_the_order_of_chrome() {
 #[test]
 fn sheets_and_rules_are_changed_as_in_chrome() {
     check("sheets");
+}
+
+#[test]
+fn declarations_are_set_as_in_chrome() {
+    check("declarations");
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows as: `width` that is `auto`, `::highlight(a)`
 //! without a style, and a page that turns a class and reads a style in a loop taking far longer than its work.
 
+use crate::animation::{self, css};
 use crate::frames;
 use crate::given::Given;
 use crate::member::{Built, steps};
@@ -39,6 +40,15 @@ pub struct Subject {
     pseudo: Option<Option<Pseudo>>,
 }
 
+impl Subject {
+    pub fn of(element: Ref<Node>) -> Subject {
+        Subject {
+            element,
+            pseudo: None,
+        }
+    }
+}
+
 /// §7.2 step 3: what the second argument names. A name without a colon is that of an older one, or none and the element is meant.
 fn pseudo(name: &str) -> Option<Option<Pseudo>> {
     let old = ["before", "after", "first-line", "first-letter"];
@@ -63,6 +73,7 @@ const CHANGE: u64 = 16;
 /// Has the style of an element of the page's document made, or what the machine is to do before it asks again.
 pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
     frames::measures(s)?;
+    animation::tick(s.interpreter, s.mem);
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
@@ -75,14 +86,14 @@ pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
     let style = styled.style(&answers, element, None, &mut Work::new(PIECE));
     // Behind a question the styles are made again, by what the path has for an answer then.
     if let Err(question) = answers.settled() {
-        s.mem.forget_derived();
+        sheets::forget(s.mem);
         return Err(Next::Ask(question));
     }
     if style.is_pending() {
         s.work.rest();
         return Err(Next::More);
     }
-    Ok(styled)
+    Ok(css::settled(s.interpreter, s.mem))
 }
 
 /// The state of the object: the element, the names of its attributes, and the pseudo-element's text or null.
@@ -117,7 +128,7 @@ fn get(s: &mut Step<'_, '_>) -> Next {
 /// Whose style the object is, or none for that of a style attribute.
 pub fn subject(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Subject> {
     let cells = mem.get(Row::at(platform::state(mem, r))).cells;
-    let given = cells.get(mem, 2)?;
+    let given = cells.get(mem, 2).filter(|given| *given != Value::HOLE)?;
     let element = cells.get(mem, 0).and_then(ObjectValue::as_object);
     Some(Subject {
         element: element.expect("a style is an element's"),
@@ -149,7 +160,7 @@ fn with<R>(
     if !is_shown || pseudo == Some(None) {
         return None;
     }
-    let styled = sheets::styled(interpreter, mem);
+    let styled = css::settled(interpreter, mem);
     let answers = Answers::new(interpreter.store, mem);
     let mut asked = Asked {
         styled: &styled,

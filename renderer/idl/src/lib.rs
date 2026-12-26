@@ -77,6 +77,8 @@ pub const TEXT: TypeId = table::T::DOMString as TypeId;
 
 /// That of `sequence<DOMString>`, which `define` of custom elements makes of what the page's getters give.
 pub const TEXTS: TypeId = table::T::SequenceOfDOMString as TypeId;
+/// That of `double?`.
+pub const DOUBLE_OR_NULL: TypeId = table::T::DoubleOrNull as TypeId;
 
 /// The dictionary that an algorithm of Streams makes of an object.
 pub const UNDERLYING_SOURCE: TypeId = table::T::UnderlyingSource as TypeId;

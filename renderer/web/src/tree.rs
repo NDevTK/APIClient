@@ -1,5 +1,6 @@
 //! DOM §4.2.3 Mutation algorithms, as machines: how far one is lies in its frame, and a piece of a walk is one step.
 
+use crate::animation;
 use crate::control;
 use crate::details;
 use crate::exception;
@@ -630,6 +631,7 @@ fn has_walks(mem: &Mem, r: Ref<Node>) -> bool {
 
 /// Notes that a node is to leave its parent, for the custom elements and the slots in it, and for the slot that shows it.
 pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    animation::css::left(store, mem, r);
     shadow::child_changes(store, mem, r);
     shadow::leaves(store, mem, r);
     if let Some(registry) = custom::of(mem, r)

@@ -112,7 +112,17 @@ impl<U: Unit> Written<'_, U> {
             panic!("a text of 2^32 units");
         };
         if matches!(self.sheet.rules[at as usize].kind, RuleKind::Keyframe(_)) {
-            block.declarations.retain(|one| !one.important);
+            // css-animations-1 §3: of the animation it says only how the way to the next one goes.
+            let is_kept = |of: Of| match of {
+                Of::Property(property) => {
+                    let of_all = property.name().strip_prefix("animation-");
+                    of_all.is_none_or(|own| ["timing-function", "composition"].contains(&own))
+                }
+                Of::Custom(_) => true,
+            };
+            block
+                .declarations
+                .retain(|one| !one.important && is_kept(one.of));
         }
         block
     }
@@ -136,8 +146,8 @@ impl<U: Unit> Written<'_, U> {
     fn offsets(&self, places: &Place) -> String {
         let places = &self.sheet.offsets[places.start as usize..places.end as usize];
         // Chrome 159 writes six digits.
-        let number = |at: &f32| {
-            let text = format!("{:.4}", f64::from(*at) * 100.0);
+        let number = |at: &f64| {
+            let text = format!("{:.4}", *at * 100.0);
             text.trim_end_matches('0').trim_end_matches('.').to_owned() + "%"
         };
         places.iter().map(number).collect::<Vec<_>>().join(", ")
