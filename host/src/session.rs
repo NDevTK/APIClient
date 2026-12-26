@@ -369,7 +369,7 @@ impl Session {
             return;
         };
         self.solving.leave(page);
-        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.page() == page);
+        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page));
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let fetches = waiting.map(|(fetch, _)| *fetch).collect();
         self.zone.withdraw(&mut self.net, &fetches);
@@ -561,25 +561,22 @@ impl Session {
         self.load(entry, CacheMode::Default, navigation, false, Some(form));
     }
 
-    /// What a page that is solved said.
-    fn hear_solver(&mut self, page: solving::PageId, event: PeerEvent) {
+    /// What one of a page's renderers said.
+    fn hear_renderer(&mut self, who: solving::Who, event: PeerEvent) {
         let mut zone = solving::Zone {
             net: &mut self.net,
             fetch: &mut self.zone,
         };
-        let document = self.solving.document(page).clone();
-        let heard = self.solving.hear(page, event, &mut zone);
+        let document = self.solving.document(who).clone();
+        let heard = self.solving.hear(who, event, &mut zone);
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
         for asked in heard.fonts {
-            self.fonts.ask(page, asked);
+            self.fonts.ask(who, asked);
         }
-        if let Some(why) = heard.gone {
-            eprintln!(
-                "[host] @SOLVERGONE {}",
-                serde_json::json!({"url": document.url, "why": why})
-            );
+        if let Some(gone) = heard.gone {
+            self.says_gone(&document, &gone);
         }
         for said in heard.said {
             self.keep(document.clone(), said);
@@ -589,6 +586,18 @@ impl Session {
                 "[host] @SOLVED {}",
                 serde_json::json!({"url": document.url, "slices": slices})
             );
+        }
+    }
+
+    /// A renderer ended before its time: that of the page, whose place says so then, or that of its solver, of which the panel does.
+    fn says_gone(&mut self, document: &DocumentRecord, gone: &solving::Gone) {
+        let what = if gone.is_visits { "PAGE" } else { "SOLVER" };
+        eprintln!(
+            "[host] @{what}GONE {}",
+            serde_json::json!({"url": document.url, "why": gone.why})
+        );
+        if let Some(view) = &mut self.view {
+            view.changed = true;
         }
     }
 
@@ -636,7 +645,7 @@ impl Session {
         }
     }
 
-    /// Gives the pages that are solved their next work, as many at once as there are processors beside the one that the person's
+    /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
         self.solving.end_done(self.solved);
@@ -687,17 +696,23 @@ impl Session {
             let next_act = self.take_acts();
             let next_send = self.zone.start_due(&mut self.net, Instant::now());
             let next_picture = self.take_pictures();
-            let due = [next_act, next_send, next_picture];
+            let next_run = self.solving.run_visits(Instant::now());
+            let due = [next_act, next_send, next_picture, next_run];
             let due = due.into_iter().flatten().min();
             self.settle();
-            for (page, answer) in self.fonts.answers() {
-                if let Some(why) = self.solving.give_font(page, answer) {
-                    let url = &self.solving.document(page).url;
-                    eprintln!(
-                        "[host] @SOLVERGONE {}",
-                        serde_json::json!({"url": url, "why": why})
-                    );
+            let answers: Vec<_> = self.fonts.answers().collect();
+            for (who, answer) in answers {
+                if let Some(gone) = self.solving.give_font(who, answer) {
+                    let document = self.solving.document(who).clone();
+                    self.says_gone(&document, &gone);
                 }
+            }
+            let mut zone = solving::Zone {
+                net: &mut self.net,
+                fetch: &mut self.zone,
+            };
+            for (fetch, owed) in self.solving.replay(&mut zone) {
+                self.waiting.insert(fetch, Then::Solving(owed));
             }
             self.fold();
             self.take_person();
@@ -730,9 +745,9 @@ impl Session {
                 self.zone.on_answer(&mut self.net, send, answer);
             }
         } else {
-            let page = self.solving.page(peer);
-            let page = page.expect("a peer is the network process or a page's renderer");
-            self.hear_solver(page, event);
+            let who = self.solving.who(peer);
+            let who = who.expect("a peer is the network process or a page's renderer");
+            self.hear_renderer(who, event);
         }
     }
 
@@ -915,10 +930,9 @@ impl Session {
             true => &view.loads,
             false => self.history.current_url().unwrap_or_default(),
         };
-        let solved = self.solved.map(|page| self.solving.standing(page));
-        let page = match (&view.page, solved) {
-            (Page::None, Some(solving::Standing::Gone)) => Page::Crashed,
-            (Page::None, Some(_)) => Page::Runs,
+        let page = match (&view.page, self.solved) {
+            (Page::None, Some(page)) if self.solving.is_live(page) => Page::Runs,
+            (Page::None, Some(_)) => Page::Crashed,
             (page, _) => page.clone(),
         };
         let panel = view

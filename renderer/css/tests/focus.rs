@@ -14,6 +14,7 @@ use renderer_css::media::Machine;
 use renderer_css::pseudo::State;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_dom::node::{self, Changes};
@@ -95,9 +96,13 @@ fn the_focus_goes_up_the_flat_tree() {
         sheet: Arc::new(sheet),
         base: None,
     }];
-    let rules = Rules::new(sheets, &Machine::default());
+    let rules = Arc::new(Rules::new(sheets, &Machine::default()));
+    let mut scopes = Scopes::new(rules.clone());
+    // The shadow tree has the same sheet.
+    let none = Arc::new(Rules::new(Vec::new(), &Machine::default()));
+    scopes.put(root, &none, &rules);
     let mut maker = Maker::new(&page.store, &rules, Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+    let mut resolver = Resolver::new(&page.heap, &page.store);
     let mut all = elements.clone();
     all.extend([around, slot, inner]);
     let mut seen = Changes::count(&page.world.mem, document);
@@ -119,11 +124,11 @@ fn the_focus_goes_up_the_flat_tree() {
             elements: &focused,
             ..page.matching(&none, &focused.plain)
         };
-        let mut fresh = Resolver::new(&page.heap, &page.store, &rules);
+        let mut fresh = Resolver::new(&page.heap, &page.store);
         for r in &all {
             let mut style = |resolver: &mut Resolver| {
                 let work = &mut Work::new(u32::MAX);
-                match resolver.style(&mut maker, &rules, of, *r, work) {
+                match resolver.style(&mut maker, &scopes, of, *r, work) {
                     Poll::Ready(style) => style,
                     Poll::Pending => unreachable!("it rests with work left"),
                 }

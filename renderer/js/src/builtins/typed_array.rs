@@ -439,10 +439,7 @@ fn construct(s: &mut Step<'_, '_>, element: Element) -> Next {
     const OUT: usize = OWN + 4;
     let (name, size) = (element.name(), element.size());
     let first = s.at(A);
-    let above = |s: &Step<'_, '_>| {
-        let own = s.interpreter.intrinsic(s.mem, intrinsics(element).1);
-        s.at(ABOVE).as_object().unwrap_or(own)
-    };
+    let above = |s: &Step<'_, '_>| s.class_above(ABOVE);
     match s.stage() {
         0 if s.at(NEW_TARGET) == Value::UNDEFINED => {
             s.type_error(&format!("Constructor {name} requires 'new'"))

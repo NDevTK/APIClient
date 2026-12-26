@@ -11,9 +11,10 @@ use crate::tree::{Boxes, Content, Item};
 use crate::unit::LayoutUnit;
 use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree};
+use renderer_dom::node::Node;
+use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{Mem, Ref};
+use renderer_js::store::Store;
 use std::sync::Arc;
 
 /// The corner of a box on the page, and its width and height.
@@ -25,6 +26,7 @@ pub type Rect = [f64; 4];
 /// The boxes of a document, laid out.
 #[derive(Clone, Copy)]
 pub struct Laid<'a> {
+    pub store: &'a Store,
     pub mem: &'a Mem,
     pub contents: &'a Contents,
     pub boxes: &'a Boxes,
@@ -189,7 +191,7 @@ impl<'a> Laid<'a> {
             match self.find(r) {
                 Some(Found::Inline(..)) if !is_text && !self.has_box(r) => {
                     let start = open.len();
-                    open.extend(node::children(self.mem, r));
+                    open.extend(shadow::flat_children(self.store, self.mem, r));
                     open[start..].reverse();
                 }
                 Some(Found::Inline(own, stages)) => {
@@ -217,8 +219,8 @@ impl<'a> Laid<'a> {
     /// Whether Chrome 159 makes a box for an inline element. One without is where what is in it is.
     fn has_box(self, r: Ref<Node>) -> bool {
         let style = (self.style)(r);
-        let mut children =
-            node::children(self.mem, r).filter(|r| self.mem.get(*r).is_a(Kind::Element));
+        let children = shadow::flat_children(self.store, self.mem, r);
+        let mut children = children.filter(|r| self.mem.get(*r).is_a(Kind::Element));
         style::shows(&style)
             || children.any(|child| {
                 let own = (self.style)(child);

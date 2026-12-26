@@ -799,6 +799,9 @@ impl Interpreter<'_> {
             function::ENVIRONMENT,
             Value::handle::<{ tag::ENVIRONMENT }, _>(outer),
         );
+        if self.is_inner {
+            object.raise(flag::INNER);
+        }
         Object::set_cell(mem, r, function::PROTOTYPE, own_prototype);
         Object::set_cell(mem, prototype, 0, Value::object(r));
         self.set_field(mem, r, Name::HOME_OBJECT, own_prototype);

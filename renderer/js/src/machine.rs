@@ -171,6 +171,8 @@ machines! {
     Enter = enter_function, 0;
     /// The object a `new` made, unless the constructor returned another.
     Constructed = constructed, 1;
+    /// Runs a machine in another realm.
+    InRealm = crate::realm::in_realm, 2;
     /// Constructs with a constructor whose prototype a getter or a proxy gives.
     ConstructWith = construct_with, 2;
     /// ECMAScript §7.1.1 ToPrimitive ( input, preferredType ), by the number of a `Hint`.
@@ -497,6 +499,15 @@ impl Step<'_, '_> {
     /// Arguments given to a built-in.
     pub fn count(&self) -> usize {
         self.number(native::COUNT) as usize
+    }
+
+    /// ECMAScript §10.1.14 GetPrototypeFromConstructor ( constructor, intrinsicDefaultProto ) for the constructor whose machine runs, once the
+    /// cell has what the `prototype` of new.target gave.
+    pub fn class_above(&self, cell: usize) -> Ref<Object> {
+        let callee = self.object(native::CALLEE);
+        let new_target = self.at(native::NEW_TARGET);
+        let given = self.at(cell).as_object();
+        given.unwrap_or_else(|| self.interpreter.class_above(self.mem, callee, new_target))
     }
 
     /// The arguments of a built-in from `from` on.
@@ -1261,7 +1272,7 @@ fn construct_with(step: &mut Step<'_, '_>) -> Next {
         _ => {
             let above = step.at(OWN).as_object();
             let above =
-                above.unwrap_or_else(|| step.mem.get(step.interpreter.realm).object_prototype);
+                above.unwrap_or_else(|| step.interpreter.objects_above(step.mem, step.at(B)));
             let arguments = Args::of_row(step.mem, step.at(C));
             let this = step.interpreter.new_object(step.mem, above);
             Next::Tail(Invoke {

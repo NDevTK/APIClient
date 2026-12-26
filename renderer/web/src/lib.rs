@@ -39,6 +39,7 @@ pub mod focus;
 pub mod fonts;
 pub mod form_data;
 pub mod forms;
+pub mod frames;
 pub mod gauges;
 pub mod geometry;
 pub mod given;
@@ -127,6 +128,8 @@ use renderer_idl::Home;
 pub const KINDS: &[Kind] = &[
     Kind::of::<collection::Collection>(),
     Kind::of::<window::Window>(),
+    Kind::of::<window::Site>(),
+    Kind::of::<frames::Frame>(),
     Kind::of::<event::Occurrence>(),
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
@@ -282,6 +285,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 policy::DOCUMENT,
         selection::DOCUMENT,
         focus::SCOPE,
+        view::SCOPE,
         view::DOCUMENT,
         traversal::DOCUMENT,
         document::LOADING,
@@ -346,6 +350,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
+    (Home::HTMLIFrameElement, &[frames::CONTAINER]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
@@ -423,7 +428,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Selection, &[selection::MEMBERS]),
-    (Home::ShadowRoot, &[shadow::ROOT, focus::SCOPE, markup::INNER, stylesheet::SCOPE]),
+    (Home::ShadowRoot, &[shadow::ROOT, focus::SCOPE, view::SCOPE, markup::INNER, stylesheet::SCOPE]),
         (Home::Screen, &[ambient::SCREEN, browser::SCREEN]),
     (Home::ScreenOrientation, &[browser::ORIENTATION]),
         (Home::StaticRange, &[range::STATIC]),
@@ -495,6 +500,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         base64::WINDOW,
                 ambient::WINDOW,
         browser::WINDOW,
+        frames::WINDOW,
                 browser::BARS,
         selection::WINDOW,
         channel::WINDOW,

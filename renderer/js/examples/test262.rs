@@ -538,7 +538,10 @@ fn main() {
     }
     harness.insert(
         "$262".to_string(),
-        "var $262 = { global: globalThis, gc() {}, detachArrayBuffer(b) { b.transfer() } };"
+        "var $262 = (function of(global) {
+           return { global, gc() {}, detachArrayBuffer(b) { b.transfer() },
+                    evalScript(text) { return global.eval(text) }, createRealm() { return of(createRealm()) } };
+         })(globalThis);"
             .to_string(),
     );
     collect(&root.join("test"), &mut all);

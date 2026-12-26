@@ -95,6 +95,12 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
 - A member of a web interface is its algorithm and nothing else. What it takes and gives, and how an attribute reflects, stands in
   tables written from the Web IDL files (`renderer/idl`), and one machine does Web IDL's part for all: the check of `this`, the
   conversions, which rest wherever the page's code runs, and the messages. A member without an algorithm is absent.
+- A function runs in the realm that it was made in. One realm runs at a time, and between the frames of two functions of different ones
+  lies a frame that goes back to the caller's.
+- The frames of a page that show documents of its own origin are in its world. Each has a realm, a share of the event loop, a parser
+  and a document. Whoever runs the page lets each document go on with its load, and then takes the task of all of them that is due
+  first, by its time and by its place among all that were queued. The window of a frame is made when something first asks for it. When a
+  frame navigates, the old and the new global object exchange what they are, so the one that others hold is the window that is shown.
 - An unknown is a value like any other: a handle to a record of its source, its domain and its example. An operation that reads
   the kind of a value has to handle the unknown, because the match does not compile without it.
 
@@ -358,6 +364,12 @@ side makes room for; a download is a request whose answer the zone keeps for the
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
   area.
+- **The person's page and the solver's work on it are two renderers.** `Commit` says which paths each runs. The one with the visit alone
+  has nothing unknown on its path, draws, and is the only one whose words act for the person: what it asks for leaves as the person's, and
+  its cookies, history and navigations count. The other runs all paths. On the visit's own it is given the replies that the visit had,
+  matched in their order by what was asked, each as long behind as the visit's was, so it goes the same way and nothing is asked twice;
+  what it asks for there and the visit did not is the tool's request. Either may end without the other, and memory is won back from the
+  solvers.
 - **A document is solved for the work it was given.** A page may have paths without end, so a solving renderer rests when its work is
   done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
   found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.
@@ -407,6 +419,11 @@ compared whole on a hit. Its digest only says where to look.
   siblings) says with its combinators where the subject can stand: at the node itself, below it, behind it, or, in `:has()`,
   above it. So each fact has its ways to the subjects, each with what the subject must have, and a changed node marks what
   stands on them. Nothing else is matched again. A document whose last changes are no longer known is matched whole.
+- **Shadow trees.** Each row of sheets has an index of its own: the document's, the browser's alone, and one for every
+  different row that shadow trees use, however many trees use it. An element asks the index of its tree and the browser's, and
+  then what other trees say of it: its own shadow tree by `:host`, the trees whose slots show it by `::slotted()`, those around
+  its tree by `::part()`. The last two are read from the entries of its slot and of its host, which are made before its own, since
+  an element inherits from the one around it in the flat tree.
 - **The charge.** A document's record says which change its styles were asked at last. It is a write that a read makes, and it
   stays: the charge is what the path changed since then, so it follows from the path alone, where the work done depends on which
   world ran before.

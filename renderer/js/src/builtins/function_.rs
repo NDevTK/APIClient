@@ -296,7 +296,8 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
             let root = root_by(s, TEXT);
             let r = s.interpreter.closure(s.mem, code, root, form);
-            if let Some(above) = s.at(NOW).as_object() {
+            if s.at(NEW_TARGET) != Value::UNDEFINED {
+                let above = s.class_above(NOW);
                 s.mem.edit(r).prototype = above;
             }
             Next::Return(Value::object(r))

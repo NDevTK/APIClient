@@ -11,7 +11,7 @@ use crate::visit::Window;
 use crate::{platform, target};
 use renderer_base::Text;
 use renderer_css::media::{Machine, Media};
-use renderer_heap::{List, Value};
+use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::interpret::Interpreter;
@@ -29,10 +29,10 @@ pub fn machine(window: Window) -> Machine {
 }
 
 /// Whether a list of queries matches.
-pub fn matches(interpreter: &Interpreter<'_>, text: &Text) -> bool {
+pub fn matches(interpreter: &Interpreter<'_>, mem: &Mem, text: &Text) -> bool {
     let store = interpreter.store;
     let media = tokenized(text, |text| Media::read(store, text, 0..text.end()));
-    media.matches(&machine(window_of(interpreter)))
+    media.matches(&machine(window_of(interpreter, mem)))
 }
 
 pub const WINDOW: &[Built] = &[does("matchMedia", |call| {
@@ -40,7 +40,7 @@ pub const WINDOW: &[Built] = &[does("matchMedia", |call| {
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
     let (text, matches) = (
         media.text(),
-        media.matches(&machine(window_of(call.interpreter))),
+        media.matches(&machine(window_of(call.interpreter, call.mem))),
     );
     let text = text::of_str(call.mem, &text);
     let state = List::default().extend(call.mem, [text, Value::boolean(matches)]);

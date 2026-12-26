@@ -21,6 +21,9 @@ window, over two sessions that share a profile, and keeps pictures of the window
 node testing/window_native.mjs --host out/apiclient-host
 ```
 
+`testing/page_alone_native.mjs` kills the process of the page and that of its solver in turn, on Linux, and looks whether the other
+goes on.
+
 `testing/saved_pages_native.mjs` serves pages kept on disk and says of each what the solver found, what it came to that is not
 built, and whether its renderer lived. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does

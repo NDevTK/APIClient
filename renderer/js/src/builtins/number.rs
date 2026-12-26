@@ -541,8 +541,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN, 2)
         }
         _ => {
-            let above = s.at(OWN).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, NumberPrototype));
+            let above = s.class_above(OWN);
             let own = [s.at(A)];
             let made = s
                 .interpreter

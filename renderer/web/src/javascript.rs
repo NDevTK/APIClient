@@ -4,6 +4,7 @@
 //! The standard has a later navigation take the place of one whose task did not run yet. Chrome 159 runs the script of each, in
 //! the order they were asked for, and so does this.
 
+use crate::frames;
 use crate::member::web;
 use crate::tasks;
 use crate::window;
@@ -102,7 +103,8 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
 /// Makes a window with a document in the place of the interpreter's, at the same address and with all that is not of a document
 /// but of who shows it. Nothing runs in the old one any more.
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<renderer_dom::node::Node> {
-    let old = window::window(interpreter, mem);
+    let (old, realm) = (window::window(interpreter, mem), interpreter.realm);
+    frames::clear(interpreter, mem, realm);
     interpreter.renew(mem);
     window::renew(interpreter, mem, old)
 }

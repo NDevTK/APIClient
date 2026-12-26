@@ -381,8 +381,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         1 => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN, 2),
         _ => {
             debug_assert!(s.at(CALLEE).as_object().is_some(), "a constructor runs");
-            let above = s.at(OWN).as_object();
-            let above = above.unwrap_or(s.mem.get(s.interpreter.realm).text_prototype);
+            let above = s.class_above(OWN);
             let own = [s.at(A)];
             Next::Return(Value::object(s.interpreter.object_of(
                 s.mem,

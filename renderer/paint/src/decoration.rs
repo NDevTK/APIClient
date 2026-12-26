@@ -4,11 +4,12 @@
 //! which has its own line. The next diff builds: the lines of DecorationLinePainter, and the metrics of the box that is decorated. Absence
 //! shows as: a gap beside the picture, and an underline in steps.
 
-use crate::style::{Color, color, has, is};
+use crate::style::{Color, color, has};
 use raster::list::Shape;
 use raster::path::{Path, Point, Rect, Step};
 use renderer_css::numeric::Unit;
 use renderer_css::style::Style;
+use renderer_layout::stacking::is;
 use std::collections::BTreeSet;
 
 /// A text that a decoration goes along.

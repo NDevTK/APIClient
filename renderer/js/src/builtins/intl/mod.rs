@@ -423,8 +423,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             settle(s, service, given, TEXT, 2)
         }
         _ => {
-            let default = s.interpreter.intrinsic(s.mem, prototype);
-            let above = s.at(PROTOTYPE).as_object().unwrap_or(default);
+            let above = s.class_above(PROTOTYPE);
             let own = [service.value(), s.at(TEXT), Value::UNDEFINED];
             let r = s.interpreter.object_of(s.mem, Class::Intl, above, &own);
             Next::Return(Value::object(r))

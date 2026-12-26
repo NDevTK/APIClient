@@ -77,6 +77,7 @@ impl Page {
             selectors,
             sheet: 0,
             elements: plain,
+            host: Ref::NONE,
             scope: Ref::NONE,
             html: true,
             quirks: self.quirks(),

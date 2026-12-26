@@ -10,9 +10,7 @@
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
 use crate::{ambient, exception, media, platform, tasks, window};
-use renderer_dom::node;
-use renderer_dom::{Kind, QName, Tree};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -88,21 +86,6 @@ pub const WINDOW: &[Built] = &[
             Ok(Value::UNDEFINED)
         },
     ),
-    // §7.2.2.2 "document-tree child navigables": one for each of these elements, though it has no window of its own yet.
-    does("length", |call| {
-        let document = window::document(call.interpreter, call.mem);
-        let store = call.interpreter.store;
-        let names = ["iframe", "frame"].map(|name| QName::html(store.name(name)));
-        let below = std::iter::successors(Some(document), |at| {
-            node::after(call.mem, document, *at).map(|found| found.0)
-        });
-        let is_one = |r: &Ref<node::Node>| {
-            call.mem.get(*r).is_a(Kind::Element) && names.contains(&call.mem.get(*r).name())
-        };
-        Ok(Value::int(below.filter(is_one).count() as i32))
-    }),
-    does("closed", |_| Ok(Value::FALSE)),
-    does("frameElement", |_| Ok(Value::NULL)),
     attribute(
         "status",
         |call| {
@@ -286,7 +269,7 @@ pub const STYLE_MEDIA: &[Built] = &[
         let Some(query) = call.text_of(0) else {
             return Ok(Value::FALSE);
         };
-        let matches = media::matches(call.interpreter, &query);
+        let matches = media::matches(call.interpreter, call.mem, &query);
         Ok(Value::boolean(matches))
     }),
 ];

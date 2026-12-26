@@ -2,10 +2,9 @@
 //! and §4.2.6 The style element. A link's request is a record; which sheets hold is found in the tree at each change, and with it all
 //! that follows is derived, and goes on from what stood before the change (docs/renderer-design.md §13).
 //!
-//! Residual. Not covered: what `@import` names, sheets in shadow trees, alternative sheets by their title, and a request that goes out
-//! before the parser comes to its link. The next diffs build: a request for each import, which its sheet waits for; a cascade with the
-//! depth of its tree; the sets of sheets by their titles; and HTML §13.2.8 Speculative HTML parsing. Absence shows as: a
-//! page that imports its fonts' sheet measures text without them, a component is unstyled, and sheets arrive in another order.
+//! Residual. Not covered: what `@import` names, and alternative sheets by their title. The next diffs build: a request for each import,
+//! which its sheet waits for, and the sets of sheets by their titles. Absence shows as: a page that imports its fonts' sheet measures
+//! text without them.
 
 use crate::boxes::{Layouts, Making};
 use crate::member::{thread, window_of};
@@ -14,6 +13,7 @@ use crate::select::Answers;
 use crate::state::States;
 use crate::style::tokenized;
 use crate::tree::is_connected;
+use crate::visit::Window;
 use crate::{address, body, media, platform, script, stylesheet, tasks, window};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
@@ -24,11 +24,12 @@ use renderer_css::media::Media;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes, flag};
+use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, Row, tag};
@@ -39,10 +40,12 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::Poll;
 use url::Url;
 
+/// The place in memory of a sheet, which its rules keep, and the text of what its addresses are relative to.
+type Place = (usize, Option<String>);
+
 /// The rules of a document, with what makes styles of them, by the sheets that they are of.
 struct Set {
-    /// The place in memory of each sheet, which its rules keep, and what its addresses are relative to.
-    sheets: Vec<(usize, Option<Url>)>,
+    sheets: Vec<Place>,
     environment: Environment,
     rules: Arc<Rules>,
     maker: Arc<Mutex<Maker>>,
@@ -55,18 +58,26 @@ pub struct Read {
     sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
+    /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory and the size of the window.
+    browser: Option<Arc<Rules>>,
+    trees: HashMap<(Vec<Place>, [u32; 2]), Arc<Rules>, Seeded>,
     layouts: Option<Arc<Mutex<Layouts>>>,
 }
 
 /// Texts and rows kept. A page that makes more has them read again.
 const SHEETS: usize = 1 << 14;
 const SETS: usize = 8;
+const TREES: usize = 1 << 12;
 
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
     document: Ref<Node>,
+    window: Window,
     seen: u32,
     rules: Arc<Rules>,
+    /// Those with the rules of the shadow trees.
+    scopes: Scopes,
+    trees: Vec<Within>,
     maker: Arc<Mutex<Maker>>,
     resolver: Mutex<Resolver>,
     pub boxes: Making,
@@ -76,6 +87,15 @@ pub struct Styled {
     /// The elements that have or may have a sheet.
     owners: Arc<[Ref<Node>]>,
     /// The sheets that the document has adopted, whose array a script writes without a change of the document.
+    adopted: Vec<Ref<Object>>,
+}
+
+/// The sheets of a shadow tree: see the same of `Styled`.
+#[derive(Clone)]
+struct Within {
+    root: Ref<Node>,
+    rules: Arc<Rules>,
+    owners: Arc<[Ref<Node>]>,
     adopted: Vec<Ref<Object>>,
 }
 
@@ -119,7 +139,7 @@ pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     };
     let text = text::whole(store, mem, media);
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
-    media.matches(&media::machine(window_of(interpreter)))
+    media.matches(&media::machine(window_of(interpreter, mem)))
 }
 
 /// What a link asks for that is read ahead, and how: one whose `media` does not hold is asked for behind it, as in Chrome 159.
@@ -373,8 +393,15 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let seen = Changes::count(mem, document);
     let adopted = stylesheet::adopted(interpreter.store, mem, document);
     let old = mem.derived::<Styled>();
-    let old = old.filter(|old| old.document == document);
-    let is_now = |old: &&Arc<Styled>| old.seen == seen && old.adopted == adopted;
+    let window = window_of(interpreter, mem);
+    let old = old.filter(|old| old.document == document && old.window == window);
+    let is_now = |old: &&Arc<Styled>| {
+        let is_same = |of: &Within| {
+            let adopted = stylesheet::adopted(interpreter.store, mem, of.root);
+            of.adopted == adopted
+        };
+        old.seen == seen && old.adopted == adopted && old.trees.iter().all(is_same)
+    };
     if let Some(old) = old.as_ref().filter(is_now) {
         return old.clone();
     }
@@ -389,7 +416,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
             && old.adopted == adopted
-            && !old.has_other_owners(mem, changed)
+            && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted), changed)
     });
     let (rules, maker, base, owners) = match stand {
         Some((_, old)) => (
@@ -401,14 +428,35 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         None => {
             let base = base.map(Arc::new);
             let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
-            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky));
+            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky), window);
             (rules, maker, base, owners.into())
         }
+    };
+    let trees = match node::has_shadows(mem, document) {
+        true => {
+            let from = (document, base.as_ref());
+            within(interpreter, mem, from, window, old.as_ref())
+        }
+        false => Vec::new(),
     };
     let layouts = &mut thread(interpreter).sheets.layouts;
     let old =
         old.filter(|(_, old)| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full());
     let boxes = Making::new(layouts, old.as_ref().map(|(_, old)| &old.boxes));
+    let mut scopes = match &old {
+        Some((_, old)) => old.scopes.clone(),
+        None => Scopes::new(rules.clone()),
+    };
+    let mut others = Vec::new();
+    if let Some(browser) = &thread(interpreter).sheets.browser {
+        let is_there = |root| trees.iter().any(|of| of.root == root);
+        scopes.keep(is_there);
+        for of in &trees {
+            if let Some(renewed) = scopes.put(of.root, browser, &of.rules) {
+                others.push((of.root, renewed));
+            }
+        }
+    }
     let resolver = match old {
         Some((changed, old)) => {
             let mut resolver = match Arc::try_unwrap(old) {
@@ -419,14 +467,20 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 Err(old) => held(&old.resolver).clone(),
             };
             resolver.changed(changed);
+            for (root, renewed) in others {
+                resolver.restyles(mem, root, renewed);
+            }
             resolver
         }
-        None => Resolver::new(mem.heap(), interpreter.store, &rules),
+        None => Resolver::new(mem.heap(), interpreter.store),
     };
     let new = Arc::new(Styled {
         document,
+        window,
         seen,
         rules,
+        scopes,
+        trees,
         maker,
         resolver: Mutex::new(resolver),
         boxes,
@@ -439,22 +493,98 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     new
 }
 
+/// The shadow trees that are connected to the document, with the sheets of each. `old`: what was there before these nodes changed.
+fn within(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (document, base): (Ref<Node>, Option<&Arc<Url>>),
+    window: Window,
+    old: Option<&(Vec<Ref<Node>>, Arc<Styled>)>,
+) -> Vec<Within> {
+    if thread(interpreter).sheets.browser.is_none() {
+        let sheet = renderer_css::browser_sheet::read(interpreter.store);
+        let used = Used {
+            origin: Origin::Browser,
+            sheet,
+            base: None,
+        };
+        let rules = Rules::new(vec![used], &media::machine(window));
+        thread(interpreter).sheets.browser = Some(Arc::new(rules));
+    }
+    // Each root with what is known of it.
+    let mut all: Vec<(Ref<Node>, Option<Within>)> = Vec::new();
+    let mut open = match old {
+        None => vec![document],
+        Some((changed, old)) => {
+            let kept = old.trees.iter();
+            let kept = kept.filter(|of| is_connected(mem, mem.get(of.root).host()));
+            for of in kept {
+                let known = (&of.owners[..], &of.adopted[..]);
+                let is_same = !old.has_other_sheets(mem, Some(of.root), known, changed)
+                    && of.adopted == stylesheet::adopted(interpreter.store, mem, of.root);
+                all.push((of.root, is_same.then(|| of.clone())));
+            }
+            changed.clone()
+        }
+    };
+    while let Some(at) = open.pop() {
+        let root = node::shadow(mem, at)
+            .some()
+            .filter(|_| is_connected(mem, at));
+        if let Some(root) = root.filter(|root| !all.iter().any(|(known, _)| known == root)) {
+            all.push((root, None));
+            open.push(root);
+        }
+        // What had a style stood there before.
+        let stood = |r: &Ref<Node>| old.is_some_and(|(_, old)| held(&old.resolver).has(*r));
+        open.extend(node::children(mem, at).filter(|r| !stood(r)));
+    }
+    let made = |(root, known): (Ref<Node>, Option<Within>)| {
+        known.unwrap_or_else(|| {
+            let (mut used, owners) = sheets(interpreter, mem, root, base);
+            used.remove(0);
+            Within {
+                root,
+                rules: tree_rules(interpreter, used, window),
+                owners: owners.into(),
+                adopted: stylesheet::adopted(interpreter.store, mem, root),
+            }
+        })
+    };
+    all.into_iter().map(made).collect()
+}
+
+fn place(used: &Used) -> Place {
+    let base = used.base.as_deref().map(Url::to_string);
+    (Arc::as_ptr(&used.sheet) as usize, base)
+}
+
+/// The rules of the sheets of a shadow tree, which many trees may share.
+fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>, window: Window) -> Arc<Rules> {
+    let trees = &mut thread(interpreter).sheets.trees;
+    if trees.len() >= TREES {
+        trees.clear();
+    }
+    let places: Vec<Place> = used.iter().map(place).collect();
+    let made = || Arc::new(Rules::new(used, &media::machine(window)));
+    trees
+        .entry((places, window.view))
+        .or_insert_with(made)
+        .clone()
+}
+
 /// The rules of some sheets for a document with the base address, in quirks mode or not, and what makes styles of them.
 fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
     (base, quirks): (Option<Arc<Url>>, bool),
+    window: Window,
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
-    let window = window_of(interpreter);
     let environment = Environment {
         viewport: window.view.map(f64::from),
         quirks,
         base,
         ..Environment::default()
-    };
-    let place = |used: &Used| {
-        let base = used.base.as_deref().cloned();
-        (Arc::as_ptr(&used.sheet) as usize, base)
     };
     let sheets: Vec<_> = used.iter().map(place).collect();
     let store = interpreter.store;
@@ -484,8 +614,21 @@ impl Styled {
         &self.rules
     }
 
-    /// Whether the changes of these nodes may be of a sheet, or of which elements have one.
-    fn has_other_owners(&self, mem: &Mem, changed: &[Ref<Node>]) -> bool {
+    /// Whether the changes of these nodes may be of a sheet, or of which elements have one, of the document or of the shadow tree of the
+    /// root.
+    fn has_other_sheets(
+        &self,
+        mem: &Mem,
+        root: Option<Ref<Node>>,
+        (owners, adopted): (&[Ref<Node>], &[Ref<Object>]),
+        changed: &[Ref<Node>],
+    ) -> bool {
+        // A sheet that a script made says so by the document it was made in.
+        if !adopted.is_empty() && changed.contains(&self.document) {
+            return true;
+        }
+        let is_of = |r: &Ref<Node>| Some(*r) == root || shadow::tree_of(mem, *r) == root;
+        let changed: Vec<Ref<Node>> = changed.iter().copied().filter(is_of).collect();
         let resolver = held(&self.resolver);
         let is_reached = |r: &Ref<Node>| {
             let mut around = std::iter::successors(Some(*r), |r| mem.get(*r).parent().some());
@@ -502,15 +645,15 @@ impl Styled {
             }
             false
         };
-        let holds = |r: &Ref<Node>| self.owners.contains(&mem.get(*r).parent());
-        self.owners.iter().any(is_reached) || changed.iter().any(|r| holds(r) || may_have(r))
+        let holds = |r: &Ref<Node>| owners.contains(&mem.get(*r).parent());
+        owners.iter().any(is_reached) || changed.iter().any(|r| holds(r) || may_have(r))
     }
 
     /// `Resolver::take_told`, once all changes are followed up.
     pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
-        let step = resolver.follow(&mut maker, &self.rules, of, work);
+        let step = resolver.follow(&mut maker, &self.scopes, of, work);
         step.map(|()| resolver.take_told())
     }
 
@@ -523,6 +666,7 @@ impl Styled {
             selectors: NONE.get_or_init(Selectors::default),
             sheet: 0,
             elements: answers,
+            host: Ref::NONE,
             scope: Ref::NONE,
             html: node::is_html_document(mem, self.document),
             quirks: self.is_quirky,
@@ -539,10 +683,10 @@ impl Styled {
     ) -> Poll<Arc<Style>> {
         let of = self.matching(answers);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let style = resolver.style(&mut maker, &self.rules, of, element, work);
+        let style = resolver.style(&mut maker, &self.scopes, of, element, work);
         match pseudo {
             Some(pseudo) if style.is_ready() => {
-                Poll::Ready(resolver.pseudo(&mut maker, &self.rules, of, element, (pseudo, 0)))
+                Poll::Ready(resolver.pseudo(&mut maker, &self.scopes, of, element, (pseudo, 0)))
             }
             _ => style,
         }

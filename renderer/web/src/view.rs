@@ -1,9 +1,9 @@
 //! cssom-view-1 §4 to §8: what a script asks of the boxes of its document, and what scrolls them.
 //!
 //! Residual. Not covered: a smooth scroll, which is there with the next frame; `scroll-margin`, `scroll-padding` and snapping;
-//! elementFromPoint() and what else asks for the box at a point; and `zoom`. The next diffs build: the positions between, with the
-//! animations; the painting order, by which a point finds a box; and the rest at `target`. Absence shows as: a carousel that ends
-//! beside its slide, and a page that finds no `elementFromPoint`.
+//! caretPositionFromPoint(); and `zoom`. The next diffs build: the positions between, with the animations; the place in a text at a point;
+//! and the rest at `target`. Absence shows as: a carousel that ends beside its slide, and an editor that finds no caret where the
+//! pointer is.
 
 use crate::boxes::{self, Port, Rect, View, client_size, corner, scroll_size};
 use crate::given::Given;
@@ -11,8 +11,11 @@ use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
 use crate::{document, geometry, node, rendering, window};
+use renderer_base::Work;
 use renderer_dom::Node;
+use renderer_dom::shadow;
 use renderer_dom::{Kind, QName, Tree};
+use renderer_heap::List;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::machine::{A, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
@@ -154,11 +157,7 @@ fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
         return Ref::NONE;
     }
     let is_static = position(r) == "static";
-    let above = |r: &Ref<Node>| {
-        let above = mem.get(*r).parent().some();
-        above.filter(|r| mem.get(*r).is_a(Kind::Element))
-    };
-    let mut around = std::iter::successors(above(&r), above);
+    let mut around = view.around(r);
     let is_one = |r: &Ref<Node>| {
         let name = mem.get(*r).name();
         let is_cell = [Name::TD, Name::TH, Name::TABLE]
@@ -369,53 +368,57 @@ fn into_view(s: &mut Step<'_, '_>) -> Next {
 
 /// Where a pointer finds an element, or what stands in it, whose clicks come to it as well.
 pub enum Struck {
-    On(Ref<Node>),
-    /// It has a place, and the window or a box around it does not show that.
+    /// What is on top at this point of the window.
+    On(Ref<Node>, [f64; 2]),
+    /// It has a place, and no pointer comes there as it is scrolled: the window or a box around it does not show it, or something is above.
     Off(Ref<Node>),
     Nowhere,
 }
 
-/// Looks for a place of an element that a pointer hits.
-///
-/// Residual. Not covered: another element that is above it there, and an image's map. The next diff builds: the painting order, in which
-/// the first at the point is the one that is hit. Absence shows as: a click on what a dialog lies over.
+/// Looks for a place of an element that a pointer hits: in the middle of what is seen of each box, and then at eight more places of it.
 pub fn struck(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Struck> {
+    const PARTS: [f64; 3] = [1.0 / 2.0, 1.0 / 6.0, 5.0 / 6.0];
     let store = s.interpreter.store;
-    let mut looked = 0;
+    let mut looked = Work::new(u32::MAX);
     let found = asked(s, r, |view| {
         let mem = view.mem();
         let states = States { store, mem };
         let mut found = Struck::Nowhere;
         for at in states.tree(r) {
-            looked += 1;
+            looked.charge(1);
             if !mem.get(at).is_a(Kind::Element) || !view.is_shown(at) {
                 continue;
             }
-            let style = view.style(at);
-            let takes = word(&style, "visibility") == "visible"
-                && word(&style, "pointer-events") != "none"
-                && !is_disabled_control(store, mem, at)
-                && !states.is_inert(at);
-            if !takes {
-                continue;
-            }
             for place in view.rects(at) {
-                if seen(view, at, place) {
-                    return Struck::On(at);
-                }
-                if place[2] > 0.0 && place[3] > 0.0 && matches!(found, Struck::Nowhere) {
+                if matches!(found, Struck::Nowhere) && place[2] > 0.0 && place[3] > 0.0 {
                     found = Struck::Off(at);
+                }
+                let Some([left, top, right, bottom]) = seen(view, at, place) else {
+                    continue;
+                };
+                let points = PARTS.iter().flat_map(|y| PARTS.map(|x| [x, *y]));
+                for [x, y] in points {
+                    let point = [left + (right - left) * x, top + (bottom - top) * y];
+                    let first = view.at_point(point, &mut looked).first().copied();
+                    let is_of = |first: &Ref<Node>| {
+                        let around = states.ancestors(*first);
+                        let mut around = std::iter::once(*first).chain(around);
+                        around.any(|of| of == r) && !is_disabled_control(store, mem, *first)
+                    };
+                    if let Some(first) = first.filter(is_of) {
+                        return Struck::On(first, point);
+                    }
                 }
             }
         }
         found
     })?;
-    s.work.charge(looked);
+    s.work.charge(looked.charged());
     Ok(found.unwrap_or(Struck::Nowhere))
 }
 
-/// Whether anything of this place of an element is in the window and in each box around it that hides what goes over its edge.
-fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> bool {
+/// What of this place of an element is in the window and in each box around it that hides what goes over its edge: its sides.
+fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
     let of = |[left, top, width, height]: Rect| [left, top, left + width, top + height];
     let cut = |a: Rect, b: Rect| {
         [
@@ -438,8 +441,52 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> bool {
         let corner = [0, 1].map(|axis: usize| at[axis] + border[axis].pixels());
         left = cut(left, of([corner[0], corner[1], size[0], size[1]]));
     }
-    left[2] > left[0] && left[3] > left[1]
+    (left[2] > left[0] && left[3] > left[1]).then_some(left)
 }
+
+/// §5 elementsFromPoint ( x, y ) of a document or a shadow root: what the point lies in, as it is seen from there, the one on top first.
+fn at_point(s: &mut Step<'_, '_>) -> Early<Vec<Ref<Node>>> {
+    let this = s.this_node();
+    let point = [0, 1].map(|i| s.given(i).as_number().expect("a number was made of it"));
+    let document = s.mem.get(this).owner();
+    let document = if document.is_none() { this } else { document };
+    let mut looked = Work::new(u32::MAX);
+    let found = asked(s, document, |view| {
+        let size = view.window().size.map(LayoutUnit::pixels);
+        let is_in = [0, 1]
+            .into_iter()
+            .all(|axis: usize| (0.0..size[axis]).contains(&point[axis]));
+        if !is_in {
+            return Vec::new();
+        }
+        let mem = view.mem();
+        let root = node::document_element(mem, document).some();
+        let all = view.at_point(point, &mut looked).into_iter();
+        let mut found: Vec<Ref<Node>> = Vec::new();
+        for r in all.chain(root) {
+            let r = shadow::retarget(mem, r, Some(this));
+            if !found.contains(&r) {
+                found.push(r);
+            }
+        }
+        found
+    })?;
+    s.work.charge(looked.charged());
+    Ok(found.unwrap_or_default())
+}
+
+/// The mixin DocumentOrShadowRoot.
+pub const SCOPE: &[Built] = &[
+    steps("elementFromPoint", 0, |s| {
+        let found = need!(at_point(s));
+        Next::Return(or_null(found.first().copied().unwrap_or(Ref::NONE)))
+    }),
+    steps("elementsFromPoint", 0, |s| {
+        let found = need!(at_point(s));
+        let list = List::default().extend(s.mem, found.into_iter().map(Value::object));
+        Next::Return(s.array(list))
+    }),
+];
 
 /// Scrolls the element in `A` into view, as one that gets the focus is.
 pub fn show(s: &mut Step<'_, '_>) -> Next {
@@ -516,12 +563,7 @@ fn check_visibility(s: &mut Step<'_, '_>) -> Next {
     let asks_visibility = is(s, 1) || is(s, 4);
     let asks_auto = is(s, 2);
     let seen = need!(asked(s, r, |view| {
-        let mem = view.mem();
-        let above = |r: &Ref<Node>| {
-            let above = mem.get(*r).parent().some();
-            above.filter(|r| mem.get(*r).is_a(Kind::Element))
-        };
-        let mut around = std::iter::successors(Some(r), above);
+        let mut around = std::iter::once(r).chain(view.around(r));
         let is_hidden = |of: Ref<Node>| {
             let style = view.style(of);
             let contents = word(&style, "content-visibility");
@@ -611,7 +653,7 @@ pub const WINDOW: &[Built] = &[
 fn seen_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let document = window::document(s.interpreter, s.mem);
     let side = need!(asked(s, document, |view| view.window().size[AXIS].pixels()));
-    let whole = f64::from(crate::member::window_of(s.interpreter).view[AXIS]);
+    let whole = f64::from(crate::member::window_of(s.interpreter, s.mem).view[AXIS]);
     Next::Return(Value::number(side.unwrap_or(whole)))
 }
 
@@ -650,7 +692,6 @@ pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
 /// between the two boxes.
 pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
     let found = asked(s, r, |view| {
-        let mem = view.mem();
         if !view.is_shown(r) {
             return None;
         }
@@ -658,8 +699,7 @@ pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
             let (at, border) = (view.rect(r), corner(own.style));
             return Some([0, 1].map(|axis| at[axis] + border[axis].pixels()));
         }
-        let above = |r: &Ref<Node>| mem.get(*r).parent().some();
-        let mut around = std::iter::successors(above(&r), above);
+        let mut around = view.around(r);
         let around = around.find(|r| view.own(*r).is_some())?;
         let at = view.rect(around);
         Some([at[0], at[1]])

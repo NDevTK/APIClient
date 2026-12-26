@@ -5,7 +5,7 @@ use crate::assumed::Assumed;
 use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, iterator, now, quick, steps, tag};
 use crate::interpret::Interpreter;
 use crate::iterate::next_entry;
-use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
+use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Early, Machine, Next, Step};
 use crate::map::{self, Entry, Map};
 use crate::need;
@@ -777,14 +777,7 @@ fn construct(s: &mut Step<'_, '_>, class: Class) -> Next {
         }
         0 => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, NOW, 1),
         1 => {
-            let callee = s.object(CALLEE);
-            let own = s.interpreter.own(s.mem, callee, Key::Name(Name::PROTOTYPE));
-            let own = own.and_then(|own| own.value.as_object());
-            let above = s
-                .at(NOW)
-                .as_object()
-                .or(own)
-                .expect("a collection's prototype");
+            let above = s.class_above(NOW);
             let map = Value::handle::<STATE, _>(Map::new(s.mem));
             let made = s.interpreter.object_of(s.mem, class, above, &[map]);
             s.set(MADE, Value::object(made));

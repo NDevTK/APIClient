@@ -12,7 +12,7 @@ use crate::convert::Unary;
 use crate::date::Person;
 use crate::iterate::Taken;
 use crate::machine::{self, Machine, Next, Operands, Step, operands};
-use crate::object::{Class, Environment, Object, ObjectValue, Row, function, tag};
+use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
 use crate::realm::{Intrinsic, Realm};
@@ -133,11 +133,15 @@ pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
-    /// `prototype` of a function, a built-in or a method, a class, and the result of an iterator.
-    pub roots: [ShapeId; 7],
+    /// `prototype` of a function, a method, a class, the result of an iterator, and a built-in.
+    pub roots: [ShapeId; 8],
     /// Those of the path that runs, as long as it does.
     pub path: Ref<Path>,
     pub realm: Ref<Realm>,
+    /// Whether that is another than the first of the path: see `enter_realm`.
+    pub is_inner: bool,
+    /// HTML §8.1.3.3 "incumbent realm", for the machine that the tables' `asks_caller` names, while it runs.
+    pub caller: Ref<Realm>,
     /// What `print` was given.
     pub printed: Vec<String>,
     /// What the tables' `thread` made.
@@ -159,6 +163,8 @@ impl<'s> Interpreter<'s> {
         let own = ShapeId::root(Class::Function.own());
         let named = store.grown(own, Name::LENGTH, CONFIGURABLE);
         let named = store.grown(named, Name::NAME, CONFIGURABLE);
+        let native = ShapeId::root(Class::Native.own());
+        let native = store.grown(native, Name::LENGTH, CONFIGURABLE);
         Interpreter {
             store,
             seen: Vec::new(),
@@ -170,9 +176,12 @@ impl<'s> Interpreter<'s> {
                 named,
                 store.grown(named, Name::PROTOTYPE, 0),
                 shape_of(store, ordinary, &[Name::VALUE, Name::DONE]),
+                store.grown(native, Name::NAME, CONFIGURABLE),
             ],
             path: Ref::NONE,
             realm: Ref::NONE,
+            is_inner: false,
+            caller: Ref::NONE,
             printed: Vec::new(),
             thread: (store.tables.thread)(store),
             asks_sources: false,
@@ -185,7 +194,7 @@ impl<'s> Interpreter<'s> {
 
     /// A path that has run nothing, in a new realm.
     pub fn path(&mut self, mem: &mut Mem) -> Ref<Path> {
-        let realm = self.make_realm(mem);
+        let realm = self.make_realm(mem, false);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
@@ -197,7 +206,7 @@ impl<'s> Interpreter<'s> {
 
     /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
     pub fn renew(&mut self, mem: &mut Mem) {
-        let realm = self.make_realm(mem);
+        let realm = self.make_realm(mem, false);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let path = mem.edit(self.path);
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
@@ -208,6 +217,7 @@ impl<'s> Interpreter<'s> {
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
     pub fn stand(&mut self, mem: &Mem, path: Ref<Path>) {
         (self.path, self.realm) = (path, mem.get(path).realm);
+        self.is_inner = mem.get(self.realm).is_inner != 0;
         self.seen.resize(self.store.site_count(), UNSEEN);
     }
 
@@ -318,6 +328,9 @@ impl<'s> Interpreter<'s> {
         let (r, object) = Object::make(mem, Class::Function, shape, above, function::ROOM);
         object.set_own_cell(function::CODE, Value::int(code as i32));
         object.set_own_cell(function::ENVIRONMENT, environment(outer));
+        if self.is_inner {
+            object.raise(flag::INNER);
+        }
         r
     }
 
@@ -576,6 +589,9 @@ impl<'s> Interpreter<'s> {
         work: &mut Work,
         machine: Machine,
     ) -> Leave {
+        if self.store.tables.asks_caller == Some(machine) {
+            self.caller = self.realm_before(mem, stack);
+        }
         let value = loop {
             if work.is_done() {
                 return Leave::Rest(Rest::Quantum);
@@ -1625,7 +1641,7 @@ impl<'s> Interpreter<'s> {
                         let id = object.own_cell(function::CODE).as_int();
                         let outer = object.own_cell(function::ENVIRONMENT);
                         let called = made_code!(id.expect("a function has its code"));
-                        if !called.plain {
+                        if !called.plain || self.leaves_realm(mem, object) {
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
                         code = called;
@@ -1648,6 +1664,7 @@ impl<'s> Interpreter<'s> {
                     if let (Some(r), Some(object)) = (r, object)
                         && object.is(Class::Native)
                         && self.store.tables.is_now(object)
+                        && !self.leaves_realm(mem, object)
                     {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
@@ -1681,6 +1698,8 @@ impl<'s> Interpreter<'s> {
                     };
                     let quick =
                         called.filter(|code| code.constructs && code.simple && !code.derived);
+                    let quick =
+                        quick.filter(|_| r.is_none_or(|r| !self.leaves_realm(mem, mem.get(r))));
                     let (Some(r), Some(called)) = (r, quick) else {
                         if !is_constructor(self, mem, callee) {
                             let name = self.callee_text(mem, running(mem, frame), pc as u32 - 1);

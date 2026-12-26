@@ -52,12 +52,12 @@ fn kept(v: Value) -> Ref<Kept> {
 }
 
 fn caches(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Caches> {
-    let window = window::window(interpreter, mem);
-    if let Some(known) = mem.get(window).caches.some() {
+    let site = window::site(interpreter, mem);
+    if let Some(known) = mem.get(site).caches.some() {
         return known;
     }
     let (new, _) = mem.make::<Caches>(0);
-    mem.edit(window).caches = new;
+    mem.edit(site).caches = new;
     new
 }
 

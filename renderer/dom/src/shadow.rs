@@ -231,6 +231,25 @@ pub fn flat_parent(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>> 
     (!shows_others).then_some(parent)
 }
 
+/// Whether a connected element is in the flat tree, and not in what a host has beside its slots.
+pub fn is_flat(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    let is_all = !node::has_shadows(mem, mem.get(r).owner());
+    let above = |r: &Ref<Node>| flat_parent(store, mem, *r);
+    let last = || std::iter::successors(Some(r), above).last();
+    is_all || last().is_some_and(|last| mem.get(last).is_a(Kind::Document))
+}
+
+/// The element around a node in the flat tree, from which it inherits and in which its box is. A child of a host that no slot shows has
+/// its host.
+pub fn around(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>> {
+    let parent = mem.get(r).parent().some()?;
+    let flat = match node::has_shadows(mem, mem.get(r).owner()) {
+        true => flat_parent(store, mem, r).unwrap_or(parent),
+        false => parent,
+    };
+    Some(flat).filter(|r| mem.get(*r).is_a(Kind::Element))
+}
+
 /// The children of an element or a document in the flat tree, in order.
 pub fn flat_children<'a>(
     store: &Store,
@@ -393,19 +412,22 @@ fn slot_removed(store: &Store, mem: &mut Mem, slot: Ref<Node>, root: Ref<Node>, 
     shows(store, mem, root, name, &[slot, next]);
 }
 
-/// Signals the slots if the host has a child for the name.
+/// Signals the slots if the host has a child for the name, and says of each such child that another shows it.
 fn shows(store: &Store, mem: &mut Mem, root: Ref<Node>, name: Name, slots: &[Ref<Node>]) {
     let host = mem.get(root).host();
     if has(mem, root, flag::MANUAL) {
         return;
     }
-
-    let is_for = |r| is_slottable(mem.get(r)) && named(store, mem, r, Name::SLOT) == name;
-    let is_asked = node::children(mem, host).any(is_for);
-    if is_asked {
+    let is_for =
+        |r: &Ref<Node>| is_slottable(mem.get(*r)) && named(store, mem, *r, Name::SLOT) == name;
+    let asked: Vec<Ref<Node>> = node::children(mem, host).filter(is_for).collect();
+    if !asked.is_empty() {
         for slot in slots {
             signal(mem, *slot);
         }
+    }
+    for child in asked {
+        Changes::note(mem, child);
     }
 }
 

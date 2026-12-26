@@ -6,7 +6,6 @@ mod border;
 mod corners;
 mod decoration;
 mod glyphs;
-mod order;
 mod paint;
 mod style;
 

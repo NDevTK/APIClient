@@ -149,6 +149,57 @@ fn value(r: Ref<Response>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
 }
 
+/// Its Content-Type, if it has one.
+pub fn kind(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<String> {
+    let kind = Headers::get(store, mem, mem.get(r).headers, "content-type")?;
+    Some(text::whole(store, mem, kind).to_string())
+}
+
+/// HTML §7.4.4 The `X-Frame-Options` header, for a document whose ancestors are all of its origin, and the source list `'none'` of CSP
+/// §6.4.2 frame-ancestors: whether no frame may show what came.
+///
+/// Residual. Not covered: other source lists of `frame-ancestors`. The next diff builds: the policies of a document. Absence shows as: a
+/// frame that shows what its server allows for other sites alone.
+pub fn refuses_frames(store: &Store, mem: &mut Mem, r: Ref<Response>) -> bool {
+    let headers = mem.get(r).headers;
+    let mut lowered = |name| {
+        let value = Headers::get(store, mem, headers, name);
+        value.map(|value| {
+            text::whole(store, mem, value)
+                .to_string()
+                .to_ascii_lowercase()
+        })
+    };
+    let policy = lowered("content-security-policy").unwrap_or_default();
+    let lists = policy.split([';', ',']).map(str::trim);
+    let lists: Vec<&str> = lists
+        .filter_map(|of| of.strip_prefix("frame-ancestors"))
+        .collect();
+    if !lists.is_empty() {
+        return lists.iter().any(|of| of.trim() == "'none'");
+    }
+    let options = lowered("x-frame-options").unwrap_or_default();
+    options.split(',').any(|of| of.trim() == "deny")
+}
+
+/// The text of a document that came. Read as UTF-8, as `script_of` says.
+pub fn whole_text(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Value {
+    decoded(store, mem, mem.get(r).body)
+}
+
+/// Where the document that came for a request to the address is: at that, whose text says what of it is unknown, or where a redirect
+/// led, with the fragment that was asked for.
+pub fn shown_address(store: &Store, mem: &mut Mem, r: Ref<Response>, asked: Value) -> Value {
+    let (url, whole) = (mem.get(r).url, text::whole(store, mem, asked).to_string());
+    let url = text::whole(store, mem, url).to_string();
+    let (bare, fragment) = whole.split_at(whole.find('#').unwrap_or(whole.len()));
+    if url.is_empty() || url.split('#').next() == Some(bare) {
+        return asked;
+    }
+    let fragment = if url.contains('#') { "" } else { fragment };
+    text::of_str(mem, &format!("{url}{fragment}"))
+}
+
 /// HTML §8.1.4.2 "fetch a classic script": the text of what came, or null where it is no script.
 ///
 /// Residual: a script is read as UTF-8. The encoding is that of its Content-Type, of its element's `charset` or of the document,

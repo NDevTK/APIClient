@@ -90,6 +90,8 @@ choice! {
         Font = 7,
         /// Of a text track.
         Track = 8,
+        /// Of the document of an iframe, which the renderer asks for only at its page's own origin.
+        Frame = 9,
     }
 }
 

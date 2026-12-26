@@ -9,6 +9,7 @@ use crate::element::{
 use crate::event;
 use crate::exception;
 use crate::focus;
+use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, NEW, attribute, does, steps};
 use crate::node::{clone, document_element, name_of};
@@ -279,7 +280,8 @@ pub const LOADING: &[Built] = &[
     }),
     does("defaultView", |call| {
         let is_ours = call.this_node() == window::document(call.interpreter, call.mem);
-        Ok(if is_ours {
+        let own = frames::current(call.interpreter, call.mem);
+        Ok(if is_ours && frames::is_alive(call.mem, own) {
             Value::object(call.interpreter.intrinsic(call.mem, Intrinsic::Global))
         } else {
             Value::NULL

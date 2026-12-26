@@ -331,6 +331,10 @@ pub struct Explorer<'s> {
     pub did: Vec<(f64, Did)>,
     pub(crate) recorder: Recorder,
     pub(crate) pictures: Option<Pictures>,
+    /// When the visit rested last.
+    visit_at: f64,
+    /// Whether the visit is the one path, and nobody but the person does anything to the page.
+    pub(crate) is_alone: bool,
 }
 
 impl<'s> Explorer<'s> {
@@ -404,6 +408,8 @@ impl<'s> Explorer<'s> {
             did: Vec::new(),
             recorder: Recorder::default(),
             pictures: None,
+            visit_at: 0.0,
+            is_alone: visit.is_plain,
         }
     }
 
@@ -449,6 +455,11 @@ impl<'s> Explorer<'s> {
             format!("a click does something at {on}, and neither a pointer nor the keys come to it")
         });
         sinks.chain(events).chain(unreached).collect()
+    }
+
+    /// How far the visit is at least, in milliseconds since the page began, by its own clock.
+    pub fn visit_at(&self) -> f64 {
+        self.visit_at
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -991,6 +1002,7 @@ impl<'s> Explorer<'s> {
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
                     if is_visit {
+                        self.visit_at = self.since();
                         self.visit_rests();
                     }
                     if let Then::Rests(entry) = self.waits(&mut here, time) {

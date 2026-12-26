@@ -360,10 +360,12 @@ fn an_address_runs_a_program_or_loads_one() {
         "var a = document.createElement('a'); a.setAttribute('href', text); a.click()",
         "document.body.append(document.createElement('form')); document.forms[0].action = text;
          document.forms[0].submit()",
+        "var f = document.createElement('iframe'); f.src = text; document.body.append(f)",
     ] {
         let sink = match script {
             script if script.contains("click") => Sink::Link,
             script if script.contains("submit") => Sink::Form,
+            script if script.contains("iframe") => Sink::Frame,
             _ => Sink::Location,
         };
         check_address(&format!("{text} {script}"), sink, runs, "");
@@ -647,6 +649,10 @@ fn what_nobody_can_click_is_said() {
         ("p.innerHTML = '<b hidden>b</b>'", "b"),
         ("p.innerHTML = '<b style=visibility:hidden>b</b>'", "b"),
         ("p.innerHTML = '<b inert>b</b>'", "b"),
+        (
+            "p.innerHTML = '<b>b</b><div style=position:fixed;inset:0></div>'",
+            "b",
+        ),
         ("p.innerHTML = '<a href=x tabindex=-1></a>'", "a"),
     ] {
         let script = format!("var text = name; {script}; p.firstChild.onclick = () => eval(text)");
@@ -700,7 +706,7 @@ fn what_is_not_sought_is_said() {
     };
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
     assert_eq!(of(load), [""; 0]);
-    let framed = "var f = document.createElement('iframe'); f.src = name; p.append(f);";
+    let framed = "var f = document.createElement('iframe'); f.src = name.slice(0, 5); p.append(f);";
     let comes =
         "an attacker's text comes to iframe.src, and none was found that runs a program there";
     assert_eq!(of(framed), [comes]);

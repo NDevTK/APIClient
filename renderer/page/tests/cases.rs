@@ -189,7 +189,10 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         Err(_)
                             if asked.purpose == Use::Fetch
                                 || is_own
-                                    && matches!(asked.purpose, Use::Exchange | Use::Pauses) =>
+                                    && matches!(
+                                        asked.purpose,
+                                        Use::Exchange | Use::Pauses | Use::Frame
+                                    ) =>
                         {
                             Answer::Reply(Reply {
                                 url: sent.address,
@@ -555,6 +558,11 @@ fn a_channel_reaches_those_of_its_name() {
 }
 
 #[test]
+fn the_documents_of_iframes_are_what_chrome_has() {
+    check("iframes");
+}
+
+#[test]
 fn what_a_machine_at_rest_answers_is_what_chrome_says() {
     check("small");
 }
@@ -572,4 +580,14 @@ fn a_picture_shows_the_source_that_chrome_chooses() {
 #[test]
 fn an_image_is_asked_for_once_a_script_is_done_with_it() {
     check("sources");
+}
+
+#[test]
+fn a_point_finds_what_is_on_top_as_in_chrome() {
+    check("points");
+}
+
+#[test]
+fn a_shadow_tree_is_styled_as_in_chrome() {
+    check("shadow-styles");
 }

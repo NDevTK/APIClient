@@ -1,0 +1,69 @@
+//! What of a style says in which order its box is painted, and whether it is seen.
+
+use crate::style::Position;
+use renderer_css::grammar::Grammar;
+use renderer_css::style::{Computed, Style};
+use renderer_css::value::Item;
+
+/// CSS 2 §9.9.1 `z-index`: none for `auto`.
+fn level(style: &Style) -> Option<i32> {
+    let (number, _) = style.named("z-index").number()?;
+    Some(number as i32)
+}
+
+pub fn opacity(style: &Style) -> f64 {
+    let number = style.named("opacity").number();
+    number.map_or(1.0, |(number, _)| number)
+}
+
+/// The properties that make a stacking context by any value but this one: css-transforms-1 §3, css-transforms-2 §8, filter-effects-1 §5,
+/// css-masking-1 §4 and §5, compositing-1 §3.4.
+const PLAIN: [(&str, &str); 13] = [
+    ("backdrop-filter", "none"),
+    ("clip-path", "none"),
+    ("filter", "none"),
+    ("isolation", "auto"),
+    ("mask-image", "none"),
+    ("mix-blend-mode", "normal"),
+    ("offset-path", "none"),
+    ("perspective", "none"),
+    ("rotate", "none"),
+    ("scale", "none"),
+    ("transform", "none"),
+    ("translate", "none"),
+    ("view-transition-name", "none"),
+];
+
+/// Whether a longhand is this keyword alone.
+pub fn is(value: &Computed, word: &str) -> bool {
+    match value.items() {
+        [Item::Keyword(own)] => Grammar::get().keywords.name(*own) == word,
+        _ => false,
+    }
+}
+
+/// CSS 2 §9.9.1 Specifying the stack level: the level of the stacking context that a box makes, or none where it makes none.
+///
+/// Residual. Not covered: `will-change` and `contain`, which make one as well. The next diff builds: the lists of css-will-change-1 §3
+/// and css-contain-2 §3.4. Absence shows as: a box under another that Chrome has above it.
+pub fn stacks(style: &Style, is_positioned: bool, is_fixed: bool) -> Option<i32> {
+    let is_plain = PLAIN.iter().all(|(name, none)| is(style.named(name), none));
+    let level = level(style).filter(|_| is_positioned);
+    let stacks = !is_plain || is_fixed || opacity(style) < 1.0 || level.is_some();
+    stacks.then_some(level.unwrap_or(0))
+}
+
+/// Whether a position alone makes a stacking context: css-position-3 §2.1.
+pub fn is_out(position: Position) -> bool {
+    matches!(position, Position::Fixed | Position::Sticky)
+}
+
+/// CSS 2 §11.2 `visibility`. What is in a box that is not seen may be.
+pub fn is_visible(style: &Style) -> bool {
+    is(style.named("visibility"), "visible")
+}
+
+/// Whether the box has a decoration of its own for the texts in it.
+pub fn is_decorated(style: &Style) -> bool {
+    !is(style.named("text-decoration-line"), "none")
+}

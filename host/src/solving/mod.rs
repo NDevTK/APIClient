@@ -1,7 +1,13 @@
-//! The pages of the person's visits: each in a renderer of its own (host/renderer), which is given a page's bytes and work, runs
-//! the path that the visit takes beside all others, and says what it found.
+//! The pages of the person's visits (host/renderer). Each has two renderers: one runs the visit alone, which is the page that the
+//! person sees, and whose words alone act for the person; the other runs all paths, that of the visit too, and says what it found. So
+//! solving delays no frame, and neither ends with the other.
+//!
+//! Residual. Not covered: a visit runs ahead of the real clock within one slice of work, and what it does then waits for its moment.
+//! The next diff, which gives the page the person's input, says how far its clock may go. Absence shows as: a click that comes to the
+//! page as it is some seconds later.
 
 mod posted;
+mod replay;
 mod requests;
 mod rows;
 
@@ -12,11 +18,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Opens};
-use apiclient_messages::{Document, Field, On, ToHost, ToRenderer, Waits};
+use apiclient_messages::{Document, Field, On, Paths, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
-use apiclient_renderer::{Asked, Event, Renderer};
+use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
-use apiclient_sandbox::{Priority, Refused};
+use apiclient_sandbox::{Exit, Refused};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use url::Url;
 
@@ -24,6 +30,7 @@ use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origi
 use crate::font_service;
 use crate::page_view::{Picture, Sees};
 
+use replay::{Has, Replay};
 use rows::{AskedFor, Solved};
 
 /// The one document of each renderer. A document that another one makes comes with the frames.
@@ -69,9 +76,9 @@ pub struct Act {
     pub document: DocumentRecord,
 }
 
-/// What a page does.
+/// What a renderer does.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum State {
+enum State {
     /// It has work left.
     Runs,
     /// It did its work, and this waits.
@@ -80,7 +87,7 @@ pub enum State {
     Ends,
 }
 
-/// Where the work on a page stands, for the person.
+/// Where the solver's work on a page stands, for the person.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
     Works,
@@ -111,53 +118,78 @@ pub struct Heard {
     /// What it asks of the machine's fonts, for each of which `give_font` is owed.
     pub fonts: Vec<font_service::Asked>,
     /// Why the renderer ends that was to go on.
-    pub gone: Option<String>,
+    pub gone: Option<Gone>,
     /// The page has nothing left now, after so many slices of work, and had something before.
     pub done: Option<u64>,
 }
 
-struct Solver {
+/// A renderer that ended before its time.
+pub struct Gone {
+    pub is_visits: bool,
+    pub why: String,
+}
+
+/// One of the two renderers of a page.
+struct Worker {
     renderer: Renderer,
-    document: DocumentRecord,
-    top_level_site: String,
-    /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
-    /// visit came later than that clock had it, since what follows on that request is as much later too.
-    began: Instant,
     state: State,
     /// How many slices of work it was given.
     slices: u64,
     /// How many requests of it have no answer, and questions about fonts.
     open: usize,
     crashed: Option<String>,
-    /// Whether it was told that it has nothing left.
-    is_told: bool,
-    /// What each request that it made was asked for, by its number.
-    asked: BTreeMap<u32, AskedFor>,
-    /// Whether the person has the page before them, so that it has a visit.
-    is_visited: bool,
-    /// What the visit did whose moment on the page's clock, in milliseconds, has not come, in its order.
+}
+
+/// A page, from its visit's beginning until nothing of it runs.
+struct Visited {
+    document: DocumentRecord,
+    top_level_site: String,
+    /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
+    /// visit came later than that clock had it, since what follows on that request is as much later too.
+    began: Instant,
+    /// None once the person left the page, or where the renderer ended by itself.
+    visit: Option<Worker>,
+    solver: Option<Worker>,
+    replay: Replay,
+    /// How far the visit is, in milliseconds on the page's clock.
+    at: u32,
+    /// What it did whose moment on that clock has not come, in its order.
     acts: VecDeque<(u32, Did, DocumentRecord)>,
     /// How many bytes these are.
     acts_size: usize,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<Frame>,
+    /// What each request that the solver made was asked for, by its number.
+    asked: BTreeMap<u32, AskedFor>,
+    /// Whether it was told that the solver has nothing left.
+    is_told: bool,
 }
 
 /// A request of a page that the zone's fetch is out for.
 pub struct Owed {
-    page: PageId,
+    who: Who,
     asked: Box<Asked>,
+    /// Its place among those of the visit, where it is one.
+    place: Option<usize>,
     /// When it left, or would have.
     since: Instant,
 }
 
 impl Owed {
-    pub fn page(&self) -> PageId {
-        self.page
+    /// Whether the visit of this page made it.
+    pub fn is_visits(&self, page: PageId) -> bool {
+        self.who.page == page && self.place.is_some()
     }
 }
 
-/// The number of a page, which is its renderer's among all processes that the zone hears.
+/// One of the renderers of a page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Who {
+    page: PageId,
+    is_visits: bool,
+}
+
+/// The number of a page, which no other of this session has.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct PageId(u64);
 
@@ -176,8 +208,9 @@ pub struct Zone<'a> {
 
 #[derive(Default)]
 pub struct Solving {
-    pages: BTreeMap<PageId, Solver>,
-    /// The last page that was ended for its room while the person had it before them.
+    last: u64,
+    pages: BTreeMap<PageId, Visited>,
+    /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
 }
 
@@ -202,7 +235,7 @@ fn program() -> PathBuf {
 
 /// Has a renderer start, seal itself and solve an empty page. Why it did not.
 pub fn selftest(pump: &Pump) -> Result<(), String> {
-    let mut renderer = Renderer::start(pump, &program(), &[], Priority::BestEffort);
+    let mut renderer = Renderer::start(pump, &program(), &[], Paths::All);
     let renderer = renderer.as_mut().map_err(|refused| refused.0.clone())?;
     let opens = Opens::at("https://a.test/").expect("it is short");
     renderer.open(DOCUMENT, SLICE, &opens, b"<!doctype html>");
@@ -210,16 +243,13 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
         let Some(Next::Peer(_, event)) = pump.next_any(None) else {
             return Err("nothing came of it".to_owned());
         };
-        for event in renderer.hear(event) {
-            match event {
-                Event::Said(ToHost::Resting { .. }) => {
-                    renderer.end();
-                    return Ok(());
-                }
-                // An empty page has its load events.
-                Event::Long(_, long) if matches!(*long, Long::Did { .. }) => {}
-                event => return Err(format!("{event:?}")),
+        match renderer.hear(event).into_iter().next() {
+            None => {}
+            Some(Event::Said(ToHost::Resting { .. })) => {
+                renderer.end();
+                return Ok(());
             }
+            Some(event) => return Err(format!("{event:?}")),
         }
     }
 }
@@ -245,42 +275,149 @@ fn is_near(a: &Url, b: &Url) -> bool {
     near(a) == near(b)
 }
 
-impl Solving {
-    /// Gives the page that the person has before them from now on to a new renderer, which begins with it.
-    /// `wants` is what of it the window shows first.
-    pub fn open(&mut self, pump: &Pump, page: Page, wants: Area) -> Result<PageId, Refused> {
-        let mut renderer = Renderer::start(pump, &program(), &[], Priority::BestEffort)?;
+impl Worker {
+    fn start(pump: &Pump, paths: Paths, page: &Page) -> Result<Worker, Refused> {
+        let mut renderer = Renderer::start(pump, &program(), &[], paths)?;
         renderer.open(DOCUMENT, SLICE, &page.opens, &page.body);
-        renderer.say(&ToRenderer::Shown {
-            document: DOCUMENT,
-            frame: 0,
-            wants,
-        });
-        let id = PageId(renderer.id());
-        let new = Solver {
+        Ok(Worker {
             renderer,
-            document: page.document,
-            top_level_site: page.top_level_site,
-            began: Instant::now(),
             state: State::Runs,
             slices: 1,
             open: 0,
             crashed: None,
-            is_told: false,
-            asked: BTreeMap::new(),
-            is_visited: true,
+        })
+    }
+
+    /// Gives it the next slice of work.
+    fn runs(&mut self) {
+        self.slices += 1;
+        self.state = State::Runs;
+        self.renderer.say(&ToRenderer::Solve {
+            document: DOCUMENT,
+            work: SLICE,
+        });
+    }
+
+    fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) {
+        self.open -= 1;
+        if self.state != State::Ends {
+            self.renderer.answer(asked.request, answer, took);
+            self.goes_on();
+        }
+    }
+
+    /// Why the renderer ends, where no renderer of ours asks that.
+    fn give_font(&mut self, answer: font_service::Answer) -> Option<String> {
+        self.open -= 1;
+        if self.state == State::Ends {
+            return None;
+        }
+        match answer {
+            font_service::Answer::Face(_, Err(refused)) => return self.breaks(refused.0),
+            font_service::Answer::Face(ask, Ok(font)) => {
+                self.renderer.say(&ToRenderer::Face { ask, font });
+            }
+            font_service::Answer::Bytes(file, bytes) => {
+                self.renderer.font(file, &bytes.unwrap_or_default());
+            }
+        }
+        self.goes_on();
+        None
+    }
+
+    /// An answer came that it may have rested for.
+    fn goes_on(&mut self) {
+        if self.state == State::Rests(Waits::Answers) {
+            self.state = State::Rests(Waits::Paths);
+        }
+    }
+
+    /// Whether it rests and would go on with more work.
+    fn has_more(&self) -> bool {
+        match self.state {
+            State::Rests(Waits::Paths) => true,
+            State::Rests(Waits::Searches { tried }) => tried < TRIES,
+            State::Rests(Waits::Acts { behind }) => behind < ACTS,
+            _ => false,
+        }
+    }
+
+    /// It rests, and neither more work nor an answer that is owed would have it go on.
+    fn is_done(&self) -> bool {
+        matches!(self.state, State::Rests(_)) && !self.has_more() && self.open == 0
+    }
+
+    /// Whether nothing comes of it any more.
+    fn is_over(&self) -> bool {
+        self.state == State::Ends || self.is_done()
+    }
+
+    /// Whether it works or waits for the zone.
+    fn is_busy(&self) -> bool {
+        match self.state {
+            State::Runs => true,
+            State::Rests(_) => self.open > 0,
+            State::Ends => false,
+        }
+    }
+
+    fn end(&mut self) {
+        if self.state != State::Ends {
+            self.state = State::Ends;
+            self.renderer.end();
+        }
+    }
+
+    /// It said what no renderer of ours says, and is ended. Why, where it was to go on.
+    fn breaks(&mut self, why: &str) -> Option<String> {
+        let was = std::mem::replace(&mut self.state, State::Ends);
+        self.renderer.end();
+        (was != State::Ends).then(|| format!("it broke the conversation: {why}"))
+    }
+
+    /// Its process ended. Why, where it was to go on.
+    fn ended(&mut self, exit: &Exit) -> Option<String> {
+        let was = std::mem::replace(&mut self.state, State::Ends);
+        (was != State::Ends).then(|| match self.crashed.take() {
+            Some(what) => format!("it crashed: {what}"),
+            None => format!("it ended: {exit:?}"),
+        })
+    }
+}
+
+impl Solving {
+    /// Gives the page that the person has before them from now on to two new renderers. `wants` is what of it the window shows first.
+    pub fn open(&mut self, pump: &Pump, page: Page, wants: Area) -> Result<PageId, Refused> {
+        let mut visit = Worker::start(pump, Paths::Visit, &page)?;
+        visit.renderer.say(&ToRenderer::Shown {
+            document: DOCUMENT,
+            frame: 0,
+            wants,
+        });
+        let solver = Worker::start(pump, Paths::All, &page);
+        let new = Visited {
+            document: page.document,
+            top_level_site: page.top_level_site,
+            began: Instant::now(),
+            visit: Some(visit),
+            solver: solver.map_err(|why| crate::refused(&why)).ok(),
+            replay: Replay::default(),
+            at: 0,
             acts: VecDeque::new(),
             acts_size: 0,
             frames: VecDeque::new(),
+            asked: BTreeMap::new(),
+            is_told: false,
         };
-        self.pages.insert(id, new);
-        Ok(id)
+        self.last += 1;
+        self.pages.insert(PageId(self.last), new);
+        Ok(PageId(self.last))
     }
 
-    /// The person left the page: what its visit did later never came to be, and what it asks for from now on is the solver's.
+    /// The person left the page: what its visit did later never came to be. It is solved on.
     pub fn leave(&mut self, page: PageId) {
         if let Some(page) = self.pages.get_mut(&page) {
-            page.is_visited = false;
+            page.visit.iter_mut().for_each(Worker::end);
             page.acts.clear();
             page.acts_size = 0;
             page.frames.clear();
@@ -289,8 +426,8 @@ impl Solving {
 
     /// The first thing that a visit did whose moment has come, or else when the next one's does.
     pub fn next_act(&mut self, now: Instant) -> Result<Act, Option<Instant>> {
-        let pages = self.pages.iter_mut();
-        let all = pages.filter_map(|(_, page)| {
+        let pages = self.pages.values_mut();
+        let all = pages.filter_map(|page| {
             let at = page.acts.front()?.0;
             Some((page.moment(at), page))
         });
@@ -309,33 +446,28 @@ impl Solving {
     pub fn next_picture(&mut self, now: Instant) -> Result<Picture, Option<Instant>> {
         let mut next: Option<Instant> = None;
         for (id, page) in &mut self.pages {
-            let due = page
-                .frames
-                .iter()
-                .take_while(|of| page.moment(of.at) <= now);
-            match due.count() {
-                0 => {
-                    let at = page.frames.front().map(|of| page.moment(of.at));
-                    next = next.into_iter().chain(at).min();
-                }
-                // Those before the last are not seen any more.
-                count => {
-                    let frame = page.frames.drain(..count).next_back();
-                    return Ok(Picture {
-                        page: *id,
-                        memory: page.renderer.memory().clone(),
-                        frame: frame.expect("it has so many").into(),
-                    });
-                }
+            let frames = page.frames.iter();
+            let due = frames.take_while(|of| page.moment(of.at) <= now).count();
+            // Those before the last are not seen any more.
+            let frame = page.frames.drain(..due).next_back();
+            if let (Some(frame), Some(visit)) = (frame, &page.visit) {
+                return Ok(Picture {
+                    page: *id,
+                    memory: visit.renderer.memory().clone(),
+                    frame: frame.into(),
+                });
             }
+            let at = page.frames.front().map(|of| page.moment(of.at));
+            next = next.into_iter().chain(at).min();
         }
         Err(next)
     }
 
     /// The window shows this of a page, whose renderer may be gone by now.
     pub fn sees(&mut self, sees: &Sees) {
-        if let Some(page) = self.pages.get_mut(&sees.page) {
-            page.renderer.say(&ToRenderer::Shown {
+        let page = self.pages.get_mut(&sees.page);
+        if let Some(visit) = page.and_then(|page| page.visit.as_mut()) {
+            visit.renderer.say(&ToRenderer::Shown {
                 document: DOCUMENT,
                 frame: sees.frame,
                 wants: sees.area(),
@@ -343,157 +475,142 @@ impl Solving {
         }
     }
 
-    /// The page whose renderer is this peer of the pump.
-    pub fn page(&self, peer: u64) -> Option<PageId> {
-        let id = PageId(peer);
-        self.pages.contains_key(&id).then_some(id)
+    /// Whose renderer is this peer of the pump.
+    pub fn who(&self, peer: u64) -> Option<Who> {
+        let is_its = |of: &Option<Worker>| of.as_ref().is_some_and(|of| of.renderer.id() == peer);
+        self.pages.iter().find_map(|(id, page)| {
+            let is_visits = is_its(&page.visit);
+            (is_visits || is_its(&page.solver)).then_some(Who {
+                page: *id,
+                is_visits,
+            })
+        })
     }
 
-    pub fn document(&self, page: PageId) -> &DocumentRecord {
-        &self.pages[&page].document
+    pub fn document(&self, who: Who) -> &DocumentRecord {
+        &self.pages[&who.page].document
     }
 
-    /// Takes what came of a page's renderer. The page is gone once that ended.
-    pub fn hear(&mut self, id: PageId, event: PeerEvent, zone: &mut Zone<'_>) -> Heard {
+    /// Takes what came of one of a page's renderers, which is gone once it ended, and the page with the last.
+    pub fn hear(&mut self, who: Who, event: PeerEvent, zone: &mut Zone<'_>) -> Heard {
         let mut heard = Heard::default();
-        let Heard {
-            said,
-            owed,
-            fonts,
-            gone,
-            done,
-        } = &mut heard;
-        let mut has_ended = false;
-        let page = self.pages.get_mut(&id).expect("a page that is solved");
-        for event in page.renderer.hear(event) {
-            match event {
-                Event::Said(ToHost::Gap { what, on, .. }) => {
-                    said.push(Said::Gap(rows::gap(&what), on))
-                }
-                Event::Said(ToHost::Threw { what, on, .. }) => {
-                    said.push(Said::Threw(what.to_string(), on))
-                }
-                Event::Said(ToHost::Resting { waits, .. }) => page.state = State::Rests(waits),
-                Event::Said(ToHost::Drawn { frame, .. }) => {
-                    if page.is_visited {
-                        page.frames.push_back(frame);
-                    }
-                }
-                Event::Said(ToHost::Crashed { what }) => page.crashed = Some(what.to_string()),
-                Event::Said(ToHost::AskFace { ask, question }) => {
-                    page.open += 1;
-                    fonts.push(font_service::Asked::Face(ask, question));
-                }
-                Event::Said(ToHost::AskFont { file }) => {
-                    page.open += 1;
-                    fonts.push(font_service::Asked::Bytes(file));
-                }
-                Event::Said(message) => unreachable!("{message:?} is a part of a request"),
-                Event::Asked(asked) => match page.ask(&asked, zone) {
-                    Ok((fetch, since)) => {
-                        let page = id;
-                        owed.push((fetch, Owed { page, asked, since }));
-                    }
-                    Err(why) => *gone = page.breaks(&why),
-                },
-                Event::Long(_, long) => match *long {
-                    Long::Record { record } => {
-                        let asked = record.asked.and_then(|number| page.asked.get(&number));
-                        let row = page.solved(|of| rows::record(of, &record, asked));
-                        said.push(Said::Record(Box::new(row)));
-                    }
-                    // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
-                    // parameter with one value where the page compares it with several.
-                    Long::Sighting { .. } => {}
-                    Long::Did { at, did } => {
-                        if let Err(why) = page.did(at, did) {
-                            *gone = page.breaks(&why);
-                        }
-                    }
-                    Long::Finding { finding } => {
-                        let row = page.solved(|of| rows::finding(of, &finding));
-                        said.push(Said::Found(Box::new(row)));
-                    }
-                },
-                Event::Broke(broken) => *gone = page.breaks(&format!("{broken:?}")),
-                Event::Ended(exit) => {
-                    has_ended = true;
-                    if page.state != State::Ends {
-                        page.state = State::Ends;
-                        let crashed = page.crashed.take();
-                        *gone = Some(match crashed {
-                            Some(what) => format!("it crashed: {what}"),
-                            None => format!("it ended: {exit:?}"),
-                        });
-                    }
-                }
+        let page = self.pages.get_mut(&who.page).expect("a page that is open");
+        let worker = page.worker(who.is_visits);
+        let worker = worker.as_mut().expect("a renderer that did not end");
+        // What a visit says that the person has left did not come to be.
+        let is_left = who.is_visits && worker.state == State::Ends;
+        for event in worker.renderer.hear(event) {
+            if !is_left || matches!(event, Event::Ended(_)) {
+                let why = page.takes(who, event, zone, &mut heard);
+                heard.gone = heard.gone.or(why.map(|why| Gone {
+                    is_visits: who.is_visits,
+                    why,
+                }));
             }
         }
-        let is_done = page.is_done();
-        *done = (is_done && !page.is_told).then_some(page.slices);
+        let solver = page.solver.as_ref();
+        let is_done = solver.is_some_and(Worker::is_done);
+        let slices = solver.map(|solver| solver.slices);
+        heard.done = slices.filter(|_| is_done && !page.is_told);
         page.is_told = is_done;
-        if has_ended {
-            self.pages.remove(&id);
+        if page.visit.is_none() && page.solver.is_none() {
+            self.pages.remove(&who.page);
         }
         heard
     }
 
+    /// Gives the solvers what is known by now of the requests of their visits' paths.
+    pub fn replay(&mut self, zone: &mut Zone<'_>) -> Vec<(FetchId, Owed)> {
+        let mut owed = Vec::new();
+        for (id, page) in &mut self.pages {
+            if page.visit.as_ref().is_none_or(Worker::is_over) {
+                page.replay.ends();
+            }
+            let who = Who {
+                page: *id,
+                is_visits: false,
+            };
+            for (asked, has) in page.replay.known() {
+                match has {
+                    Has::Answer(answer, took) => {
+                        if let Some(solver) = &mut page.solver {
+                            solver.answer(&asked, answer, took);
+                        }
+                    }
+                    Has::Nothing => {
+                        let began = page.fetches(who, asked, None, zone);
+                        owed.push(began.expect("a request that was looked at as it came"));
+                    }
+                }
+            }
+        }
+        owed
+    }
+
     /// The fetch for a request ended.
     pub fn answered(&mut self, owed: Owed, outcome: Outcome) {
-        let Some(page) = self.pages.get_mut(&owed.page) else {
+        let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
         };
-        page.open -= 1;
-        if page.state == State::Ends {
-            return;
-        }
         let answer = requests::answer(&owed.asked, outcome);
         let took = u32::try_from(owed.since.elapsed().as_millis()).unwrap_or(u32::MAX);
-        page.renderer.answer(owed.asked.request, answer, took);
-        page.goes_on();
+        if let Some(place) = owed.place {
+            page.replay.answered(place, answer.clone(), took);
+        }
+        if let Some(worker) = page.worker(owed.who.is_visits) {
+            worker.answer(&owed.asked, answer, took);
+        }
     }
 
-    /// The answer to what a page's renderer asked of the machine's fonts. Why the renderer ends, where no renderer of ours asks that.
-    pub fn give_font(&mut self, page: PageId, answer: font_service::Answer) -> Option<String> {
-        let page = self.pages.get_mut(&page)?;
-        page.open -= 1;
-        if page.state == State::Ends {
-            return None;
-        }
-        match answer {
-            font_service::Answer::Face(_, Err(refused)) => return page.breaks(refused.0),
-            font_service::Answer::Face(ask, Ok(font)) => {
-                page.renderer.say(&ToRenderer::Face { ask, font });
-            }
-            font_service::Answer::Bytes(file, bytes) => {
-                page.renderer.font(file, &bytes.unwrap_or_default());
-            }
-        }
-        page.goes_on();
-        None
+    /// The answer to what a page's renderer asked of the machine's fonts.
+    pub fn give_font(&mut self, who: Who, answer: font_service::Answer) -> Option<Gone> {
+        let page = self.pages.get_mut(&who.page)?;
+        let why = page.worker(who.is_visits).as_mut()?.give_font(answer)?;
+        let is_visits = who.is_visits;
+        Some(Gone { is_visits, why })
     }
 
-    /// The pages that would go on with more work, each with the slices it had.
+    /// Gives each visit that would go on its next slice of work, once the real clock is where it is. When the next one's is.
+    pub fn run_visits(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for page in self.pages.values_mut() {
+            let due = page.moment(page.at);
+            let has_room = page.acts.len() < AHEAD && page.acts_size < AHEAD_BYTES / 2;
+            match &mut page.visit {
+                Some(visit) if visit.has_more() && has_room => match due <= now {
+                    true => visit.runs(),
+                    false => next = next.into_iter().chain([due]).min(),
+                },
+                _ => {}
+            }
+        }
+        next
+    }
+
+    /// The pages whose solvers would go on with more work, each with the slices it had.
     pub fn ready(&self) -> impl Iterator<Item = (PageId, u64)> {
-        let ready = self.pages.iter().filter(|(_, page)| page.is_ready());
-        ready.map(|(id, page)| (*id, page.slices))
+        self.solvers()
+            .filter(|(_, solver)| solver.has_more())
+            .map(|(id, solver)| (id, solver.slices))
     }
 
     /// Gives a page that is ready its next slice.
     pub fn solve(&mut self, page: PageId) {
-        let page = self.pages.get_mut(&page).expect("a page that is ready");
-        page.slices += 1;
-        page.state = State::Runs;
-        page.renderer.say(&ToRenderer::Solve {
-            document: DOCUMENT,
-            work: SLICE,
-        });
+        let page = self.pages.get_mut(&page);
+        let solver = page.and_then(|page| page.solver.as_mut());
+        solver.expect("a page that is ready").runs();
+    }
+
+    fn solvers(&self) -> impl Iterator<Item = (PageId, &Worker)> {
+        let pages = self.pages.iter();
+        pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
     }
 
     pub fn standing(&self, id: PageId) -> Standing {
-        match self.pages.get(&id) {
+        let page = self.pages.get(&id);
+        match page.and_then(|page| page.solver.as_ref()) {
             _ if self.paused == Some(id) => Standing::Paused,
-            Some(page) if page.state != State::Ends => match page.is_done() {
+            Some(solver) if solver.state != State::Ends => match solver.is_done() {
                 true => Standing::Done,
                 false => Standing::Works,
             },
@@ -501,29 +618,43 @@ impl Solving {
         }
     }
 
-    /// Ends the pages that have nothing left, but for the one that is shown, whose renderer the person may yet ask for more.
+    /// Whether the renderer that runs the visit of a page is there.
+    pub fn is_live(&self, id: PageId) -> bool {
+        let page = self.pages.get(&id);
+        let visit = page.and_then(|page| page.visit.as_ref());
+        visit.is_some_and(|visit| visit.state != State::Ends)
+    }
+
+    /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more.
     pub fn end_done(&mut self, shown: Option<PageId>) {
-        let pages = self.pages.iter_mut();
-        for (_, page) in pages.filter(|(id, page)| Some(**id) != shown && page.is_done()) {
-            page.end();
+        for (id, page) in &mut self.pages {
+            if let Some(solver) = &mut page.solver
+                && Some(*id) != shown
+                && solver.is_done()
+            {
+                solver.end();
+            }
         }
     }
 
-    /// Ends one page for the room that it holds: the oldest that is not shown, and the shown one last. Whether room comes back,
-    /// which it does as well where a renderer still ends.
+    /// Ends one solver for the room that it holds: the oldest whose page is not shown, and that of the shown one last. The page itself
+    /// stays. Whether room comes back, which it does as well where a renderer still ends.
     pub fn end_one(&mut self, shown: Option<PageId>) -> bool {
-        if self.pages.values().any(|page| page.state == State::Ends) {
+        let ends = |of: &Option<Worker>| of.as_ref().is_some_and(|of| of.state == State::Ends);
+        let mut pages = self.pages.values();
+        if pages.any(|page| ends(&page.visit) || ends(&page.solver)) {
             return true;
         }
-        let oldest = self.pages.keys().find(|id| Some(**id) != shown);
-        let Some(id) = oldest.or(self.pages.keys().next()).copied() else {
+        let ids: Vec<_> = self.solvers().map(|(id, _)| id).collect();
+        let oldest = ids.iter().find(|id| Some(**id) != shown);
+        let Some(id) = oldest.or(ids.first()).copied() else {
             return false;
         };
         if Some(id) == shown {
             self.paused = shown;
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
-        page.end();
+        page.solver.iter_mut().for_each(Worker::end);
         eprintln!(
             "[host] @SOLVERPAUSED {}",
             serde_json::json!({"url": page.document.url, "shown": Some(id) == shown})
@@ -531,55 +662,129 @@ impl Solving {
         true
     }
 
-    /// Whether any page works or waits for the zone.
+    /// Whether anything of a page works, or waits for the zone or for its moment.
     pub fn is_busy(&self) -> bool {
-        let mut pages = self.pages.values();
-        pages.any(|page| match page.state {
-            State::Runs => true,
-            State::Rests(_) => page.open > 0 || !page.acts.is_empty(),
-            State::Ends => false,
+        self.pages.values().any(|page| {
+            let visit = page.visit.as_ref();
+            !page.acts.is_empty()
+                || visit.is_some_and(|visit| visit.is_busy() || visit.has_more())
+                || page.solver.as_ref().is_some_and(Worker::is_busy)
         })
     }
 
-    /// How many pages work.
+    /// How many solvers work.
     pub fn running(&self) -> usize {
-        let pages = self.pages.values();
-        pages.filter(|page| page.state == State::Runs).count()
+        let solvers = self.solvers();
+        solvers.filter(|(_, of)| of.state == State::Runs).count()
     }
 
-    /// Ends every page's renderer.
+    /// Ends every renderer.
     pub fn end_all(&mut self) {
         for page in self.pages.values_mut() {
-            page.end();
+            let workers = page.visit.iter_mut().chain(&mut page.solver);
+            workers.for_each(Worker::end);
         }
     }
 }
 
-impl Solver {
-    /// An answer came that it may have rested for.
-    fn goes_on(&mut self) {
-        if self.state == State::Rests(Waits::Answers) {
-            self.state = State::Rests(Waits::Paths);
+impl Visited {
+    fn worker(&mut self, is_visits: bool) -> &mut Option<Worker> {
+        match is_visits {
+            true => &mut self.visit,
+            false => &mut self.solver,
         }
     }
 
-    /// Whether it rests and would go on with more work.
-    fn has_more(&self) -> bool {
-        match self.state {
-            State::Rests(Waits::Paths) => true,
-            State::Rests(Waits::Searches { tried }) => tried < TRIES,
-            State::Rests(Waits::Acts { behind }) => behind < ACTS,
-            _ => false,
-        }
+    /// Takes what one of the two said. Why it ends, where it was to go on. Which of them may say what, the conversation judged
+    /// (host/renderer/src/conversation.rs).
+    fn takes(
+        &mut self,
+        who: Who,
+        event: Event,
+        zone: &mut Zone<'_>,
+        heard: &mut Heard,
+    ) -> Option<String> {
+        let is_visits = who.is_visits;
+        // The solver's run of the visit's path is not the visit.
+        let on = |on: On| match on {
+            On::Visit | On::VisitToo if !is_visits => On::Other,
+            on => on,
+        };
+        let worker = self.worker(is_visits);
+        let worker = worker.as_mut().expect("a renderer that did not end");
+        let said = match event {
+            Event::Said(ToHost::Gap { what, on: at, .. }) => Said::Gap(rows::gap(&what), on(at)),
+            Event::Said(ToHost::Threw { what, on: at, .. }) => {
+                Said::Threw(what.to_string(), on(at))
+            }
+            Event::Said(ToHost::Resting { waits, at, .. }) => {
+                worker.state = State::Rests(waits);
+                if is_visits {
+                    self.at = self.at.max(at);
+                    self.replay.passes(at);
+                }
+                return None;
+            }
+            Event::Said(ToHost::Drawn { frame, .. }) => {
+                self.frames.push_back(frame);
+                return None;
+            }
+            Event::Said(ToHost::Crashed { what }) => {
+                worker.crashed = Some(what.to_string());
+                return None;
+            }
+            Event::Said(ToHost::AskFace { ask, question }) => {
+                worker.open += 1;
+                heard.fonts.push(font_service::Asked::Face(ask, question));
+                return None;
+            }
+            Event::Said(ToHost::AskFont { file }) => {
+                worker.open += 1;
+                heard.fonts.push(font_service::Asked::Bytes(file));
+                return None;
+            }
+            Event::Said(message) => unreachable!("{message:?} is a part of a request"),
+            Event::Asked(asked) => {
+                worker.open += 1;
+                return match self.asks(who, asked, zone) {
+                    Ok(owed) => {
+                        heard.owed.extend(owed);
+                        None
+                    }
+                    Err(why) => self.breaks(is_visits, &why),
+                };
+            }
+            Event::Long(_, long) => match *long {
+                Long::Record { record } => {
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let row = self.solved(|of| rows::record(of, &record, asked));
+                    Said::Record(Box::new(row))
+                }
+                // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
+                // parameter with one value where the page compares it with several.
+                Long::Sighting { .. } => return None,
+                Long::Did { at, did } => {
+                    let done = self.did(at, did);
+                    return done.err().and_then(|why| self.breaks(is_visits, &why));
+                }
+                Long::Finding { finding } => {
+                    let row = self.solved(|of| rows::finding(of, &finding));
+                    Said::Found(Box::new(row))
+                }
+            },
+            Event::Broke(broken) => return self.breaks(is_visits, &format!("{broken:?}")),
+            Event::Ended(exit) => {
+                let why = worker.ended(&exit);
+                *self.worker(is_visits) = None;
+                return why;
+            }
+        };
+        heard.said.push(said);
+        None
     }
 
-    fn is_ready(&self) -> bool {
-        self.has_more() && self.acts.len() < AHEAD && self.acts_size < AHEAD_BYTES / 2
-    }
-
-    /// It rests, and neither more work nor an answer that is owed would have it go on.
-    fn is_done(&self) -> bool {
-        matches!(self.state, State::Rests(_)) && !self.has_more() && self.open == 0
+    fn breaks(&mut self, is_visits: bool, why: &str) -> Option<String> {
+        self.worker(is_visits).as_mut()?.breaks(why)
     }
 
     /// When the page's own clock has so many milliseconds.
@@ -590,14 +795,12 @@ impl Solver {
     /// The visit did something at that moment, which is now at the soonest.
     fn comes(&mut self, at: u32) {
         self.began += Instant::now().saturating_duration_since(self.moment(at));
+        self.replay.passes(at);
     }
 
     /// Keeps what the visit did until its moment. The zone's record of the page follows its address, which stays in its origin:
     /// HTML §7.2.5 "can have its URL rewritten". Why not, where no page of ours comes to that.
     fn did(&mut self, at: u32, did: Did) -> Result<(), String> {
-        if !self.is_visited {
-            return Ok(());
-        }
         if let Did::Entry { address, .. } = &did {
             let is = Url::parse(address, None).ok_or("an address that is none")?;
             let was = Url::parse(&self.document.url, None).expect("the zone's record has a URL");
@@ -622,36 +825,51 @@ impl Solver {
         })
     }
 
-    /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may
-    /// be ahead, and no server is asked sooner than a browser would. With the moment.
-    fn ask(&mut self, asked: &Asked, zone: &mut Zone<'_>) -> Result<(FetchId, Instant), String> {
-        if self.is_visited && !asked.way.forced && !asked.way.pinned {
+    /// A renderer asks for something: a visit of the zone's fetch at once, and the solver on that path of what the visit was given.
+    fn asks(
+        &mut self,
+        who: Who,
+        asked: Box<Asked>,
+        zone: &mut Zone<'_>,
+    ) -> Result<Option<(FetchId, Owed)>, String> {
+        if who.is_visits {
             self.comes(asked.at);
+            let place = self.replay.makes((*asked).clone());
+            return self.fetches(who, asked, Some(place), zone).map(Some);
         }
-        let at = Instant::now().max(self.moment(asked.at));
-        let request = requests::request(asked, &self.document, self.is_visited, at)?;
-        self.open += 1;
         let of = AskedFor {
             destination: requests::destination(&asked.destination),
             is_prefetch: asked.is_prefetch,
             credentials: asked.credentials.clone(),
         };
         self.asked.insert(asked.request.0, of);
-        let site = Some(self.top_level_site.clone());
-        Ok((zone.fetch.begin(zone.net, request, site), at))
-    }
-
-    fn end(&mut self) {
-        if self.state != State::Ends {
-            self.state = State::Ends;
-            self.renderer.end();
+        if asked.way.forced || asked.way.pinned {
+            return self.fetches(who, asked, None, zone).map(Some);
         }
+        requests::request(&asked, &self.document, false, self.began)?;
+        self.replay.asks(asked);
+        Ok(None)
     }
 
-    /// It said what no renderer of ours says, and is ended. Why, where it was to go on.
-    fn breaks(&mut self, why: &str) -> Option<String> {
-        let was = std::mem::replace(&mut self.state, State::Ends);
-        self.renderer.end();
-        (was != State::Ends).then(|| format!("it broke the conversation: {why}"))
+    /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may
+    /// be ahead, and no server is asked sooner than a browser would.
+    fn fetches(
+        &mut self,
+        who: Who,
+        asked: Box<Asked>,
+        place: Option<usize>,
+        zone: &mut Zone<'_>,
+    ) -> Result<(FetchId, Owed), String> {
+        let since = Instant::now().max(self.moment(asked.at));
+        let request = requests::request(&asked, &self.document, who.is_visits, since)?;
+        let site = Some(self.top_level_site.clone());
+        let fetch = zone.fetch.begin(zone.net, request, site);
+        let owed = Owed {
+            who,
+            asked,
+            place,
+            since,
+        };
+        Ok((fetch, owed))
     }
 }

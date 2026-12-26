@@ -119,8 +119,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         return match s.stage() {
             0 => s.get_name(new_target, Name::PROTOTYPE, OWN, 1),
             _ => {
-                let above = s.at(OWN).as_object();
-                let above = above.unwrap_or(s.mem.get(s.interpreter.realm).object_prototype);
+                let above = s.class_above(OWN);
                 Next::Return(Value::object(s.interpreter.new_object(s.mem, above)))
             }
         };

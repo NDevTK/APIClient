@@ -5,9 +5,11 @@
 //! of either. The next diff builds: a fragment that says that an unknown went into it. Absence shows as: a page that takes one arm for
 //! a width that goes by a text it was sent.
 
-use crate::member::thread;
+use crate::frames;
+use crate::member::{thread, window_of};
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
+use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, window};
 use renderer_base::Work;
@@ -15,7 +17,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, flag};
+use renderer_dom::{QName, Tree, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -25,6 +27,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::Question;
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
+use renderer_layout::hit::Hit;
 use renderer_layout::lines::{Faces, There};
 pub use renderer_layout::place::Rect;
 use renderer_layout::place::{Laid, Own};
@@ -112,7 +115,8 @@ impl Making {
     /// where the faces are there.
     fn step(&self, source: &mut Sized<'_>, faces: &mut dyn Faces, work: &mut Work) -> Poll<There> {
         let mut stage = held(&self.stage);
-        let (mem, document) = (source.answers.states.mem, source.document);
+        let States { store, mem } = source.answers.states;
+        let document = source.document;
         let mut now = stage.take().unwrap_or(Stage::Begins);
         let layouts = &mut *held(&self.layouts);
         let done = loop {
@@ -124,7 +128,7 @@ impl Making {
                     };
                     let mut before = held(&self.before);
                     *before = before.take().zip(told).map(|(mut boxes, told)| {
-                        boxes.changed(mem, &told);
+                        boxes.changed(store, mem, &told);
                         boxes
                     });
                     match tree::root(mem, document) {
@@ -244,6 +248,12 @@ impl Source for Sized<'_> {
 /// face the path goes on no further, since any number would be made up, and a page that caught an error would go a way that no browser
 /// takes.
 pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
+    frames::measures(s)?;
+    ready_as_is(s)
+}
+
+/// The same for the window in the size that it was found in last.
+pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
@@ -334,8 +344,9 @@ fn go_on(
     work: &mut Work,
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
+    let view = window_of(interpreter, mem).view;
     let of = thread(interpreter);
-    let (image, view) = (of.image, of.window.view);
+    let image = of.image;
     let Some(mut faces) = of.faces.take() else {
         return Ok(Poll::Ready(There::Never));
     };
@@ -386,13 +397,9 @@ pub fn used(
 fn used_of(own: &Own<'_>) -> Used {
     let (style, whole, room, port) = (own.style, own.area[1], own.around[1], own.port);
     let padding = own.fragment.padding;
-    let inner = client_size(own);
     let size = match style.by_border {
         true => whole,
-        false => [
-            (inner[0] - padding[LEFT] - padding[RIGHT]).or_zero(),
-            (inner[1] - padding[TOP] - padding[BOTTOM]).or_zero(),
-        ],
+        false => content_size(own),
     };
     let mut margin = [TOP, RIGHT, BOTTOM, LEFT].map(|side| {
         let own = style.margin[side].as_ref();
@@ -502,6 +509,7 @@ pub fn view<R>(
     let kept = |r| kept(store, mem, scrolled, r);
     let view = View {
         laid: Laid {
+            store,
             mem,
             contents,
             boxes,
@@ -597,6 +605,11 @@ impl<'a> View<'a> {
         self.resting().rects(r, Point::default())
     }
 
+    /// The elements around one in the flat tree, the nearest first.
+    pub fn around(&self, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + 'a {
+        tree::around(self.laid.store, self.laid.mem, r)
+    }
+
     pub fn mem(&self) -> &'a Mem {
         self.laid.mem
     }
@@ -616,12 +629,7 @@ impl<'a> View<'a> {
 
     /// The element whose box is the containing block of another's, or none for the window.
     pub fn container(&self, r: Ref<Node>) -> Option<Ref<Node>> {
-        let mem = self.laid.mem;
-        let above = |r: &Ref<Node>| {
-            let above = mem.get(*r).parent().some();
-            above.filter(|r| mem.get(*r).is_a(Kind::Element))
-        };
-        let mut around = std::iter::successors(above(&r), above);
+        let mut around = self.around(r);
         match word(&self.style(r), "position") {
             "fixed" => around.find(|r| self.holds(*r) == Holds::All),
             "absolute" => around.find(|r| self.contains_positioned(*r)),
@@ -649,6 +657,31 @@ impl<'a> View<'a> {
     /// "Getting the bounding box".
     pub fn rect(&self, r: Ref<Node>) -> Rect {
         around(&self.rects(r))
+    }
+
+    /// The elements that a point of the window lies in, the one on top first: cssom-view-1 §5 "hit test".
+    ///
+    /// Residual: it is found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all the
+    /// boxes of a page.
+    pub fn at_point(&self, point: [f64; 2], work: &mut Work) -> Vec<Ref<Node>> {
+        let at = self.window().at;
+        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
+        let states = States {
+            store: self.store,
+            mem: self.laid.mem,
+        };
+        let takes = |r: Ref<Node>, style: &Style| {
+            word(style, "visibility") == "visible"
+                && word(style, "pointer-events") != "none"
+                && !states.is_inert(r)
+        };
+        let mut all = Work::new(u32::MAX);
+        let found = Hit::new(self.laid, point).step(self.laid, &takes, &mut all);
+        work.charge(all.charged());
+        match found {
+            Poll::Ready(found) => found,
+            Poll::Pending => unreachable!("a page has fewer boxes than 2^32"),
+        }
     }
 
     /// The window over the document.
@@ -696,6 +729,15 @@ pub fn around(all: &[Rect]) -> Rect {
         ]
     });
     [left, top, right - left, bottom - top]
+}
+
+/// The size of its content box.
+pub fn content_size(own: &Own<'_>) -> Point {
+    let (inner, padding) = (client_size(own), own.fragment.padding);
+    [
+        (inner[0] - padding[LEFT] - padding[RIGHT]).or_zero(),
+        (inner[1] - padding[TOP] - padding[BOTTOM]).or_zero(),
+    ]
 }
 
 /// The padding box without its scroll bars.

@@ -1,14 +1,16 @@
 //! What a window says of the browser and the machine: HTML §8.11 System state and capabilities, and the Console standard's
 //! namespace.
 
+use crate::frames;
 use crate::given::Given;
-use crate::member::{Built, does, window_of};
+use crate::member::{Built, does, steps, window_of};
 use crate::visit::Window;
 use crate::{platform, window};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{self, Call, Constant, Made, Native, Role, Run, Stop, Tables};
-use renderer_js::machine::{Machine, operands};
+use renderer_js::machine::{Machine, Next, Step, operands};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{HIDDEN, Name, PLAIN};
@@ -100,7 +102,13 @@ pub const NAVIGATOR: &[Built] = &[
 /// page, with its event; and the width as a source, so that a path takes the arm of another one. Absence shows as: a page that stays as
 /// wide as it was when it opened, and a request that only a narrow window makes and that has no record.
 fn sizes(call: &Call<'_, '_>) -> Window {
-    window_of(call.interpreter)
+    window_of(call.interpreter, call.mem)
+}
+
+fn inner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    need!(frames::measures(s));
+    let side = window_of(s.interpreter, s.mem).view[AXIS];
+    Next::Return(Value::int(side as i32))
 }
 
 const fn pixels<const N: u32>(name: &'static str) -> Built {
@@ -108,12 +116,8 @@ const fn pixels<const N: u32>(name: &'static str) -> Built {
 }
 
 pub const VIEWS: &[Built] = &[
-    does("innerWidth", |call| {
-        Ok(Value::int(sizes(call).view[0] as i32))
-    }),
-    does("innerHeight", |call| {
-        Ok(Value::int(sizes(call).view[1] as i32))
-    }),
+    steps("innerWidth", 0, inner::<0>),
+    steps("innerHeight", 0, inner::<1>),
     does("outerWidth", |call| {
         Ok(Value::int(sizes(call).outer[0] as i32))
     }),

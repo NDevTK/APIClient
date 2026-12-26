@@ -13,6 +13,7 @@ use renderer_css::pseudo::Element;
 use renderer_css::resolved::Resolved;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_dom::{Kind, Node, Tree};
@@ -62,7 +63,8 @@ fn main() {
         words: words.to_vec(),
         ..Machine::default()
     };
-    let rules = Rules::new(sheets, &machine);
+    let rules = Arc::new(Rules::new(sheets, &machine));
+    let scopes = Scopes::new(rules.clone());
     let (plain, none) = (page.plain(), Selectors::default());
     let of = page.matching(&none, &plain);
     let mem = &page.world.mem;
@@ -70,7 +72,7 @@ fn main() {
         base,
         ..Environment::default()
     };
-    let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+    let mut resolver = Resolver::new(&page.heap, &page.store);
     let mut maker = Maker::new(&page.store, &rules, environment);
     let mut texts: Vec<String> = Vec::new();
     let mut numbers: HashMap<String, usize> = HashMap::new();
@@ -88,13 +90,13 @@ fn main() {
     for r in elements.iter().filter(|r| !within(**r)) {
         let mut style = loop {
             if let Poll::Ready(style) =
-                resolver.style(&mut maker, &rules, of, *r, &mut Work::new(1000))
+                resolver.style(&mut maker, &scopes, of, *r, &mut Work::new(1000))
             {
                 break style;
             }
         };
         if let Some(name) = pseudo {
-            style = resolver.pseudo(&mut maker, &rules, of, *r, (name, 0));
+            style = resolver.pseudo(&mut maker, &scopes, of, *r, (name, 0));
         }
         let resolved = Resolved {
             store: &page.store,
