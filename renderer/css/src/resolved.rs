@@ -13,7 +13,7 @@ use crate::transform::{Matrix, arguments};
 use crate::value::{Item, Values};
 use crate::value_text;
 use renderer_content::store::Store;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// What the style of an element has in the order in which Chrome 159 counts it: longhands, and a few shorthands that its table has as
 /// one. Those that begin with a dash stand last.
@@ -73,7 +73,7 @@ pub fn asks_for_box(name: &str) -> bool {
 }
 
 /// What layout found of an element's box, in pixels and from the top on.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Used {
     /// Width and height, of what `box-sizing` says.
     pub size: [f64; 2],
@@ -83,7 +83,12 @@ pub struct Used {
     pub padding: [f64; 4],
     /// None for one that stays `auto`.
     pub inset: Option<[Option<f64>; 4]>,
+    /// The columns and the rows of a grid.
+    pub tracks: Option<[Vec<Listed>; 2]>,
 }
+
+/// The names of a grid's line, and the size of the track behind it where there is one.
+pub type Listed = (Vec<Arc<str>>, Option<f64>);
 
 impl Used {
     /// The value of a longhand that a box decides.
@@ -174,12 +179,25 @@ impl Resolved<'_> {
             let value = single(self.value(property.0));
             return value_text::write(self.store, value.values(), value.items());
         }
+        // As in Chrome 159: all that it sets, one behind the other.
+        if name == "grid" {
+            let all = ["template-rows", "template-columns", "template-areas"];
+            let all = all
+                .iter()
+                .chain(&["auto-flow", "auto-rows", "auto-columns"]);
+            let all: Vec<Vec<u16>> = all.map(|own| self.text(&format!("grid-{own}"))).collect();
+            return all.join(&[0x20, 0x2F, 0x20][..]);
+        }
         let mut values = Values::default();
         let mut all: Vec<Vec<Item>> = Vec::new();
         for longhand in property.longhands() {
             // The colour of a decoration is left out where it is the element's.
             let value = match name {
                 "text-decoration" | "animation" => self.style.get(longhand).clone(),
+                // Chrome 159 says what the box has only where the style says no tracks.
+                "grid-template" if !self.style.get(longhand).is(kw::NONE) => {
+                    self.style.get(longhand).clone()
+                }
                 _ => self.value(longhand),
             };
             let value = single(value);
@@ -214,13 +232,36 @@ impl Resolved<'_> {
             *self.style.named(of).items() == [Item::Keyword(self.word(word))]
         };
         if begins("inset") || matches!(name, "bottom" | "left" | "right" | "top") {
-            let is_known = self.used.is_some_and(|used| used.inset.is_some());
+            let is_known = self.used.as_ref().is_some_and(|used| used.inset.is_some());
             return !is_known && !is_word("position", "static");
         }
         match name {
-            _ if begins("grid") => is_word("display", "grid") || is_word("display", "inline-grid"),
+            _ if begins("grid") => {
+                let is_grid = is_word("display", "grid") || is_word("display", "inline-grid");
+                is_grid && self.used.as_ref().is_none_or(|used| used.tracks.is_none())
+            }
             _ => self.used.is_none(),
         }
+    }
+
+    /// css-grid-2 §7.2.6.1 Resolved Value of a Standalone Track Listing.
+    fn tracks(&self, tracks: &[Listed]) -> Computed {
+        let mut values = Values::default();
+        for (names, size) in tracks {
+            if !names.is_empty() {
+                values.items.push(Item::Names(names.len() as u32));
+                let names = names.iter().map(|name| Item::Ident(self.store.name(name)));
+                values.items.extend(names);
+            }
+            if let Some(size) = size {
+                let size = values.numeric(*size, Unit::Px);
+                values.items.push(size);
+            }
+        }
+        if values.items.is_empty() {
+            values.items.push(Item::Keyword(kw::NONE));
+        }
+        Computed::of(values)
     }
 
     /// The value of a longhand, a flow-relative one's that of the physical one that it is here.
@@ -235,13 +276,22 @@ impl Resolved<'_> {
         let name = LONGHANDS[usize::from(longhand)].name;
         let mut values = Values::default();
         let auto = |value: &Computed| *value.items() == [Item::Keyword(self.word("auto"))];
-        if let Some(side) = self.used.and_then(|used| used.side(name)) {
+        if let Some(side) = self.used.as_ref().and_then(|used| used.side(name)) {
             // A margin or a padding that says how long it is says so whatever the box has.
             let is_said = value.number().is_some_and(|of| of.1 == Unit::Px);
             if !(is_said && (name.starts_with("margin") || name.starts_with("padding"))) {
                 values.items = vec![values.wide(side, Unit::Px)];
                 return Computed::of(values);
             }
+        }
+        let axis = match name {
+            "grid-template-columns" => Some(0),
+            "grid-template-rows" => Some(1),
+            _ => None,
+        };
+        let tracks = self.used.as_ref().and_then(|used| used.tracks.as_ref());
+        if let Some((axis, tracks)) = axis.zip(tracks) {
+            return self.tracks(&tracks[axis]);
         }
         match name {
             // css-sizing-3 §5.1: it says so of flex and grid items alone.
@@ -284,7 +334,7 @@ impl Resolved<'_> {
                 values.items = vec![Item::Keyword(kw::NONE)]
             }
             "transform" if self.used.is_some() || self.in_lines => {
-                let size = self.used.map_or([0.0; 2], |used| used.whole);
+                let size = self.used.as_ref().map_or([0.0; 2], |used| used.whole);
                 let Some(matrix) = Matrix::of(value, size) else {
                     return value.clone();
                 };
@@ -308,7 +358,7 @@ impl Resolved<'_> {
             }
             // css-transforms-1 §4 and css-transforms-2 §5: shares are of the border box.
             "transform-origin" | "perspective-origin" if self.used.is_some() || self.in_lines => {
-                let whole = self.used.map_or([0.0; 2], |used| used.whole);
+                let whole = self.used.as_ref().map_or([0.0; 2], |used| used.whole);
                 let sides = arguments(value.values(), value.items());
                 for (at, side) in sides.iter().enumerate() {
                     let mut side = side.length(whole.get(at).copied().unwrap_or_default());

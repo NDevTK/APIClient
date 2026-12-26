@@ -265,8 +265,10 @@ impl<'a> Laid<'a> {
         let mut path: Vec<(Stand<'a>, Ref<Node>, u32)> = Vec::new();
         for (left, place) in way.iter().enumerate().rev() {
             if let Some(kid) = place.at {
-                let (Parts::Blocks(kids), Content::Blocks(ids) | Content::Flex(ids)) =
-                    (&stand.fragment.parts, &self.contents.get(stand.id).content)
+                let (
+                    Parts::Blocks(kids),
+                    Content::Blocks(ids) | Content::Flex(ids) | Content::Grid(ids),
+                ) = (&stand.fragment.parts, &self.contents.get(stand.id).content)
                 else {
                     unreachable!("a child is among blocks");
                 };
@@ -275,7 +277,13 @@ impl<'a> Laid<'a> {
                 stand = match kids[kid as usize] {
                     (by, Some(into)) => {
                         let into = (ids[kid as usize], &**self.layouter.get(into));
-                        self.go(stand, place.of, into, by, stages.len())
+                        let drawn = stand.fragment.drawn.as_ref();
+                        let area = drawn.map(|drawn| drawn.areas[kid as usize]);
+                        let own = self.go(stand, place.of, into, by, stages.len());
+                        Stand {
+                            around: area.unwrap_or(own.around),
+                            ..own
+                        }
                     }
                     (_, None) => self.away(&path),
                 };

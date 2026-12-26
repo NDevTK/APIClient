@@ -34,7 +34,7 @@ pub use renderer_layout::place::Rect;
 use renderer_layout::place::{Laid, Own};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{
-    BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Position, RIGHT, TOP, word,
+    BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Overflow, Position, RIGHT, TOP, word,
 };
 use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Source};
 use renderer_layout::unit::LayoutUnit;
@@ -511,6 +511,17 @@ fn used_of(own: &Own<'_>) -> Used {
         margin: margin.map(LayoutUnit::pixels),
         padding: padding.map(LayoutUnit::pixels),
         inset,
+        tracks: style
+            .grid
+            .as_ref()
+            .zip(own.fragment.drawn.as_ref())
+            .map(|(grid, drawn)| {
+                [0, 1].map(|axis| {
+                    let listed = drawn.listed(grid, axis).into_iter();
+                    let listed = listed.map(|(names, size)| (names, size.map(LayoutUnit::pixels)));
+                    listed.collect()
+                })
+            }),
     }
 }
 
@@ -764,7 +775,13 @@ impl<'a> View<'a> {
     /// The box of an element that scrolls.
     pub fn scroller(&self, r: Ref<Node>) -> Option<Port> {
         let own = self.own(r)?;
-        let (area, size) = (scroll_size(&own), client_size(&own));
+        let (mut area, size) = (scroll_size(&own), client_size(&own));
+        for axis in 0..2 {
+            // There is nothing to scroll along an axis that cuts off.
+            if own.style.overflow[axis] == Overflow::Clip {
+                area[axis] = size[axis];
+            }
+        }
         own.style.scrolls().then(|| self.port(r, area, size))
     }
 

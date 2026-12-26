@@ -302,7 +302,7 @@ impl Breaker<'_> {
                     if may_end {
                         stop = Some(here);
                     }
-                    if x + width > self.width
+                    if x + width > self.room()
                         && let Some(stop) = stop
                     {
                         return self.back(stop, raw, open);
@@ -341,7 +341,7 @@ impl Breaker<'_> {
                             stop = Some(here);
                         }
                         let width = self.measured.width(begins..shown);
-                        if x + width > self.width && style.wraps {
+                        if x + width > self.room() && style.wraps {
                             if at > begins {
                                 raw.push(self.text(item, begins..at, x));
                                 return ((item, at), self.used(raw, x));
@@ -415,13 +415,18 @@ impl Breaker<'_> {
         ((stop.item, stop.unit), self.used(raw, stop.x))
     }
 
+    /// How much is put into a line: in Chrome 159 the least that there is more than it is wide, for sums of widths that are no whole ones.
+    fn room(&self) -> LayoutUnit {
+        self.width + LayoutUnit::LEAST
+    }
+
     /// The first unit that no longer fits, one at least.
     fn cut(&self, units: Range<u32>, x: LayoutUnit) -> u32 {
         let mut cut = units.start + 1;
         while cut < units.end {
             let is_whole = self.measured.advances[cut as usize] > 0.0;
             let behind = cut + 1;
-            if is_whole && x + self.measured.width(units.start..behind) > self.width {
+            if is_whole && x + self.measured.width(units.start..behind) > self.room() {
                 break;
             }
             cut = behind;
@@ -749,12 +754,15 @@ impl<'a> Placing<'a, '_> {
         }
         let height = |group: &Group| group.above + group.below;
         let whole = groups.iter().map(height).max().expect("the line's own");
-        let baseline = self.top + groups[0].above;
+        // As in Chrome 159 the line's own part stands at the lower end where the first of the highest boxes does.
+        let highest = groups.iter().find(|group| height(group) == whole);
+        groups[0].is_low = highest.is_some_and(|group| group.is_low);
         let place = |group: &Group| match group.is_low {
             true => self.top + whole - group.below,
             false => self.top + group.above,
         };
         let places: Vec<LayoutUnit> = groups.iter().map(place).collect();
+        let baseline = places[0];
         let pieces = pieces.into_iter().map(|(mut piece, group)| {
             piece.at[1] += places.get(group).copied().unwrap_or(self.top);
             piece
@@ -839,12 +847,12 @@ impl<'a> Placing<'a, '_> {
             let margin = style.margin[side].as_ref();
             margin.map_or(LayoutUnit::ZERO, |margin| margin.get(self.breaker.width))
         };
-        // CSS 2 §10.8.1: the baseline of an inline-block is that of its last line, or its lower margin edge.
-        let last = fragment.baselines[1].filter(|_| !style.scrolls());
-        let height = match last {
-            Some(last) => Height {
-                ascent: margin(TOP) + last,
-                descent: fragment.size[1] - last + margin(BOTTOM),
+        // CSS 2 §10.8.1: without a baseline it stands on the line with its lower margin edge.
+        let own = style.source.and_then(|which| fragment.baselines[which]);
+        let height = match own {
+            Some(own) => Height {
+                ascent: margin(TOP) + own,
+                descent: fragment.size[1] - own + margin(BOTTOM),
             },
             None => Height {
                 ascent: margin(TOP) + fragment.size[1] + margin(BOTTOM),

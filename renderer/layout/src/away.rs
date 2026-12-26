@@ -11,6 +11,7 @@
 use crate::flow::{
     Frame, Layouter, Run, Set, Space, bars, bordered, edges, replaced_size, said_height,
 };
+use crate::form;
 use crate::fragment::{Away, Edge, FragmentId, Loose, Point};
 use crate::place::Area;
 use crate::store::{BoxId, Contents};
@@ -273,10 +274,9 @@ impl Layouter {
             of.min(most).max(height(&style.least[1]).unwrap_or(sums[1]))
         };
         let is_wide = style.size[0] == Size::Auto;
-        let by_ratio = style.ratio.map(|(ratio, _)| ratio.get());
         let is_open = |axis: usize| style.size[axis] == Size::Auto && stands.is_between[axis];
         // With a ratio the height goes by a width that is known: §4.1, "ratio-dependent axis".
-        let is_by_width = by_ratio.is_some() && (!is_wide || stands.is_between[0]);
+        let is_by_width = style.ratio.is_some() && (!is_wide || stands.is_between[0]);
         let fills = [is_open(0), is_open(1) && !is_by_width];
         let down = height(&style.size[1])
             .or(fills[1].then_some(room[1]))
@@ -287,10 +287,11 @@ impl Layouter {
 
         let is_content =
             |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
-        let wide = by_ratio.zip(down).filter(|_| is_wide && !fills[0]);
-        let wide =
-            wide.map(|(ratio, down)| LayoutUnit::of((down - sums[1]).float() * ratio) + sums[0]);
+        let wide = down.filter(|_| is_wide && !fills[0]);
+        let wide = wide.and_then(|down| form::by_ratio(style, &edges, 0, down));
+        let holds = wide.is_some() && form::holds_content(style, 0);
         let asks = is_wide && !fills[0] && wide.is_none()
+            || holds
             || [&style.size[0], &style.least[0], &style.most[0]]
                 .into_iter()
                 .any(is_content);
@@ -311,9 +312,12 @@ impl Layouter {
         };
         let width = across(&style.size[0]).or(wide);
         let width = width.unwrap_or(if fills[0] { room[0] } else { fitting });
-        let most = across(&style.most[0]).unwrap_or(LayoutUnit::MAX);
-        let least = across(&style.least[0]).unwrap_or(sums[0]);
-        space.sets[0] = Set::To(width.min(most).max(least));
+        let further = match is_wide && wide.is_none() {
+            true => form::widths(style, &edges, space),
+            false => [holds.then_some(content[0]), None],
+        };
+        let ends = [&style.least[0], &style.most[0]].map(across);
+        space.sets[0] = Set::To(form::within(width, ends, further).max(sums[0]));
         Some(space)
     }
 }

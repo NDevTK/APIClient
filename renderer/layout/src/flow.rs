@@ -1,12 +1,14 @@
 //! CSS 2 §9.4.1 Block formatting contexts and §10 Visual formatting model details: the fragment of a box in a space. A box that is laid
 //! out within another is a frame of `Layouter::stack`, so no page decides how deep this program goes, and it rests between two frames.
 //!
-//! Residual. Not covered: floats, which stand where they would without; grid and tables, whose children are blocks; vertical writing;
+//! Residual. Not covered: floats, which stand where they would without; tables, whose children are blocks; vertical writing;
 //! form controls; and a root that is out of the flow. The next diffs build: the floats that reach a box, as a part of its space, and
 //! each of the others. Absence shows as: a page whose columns stand one below the other.
 
 use crate::away::{Placed, Placing, Waits};
+use crate::form;
 use crate::fragment::{Away, Fragment, FragmentId, Line, Loose, Parts, Piece, Point, Shows, Strut};
+use crate::grid::{self, Drawn};
 use crate::lines::{Boxed, Breaker, Faces, Measured, aligned, intrinsic};
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
@@ -51,6 +53,21 @@ pub struct Space {
     /// It is an item of a flex or grid container, which decides its size across and down.
     pub is_item: bool,
     pub sets: [Set; 2],
+}
+
+impl Space {
+    /// One of a width and of no known height, for a box that is as wide as its content.
+    pub(crate) fn open(width: LayoutUnit) -> Space {
+        Space {
+            width,
+            height: None,
+            fits: true,
+            is_first: false,
+            is_quirky: false,
+            is_item: false,
+            sets: [Set::Own; 2],
+        }
+    }
 }
 
 /// Lays boxes out. What it found holds for any box that is the same one, in any tree.
@@ -170,6 +187,8 @@ pub(crate) struct State {
     /// How far right the margins of what is in its flow go, and how far down where that is not where its content ends.
     pub(crate) across: LayoutUnit,
     pub(crate) end: Option<LayoutUnit>,
+    /// The tracks of a grid.
+    pub(crate) drawn: Option<Arc<Drawn>>,
     /// What is a share of its height is one of the height around it.
     passes: bool,
 }
@@ -459,9 +478,12 @@ impl Layouter {
         };
         let mut fragment = match &node.content {
             Content::Replaced(natural) => replaced(*natural, layout.space, state),
-            Content::Flex(kids) => {
-                let is_rtl = node.text.is_rtl;
-                let found = self.flex(contents, state, layout.space, kids, is_rtl);
+            Content::Flex(kids) | Content::Grid(kids) => {
+                let (space, is_rtl) = (layout.space, node.text.is_rtl);
+                let found = match node.style.grid {
+                    Some(_) => self.grid(contents, state, space, kids, is_rtl),
+                    None => self.flex(contents, state, space, kids, is_rtl),
+                };
                 match found {
                     Ok(content) => state.finish(layout.space, content, None),
                     Err(waits) => {
@@ -579,7 +601,7 @@ impl Layouter {
         fragment.asks_height = style.asks_height();
         let asks = |id: &FragmentId| self.get(*id).asks_height;
         let is_asked = match (&node.content, &fragment.parts) {
-            (Content::Flex(kids), Parts::Blocks(found)) => {
+            (Content::Flex(kids) | Content::Grid(kids), Parts::Blocks(found)) => {
                 let is_one = |id: &BoxId| contents.get(*id).style.asks_height();
                 kids.iter().any(is_one) || found.iter().filter_map(|(_, id)| id.as_ref()).any(asks)
             }
@@ -601,13 +623,31 @@ impl Layouter {
         let around = [start, [room(0), room(1)].map(LayoutUnit::or_zero)];
         let is_rtl = node.text.is_rtl;
         let mut waits = std::mem::take(&mut state.held);
-        for loose in std::mem::take(&mut state.loose) {
+        let content = {
+            let corner = [state.edges[LEFT], state.edges[TOP]];
+            let height = fragment.size[1] - state.edges[TOP] - state.edges[BOTTOM];
+            [corner, [state.inner.width, height - fragment.bars[1]]]
+        };
+        for mut loose in std::mem::take(&mut state.loose) {
+            // What a grid holds stands between its lines.
+            let lines = &contents.get(loose.id).style.item.lines;
+            let own = match (&style.grid, &fragment.drawn, lines) {
+                (Some(own), Some(drawn), Some(lines)) => {
+                    grid::around(own, drawn, lines, around, content, is_rtl)
+                }
+                _ => around,
+            };
             match style.holds.takes(&loose) {
-                true => waits.push(Waits {
-                    loose,
-                    around,
-                    is_rtl,
-                }),
+                true => {
+                    if style.grid.is_some() && loose.way.steps().nth(1).is_none() {
+                        [loose.stand.at, loose.stand.size] = own;
+                    }
+                    waits.push(Waits {
+                        loose,
+                        around: own,
+                        is_rtl,
+                    });
+                }
                 false => fragment.loose.push(loose),
             }
         }
@@ -677,7 +717,15 @@ impl Layouter {
         let is_content =
             |size: &Size| matches!(size, Size::MinContent | Size::MaxContent | Size::FitContent);
         let is_replaced = matches!(node.content, Content::Replaced(_));
-        let asks = space.fits && style.size[0] == Size::Auto
+        let is_loose = matches!(space.sets[1], Set::Loose(_));
+        let is_open = !matches!(style.size[0], Size::Of(_) | Size::Stretch) && !is_replaced;
+        let height = height_of(style, space, &edges).filter(|_| !is_loose);
+        let by_ratio = height
+            .filter(|_| is_open)
+            .and_then(|height| form::by_ratio(style, &edges, 0, height));
+        let holds = by_ratio.is_some() && form::holds_content(style, 0);
+        let asks = space.fits && by_ratio.is_none() && style.size[0] == Size::Auto
+            || holds
             || [&style.size[0], &style.least[0], &style.most[0]]
                 .into_iter()
                 .any(is_content);
@@ -695,25 +743,28 @@ impl Layouter {
             Size::Stretch => Some(rest),
             Size::Of(length) => Some(bordered(style, length.get(space.width), across)),
         };
-        let width = of(&style.size[0]).unwrap_or(if space.fits { fitting } else { rest });
-        let most = of(&style.most[0]).unwrap_or(LayoutUnit::MAX);
-        let least = of(&style.least[0]).unwrap_or(across);
-        let width = width.min(most).max(least);
+        let width = by_ratio.or(of(&style.size[0]));
+        let width = width.unwrap_or(if space.fits { fitting } else { rest });
+        let further = match is_open && by_ratio.is_none() {
+            true => form::widths(style, &edges, space),
+            false => [holds.then_some(content[0]), None],
+        };
+        let ends = [&style.least[0], &style.most[0]].map(of);
+        let width = form::within(width, ends, further).max(across);
         let is_shut = is_shut(style, space);
         let before = margin(style, TOP, space.width);
         let is_said = matches!(style.size[1], Size::Of(_));
         let passes = !is_said
             && (style.is_anonymous
                 || space.is_quirky && !style.is_out_of_flow() && style.inner == Inner::Flow);
-        let is_loose = matches!(space.sets[1], Set::Loose(_));
         Some(State {
             style: own.clone(),
             width,
             edges,
             inner: Space {
                 width: (width - across - bars[0]).or_zero(),
-                height: height_of(style, space, &edges)
-                    .filter(|_| !is_loose)
+                height: height
+                    .or_else(|| form::by_ratio(style, &edges, 1, width).filter(|_| !is_replaced))
                     .or_else(|| filling(style, space))
                     .map(|height| (height - edges[TOP] - edges[BOTTOM] - bars[1]).or_zero())
                     .or(space.height.filter(|_| passes)),
@@ -737,6 +788,7 @@ impl Layouter {
             bars,
             across: LayoutUnit::ZERO,
             end: None,
+            drawn: None,
             passes,
         })
     }
@@ -755,14 +807,20 @@ impl Layouter {
                 let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
                 measure.found = [width; 2];
             }
-            Content::Flex(kids) => match self.flex_widths(contents, measure.id, kids) {
-                Ok(found) => measure.found = found,
-                Err(waits) => {
-                    run.stack.push(Frame::Measure(measure));
-                    run.stack.extend(waits);
-                    return;
+            Content::Flex(kids) | Content::Grid(kids) => {
+                let found = match node.style.grid {
+                    Some(_) => self.grid_widths(contents, measure.id, kids),
+                    None => self.flex_widths(contents, measure.id, kids),
+                };
+                match found {
+                    Ok(found) => measure.found = found,
+                    Err(waits) => {
+                        run.stack.push(Frame::Measure(measure));
+                        run.stack.extend(waits);
+                        return;
+                    }
                 }
-            },
+            }
             Content::Blocks(kids) => {
                 while let Some(kid) = kids.get(measure.at) {
                     if !contents.get(*kid).style.is_out_of_flow() {
@@ -824,34 +882,41 @@ impl Layouter {
             Size::Of(length) if !length.asks() => Some(bordered(style, length.get(zero), across)),
             _ => None,
         };
+        let mut further = [None; 2];
         let own = match (fixed(&style.size[0]), &node.content) {
             (Some(width), _) => [width; 2],
             (None, Content::Replaced(natural)) => {
-                let space = Space {
-                    width: zero,
-                    height: None,
-                    fits: true,
-                    is_first: false,
-                    is_quirky: false,
-                    is_item: false,
-                    sets: [Set::Own; 2],
-                };
+                let space = Space::open(zero);
                 let [width, _] = replaced_size(style, *natural, space, &edges);
-                // A share of a width that is asked for is none.
-                let least = if matches!(&style.size[0], Size::Of(_)) {
-                    zero
-                } else {
-                    width
-                };
-                [least, width]
+                [width; 2]
             }
-            _ => self
-                .wanted_widths(waits, id)?
-                .map(|width| width + across + bar),
+            _ => {
+                let space = Space::open(zero);
+                let own = self
+                    .wanted_widths(waits, id)?
+                    .map(|width| width + across + bar);
+                further = form::widths(style, &edges, space);
+                let height = height_of(style, space, &edges);
+                let height = height.filter(|_| matches!(style.size[0], Size::Auto | Size::Of(_)));
+                match height.and_then(|height| form::by_ratio(style, &edges, 0, height)) {
+                    Some(width) => {
+                        let least = form::holds_content(style, 0).then_some(own[0]);
+                        further = [least, None];
+                        [width; 2]
+                    }
+                    None => own,
+                }
+            }
         };
-        let most = fixed(&style.most[0]).unwrap_or(LayoutUnit::MAX);
-        let least = fixed(&style.least[0]).unwrap_or(zero);
-        Some(own.map(|width| width.min(most).max(least) + margins))
+        // §5.2.2 Compressible Replaced Elements: it may be as small as what its share is of.
+        let is_share = |size: &Size| matches!(size, Size::Of(length) if length.asks());
+        let is_share = is_share(&style.size[0]) || is_share(&style.most[0]);
+        let own = match is_share && matches!(node.content, Content::Replaced(_)) {
+            true => [zero, own[1]],
+            false => own,
+        };
+        let ends = [&style.least[0], &style.most[0]].map(fixed);
+        Some(own.map(|width| form::within(width, ends, further) + margins))
     }
 }
 
@@ -914,8 +979,20 @@ pub(crate) fn replaced_size(
         }
         (ratio, _) => ratio.map(|(ratio, _)| ratio.get()),
     };
-    let by_height = |height: LayoutUnit| ratio.map(|ratio| LayoutUnit::of(height.float() * ratio));
-    let by_width = |width: LayoutUnit| ratio.map(|ratio| LayoutUnit::of(width.float() / ratio));
+    // One that the style says is of the box that `box-sizing` says.
+    let is_said = matches!(style.ratio, Some((_, false)));
+    let edges = match is_said && style.by_border {
+        true => around,
+        false => [LayoutUnit::ZERO; 2],
+    };
+    let by_height = |height: LayoutUnit| {
+        let own = (height + edges[1]).float() * ratio?;
+        Some((LayoutUnit::of(own) - edges[0]).or_zero())
+    };
+    let by_width = |width: LayoutUnit| {
+        let own = (width + edges[0]).float() / ratio?;
+        Some((LayoutUnit::of(own) - edges[1]).or_zero())
+    };
     let most = [across(&style.most[0]), down(&style.most[1])].map(|m| m.unwrap_or(LayoutUnit::MAX));
     let least = [across(&style.least[0]), down(&style.least[1])].map(Option::unwrap_or_default);
     let within = |size: LayoutUnit, axis: usize| size.min(most[axis]).max(least[axis]);
@@ -942,7 +1019,7 @@ pub(crate) fn replaced_size(
                     .or(natural.size[1].and_then(by_height))
                     .unwrap_or(LayoutUnit::whole(300)),
             };
-            let height = natural.size[1].or(by_width(width));
+            let height = natural.size[1].filter(|_| !is_said).or(by_width(width));
             let height = height.unwrap_or(LayoutUnit::whole(150));
             // The size that keeps its form as far as both ends let it.
             let mut size = [within(width, 0), height];
@@ -977,6 +1054,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         baselines: [None; 2],
         loose: Vec::new(),
         away: Vec::new(),
+        drawn: None,
     }
 }
 
@@ -1165,15 +1243,21 @@ impl State {
         let style: &BoxStyle = &self.style;
         let said = height_of(style, space, &self.edges);
         let of = |size: &Size| said_height(style, size, space, &self.edges);
-        let by_ratio = style
-            .ratio
-            .filter(|_| said.is_none())
-            .map(|(ratio, _)| LayoutUnit::of(self.width.float() / ratio.get()));
-        let height = said.or(by_ratio).unwrap_or(content);
+        let by_ratio = || {
+            let own = form::by_ratio(style, &self.edges, 1, self.width)?;
+            Some(match form::holds_content(style, 1) {
+                true => own.max(content),
+                false => own,
+            })
+        };
+        let height = said.or_else(by_ratio).unwrap_or(content);
         let height = height
             .min(of(&style.most[1]).unwrap_or(LayoutUnit::MAX))
             .max(of(&style.least[1]).unwrap_or(LayoutUnit::ZERO));
-        height.max(filling(style, space).unwrap_or(LayoutUnit::ZERO))
+        match style.ratio {
+            Some(_) => height,
+            None => height.max(filling(style, space).unwrap_or(LayoutUnit::ZERO)),
+        }
     }
 
     /// The fragment, whose content ends so far down, or is so high where it is of lines.
@@ -1240,9 +1324,17 @@ impl State {
             before,
             behind,
             is_through,
-            baselines: self.baselines,
+            // css-align-3 §9.1: that of something which is scrolled away counts as one at the border.
+            baselines: match style.scrolls() {
+                true => {
+                    let within = |of: LayoutUnit| of.min(height).max(LayoutUnit::ZERO);
+                    self.baselines.map(|of| of.map(within))
+                }
+                false => self.baselines,
+            },
             loose: Vec::new(),
             away: Vec::new(),
+            drawn: self.drawn.take(),
         }
     }
 }

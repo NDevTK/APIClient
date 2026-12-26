@@ -66,7 +66,7 @@ fn text(store: &Store, values: &Values, items: &[Item], is_exact: bool) -> Vec<u
 }
 
 /// The items that the one at `at` is with all that is in it.
-pub(crate) fn behind(items: &[Item], at: usize) -> usize {
+pub fn behind(items: &[Item], at: usize) -> usize {
     // An operator says how many operands it has, a function how many items.
     let mut left = 1;
     let mut at = at;

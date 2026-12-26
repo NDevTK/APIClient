@@ -12,6 +12,8 @@ const ONE: f32 = 64.0;
 impl LayoutUnit {
     pub const ZERO: LayoutUnit = LayoutUnit(0);
     pub const MAX: LayoutUnit = LayoutUnit(i32::MAX);
+    /// The least that there is.
+    pub const LEAST: LayoutUnit = LayoutUnit(1);
     /// Less than any sum of lengths.
     pub const NONE: LayoutUnit = LayoutUnit(i32::MIN / 4);
 
@@ -31,6 +33,11 @@ impl LayoutUnit {
     /// The nearest to so many pixels.
     pub fn nearest(pixels: f64) -> LayoutUnit {
         LayoutUnit((pixels * 64.0).round() as i32)
+    }
+
+    /// Cut towards zero.
+    pub fn cut(pixels: f64) -> LayoutUnit {
+        LayoutUnit((pixels * 64.0) as i32)
     }
 
     pub const fn whole(pixels: i32) -> LayoutUnit {
@@ -65,6 +72,12 @@ impl LayoutUnit {
     /// Cut towards zero.
     pub fn over(self, parts: i32) -> LayoutUnit {
         LayoutUnit(self.0 / parts)
+    }
+
+    /// That of so many alike.
+    pub fn of_many(self, count: u32) -> LayoutUnit {
+        let all = i64::from(self.0) * i64::from(count);
+        LayoutUnit(all.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
     /// So many times it, cut towards zero.

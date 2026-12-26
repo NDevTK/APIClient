@@ -842,16 +842,12 @@ impl Making<'_> {
             "contents" => self.parent.blockifies,
             _ => false,
         };
-        // css-overflow-3 §3.1: one that does not scroll does so where the other one does.
+        // css-overflow-3 §3.1: one that does not scroll does so where the other one does. As in Chrome 159 `clip` stays.
         let [x, y] = ids.overflow;
         let [across, down] = [x, y].map(|at| self.word(at));
         for (at, own, other) in [(x, across, down), (y, down, across)] {
-            if !matches!(other, "visible" | "clip") {
-                match own {
-                    "visible" => self.put_word(at, "auto"),
-                    "clip" => self.put_word(at, "hidden"),
-                    _ => {}
-                }
+            if own == "visible" && !matches!(other, "visible" | "clip") {
+                self.put_word(at, "auto");
             }
         }
         // css-backgrounds-3 §3.3: no line has no width.

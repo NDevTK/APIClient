@@ -269,7 +269,7 @@ impl Walk {
                 }));
                 self.open[start..].reverse();
             }
-            (Content::Flex(boxes), Parts::Blocks(parts)) => {
+            (Content::Flex(boxes) | Content::Grid(boxes), Parts::Blocks(parts)) => {
                 debug_assert_eq!(boxes.len(), parts.len(), "each item has its fragment");
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
