@@ -18,14 +18,18 @@ fn document(source: &str) -> String {
 }
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
-    let store = renderer_page::store();
-    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
         400
     } else {
         usize::MAX
     };
+    explore_for(source, quantum, most)
+}
+
+fn explore_for(source: &str, quantum: u32, most: usize) -> (Vec<End>, Counts) {
+    let store = renderer_page::store();
+    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     let mut turns = 0;
     while turns < most && !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
@@ -1206,5 +1210,84 @@ fn an_address_that_is_all_unknown_is_asked_for_its_scheme() {
     leads(
         "var is = 'none'; try { is = new URL(location.pathname).protocol; } catch (thrown) {} print(is);",
         &[("/", "none")],
+    );
+}
+
+/// Of a script whose paths have no end: among those that end early are these texts, with what a page that finds each of them prints, and none
+/// ends at a gap.
+fn finds(source: &str, expected: &[(&str, &str)]) {
+    let ends = explore_for(source, 1000, 500).0;
+    let gap = ends.iter().find_map(|end| end.gap);
+    assert_eq!(gap, None, "{source}");
+    let store = renderer_page::store();
+    let mut page = Page::new(&store, source);
+    let mut free = Vec::new();
+    for end in ends.iter().filter(|end| end.given == 0) {
+        let printed = page.visit(&end.held);
+        assert_eq!(printed, end.printed, "a page that finds {:?}", end.held);
+        free.push((end.held[0].1.as_str(), printed.join(" / ")));
+    }
+    for (text, printed) in expected {
+        let is_there = free.contains(&(*text, printed.to_string()));
+        assert!(is_there, "{text:?} leads to {printed:?}, not {free:?}");
+    }
+}
+
+/// What a page takes a value of a JSON text for that has no example is asked sort by sort.
+#[test]
+fn the_sort_of_a_value_of_json_is_asked() {
+    finds(
+        "var v = JSON.parse(unknown('h', ''));
+        print(Array.isArray(v) ? 'list ' + v.map(x => x.id).length : typeof v);",
+        &[
+            ("", ""),
+            ("0", "unknown() number"),
+            ("[{}]", "list 1"),
+            ("[{},{}]", "list 2"),
+        ],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '')); print(Object.keys({ ...v }).length);",
+        &[("", ""), ("0", "0"), ("null", "0"), ("{}", "0")],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '[]')); print({} == v, 'a' == v, v instanceof Array);",
+        &[("", ""), ("[]", "false false true")],
+    );
+}
+
+/// The characters of an unknown text are asked for one by one, and pairs of surrogates are one each.
+#[test]
+fn an_unknown_text_is_iterated() {
+    finds(
+        "print([...unknown('h', 'ab')].length);",
+        &[("", "0"), ("ab", "2"), ("a", "1"), ("aaa", "3")],
+    );
+    finds(
+        "print(Array.from(unknown('h', '\u{1f600}'), c => c + 1).length);",
+        &[("", "0"), ("\u{1f600}", "1"), ("a", "1"), ("aa", "2")],
+    );
+    finds(
+        "var [a, b] = unknown('h', 'x'); print(a === 'k' ? 'k' : 'some', b === undefined);",
+        &[
+            ("", "some true"),
+            ("x", "some true"),
+            ("k", "k true"),
+            ("ka", "k false"),
+        ],
+    );
+}
+
+/// What stands behind a place that the text at hand has not is a text as any other.
+#[test]
+fn a_part_that_the_text_at_hand_has_not_is_a_text() {
+    finds(
+        "var u = unknown('h', 'https://a.test/').split('?')[1];
+        print(Array.isArray(u), u && u.split('&').map(x => x.split('=')[0]).length);",
+        &[
+            ("https://a.test/", "false undefined"),
+            ("?&", "false 2"),
+            ("?&&", "false 3"),
+        ],
     );
 }

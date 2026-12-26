@@ -8,6 +8,7 @@ use crate::property::{Key, array_elements};
 use crate::store::{Name, PLAIN, Store};
 use crate::text;
 use crate::unknown::{self, Question, Unknown, as_unknown};
+use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
@@ -222,6 +223,56 @@ pub fn has_none(
         interpreter.define_own(mem, object, key, member, PLAIN);
     }
     Ok(is_none)
+}
+
+/// The value of a JSON text of which the path was given that it is one, where the text at hand is none.
+pub fn root(mem: &mut Mem, text: Value) -> Value {
+    let whole = Spot::whole(mem, text);
+    held(mem, whole, Value::HOLE)
+}
+
+/// Asks what a value in a JSON text is until the path knows its sort: first that of the text at hand, then each that nothing has left out.
+/// Null and an empty object or array, whose members are questions of their own, are what the path then knows the value to be.
+pub fn find_sort(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    v: Value,
+) -> Result<(), Question> {
+    const ALL: [Sort; 6] = [
+        Sort::Text,
+        Sort::Number,
+        Sort::Boolean,
+        Sort::Nothing,
+        Sort::List,
+        Sort::Members,
+    ];
+    let store = interpreter.store;
+    let shown = unknown::example(mem, v);
+    let is_null = Question::Compare(Compare::StrictEqual, v, Value::NULL);
+    if shown == Some(Value::NULL) && unknown::fixed(store, mem, is_null).ok_or(is_null)? {
+        return Ok(());
+    }
+    let shown = shown.and_then(|v| ALL.into_iter().find(|sort| sort.is_of(mem, v)));
+    let others = ALL.into_iter().filter(|sort| Some(*sort) != shown);
+    let mut open: Vec<Sort> = shown.into_iter().chain(others).collect();
+    open.retain(|sort| unknown::fixed(store, mem, Question::Is(v, *sort)) != Some(false));
+    let may_be_null = unknown::may_be_null(store, mem, v);
+    let Some(sort) = open.first().copied() else {
+        unknown::settles_null(mem, v);
+        return Ok(());
+    };
+    let is_it = Question::Is(v, sort);
+    if unknown::fixed(store, mem, is_it).is_none() {
+        if open.len() > 1 || may_be_null {
+            return Err(is_it);
+        }
+        unknown::settle(store, mem, is_it, true);
+    }
+    let is_there = unknown::example(mem, v).is_some_and(|v| sort.is_of(mem, v));
+    if matches!(sort, Sort::List | Sort::Members) && !is_there {
+        container(interpreter, mem, v, sort);
+    }
+    Ok(())
 }
 
 /// The empty object or array that a path goes on with which was given that a value there is one: each member of it is a question of its own.

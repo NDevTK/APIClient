@@ -525,7 +525,7 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
 /// knows them as they lie in the text at hand.
 pub(crate) fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
     let Some(whole) = unknown::example(mem, of) else {
-        return unknown::without_example(mem, of, Sort::Text);
+        return unknown::without_example(store, mem, &[of], Sort::Text);
     };
     let v = text::cut(store, mem, whole, from, to - from);
     if unknown::known(mem, of).is_some() {

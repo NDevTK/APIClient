@@ -16,7 +16,7 @@ use crate::realm::Intrinsic;
 use crate::spot::Sort;
 use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
 use crate::text;
-use crate::unknown::{self, Made, as_unknown};
+use crate::unknown::{self, Made, Question, as_unknown};
 use renderer_content::code::{Compare, Math};
 use renderer_heap::{List, Mem, Ref, Value};
 
@@ -303,8 +303,14 @@ pub fn compare(s: &mut Step<'_, '_>) -> Next {
         0 => primitive(s, A, hint, 1).unwrap_or_else(|| s.to(1)),
         1 => primitive(s, B, hint, 2).unwrap_or_else(|| s.to(2)),
         2 => {
-            need!(s.take_examples(&[A, B], Assumed::Compared));
             let (a, b) = (s.at(A), s.at(B));
+            let question = Question::Compare(compare, a, b);
+            if question.known(s.mem).is_none() {
+                let store = s.interpreter.store;
+                return Next::Return(unknown::answer(store, s.mem, question, false));
+            }
+            let known = |v| unknown::known(s.mem, v).expect("both are known");
+            let (a, b) = (known(a), known(b));
             if operate::are_long_texts(s.interpreter.store, s.mem, compare, a, b) {
                 return s.run(Machine::CompareTexts, [a, b, s.at(C)], OWN - 1, 3);
             }

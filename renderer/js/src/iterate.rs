@@ -12,10 +12,11 @@ use crate::object::{Class, Elements, Object, ObjectValue, Row, array, tag};
 use crate::operate;
 use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
-use crate::spot::{self, Sort};
+use crate::spot;
 use crate::store::Name;
 use crate::store::ShapeId;
 use crate::text;
+use crate::unknown::as_unknown;
 use renderer_heap::{List, Mem, Ref, Value};
 
 /// What the engine's own iteration came to.
@@ -136,15 +137,40 @@ impl Interpreter<'_> {
     }
 }
 
+/// §22.1.3.36 String.prototype [ %Symbol.iterator% ] ( ), of a text.
+fn of_text(s: &mut Step<'_, '_>, text: Value) -> Value {
+    let above = s
+        .interpreter
+        .intrinsic(s.mem, Intrinsic::TextIteratorPrototype);
+    let own = [text, Value::int(0)];
+    let iterator = s
+        .interpreter
+        .object_of(s.mem, Class::TextIterator, above, &own);
+    Value::object(iterator)
+}
+
 /// ECMAScript §7.4.4 GetIterator ( obj, kind ) and §7.4.3 GetIteratorFromMethod ( obj, method ).
 pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
     let from = s.at(A);
     let is_async = s.at(B) == Value::TRUE;
     match s.stage() {
         0 => {
-            need!(s.take_for(A, Sort::List));
-            need!(s.take_sort(A, true, Assumed::Iterated));
+            need!(s.take_iterable(A));
             let from = s.at(A);
+            if as_unknown(from).is_some() {
+                // The unknown text whose characters are asked for one by one.
+                let above = s.interpreter.intrinsic(s.mem, Intrinsic::TextPrototype);
+                let got = s.interpreter.get(s.mem, above, Key::Name(Name::ITERATOR));
+                if is_async
+                    || !s
+                        .interpreter
+                        .is_intrinsic(s.mem, got, Intrinsic::TextIterate)
+                {
+                    need!(s.take_examples(&[A], Assumed::Iterated));
+                    return Next::More;
+                }
+                return Next::Return(of_text(s, from));
+            }
             if from == Value::UNDEFINED || from == Value::NULL {
                 let v = s.show(from);
                 return s.type_error(&format!("{v} is not iterable"));
@@ -237,8 +263,7 @@ pub fn append_all(s: &mut Step<'_, '_>) -> Next {
     let (array, from) = (s.object(A), s.at(B));
     match s.stage() {
         0 => {
-            need!(s.take_for(B, Sort::List));
-            need!(s.take_sort(B, true, Assumed::Iterated));
+            need!(s.take_iterable(B));
             let from = s.at(B);
             if s.interpreter.iterates_itself(s.mem, from) {
                 s.set_number(OWN, 0.0);

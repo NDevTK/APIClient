@@ -886,14 +886,14 @@ impl Step<'_, '_> {
     }
 
     /// The sort of an unknown, for which the path is asked where the value stands in a JSON text, or where nothing stands that may be a
-    /// text; `None` where nothing says it.
+    /// text; `None` where nothing says it, or where it is no primitive value: null, an object or an array, which the path then knows.
     pub fn ask_sort(&mut self, v: Value) -> Early<Option<Sort>> {
         let sort = unknown::sort(self.mem, v);
         if sort.is_some() {
             return Ok(sort);
         }
-        let example = unknown::example(self.mem, v).unwrap_or(Value::UNDEFINED);
         if spot::of(self.mem, v).is_none() {
+            let example = unknown::example(self.mem, v).unwrap_or(Value::UNDEFINED);
             let of = as_unknown(v).filter(|r| self.mem.get(*r).source().is_some());
             if of.is_some() && example == Value::NULL {
                 // HTML §12.2.1 getItem ( key ) and its like give a text or null.
@@ -904,14 +904,7 @@ impl Step<'_, '_> {
             }
             return Ok(unknown::sort(self.mem, v));
         }
-        if example == Value::NULL {
-            // The one value of its sort, which the path then knows.
-            self.ask_whether(Question::Compare(Compare::StrictEqual, v, example))?;
-            return Ok(None);
-        }
-        let sort = Sort::of(self.mem, example);
-        let sort = sort.expect("every value of JSON is of a sort");
-        self.ask_whether(Question::Is(v, sort))?;
+        spot::find_sort(self.interpreter, self.mem, v).map_err(Next::Ask)?;
         Ok(unknown::sort(self.mem, v))
     }
 
@@ -974,6 +967,17 @@ impl Step<'_, '_> {
             }
         }
         self.take_examples(&[cell], what)
+    }
+
+    /// Has the path say what is iterated in a cell: a value it then knows, or an unknown text, which stays there.
+    pub fn take_iterable(&mut self, cell: usize) -> Early<()> {
+        self.take_for(cell, Sort::List)?;
+        let v = self.at(cell);
+        let is_open = unknown::known(self.mem, v).is_none();
+        if is_open && self.ask_sort(v)? == Some(Sort::Text) {
+            return Ok(());
+        }
+        self.take_sort(cell, false, Assumed::Iterated)
     }
 
     /// Puts the examples of the unknowns that stand in the cells there, for what an instruction or a built-in does with an object

@@ -341,15 +341,20 @@ fn from(s: &mut Step<'_, '_>) -> Next {
             }
             s.set(AT, Value::int(0));
             s.set(DIRECT, Value::FALSE);
-            need!(s.take_for(A, Sort::List));
-            need!(s.take_sort(A, true, Assumed::Iterated));
+            need!(s.take_iterable(A));
             let items = s.at(A);
+            if as_unknown(items).is_some() {
+                return s.to(20);
+            }
             s.get_name(items, Name::ITERATOR, NOW, 1)
         }
         1 => match need!(s.method(NOW)) {
             None => s.to(10),
             Some(_) => make(s, None, 2),
         },
+        // An unknown text.
+        20 => make(s, None, 21),
+        21 => s.run(Machine::GetIterator, [items, Value::FALSE], ITERATOR, 3),
         2 => {
             if s.interpreter.iterates_itself(s.mem, items) {
                 s.set(DIRECT, Value::TRUE);

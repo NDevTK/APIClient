@@ -649,7 +649,12 @@ pub fn group(
     group: u32,
 ) -> machine::Early<Value> {
     if bounds == Value::TRUE {
-        return Ok(unknown::without_example(s.mem, text, Sort::Text));
+        return Ok(unknown::without_example(
+            s.interpreter.store,
+            s.mem,
+            &[text],
+            Sort::Text,
+        ));
     }
     let cells = s.mem.get(Row::at(bounds)).cells;
     let found = Found {
@@ -707,13 +712,13 @@ impl Found {
             if answer != asks.likely(store, s.mem) {
                 // The path was given an answer that its text does not have.
                 return match answer {
-                    Some(true) => unknown::without_example(s.mem, self.text, Sort::Text),
+                    Some(true) => unknown::without_example(store, s.mem, &[self.text], Sort::Text),
                     _ => Value::UNDEFINED,
                 };
             }
         }
         if self.is_nowhere(s.mem) {
-            return unknown::without_example(s.mem, self.text, Sort::Text);
+            return unknown::without_example(store, s.mem, &[self.text], Sort::Text);
         }
         match self.bounds(s.mem, group) {
             Some((from, to)) => piece(store, s.mem, self.text, from, to),
@@ -801,7 +806,7 @@ fn array(s: &mut Step<'_, '_>, found: Value) -> Value {
         index = Value::int(from as i32);
     }
     if is_nowhere {
-        index = unknown::without_example(s.mem, found.text, Sort::Number);
+        index = unknown::without_example(s.interpreter.store, s.mem, &[found.text], Sort::Number);
     } else if unknown::known(s.mem, found.text).is_none() {
         index = unknown::derived(s.mem, &[found.text], index);
     }
@@ -821,8 +826,14 @@ fn array(s: &mut Step<'_, '_>, found: Value) -> Value {
                 s.array(pair)
             }
             None if is_nowhere => {
-                let pair =
-                    [(); 2].map(|()| unknown::without_example(s.mem, found.text, Sort::Number));
+                let pair = [(); 2].map(|()| {
+                    unknown::without_example(
+                        s.interpreter.store,
+                        s.mem,
+                        &[found.text],
+                        Sort::Number,
+                    )
+                });
                 let pair = List::default().extend(s.mem, pair);
                 s.array(pair)
             }
@@ -1137,7 +1148,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             let Some(found) = results.get(s.mem, i) else {
                 let v = s.at(A);
                 let rest = if s.at(DONE) == Value::HOLE {
-                    unknown::without_example(s.mem, v, Sort::Text)
+                    unknown::without_example(s.interpreter.store, s.mem, &[v], Sort::Text)
                 } else {
                     let (done, length) = (s.number(DONE) as u32, length_of(s, v));
                     if done >= length {
@@ -1166,7 +1177,12 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             }
             let place = match found.bounds(s.mem, 0) {
                 Some((place, _)) => Value::int(place as i32),
-                None => unknown::without_example(s.mem, s.frame[A], Sort::Number),
+                None => unknown::without_example(
+                    s.interpreter.store,
+                    s.mem,
+                    &[s.frame[A]],
+                    Sort::Number,
+                ),
             };
             s.set(PLACE, place);
             let named = found.named(s, |s, group| found.group(s, group));
@@ -1257,7 +1273,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
                 return s.to(11);
             }
             let before = if is_nowhere {
-                unknown::without_example(s.mem, v, Sort::Text)
+                unknown::without_example(s.interpreter.store, s.mem, &[v], Sort::Text)
             } else {
                 let (place, done) = (s.number(PLACE), s.number(DONE));
                 piece(store, s.mem, v, done as u32, place as u32)
@@ -1339,7 +1355,7 @@ fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
     {
         // The template itself where nothing of the match is in it.
         return Ok(match names_groups(s, with) {
-            true => unknown::without_example(s.mem, this, Sort::Text),
+            true => unknown::without_example(s.interpreter.store, s.mem, &[this], Sort::Text),
             false => with,
         });
     }
@@ -1456,7 +1472,7 @@ fn split(s: &mut Step<'_, '_>) -> Next {
             let id = s.at(NOW).as_int().expect("its number") as u32;
             let groups = program(store, id).groups;
             for _ in 0..groups + 2 {
-                let part = unknown::without_example(s.mem, v, Sort::Text);
+                let part = unknown::without_example(s.interpreter.store, s.mem, &[v], Sort::Text);
                 if push(s, part) {
                     break;
                 }

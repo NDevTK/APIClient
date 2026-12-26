@@ -264,6 +264,10 @@ impl Interpreter<'_> {
         if self.may_be_another(mem, from, known, key) {
             return Err(Leave::Call(Machine::OfSpot, operands([from, key.kept()])));
         }
+        if let Some(any) = self.of_every(mem, from, key) {
+            let got = self.get_of(mem, any, key);
+            return self.reached(mem, got, from, key);
+        }
         let known = known.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
         let example = match known.map(|v| self.get_of(mem, v, key)) {
             Some(Got::Value(v)) => v,
@@ -275,6 +279,18 @@ impl Interpreter<'_> {
             measure::measure(mem, v, from, None);
         }
         Ok(v)
+    }
+
+    /// Any value of the sort that an unknown is known to be of, where the property is one that all values of the sort have from their
+    /// prototype or lack: none of a text's own.
+    fn of_every(&self, mem: &Mem, from: Value, key: Key) -> Option<Value> {
+        let sort = unknown::sort(mem, from)?;
+        let is_own = match key {
+            Key::Name(name) => name == Name::LENGTH,
+            Key::Index(_) | Key::Open(_) => true,
+        };
+        (sort != Sort::Nothing && !(sort == Sort::Text && is_own))
+            .then(|| unknown::of_sort(mem, from))?
     }
 
     #[inline(never)]
@@ -378,6 +394,9 @@ impl Interpreter<'_> {
             let of = self.key(mem, key);
             if self.may_be_another(mem, from, known.map(|known| known.0), of) {
                 return Err(Leave::Call(Machine::OfSpot, operands([from, of.kept()])));
+            }
+            if self.of_every(mem, from, of).is_some() {
+                return self.property_of_unknown(mem, from, of);
             }
         }
         if let (Some(_), Some((_, example))) = (from.as_object(), known)
