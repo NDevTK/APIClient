@@ -2,12 +2,12 @@
 //! BoringSSL's blinded CRT transform (rsa_default_private_transform): a test key is not secret, and only its
 //! outputs, which both compute alike, are compared.
 
-use crate::crypto::fipsmodule::bn::Bignum;
-use crate::crypto::fipsmodule::bn::exponentiation::bn_mod_exp_mont;
 use crate::crypto::fipsmodule::rsa::padding::{
     rsa_padding_add_pkcs1_pss_mgf1, rsa_padding_add_pkcs1_type_1,
 };
 use crate::crypto::fipsmodule::rsa::{PssSaltLen, Rsa, rsa_add_pkcs1_prefix};
+use crypto::bn::Bignum;
+use crypto::bn::exponentiation::bn_mod_exp_mont;
 use crypto::digest::EvpMd;
 
 pub struct RsaPrivateKey {

@@ -8,6 +8,7 @@ pub mod div;
 pub mod exponentiation;
 pub mod generic;
 pub mod montgomery;
+pub mod montgomery_small;
 pub mod mul;
 pub mod shift;
 
@@ -16,7 +17,7 @@ mod bn_test;
 
 use std::cmp::Ordering;
 
-use crypto::internal::{
+use crate::internal::{
     CryptoWord, constant_time_eq_w, constant_time_is_zero_w, constant_time_lt_w,
     constant_time_select_int,
 };

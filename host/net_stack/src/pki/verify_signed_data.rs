@@ -92,17 +92,17 @@ pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
         PeerKey::EcP256(k, form) => (
             OID_EC_PUBLIC_KEY,
             Some(OID_PRIME256V1),
-            k.to_sec1_point(compress(form)).as_bytes().to_vec(),
+            k.to_bytes(compress(form)),
         ),
         PeerKey::EcP384(k, form) => (
             OID_EC_PUBLIC_KEY,
             Some(OID_SECP384R1),
-            k.to_sec1_point(compress(form)).as_bytes().to_vec(),
+            k.to_bytes(compress(form)),
         ),
         PeerKey::EcP521(k, form) => (
             OID_EC_PUBLIC_KEY,
             Some(OID_SECP521R1),
-            k.to_sec1_point(compress(form)).as_bytes().to_vec(),
+            k.to_bytes(compress(form)),
         ),
         PeerKey::MlDsa44(k) => (OID_ML_DSA_44, None, mldsa44_marshal_public_key(k)),
         PeerKey::MlDsa65(k) => (OID_ML_DSA_65, None, mldsa65_marshal_public_key(k)),

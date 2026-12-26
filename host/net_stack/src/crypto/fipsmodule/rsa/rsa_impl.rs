@@ -3,10 +3,10 @@
 
 use std::cmp::Ordering;
 
-use super::super::bn::exponentiation::bn_mod_exp_mont;
-use super::super::bn::{Bignum, ucmp};
 use super::padding::rsa_padding_check_pkcs1_type_1;
 use super::{OPENSSL_RSA_MAX_MODULUS_BITS, OPENSSL_RSA_MIN_MODULUS_BITS, Rsa, RsaError};
+use crypto::bn::exponentiation::bn_mod_exp_mont;
+use crypto::bn::{Bignum, ucmp};
 
 /// kMaxExponentBits: e is at most 33 bits, which bounds a public operation's cost.
 const K_MAX_EXPONENT_BITS: usize = 33;

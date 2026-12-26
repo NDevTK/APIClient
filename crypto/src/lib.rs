@@ -6,9 +6,12 @@
 pub mod aes;
 #[allow(unsafe_code)]
 mod asm;
+pub mod bn;
 pub mod chacha;
 pub mod cipher;
 pub mod digest;
+pub mod ec;
+pub mod ecdsa;
 pub mod file_test;
 pub mod hkdf;
 pub mod hmac;
@@ -16,6 +19,7 @@ pub mod internal;
 pub mod mem;
 pub mod poly1305;
 pub mod sha;
+pub mod third_party;
 
 #[cfg(target_arch = "aarch64")]
 pub use asm::cpu_aarch64;

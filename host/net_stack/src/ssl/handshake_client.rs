@@ -930,6 +930,7 @@ mod tls12_tests {
     use crate::test::tls12_server::{
         PRIME256V1, ServerKey, Tls12Server, certificate_der, der, ec_spki, p256_key, record, sealed,
     };
+    use crypto::ec::EcPrivateKeyP521;
     use rand_core::CryptoRng;
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
@@ -980,8 +981,8 @@ mod tls12_tests {
     const SECP521R1: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x23];
 
     fn p256_cert(compressed: bool) -> Vec<u8> {
-        let point = p256_key().verifying_key().to_sec1_point(compressed);
-        certificate_der(&ec_spki(PRIME256V1, point.as_bytes()), None)
+        let point = p256_key().public_key().to_bytes(compressed);
+        certificate_der(&ec_spki(PRIME256V1, &point), None)
     }
 
     /// One handshake: the client and its server.
@@ -1765,9 +1766,9 @@ mod tls12_tests {
             );
         }
         let p521 = {
-            let k = p521::ecdsa::SigningKey::from_slice(&[1u8; 66]).unwrap();
-            let point = p521::ecdsa::VerifyingKey::from(&k).to_sec1_point(false);
-            certificate_der(&ec_spki(SECP521R1, point.as_bytes()), None)
+            let key = EcPrivateKeyP521::from_bytes(&[1u8; 66]).unwrap();
+            let point = key.public_key().to_bytes(false);
+            certificate_der(&ec_spki(SECP521R1, &point), None)
         };
         let mut p = Peer::new(false);
         let flight = [p.server_hello(0xc02b, &[]), p.certificate(&[&p521])].concat();

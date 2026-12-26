@@ -9,8 +9,8 @@ pub mod rsa_impl;
 
 use std::sync::OnceLock;
 
-use super::bn::Bignum;
-use super::bn::montgomery::BnMontCtx;
+use crypto::bn::Bignum;
+use crypto::bn::montgomery::BnMontCtx;
 use crypto::digest::EvpMd;
 use rsa_impl::{RsaPadding, rsa_check_public_key, rsa_verify_raw};
 

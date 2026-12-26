@@ -42,6 +42,7 @@ use crate::ssl::tls13_enc::{
 };
 use crypto::cipher::{EvpAead, EvpAeadCtx};
 use crypto::digest::EvpMd;
+use crypto::ec::EcPrivateKey;
 use crypto::file_test::FileTest;
 
 fn hex(s: &str) -> Vec<u8> {
@@ -439,13 +440,9 @@ fn wycheproof_ecdh() {
             let mut scalar = vec![0u8; len - private.len()];
             scalar.extend(&private);
             let share = if len == 32 {
-                SslKeyShare::P256(
-                    p256::NonZeroScalar::try_from(scalar.as_slice()).expect("a scalar"),
-                )
+                SslKeyShare::P256(EcPrivateKey::from_bytes(&scalar).expect("a scalar"))
             } else {
-                SslKeyShare::P384(
-                    p384::NonZeroScalar::try_from(scalar.as_slice()).expect("a scalar"),
-                )
+                SslKeyShare::P384(EcPrivateKey::from_bytes(&scalar).expect("a scalar"))
             };
             let ok = share.decap(&field(&t, "public")).ok() == Some(field(&t, "shared"));
             c.record(&t, ok);

@@ -7,9 +7,9 @@ use std::cmp::Ordering;
 
 use rand_core::CryptoRng;
 
-use crate::crypto::fipsmodule::bn::exponentiation::bn_mod_exp_mont;
-use crate::crypto::fipsmodule::bn::{Bignum, ucmp};
 use crate::crypto::fipsmodule::rsa::{RSA_PKCS1_PADDING_SIZE, Rsa, RsaError};
+use crypto::bn::exponentiation::bn_mod_exp_mont;
+use crypto::bn::{Bignum, ucmp};
 
 /// rand_nonzero: `out` filled from `rng`, RAND_bytes's stand-in, each zero byte drawn again. Which bytes were
 /// zero is public.

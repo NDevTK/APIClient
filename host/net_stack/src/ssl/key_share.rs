@@ -1,8 +1,6 @@
 //! BoringSSL's SSLKeyShare (ssl/ssl_key_share.cc): the client's half of a key exchange in the group a key share
 //! names (RFC 8446 §4.2.8 Key Share), keeping the private key until the server's share arrives.
 
-use elliptic_curve::Generate;
-use elliptic_curve::sec1::ToSec1Point;
 use rand_core::CryptoRng;
 
 use crate::crypto::curve25519::curve25519::{
@@ -16,6 +14,7 @@ use crate::ssl::ssl_config::{
     SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, SSL_GROUP_X25519, SSL_GROUP_X25519_MLKEM768,
 };
 use crate::ssl::tls_record::{Reason, SSL_AD_ILLEGAL_PARAMETER, SslError};
+use crypto::ec::{Curve, EcPrivateKey, EcPrivateKeyP256, EcPrivateKeyP384, EcPublicKey};
 
 /// A generated key share and its private key.
 pub enum SslKeyShare {
@@ -28,8 +27,17 @@ pub enum SslKeyShare {
         x25519: [u8; X25519_PRIVATE_KEY_LEN],
     },
     /// ECKeyShare over P-256 or P-384: a scalar in [1, n-1], the public value an uncompressed point.
-    P256(p256::NonZeroScalar),
-    P384(p384::NonZeroScalar),
+    P256(EcPrivateKeyP256),
+    P384(EcPrivateKeyP384),
+}
+
+/// ECKeyShare::Decap: the x of the peer's point, which is uncompressed, times the private key.
+fn ec_decap<C: Curve<N>, const N: usize>(
+    key: &EcPrivateKey<C, N>,
+    ciphertext: &[u8],
+) -> Option<Vec<u8>> {
+    let peer = (ciphertext.first() == Some(&4)).then(|| EcPublicKey::from_bytes(ciphertext))??;
+    Some(key.ecdh(&peer))
 }
 
 impl SslKeyShare {
@@ -54,14 +62,14 @@ impl SslKeyShare {
                 (SslKeyShare::X25519MlKem768 { mlkem, x25519 }, public)
             }
             SSL_GROUP_SECP256R1 => {
-                let k = p256::NonZeroScalar::generate_from_rng(rng);
-                let public = p256::PublicKey::from_secret_scalar(&k).to_sec1_point(false);
-                (SslKeyShare::P256(k), public.as_bytes().to_vec())
+                let key = EcPrivateKey::generate(|out| rng.fill_bytes(out));
+                let public = key.public_key().to_bytes(false);
+                (SslKeyShare::P256(key), public)
             }
             SSL_GROUP_SECP384R1 => {
-                let k = p384::NonZeroScalar::generate_from_rng(rng);
-                let public = p384::PublicKey::from_secret_scalar(&k).to_sec1_point(false);
-                (SslKeyShare::P384(k), public.as_bytes().to_vec())
+                let key = EcPrivateKey::generate(|out| rng.fill_bytes(out));
+                let public = key.public_key().to_bytes(false);
+                (SslKeyShare::P384(key), public)
             }
             _ => panic!("{group_id:#06x} is not a group this client configures"),
         }
@@ -92,24 +100,8 @@ impl SslKeyShare {
                 out.extend_from_slice(&x25519(secret, public)?);
                 Ok(out)
             }
-            SslKeyShare::P256(k) => {
-                if ciphertext.first() != Some(&4) {
-                    return Err(bad_point);
-                }
-                let peer = p256::PublicKey::from_sec1_bytes(ciphertext).map_err(|_| bad_point)?;
-                Ok(p256::ecdh::diffie_hellman(k, peer.as_affine())
-                    .raw_secret_bytes()
-                    .to_vec())
-            }
-            SslKeyShare::P384(k) => {
-                if ciphertext.first() != Some(&4) {
-                    return Err(bad_point);
-                }
-                let peer = p384::PublicKey::from_sec1_bytes(ciphertext).map_err(|_| bad_point)?;
-                Ok(p384::ecdh::diffie_hellman(k, peer.as_affine())
-                    .raw_secret_bytes()
-                    .to_vec())
-            }
+            SslKeyShare::P256(key) => ec_decap(key, ciphertext).ok_or(bad_point),
+            SslKeyShare::P384(key) => ec_decap(key, ciphertext).ok_or(bad_point),
         }
     }
 
@@ -157,27 +149,20 @@ mod tests {
     /// ECDH over P-256 and P-384 agrees with the peer's computation; a compressed or truncated share is refused.
     #[test]
     fn ec_decap() {
+        use rand_core::Rng;
         let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
         let (share, public) = SslKeyShare::generate(SSL_GROUP_SECP256R1, &mut rng);
         assert_eq!(public.len(), 65);
-        let server = p256::NonZeroScalar::generate_from_rng(&mut rng);
-        let server_pub = p256::PublicKey::from_secret_scalar(&server);
-        let client_pub = p256::PublicKey::from_sec1_bytes(&public).unwrap();
-        let expected = p256::ecdh::diffie_hellman(server, client_pub.as_affine());
-        let wire = server_pub.to_sec1_point(false);
-        assert_eq!(
-            share.decap(wire.as_bytes()).unwrap(),
-            expected.raw_secret_bytes().to_vec()
-        );
+        let server = EcPrivateKeyP256::generate(|out| rng.fill_bytes(out));
+        let client = EcPublicKey::from_bytes(&public).unwrap();
+        let wire = server.public_key().to_bytes(false);
+        assert_eq!(share.decap(&wire).unwrap(), server.ecdh(&client));
         let refused = Err(SslError::alert(
             Reason::BAD_ECPOINT,
             SSL_AD_ILLEGAL_PARAMETER,
         ));
-        assert_eq!(
-            share.decap(server_pub.to_sec1_point(true).as_bytes()),
-            refused
-        );
-        assert_eq!(share.decap(&wire.as_bytes()[..64]), refused);
+        assert_eq!(share.decap(&server.public_key().to_bytes(true)), refused);
+        assert_eq!(share.decap(&wire[..64]), refused);
         let (share, public) = SslKeyShare::generate(SSL_GROUP_SECP384R1, &mut rng);
         assert_eq!((share.group_id(), public.len()), (SSL_GROUP_SECP384R1, 97));
     }
