@@ -14,7 +14,7 @@ use crate::operate::{self, Kind};
 use crate::pattern;
 use crate::property::{Descriptor, Key, array_elements};
 use crate::realm::Intrinsic::*;
-use crate::spot::{self, Spot};
+use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, PLAIN};
 use crate::text::{self, Flat, View};
 use crate::unknown::{self, Question, as_unknown};
@@ -90,7 +90,7 @@ fn parse(s: &mut Step<'_, '_>) -> Next {
                 if likely != Some(answer) {
                     // The path was given an answer that the text at hand does not have.
                     return match answer {
-                        true => Next::Return(unknown::derived(s.mem, &[v], Value::HOLE)),
+                        true => Next::Return(spot::root(s.mem, v)),
                         false => s.error(SyntaxErrorPrototype, "Unexpected token in JSON"),
                     };
                 }
@@ -850,6 +850,11 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         // §25.5.2.2 SerializeJSONProperty ( state, key, holder ).
         10 => {
             let v = s.at(VALUE);
+            if spot::of(s.mem, v).is_some() && unknown::example(s.mem, v).is_none() {
+                need!(s.ask_sort(v));
+                let v = unknown::known(s.mem, v).unwrap_or(v);
+                return s.give(VALUE, v, 10);
+            }
             match operate::kind(v) {
                 Kind::Object(_) | Kind::BigInt(_) => s.get_name(v, Name::TO_JSON, NOW, 11),
                 _ => s.to(12),
@@ -1086,7 +1091,7 @@ const UNESCAPED: &str = r#"^[^"\\\x00-\x1f\ud800-\udfff]*$"#;
 fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
     let store = s.interpreter.store;
     let Some(example) = unknown::example(s.mem, v) else {
-        let text = unknown::derived(s.mem, &[v], Value::HOLE);
+        let text = unknown::without_example(store, s.mem, &[v], Sort::Text);
         return Ok(Some(text));
     };
     if unknown::known(s.mem, v).is_none() && text::is_text(example) {

@@ -287,7 +287,8 @@ pub fn cut(
     let at = |mem: &Mem, v| place(store, mem, of, v, negative);
     let places_of = |mem: &Mem| Some((example(mem, of)?, at(mem, places[0])?, at(mem, places[1])?));
     let Some((text, mut from, mut to)) = places_of(mem) else {
-        return unknown::derived(mem, &[of, places[0], places[1]], Value::HOLE);
+        let of = [of, places[0], places[1]];
+        return unknown::without_example(store, mem, &of, Sort::Text);
     };
     let units: Vec<u16> = text::whole(store, mem, text).units().collect();
     let at_hand = |place: Place| Place::AtHand(place.before(&units));

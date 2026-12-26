@@ -249,11 +249,15 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
     v
 }
 
-/// An unknown of the sort that is made of another, and of which no example is at hand.
-pub fn without_example(mem: &mut Mem, of: Value, sort: Sort) -> Value {
-    let v = derived(mem, &[of], Value::HOLE);
+/// An unknown of the sort that is made of others, and of which no example is at hand. A text goes on with the least of them, whose units say
+/// that it is of one that nobody knows.
+pub fn without_example(store: &Store, mem: &mut Mem, of: &[Value], sort: Sort) -> Value {
+    let v = derived(mem, of, Value::HOLE);
     always(mem, v, sort);
-    v
+    match sort {
+        Sort::Text => as_text(store, mem, v, Value::name(Name::EMPTY.0)),
+        _ => v,
+    }
 }
 
 /// The text of the unknown `v`, which is none itself, with the units that its example has as one.
@@ -728,7 +732,10 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
         let answer = |sort: Sort| found(mem, as_unknown(v)?, IS + sort as u32, Value::HOLE);
         let is = SORTS.into_iter().filter(|is| answer(*is) == Some(true));
         let by_another = is.filter_map(|is| is.says(sort)).next();
-        return answer(sort).or(by_another);
+        let is_left_out = |r| leaves_out(mem, r, sort).then_some(false);
+        return answer(sort)
+            .or(by_another)
+            .or_else(|| is_left_out(as_unknown(v)?));
     }
     let (unknown, compare, other, negated) = normal(mem, question);
     if let Some(k) = bound(mem, compare, other) {
@@ -751,6 +758,44 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
     Some(found(mem, unknown, compare as u32 + 1, other)? != negated)
 }
 
+/// Whether what the path settled of a value in a JSON text by other questions leaves this sort out.
+fn leaves_out(mem: &Mem, r: Ref<Unknown>, sort: Sort) -> bool {
+    let of = mem.get(r);
+    let equals = |compare: Compare, other| found(mem, r, compare as u32 + 1, other);
+    let is_nullish = equals(Compare::Equal, Value::NULL);
+    match sort {
+        Sort::Nothing => {
+            // The whole text has a value.
+            let is_whole = |spot: Ref<Spot>| mem.get(spot).above.is_none();
+            of.truth == 2
+                || is_nullish == Some(false)
+                || equals(Compare::StrictEqual, Value::UNDEFINED) == Some(false)
+                || of.spot.some().is_some_and(is_whole)
+        }
+        Sort::Object => is_nullish == Some(false) && of.truth == 1,
+        Sort::List | Sort::Members => {
+            let is_object = found(mem, r, IS + Sort::Object as u32, Value::HOLE);
+            of.truth == 1 || is_nullish == Some(true) || is_object == Some(false)
+        }
+        Sort::Text | Sort::Number | Sort::Boolean => is_nullish == Some(true),
+    }
+}
+
+/// Whether nothing that the path settled of a value in a JSON text says that it is not null.
+pub fn may_be_null(store: &Store, mem: &Mem, v: Value) -> bool {
+    let is = |question| fixed(store, mem, question) != Some(false);
+    is(Question::Compare(Compare::StrictEqual, v, Value::NULL))
+        && is(Question::Nullish(v))
+        && is(Question::Is(v, Sort::Object))
+        && as_unknown(v).is_some_and(|r| mem.get(r).truth != 2)
+}
+
+/// Every other value was left out by what the path settled of it.
+pub fn settles_null(mem: &mut Mem, v: Value) {
+    let r = as_unknown(v).expect("a question of known values is answered before");
+    mem.edit(r).settled = Value::NULL;
+}
+
 /// A place is a whole number, so the ends of what it may be are too, and where they meet it is known.
 fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     let d = mem.edit(domain);
@@ -767,7 +812,7 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     }
 }
 
-fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
+pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Truth(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         mem.edit(r).truth = if yes { 2 } else { 1 };
@@ -790,7 +835,9 @@ fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Is(v, sort) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         keep(mem, r, IS + sort as u32, Value::HOLE, yes);
-        if yes && example(mem, v).is_some_and(|v| !sort.is_of(mem, v)) {
+        if yes && sort == Sort::Nothing {
+            mem.edit(r).settled = Value::UNDEFINED;
+        } else if yes && example(mem, v).is_some_and(|v| !sort.is_of(mem, v)) {
             // The path was given the answer, and goes on with the least that has it.
             let least = sort.least().unwrap_or(Value::HOLE);
             let least = match sort {
