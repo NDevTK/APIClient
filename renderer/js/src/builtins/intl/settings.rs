@@ -32,6 +32,7 @@ pub enum Service {
     RelativeTimeFormat,
     Locale,
     Segmenter,
+    DisplayNames,
     /// ECMA-402 §20.4 Properties of the Date Prototype Object: toLocaleString, toLocaleDateString and toLocaleTimeString.
     Date,
     Day,
@@ -39,7 +40,7 @@ pub enum Service {
 }
 
 impl Service {
-    const ALL: [Service; 11] = [
+    const ALL: [Service; 12] = [
         Service::NumberFormat,
         Service::PluralRules,
         Service::DateTimeFormat,
@@ -48,6 +49,7 @@ impl Service {
         Service::RelativeTimeFormat,
         Service::Locale,
         Service::Segmenter,
+        Service::DisplayNames,
         Service::Date,
         Service::Day,
         Service::Time,
@@ -70,8 +72,17 @@ impl Service {
             Service::RelativeTimeFormat => "Intl.RelativeTimeFormat",
             Service::Locale => "Intl.Locale",
             Service::Segmenter => "Intl.Segmenter",
+            Service::DisplayNames => "Intl.DisplayNames",
             _ => "Intl.DateTimeFormat",
         }
+    }
+
+    /// Whether its options are an object or nothing.
+    fn wants_object(self) -> bool {
+        matches!(
+            self,
+            Service::ListFormat | Service::Segmenter | Service::DisplayNames
+        )
     }
 
     fn reads(self) -> &'static [Read] {
@@ -83,6 +94,7 @@ impl Service {
             Service::RelativeTimeFormat => RELATIVE,
             Service::Locale => LOCALE,
             Service::Segmenter => SEGMENTER,
+            Service::DisplayNames => NAMES,
             _ => DATE,
         }
     }
@@ -282,6 +294,24 @@ const LIST: &[Read] = &[
 const SEGMENTER: &[Read] = &[
     MATCHER,
     read("granularity", Want::Word(&["grapheme", "word", "sentence"])),
+];
+
+const NAMES: &[Read] = &[
+    MATCHER,
+    read("style", Want::Word(&["narrow", "short", "long"])),
+    read(
+        "type",
+        Want::Word(&[
+            "language",
+            "region",
+            "script",
+            "currency",
+            "calendar",
+            "dateTimeField",
+        ]),
+    ),
+    read("fallback", Want::Word(&["code", "none"])),
+    read("languageDisplay", Want::Word(&["dialect", "standard"])),
 ];
 
 const RELATIVE: &[Read] = &[
@@ -553,11 +583,9 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
             let given = [s.at(A)];
             s.call(locales, Value::UNDEFINED, &given, TAGS, 1)
         }
-        1 if s.at(B) == Value::UNDEFINED => s.to(9),
+        1 if s.at(B) == Value::UNDEFINED && service != Service::DisplayNames => s.to(9),
         // ECMA-402 §9.2.11 GetOptionsObject ( options ).
-        1 if matches!(service, Service::ListFormat | Service::Segmenter)
-            && s.at(B).as_object().is_none() =>
-        {
+        1 if service.wants_object() && s.at(B).as_object().is_none() => {
             s.type_error("invalid_argument")
         }
         1 => {
@@ -662,6 +690,7 @@ pub fn settled(
         Service::ListFormat => super::list::settled(tags, person, read),
         Service::RelativeTimeFormat => super::relative::settled(tags, person, read),
         Service::Segmenter => super::segmenter::settled(tags, person, read),
+        Service::DisplayNames => super::names::settled(tags, person, read),
         Service::Locale => super::locale::settled(tags[0], read),
         _ => super::date::settled(tags, person, read, service),
     }
@@ -684,6 +713,9 @@ fn missing(s: &mut Step<'_, '_>, read: usize, option: &Read, service: Service) -
         }
         Want::Unit if needs("unit") => {
             s.type_error("Invalid unit argument for Intl.NumberFormat() ''")
+        }
+        _ if service == Service::DisplayNames && option.name == "type" => {
+            s.type_error("invalid_argument")
         }
         _ => s.to(5),
     }

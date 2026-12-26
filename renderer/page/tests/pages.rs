@@ -233,6 +233,12 @@ fn a_request_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            // Whether the module is the one that the text at hand names.
+            Rest::Script(interpret::Rest::Fork { likely, .. }) => {
+                let path = Pages::path(&world);
+                let yes = likely.expect("the text at hand answers it");
+                world.mem.edit(path).answer(yes);
+            }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }

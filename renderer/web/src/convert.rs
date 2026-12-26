@@ -8,7 +8,7 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
 use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::bytes::Window;
-use renderer_js::convert::{Unary, at_once};
+use renderer_js::convert::{Hint, Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
@@ -513,10 +513,13 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     match of {
         Type::Nullable(inner) => become_type(s, inner),
         Type::Text(_) | Type::Enumeration(..) => match stage {
-            1 => s.convert(Unary::Text, A, 0),
+            1 => s.text_of(A, 0),
             _ => unreachable!("a text is converted by the first stage"),
         },
-        Type::Integer(..) | Type::Double(..) => s.convert(Unary::Number, A, 0),
+        Type::Integer(..) | Type::Double(..) => {
+            let given = [s.at(A), Value::int(Hint::Number as i32)];
+            s.run(Machine::ToPrimitive, given, A, 0)
+        }
         // §3.2.17 Dictionary types.
         Type::Fields(of) => match stage {
             1 => {

@@ -102,6 +102,10 @@ impl Interpreter<'_> {
     }
 
     pub fn unary(&mut self, mem: &mut Mem, how: Unary, a: Value) -> Result<Value, Fault> {
+        // A text is its own text and its own key, and an unknown one is found by its handle.
+        if matches!(how, Unary::Text | Unary::Key) && unknown::sort(mem, a) == Some(Sort::Text) {
+            return Ok(unknown::known(mem, a).unwrap_or(a));
+        }
         let store = self.store;
         let v = unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))?;
         match how {

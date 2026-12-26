@@ -376,6 +376,13 @@ pub(crate) fn among(step: &mut Step<'_, '_>, v: Value, names: &[Value]) -> Early
 pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
     let from = step.at(A);
     match need!(named(step, false)) {
+        // It stands in the object under the unknown itself, where only a value was put.
+        Some(name) if known(step.mem, name).is_none() => {
+            match step.interpreter.get_of(step.mem, from, Key::Open(name)) {
+                Got::Value(v) => Next::Return(v),
+                _ => Next::Gap("a property under an unknown name that is no value"),
+            }
+        }
         Some(name) => Next::Become(Machine::GetValue, operands([from, name])),
         None => Next::Return(Value::UNDEFINED),
     }

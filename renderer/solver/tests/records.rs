@@ -262,6 +262,20 @@ fn a_member_that_is_not_there_is_sought() {
     );
 }
 
+/// A date of a text from outside stays one of that text, in what is asked of it and in what is written of it.
+#[test]
+fn a_date_of_json_is_followed() {
+    let script = "var at = new Date(JSON.parse(name).at); if (at.getUTCFullYear() > 2030) fetch('late');
+        at.setUTCDate(at.getUTCDate() + 1); fetch('day/' + at.toISOString() + '/' + (at < new Date(2040, 1)));";
+    let visit = visit(r#"{"at": "2026-01-02T03:04:05Z"}"#);
+    let (records, _) = records_of(script, "", &visit);
+    let all = records.iter().map(|of| spelled(of, &of.address));
+    let all: Vec<_> = all.map(|of| of.replace(ADDRESS, "")).collect();
+    let expected = "day/{2026-01-03T03:04:05.000Z: window.name /at!}/";
+    assert!(all.iter().any(|of| of.starts_with(expected)), "{all:?}");
+    assert!(all.iter().any(|of| of == "late"), "{all:?}");
+}
+
 /// What the page's own reads build up is a list of things with members, and no value of it is an example.
 #[test]
 fn json_is_built_by_what_reads_it() {

@@ -1,19 +1,20 @@
 //! ECMAScript §21.4 Date Objects.
 
+use crate::assumed::Assumed;
 use crate::builtins::intl::{self, settings::Service};
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps};
-use crate::convert::{Hint, Unary};
+use crate::convert::{self, Hint, Unary};
 use crate::date::{self, DAYS, MONTHS, Parts, clip, make_date, make_day, make_time, parts};
 use crate::interpret::Interpreter;
 use crate::machine::native::{A, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue};
-use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
+use crate::spot::Sort;
 use crate::store::{CONFIGURABLE, HIDDEN, Name};
 use crate::text;
-use crate::unknown::Path;
+use crate::unknown::{self, Path};
 use renderer_heap::{Mem, Ref, Value};
 
 const HERE: crate::realm::Intrinsic = DatePrototype;
@@ -34,15 +35,16 @@ pub const NATIVES: &[Native] = &[
         Ok(Value::number(call.interpreter.now(call.mem)))
     }),
     steps(DateConstructor, "parse", 1, 0, |s| match s.stage() {
+        0 if unknown::sort(s.mem, s.at(A)) == Some(Sort::Text) => s.to(1),
         0 => s.convert(Unary::Text, A, 1),
         _ => {
-            let units = text::units(s.interpreter.store, s.mem, s.at(A));
-            Next::Return(Value::number(date::parse(&units, &s.interpreter.person)))
+            let t = parsed(s, s.at(A));
+            Next::Return(t)
         }
     }),
     // §21.4.3.4 Date.UTC ( year [ , month [ , date [ , hours [ , minutes [ , seconds [ , ms ] ] ] ] ] ] ).
     steps(DateConstructor, "UTC", 7, 9, |s| match composed(s, 0) {
-        Ok(t) => Next::Return(Value::number(clip(t))),
+        Ok(t) => Next::Return(t),
         Err(next) => next,
     }),
     get("getDate", |call| part(call, false, |p| p.date as f64)),
@@ -73,15 +75,13 @@ pub const NATIVES: &[Native] = &[
     get("getYear", |call| {
         part(call, false, |p| p.year as f64 - 1900.0)
     }),
-    get("getTime", |call| Ok(Value::number(time(call)?))),
-    get("valueOf", |call| Ok(Value::number(time(call)?))),
+    get("getTime", time),
+    get("valueOf", time),
     get("getTimezoneOffset", |call| {
-        let t = time(call)?;
-        let offset = call.interpreter.person.offset(t);
-        Ok(Value::number(if t.is_nan() {
-            t
-        } else {
-            0.0 - offset / 60_000.0
+        let of = time(call)?;
+        let person = &call.interpreter.person;
+        Ok(figured(call.mem, &[of], Sort::Number, |_, t| {
+            Value::number(0.0 - person.offset(t[0]) / 60_000.0)
         }))
     }),
     set("setDate", 1, |s| change(s, DATE, 1, false)),
@@ -102,25 +102,27 @@ pub const NATIVES: &[Native] = &[
     set("setUTCSeconds", 2, |s| change(s, SECONDS, 2, true)),
     set("setTime", 1, |s| match s.stage() {
         0 if date_of(s.mem, s.frame[THIS]).is_none() => s.type_error(NO_DATE),
-        0 => s.convert(Unary::Number, A, 1),
+        0 => number_of(s, A, 1),
         _ => {
-            let t = clip(s.number(A));
+            let t = figured(s.mem, &[s.at(A)], Sort::Number, |_, t| {
+                Value::number(clip(t[0]))
+            });
             keep(s, t)
         }
     }),
     // §B.2.3.2 Date.prototype.setYear ( year ).
     set("setYear", 1, |s| match s.stage() {
         0 if date_of(s.mem, s.frame[THIS]).is_none() => s.type_error(NO_DATE),
-        0 => s.convert(Unary::Number, A, 1),
+        0 => number_of(s, A, 1),
         _ => {
-            let year = s.number(A);
-            if year.is_nan() {
-                return keep(s, f64::NAN);
-            }
-            let old = own_time(s.mem, s.frame[THIS]);
-            let mut all = local(s, old.unwrap_or(0.0));
-            all[YEAR] = date::full_year(year);
-            let t = clip(s.interpreter.person.utc(joined(all)));
+            let old = s.mem.get(s.object(THIS)).own_cell(0);
+            let person = &s.interpreter.person;
+            let t = figured(s.mem, &[old, s.at(A)], Sort::Number, |_, given| {
+                let old = if given[0].is_nan() { 0.0 } else { given[0] };
+                let mut all = split(parts(old + person.offset(old)));
+                all[YEAR] = date::full_year(given[1]);
+                Value::number(clip(person.utc(joined(all))))
+            });
             keep(s, t)
         }
     }),
@@ -129,26 +131,18 @@ pub const NATIVES: &[Native] = &[
     get("toTimeString", |call| said(call, |t, s| s.time(t))),
     get("toUTCString", |call| said(call, |t, _| in_utc(t))),
     get("toISOString", |call| {
-        let t = time(call)?;
-        if t.is_nan() {
+        let of = time(call)?;
+        // Residual: a time from outside is taken for one of a day. The diff that lets a built-in without steps ask puts the question
+        // here; until then no path goes on where such a text of a date throws.
+        if of.as_number().is_some_and(f64::is_nan) {
             return Err(call.error(RangeErrorPrototype, "Invalid time value"));
         }
-        let p = parts(t);
-        let year = match p.year {
-            year @ 0..=9999 => format!("{year:04}"),
-            year if year < 0 => format!("-{:06}", -year),
-            year => format!("+{year:06}"),
-        };
-        let text = format!(
-            "{year}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-            p.month + 1,
-            p.date,
-            p.hour,
-            p.minute,
-            p.second,
-            p.millisecond
-        );
-        Ok(call.text(&text))
+        Ok(figured(call.mem, &[of], Sort::Text, |mem, t| {
+            if t[0].is_nan() {
+                return Value::HOLE;
+            }
+            text::of_str(mem, &in_iso(t[0]))
+        }))
     }),
     steps(HERE, "toLocaleString", 0, 1, |s| {
         in_locale(s, Service::Date)
@@ -238,34 +232,79 @@ fn date_of(mem: &Mem, v: Value) -> Option<Ref<Object>> {
     v.as_object().filter(|r| mem.get(*r).is(Class::Date))
 }
 
-/// The time value of a Date, if it is one.
-fn own_time(mem: &Mem, v: Value) -> Option<f64> {
-    let r = date_of(mem, v)?;
-    let t = mem.get(r).own_cell(0).as_number();
-    t.filter(|t| !t.is_nan())
+/// The time value of the Date that a method is called on, which may be an unknown.
+fn time(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    match date_of(call.mem, call.this) {
+        Some(r) => Ok(call.mem.get(r).own_cell(0)),
+        None => Err(call.type_error(NO_DATE)),
+    }
 }
 
-fn time(call: &mut Call<'_, '_>) -> Result<f64, Stop> {
-    if date_of(call.mem, call.this).is_none() {
-        return Err(call.type_error(NO_DATE));
+/// What is made of numbers, any of which may be an unknown: what comes of it is then one of the sort, whose example is made of theirs.
+pub fn figured(
+    mem: &mut Mem,
+    of: &[Value],
+    sort: Sort,
+    make: impl FnOnce(&mut Mem, &[f64]) -> Value,
+) -> Value {
+    let numbers = of
+        .iter()
+        .map(|v| unknown::example(mem, *v)?.as_number())
+        .collect::<Option<Vec<f64>>>();
+    let made = numbers.map_or(Value::HOLE, |numbers| make(mem, &numbers));
+    if of.iter().all(|v| unknown::known(mem, *v).is_some()) {
+        return made;
     }
-    Ok(own_time(call.mem, call.this).unwrap_or(f64::NAN))
+    let v = unknown::derived(mem, of, made);
+    unknown::always(mem, v, sort);
+    v
+}
+
+/// ECMAScript §7.1.4 ToNumber ( argument ) of a cell, in the cell itself: of an unknown another one.
+pub fn number_of(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
+    let v = s.at(cell);
+    if unknown::known(s.mem, v).is_some() || unknown::sort(s.mem, v).is_none() {
+        return s.convert(Unary::Number, cell, then);
+    }
+    let example = unknown::example(s.mem, v).unwrap_or_default();
+    let number = convert::at_once(s.interpreter.store, s.mem, Unary::Number, example);
+    let made = unknown::derived(s.mem, &[v], number.unwrap_or(Value::HOLE));
+    unknown::always(s.mem, made, Sort::Number);
+    s.give(cell, made, then)
+}
+
+/// §21.4.1.32.1 ToTime of what a text says: ECMAScript §21.4.3.2 Date.parse ( string ), of an unknown text too.
+fn parsed(s: &mut Step<'_, '_>, v: Value) -> Value {
+    let of = |s: &Step<'_, '_>, v| {
+        let units = text::units(s.interpreter.store, s.mem, v);
+        Value::number(date::parse(&units, &s.interpreter.person))
+    };
+    if let Some(known) = unknown::known(s.mem, v) {
+        return of(s, known);
+    }
+    let example = unknown::example(s.mem, v).filter(|v| text::is_text(*v));
+    let example = example.map_or(Value::HOLE, |v| of(s, v));
+    let t = unknown::derived(s.mem, &[v], example);
+    unknown::always(s.mem, t, Sort::Number);
+    t
 }
 
 fn part(call: &mut Call<'_, '_>, utc: bool, of: fn(Parts) -> f64) -> Result<Value, Stop> {
-    let mut t = time(call)?;
-    if t.is_nan() {
-        return Ok(Value::number(t));
-    }
-    if !utc {
-        t += call.interpreter.person.offset(t);
-    }
-    Ok(Value::number(of(parts(t))))
+    let t = time(call)?;
+    let person = &call.interpreter.person;
+    Ok(figured(call.mem, &[t], Sort::Number, |_, t| {
+        let t = t[0];
+        if t.is_nan() {
+            return Value::number(t);
+        }
+        let offset = if utc { 0.0 } else { person.offset(t) };
+        Value::number(of(parts(t + offset)))
+    }))
 }
 
 /// Gives the Date a time value, which is the result.
-fn keep(s: &mut Step<'_, '_>, t: f64) -> Next {
-    let (r, t) = (s.object(THIS), Value::number(t));
+fn keep(s: &mut Step<'_, '_>, t: Value) -> Next {
+    let r = s.object(THIS);
     s.mem.edit(r).set_own_cell(0, t);
     Next::Return(t)
 }
@@ -274,10 +313,6 @@ fn split(p: Parts) -> [f64; PARTS] {
     let day = [p.year as f64, p.month as f64, p.date as f64];
     let time = [p.hour, p.minute, p.second, p.millisecond].map(|v| v as f64);
     std::array::from_fn(|i| if i < 3 { day[i] } else { time[i - 3] })
-}
-
-fn local(s: &Step<'_, '_>, t: f64) -> [f64; PARTS] {
-    split(parts(t + s.interpreter.person.offset(t)))
 }
 
 fn joined(all: [f64; PARTS]) -> f64 {
@@ -293,52 +328,61 @@ fn change(s: &mut Step<'_, '_>, first: usize, count: usize, utc: bool) -> Next {
     const TIME: usize = OWN + 4;
     let stage = s.stage() as usize;
     if stage == 0 {
-        if date_of(s.mem, s.frame[THIS]).is_none() {
+        let Some(r) = date_of(s.mem, s.frame[THIS]) else {
             return s.type_error(NO_DATE);
-        }
-        let t = own_time(s.mem, s.frame[THIS]).unwrap_or(f64::NAN);
-        s.set(TIME, Value::number(t));
+        };
+        s.set(TIME, s.mem.get(r).own_cell(0));
     }
     let given = s.count().clamp(1, count);
     if stage < given {
         let v = s.argument(stage);
         s.set(OWN + stage, v);
-        return s.convert(Unary::Number, OWN + stage, stage as i32 + 1);
+        return number_of(s, OWN + stage, stage as i32 + 1);
     }
-    let mut t = s.at(TIME).as_number().expect("a time value");
-    if t.is_nan() {
-        if first != YEAR {
-            return Next::Return(Value::double(f64::NAN));
+    let of: Vec<Value> = std::iter::once(TIME)
+        .chain(OWN..OWN + given)
+        .map(|cell| s.at(cell))
+        .collect();
+    let person = &s.interpreter.person;
+    let t = figured(s.mem, &of, Sort::Number, |_, given| {
+        let (mut t, given) = (given[0], &given[1..]);
+        if t.is_nan() {
+            if first != YEAR {
+                return Value::number(t);
+            }
+            t = if utc { 0.0 } else { -person.offset(0.0) };
         }
-        t = 0.0;
-        if !utc {
-            t -= s.interpreter.person.offset(0.0);
-        }
+        let offset = if utc { 0.0 } else { person.offset(t) };
+        let mut all = split(parts(t + offset));
+        all[first..first + given.len()].copy_from_slice(given);
+        let t = joined(all);
+        Value::number(clip(if utc { t } else { person.utc(t) }))
+    });
+    // One that the arguments' code has given another time stays with that where there was none before.
+    if first != YEAR && s.at(TIME).as_number().is_some_and(f64::is_nan) {
+        return Next::Return(t);
     }
-    let mut all = if utc { split(parts(t)) } else { local(s, t) };
-    for i in 0..given {
-        all[first + i] = s.number(OWN + i);
-    }
-    let t = joined(all);
-    let t = if utc { t } else { s.interpreter.person.utc(t) };
-    keep(s, clip(t))
+    keep(s, t)
 }
 
-/// Converts what a constructor or `Date.UTC` is given, from the stage on, and makes a time of it.
-fn composed(s: &mut Step<'_, '_>, from: i32) -> Result<f64, Next> {
+/// Converts what a constructor or `Date.UTC` is given, from the stage on, and makes a time value of it, in the zone for the former.
+fn composed(s: &mut Step<'_, '_>, from: i32) -> Result<Value, Next> {
     let i = (s.stage() - from) as usize;
     let count = s.count().clamp(1, PARTS);
     if i < count {
         let v = s.argument(i);
         s.set(OWN + i, v);
-        return Err(s.convert(Unary::Number, OWN + i, s.stage() + 1));
+        return Err(number_of(s, OWN + i, s.stage() + 1));
     }
-    let mut all = [f64::NAN, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
-    for (i, part) in all.iter_mut().enumerate().take(count) {
-        *part = s.number(OWN + i);
-    }
-    all[YEAR] = date::full_year(all[YEAR]);
-    Ok(joined(all))
+    let of: Vec<Value> = (0..count).map(|i| s.at(OWN + i)).collect();
+    let person = &s.interpreter.person;
+    Ok(figured(s.mem, &of, Sort::Number, |_, given| {
+        let mut all = [f64::NAN, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        all[..given.len()].copy_from_slice(given);
+        all[YEAR] = date::full_year(all[YEAR]);
+        let t = joined(all);
+        Value::number(clip(if from == 0 { t } else { person.utc(t) }))
+    }))
 }
 
 /// §21.4.2.1 Date ( ...values ).
@@ -359,24 +403,30 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.give(TIME, Value::number(t), 5)
         }
         0 if date_of(s.mem, s.frame[A]).is_some() => {
-            let t = own_time(s.mem, s.frame[A]).unwrap_or(f64::NAN);
-            s.give(TIME, Value::number(t), 5)
+            let of = s.mem.get(s.object(A));
+            s.give(TIME, of.own_cell(0), 5)
         }
         0 => {
             let given = [s.at(A), Value::int(Hint::Default as i32)];
             s.run(Machine::ToPrimitive, given, A, 1)
         }
-        1 => match operate::kind(s.at(A)) {
-            Kind::Text(v) => {
-                let units = text::units(s.interpreter.store, s.mem, v);
-                let t = date::parse(&units, &s.interpreter.person);
-                s.give(TIME, Value::number(t), 5)
+        1 => {
+            // A date from outside is a text or a number, which are read otherwise.
+            if need!(s.ask_sort(s.at(A))).is_none() {
+                let v = need!(s.assume(s.at(A), Assumed::Conversion));
+                s.set(A, v);
             }
-            _ => s.convert(Unary::Number, A, 2),
-        },
+            if unknown::sort(s.mem, s.at(A)) == Some(Sort::Text) {
+                let t = parsed(s, s.at(A));
+                return s.give(TIME, t, 5);
+            }
+            number_of(s, A, 2)
+        }
         2 => {
-            let t = clip(s.number(A));
-            s.give(TIME, Value::number(t), 5)
+            let t = figured(s.mem, &[s.at(A)], Sort::Number, |_, t| {
+                Value::number(clip(t[0]))
+            });
+            s.give(TIME, t, 5)
         }
         5 => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, NOW, 6),
         6 => {
@@ -387,10 +437,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             Next::Return(Value::object(r))
         }
         _ => match composed(s, SEVERAL) {
-            Ok(t) => {
-                let t = clip(s.interpreter.person.utc(t));
-                s.give(TIME, Value::number(t), 5)
-            }
+            Ok(t) => s.give(TIME, t, 5),
             Err(next) => next,
         },
     }
@@ -436,6 +483,25 @@ impl Said<'_> {
     }
 }
 
+/// §21.4.4.36 Date.prototype.toISOString ( ) of a day.
+fn in_iso(t: f64) -> String {
+    let p = parts(t);
+    let year = match p.year {
+        year @ 0..=9999 => format!("{year:04}"),
+        year if year < 0 => format!("-{:06}", -year),
+        year => format!("+{year:06}"),
+    };
+    format!(
+        "{year}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        p.month + 1,
+        p.date,
+        p.hour,
+        p.minute,
+        p.second,
+        p.millisecond
+    )
+}
+
 fn in_utc(t: f64) -> String {
     let p = parts(t);
     let (day, month) = (DAYS[p.weekday], MONTHS[p.month]);
@@ -447,20 +513,23 @@ fn in_utc(t: f64) -> String {
 }
 
 fn said(call: &mut Call<'_, '_>, how: fn(f64, Said<'_>) -> String) -> Result<Value, Stop> {
-    let t = time(call)?;
-    let text = if t.is_nan() {
-        "Invalid Date".to_owned()
-    } else {
-        how(t, Said::of(call.interpreter))
-    };
-    Ok(call.text(&text))
+    let of = time(call)?;
+    let said = Said::of(call.interpreter);
+    Ok(figured(call.mem, &[of], Sort::Text, |mem, t| {
+        let text = if t[0].is_nan() {
+            "Invalid Date".to_owned()
+        } else {
+            how(t[0], said)
+        };
+        text::of_str(mem, &text)
+    }))
 }
 
 /// ECMA-402 §20.4 Properties of the Date Prototype Object.
 fn in_locale(s: &mut Step<'_, '_>, service: Service) -> Next {
-    if date_of(s.mem, s.frame[THIS]).is_none() {
+    let Some(r) = date_of(s.mem, s.frame[THIS]) else {
         return s.type_error(NO_DATE);
-    }
-    let t = own_time(s.mem, s.frame[THIS]).unwrap_or(f64::NAN);
+    };
+    let t = s.mem.get(r).own_cell(0);
     intl::date::to_locale_text(s, service, t)
 }
