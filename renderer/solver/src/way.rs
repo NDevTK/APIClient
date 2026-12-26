@@ -3,7 +3,6 @@
 use crate::act::Act;
 use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
-use crate::queue::Met;
 use crate::step;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
@@ -64,9 +63,12 @@ pub(crate) struct Way {
     /// What was done to the page from outside, each once it stood, and what is to be done as it stands again.
     pub acts: Vec<Act>,
     pub due: Vec<Act>,
+    /// How often it waited for its own clock or had an act.
+    pub stood: u32,
+    /// When somebody does something to the page next, in milliseconds since it began, and how long they wait after that: none before it
+    /// was loaded, or behind an act before the page waited again.
+    pub invites: Option<(f64, f64)>,
     pub printed: Vec<String>,
-    /// The arms that it took.
-    pub met: Met,
     /// What the page did on it.
     pub work: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
@@ -217,6 +219,10 @@ impl Way {
     /// Whether somebody outside does something to the page on it.
     pub fn has_acts(&self) -> bool {
         !self.acts.is_empty() || !self.due.is_empty()
+    }
+
+    pub fn count_acts(&self) -> usize {
+        self.acts.len() + self.due.len()
     }
 
     /// All that is done to the page on the path, from the first act on or behind so many.

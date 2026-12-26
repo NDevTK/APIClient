@@ -116,7 +116,7 @@ impl Stand {
 }
 
 impl Item {
-    fn let_go(&mut self) {
+    pub(crate) fn let_go(&mut self) {
         match self {
             Item::World(waiting) => {
                 waiting.stand.let_go();
@@ -152,17 +152,8 @@ impl Explorer<'_> {
                 return true;
             }
         }
-        for path in self.later.iter_mut().rev() {
-            path.stand.let_go();
-            if has_room() {
-                return true;
-            }
-        }
-        for item in self.queue.items() {
-            item.let_go();
-            if has_room() {
-                return true;
-            }
+        if self.queue.let_go(&mut has_room) {
+            return true;
         }
         if let Some(pictures) = &mut self.pictures {
             pictures.let_go();

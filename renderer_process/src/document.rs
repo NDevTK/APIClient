@@ -244,7 +244,7 @@ impl<'s> Document<'s> {
             panic!("a document runs before all of its bytes came");
         };
         let waits = explorer.turn(quantum);
-        let spent = u32::try_from(explorer.spent()).unwrap_or(u32::MAX);
+        let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
         let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
         let mut gaps: Vec<_> = gaps.collect();
@@ -275,7 +275,7 @@ impl<'s> Document<'s> {
                 }
             }
         }
-        self.work = self.work.saturating_sub(spent.max(1));
+        self.work = self.work.saturating_sub(spent);
         let waits = match waits {
             renderer_solver::Waits::New => Waits::Paths,
             renderer_solver::Waits::Again(tried) => Waits::Searches {

@@ -10,72 +10,62 @@ real-site evidence for it.
 
 **The visit's own path has every second turn** while it can go on. It is a share and no rank (docs/spec/scheduler.md). A half is the split that names neither side.
 
-**What is new beside the rest comes first.** An answer at a place in the page's code is an arm. What waits in the queue is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
+**What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
 
-1. the least number of turns that its arm had beside any one arm that its path took before,
-2. then how many questions its path was asked, the fewest first,
-3. then its age.
+**What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
-An arm that no path had stands at 0 and so does an old one beside an arm that it was never seen with, so a page that needs two parameters at once is found by the second as fast as by the first. A path from the page's start and an attack are there for no arm, and stand by the turns that they had themselves. A place is looked at again when its item comes to the front: turns are only added, so nothing is ahead of where it stands.
+1. whether the arm never had a turn, or the path came in its last turn to a function that no path had called or made a request that none had made,
+2. then how many turns its arm had,
+3. then how many questions its path was asked, the fewest first,
+4. then its age.
 
-Evidence (`renderer/solver/examples/explore.rs`, turns of 1,000 as in the product, one run each, 2026-12-26, pages saved from the sites; "served" are the arms that a path or a search was there for):
+A path from the page's start is there for no arm, and stands by the turns that it had. An attack is there for the place that the attacker's text came to: the oldest at a place goes first, and after sixteen turns behind those that had fewer. The sixteen is a placeholder: a proof on the pages of the tests takes fewer.
 
-| page | work in millions | arms served, by age alone | arms served, by this order |
-|---|---|---|---|
-| vuejs.org | 60 | 90 | 116 |
-| developer.mozilla.org | 60 | 50 | 60 |
-| linear.app | 200 | 110 | 134 |
+Each step of the order is of the logarithm of how many wait, so an arm's turns are counted for the arm alone. An order by the turns of an arm beside each other arm of its path found a request that needs two parameters after 137 turns, where this one takes 323; on the saved sites it was level, and it had to look at every item again as the counts rose, which was two thirds of the time on a page of short turns.
 
-A request that needs two parameters at once came after 137 turns and not within 8M of work by age, and one behind a loop over a list of 500 rows at 0.2M of work and not within 30M. The addresses that the three sites' paths ask for were the same under both orders, so what it finds there rests on what lies behind acts, which this order does not reach. Two others were run beside it, by the turns of the arm alone and with unserved arms first of all, and were level with it on the sites; it was chosen for the two parameters, where it took the fewest turns.
+**Acts of others are done where the page waits for its own clock** a second after it was loaded or after the act before, by that clock, and then after two seconds, four, and so on, and where it has nothing left to do. There one more path goes on with one of the messages and clicks that the page takes, whose arm was served least, and leaves the others to the next. The second is a placeholder. Where the first pause of the page was taken instead, linear.app was clicked at all its 57 kinds of element before its scripts had taken up its markup, and nothing came of it. The doubling keeps the acts of a page whose timers never end to a share of its paths.
+
+Evidence (`renderer/solver/examples/explore.rs`, turns of 1,000 as in the product, one run each, 2026-12-26, pages saved from the sites, replies to linear.app's requests written by hand). "Before" is the same order with the acts behind all that the page does by itself: none ever had a turn.
+
+| page | work in millions | kinds of element clicked | functions called, before and with acts | addresses without queries, before and with acts |
+|---|---|---|---|---|
+| vuejs.org | 60 | 23 of 23 | 622, 665 | 30, 46 |
+| developer.mozilla.org | 60 | 13 of 13 | 746, 749 | 51, 84 |
+| react.dev | 60 | 33 of 33 | 2,704, 2,676 | 62, 68 |
+| linear.app | 200 | 56 of 56 | 4,316, 4,586 | 353, 360 |
+
+Every address of a run before is in the one with acts. The first proof on a saved page of the Firing Range came at less work on 30 of the 35 that have one, and later on the five that check an origin or a referrer, where names of attacker.test are tried before others: at 238,000 units for 162,000 at the most.
+
+By age alone a request that needs two parameters at once was not made within 8M of work and one behind a loop over a list of 500 rows not within 30M; by the arms they came after 323 turns and at 0.3M.
 
 **The next round of a loop waits.** A path that parts at calls where it parted in the same turn rests, and goes on by its place: one turn on Vue's page left up to 1,300 arms at one loop, and 349,620 of about 360,000 forks stood there (2026-12-24).
 
-**A text that led astray twice** has its search go on behind all of the queue, by turns with the two below.
-
-**Acts of others wait behind what the page does by itself.** Where a path stands, one more path goes on for each message, click or key that it takes there, a round of one act of each path that stands at a time. The order in which they were found is a placeholder.
+**A text that led astray twice** has its search go on behind all of these.
 
 **Where memory is short** the last in this order lets its world go first, and is made again from its answers when its turn comes.
 
-What a path brought does not count yet: a record or a finding that no other path has earns its arm nothing. The next policy pays for it, as docs/spec/scheduler.md says of value, once two orders can be compared on real sites by what they found.
+A new function and a new request count for one turn alone, and a finding for nothing beyond its place. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
 
 ## What a unit of work costs
 
-`core/timing/thread_work.h` prices each kind of engine work in the opcode unit. The rates come from the solver's thread on three saved sites (helix, linear, react.dev), sampled every 10 ms of its CPU, one release run of 150 s each at 63408ebf7 with a load of 6 to 11, on 2026-12-23. The interpreter, with the property reads, calls and concolic operations its opcodes make, came to 0.12 to 0.26 us a unit; 0.2 is the divisor.
+`renderer/base/src/work.rs` has the unit: an instruction of the interpreter. Each machine charges for a piece as it does it, by its input alone, so that a path costs the same on every computer and when it is made again:
 
-| kind | helix | linear | react.dev | units before | units now |
-|---|---|---|---|---|---|
-| compile, us a source byte or codegen input | 0.046 | 0.068 | 0.084 | 1 | 0.33 |
-| HTML parse, us a byte | 0.034 | 0.013 | 0.026 | 0.076 | 0.12 |
-| CSS parse, us a byte | 0.021 | 0.028 | 0.025 | 0.48 | 0.12 |
-| CSSOM build, us a byte | 0.086 | 0.22 | 0.25 | 0.35 | 0.92 |
-| XML parse, us a byte | | | 0.089 | 0.36 | 0.44 |
-| decode, us a byte | 0.005 | 0.010 | 0.008 | 0.04 | 0.04 |
-| layout question, us each | | 73 | 120 | 191 | 480 |
-| text shape, us a code point | | 0.51 | 0.47 | 1 | 2.4 |
-| style ask, us each | | 37 | 95 | 1 | 300 |
-| sheet emission, us a rule | 1.8 | 1.4 | 2.4 | 4.5 | 9 |
-| image decode, us an encoded byte | | | 0.035 | 0.09 | 0.18 |
-| Intl question, us a byte | | 0.29 | | 0.71 | 1.5 |
-| orphan take, us an entry | 0.26 | 0.19 | | 0.26 | 1.1 |
-| string domain, us a word | | | 0.003 | 0.026 | 0.016 |
+| what | units |
+|---|---|
+| an instruction (`js/src/interpret.rs`), a step of a pattern or of a text's domain, an element or a unit that a built-in goes over | 1 |
+| compiling: a goal of the parser; the units of the source; a list | 1; 1 for 64; 1 for 16 |
+| a node of the HTML parser, a token of a style sheet | 1 |
+| an element that is styled | 8 |
+| laying out: a box; its text; a change behind which a place is asked for | 1; 1 for 16 units; 64 |
+| a byte of a body that is read | 1 |
 
-A picture that host/images decodes is charged 7 units a KiB read and made. The rate is of its own processor time over the PNGs of three saved pages, the least of seven decodes each, natively at 1802f89bc with a load of 9, on 2026-12-24: 1.4 us a KiB on deno.com (2 files), 0.6 on getbootstrap.com's (1) and 2.1 on a page of 212 made for the tests, many of them small or with a colour profile; their mean over 0.2 is 6.9. The host's call around each step is not in it.
+None of these was measured against another on this engine: what each takes of the processor for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
 
-The collector took 0.035 us a unit of its work, 0.18 units where 0.23 was charged; its work per birth was 8 and 14 units on two of the sites and 293 on helix, so a birth is charged 1.9 units where 0.38 was. The style ask is the CPU of the style change event's walk over the asks charged. A fork took 23, 72 and 380 us (react.dev, linear, helix, whose worlds stand on deep async frames), 117 to 1900 units, against the 64 charged; that charge is also how the path's length counts, so it stands until the two are told apart. Not measured on a site: a sale's items, a park's bytes and visits, a box read, a header pair, a canvas pixel.
+Three things that take time are charged to nobody: a fork, the collector, and the compiling of a function at its first call, which the solver has done in one go. They depend on which path came first, so they are no part of a path's work (CLAUDE.md, "Scheduler"). Against the host's budget and a lane's share a turn costs 400 units beside what it did: 0.2 ms went for a turn of a page that does 70 units in each, half a microsecond for a unit of linear.app, whose turns do thousands (`explore` built with its checks, 2026-12-26).
 
-## For the next scheduler: what one uncalled function forked on
+## A lesson: a function that nobody calls
 
-The Firing Range's `angular_post_message_parse/1.6.0` (release host at 4a53a21a4, 61 s, one run) made 159,614 worlds and no finding. The two counters that name a fork's site hold 80,779 forks, and 57,492 of them stand in one function nobody calls, AngularJS's `$$animateQueue.push(element, event, options, domOperation)`, called with invented arguments. Any page with jQuery-like class handling holds such a function.
-
-It read `options.addClass` and `options.removeClass`, split each at spaces and went over the parts, asking of each value: is it a string, a function, an array; has the list at least n parts (16,296 forks); is part n empty (7,724); is part n already a name of the private map (7,929). A list of n parts answers these in more than 2^n ways, and the worlds of the two options multiply: about 3,400 of the one stand beside about 3,000 of the other.
-
-What those forks could teach was little, and it was known early:
-- From the third part of a list on, each part met the same branches with the same outcomes as the one before. The questions differ only in the part's index, so a site's outcome under the same call path is old, whatever the index says.
-- Every write went to a map the function made itself. Nothing after the loops read a part, only whether the map had changed. A fork whose arms leave state that nothing outside the call can tell apart teaches nothing past the call's end.
-- The two options are never read together, so every pair of their answers holds what each answer held alone. A sum of the two sets of worlds would have covered what the product did.
-- The arguments were invented. No path of the page gives them, so nothing found there is a finding, while the page's own message listener waited with a real attacker behind it.
-
-So a world is worth what its last fork can still show: a branch outcome new for its site and call path. This is an order and no bound: the later parts stay in the frontier, behind everything that can still teach.
+On the Firing Range's Angular page the C engine spent 57,492 of 80,779 forks in one function that the page never calls, with arguments that it made up. Each part of a made-up list met the questions that the part before had met, so a fork is worth what its place in the code and its callers have not shown yet, whatever the index. Nothing found there was the page's own, while its message listener waited with a real attacker behind it: what the page can be brought to do by itself or by somebody comes before what it could do if it were called.
 
 ## Level 1: pages
 

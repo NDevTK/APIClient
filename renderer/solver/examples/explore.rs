@@ -113,7 +113,8 @@ fn main() {
     for (words, is_visits) in explorer.assumed() {
         println!("assumed: {words}, on the visit: {is_visits}");
     }
-    let [arms, served] = explorer.arms();
-    println!("{arms} arms, {served} served");
+    let [[arms, served], [acts, tried]] = explorer.arms();
+    println!("{arms} arms, {served} served; {acts} acts, {tried} done");
+    println!("{} functions called", explorer.called);
     println!("{count} records, {done} work");
 }

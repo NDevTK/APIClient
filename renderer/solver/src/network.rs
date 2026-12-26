@@ -131,8 +131,10 @@ pub(crate) struct Requests {
 
 /// What a path does that can do nothing before an answer comes or time passes.
 pub(crate) enum Then {
-    /// It goes on, as the page does by itself.
+    /// The page's clock goes on.
     Goes,
+    /// An answer comes to it, or did before.
+    Gives,
     /// It rests until the request at this place is answered.
     Rests(u32),
 }
@@ -349,6 +351,7 @@ impl Explorer<'_> {
         if let Some(given) = here.given_next() {
             if passes.is_none_or(|passes| given.at <= now + passes) {
                 self.give_answer(here, given);
+                return Then::Gives;
             }
             return Then::Goes;
         }
@@ -364,6 +367,7 @@ impl Explorer<'_> {
             (Some(next), passes) => {
                 if passes.is_none_or(|passes| next.at <= now + passes) {
                     self.give_answer(here, next);
+                    return Then::Gives;
                 }
                 Then::Goes
             }

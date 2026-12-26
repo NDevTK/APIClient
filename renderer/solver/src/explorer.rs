@@ -12,7 +12,7 @@ use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
-use crate::queue::{Arm, Queue, Rank};
+use crate::queue::{Arm, BESIDE, Queue, Rank, To};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::stand::{Replay, Stand};
@@ -105,8 +105,8 @@ impl Aim {
             arm: None,
             first: None,
             mark: Mark::default(),
+            rank: attack.rank.clone(),
             attack: Some(attack),
-            rank: Rank::default(),
             fills: None,
         }
     }
@@ -180,6 +180,25 @@ pub(crate) enum Item {
 }
 
 impl Item {
+    /// How many acts its path has, those included that it is due.
+    pub fn acts(&self) -> usize {
+        match self {
+            Item::World(path) => path.stand.way.count_acts(),
+            Item::Seek(seek) => seek.of.count_acts(),
+            Item::Attack(attack) => attack.count_acts(),
+        }
+    }
+
+    /// Whether it is on the way to a proof.
+    pub fn is_attack(&self) -> bool {
+        let aim = match self {
+            Item::World(path) => path.aim.as_ref(),
+            Item::Seek(seek) => Some(&seek.aim),
+            Item::Attack(_) => return true,
+        };
+        aim.is_some_and(|aim| aim.attack.is_some())
+    }
+
     pub fn rank(&self) -> &Rank {
         match self {
             Item::World(path) => &path.rank,
@@ -322,10 +341,6 @@ pub struct Explorer<'s> {
     spent: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
-    /// The paths that go on with an act from outside, those with fewer acts first, and whether one had the last turn that was left to
-    /// them and to `again`.
-    pub(crate) later: VecDeque<Box<Waiting>>,
-    had_later: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
@@ -336,6 +351,8 @@ pub struct Explorer<'s> {
     pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
     pub counts: Counts,
+    /// How many functions of the page some path called.
+    pub called: u32,
     pub findings: Vec<Finding>,
     /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
@@ -417,14 +434,13 @@ impl<'s> Explorer<'s> {
             spent: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
-            later: VecDeque::new(),
-            had_later: false,
             has_posted: false,
             has_clicked: false,
             unreached: BTreeSet::new(),
             outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
+            called: 0,
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
@@ -476,16 +492,20 @@ impl<'s> Explorer<'s> {
         });
         let events = self.listens.iter().filter_map(|kind| {
             let kind = self.store.text(*kind).to_string();
-            if kind == "message" {
-                let what = "a message of another page was not sent";
-                return (!self.has_posted).then(|| what.to_owned());
+            let waits = |what| format!("{what} had no turn yet, and the page hears it");
+            match &kind[..] {
+                "message" => (!self.has_posted).then(|| waits("a message of another page")),
+                kind if CLICKS.contains(&kind) => {
+                    (!self.has_clicked).then(|| waits("a click of the person"))
+                }
+                kind => ACTS.contains(&kind).then(|| {
+                    format!(
+                        "the page hears {kind}, which only a person causes and the solver cannot do"
+                    )
+                }),
             }
-            let is_click = self.has_clicked && CLICKS.contains(&&kind[..]);
-            let is_persons = !is_click && ACTS.contains(&&kind[..]);
-            is_persons.then(|| format!("an act of the person was not done: {kind}"))
         });
-        let mut events: Vec<String> = events.collect();
-        events.sort_unstable();
+        let events: BTreeSet<String> = events.collect();
         let unreached = self.unreached.iter().map(|on| {
             format!("a click does something at {on}, and neither a pointer nor the keys come to it")
         });
@@ -498,14 +518,19 @@ impl<'s> Explorer<'s> {
     }
 
     /// How many answers there are to what the page's code asked so far, and how many of them were a path's to look at: those that the page
-    /// gave by itself are not.
-    pub fn arms(&self) -> [usize; 2] {
+    /// gave by itself are not. The same of the kinds of elements that take a click, and of the page that takes a message.
+    pub fn arms(&self) -> [[usize; 2]; 2] {
         self.queue.arms()
     }
 
     /// The work of the last turn, which may have come to its end before it had all that it was given.
     pub fn spent(&self) -> u64 {
         self.spent
+    }
+
+    /// What the last turn cost, as units of work: what it did, and what each turn takes beside that.
+    pub fn price(&self) -> u64 {
+        self.spent + BESIDE
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -516,13 +541,7 @@ impl<'s> Explorer<'s> {
             true => self.visit.take().map(Item::World),
             false => self.queue.take(),
         };
-        let next = next.or_else(|| {
-            self.had_later = !self.later.is_empty() && (!self.had_later || self.again.is_empty());
-            match self.had_later {
-                true => self.later.pop_front().map(Item::World),
-                false => self.again.pop_front().map(Item::Seek),
-            }
-        });
+        let next = next.or_else(|| self.again.pop_front().map(Item::Seek));
         match next {
             None => {}
             Some(Item::World(waiting))
@@ -533,26 +552,21 @@ impl<'s> Explorer<'s> {
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         self.spent = work.charged();
+        if !self.had_visit {
+            self.queue.charge(self.price());
+        }
         self.listens.extend(self.pages.listens());
         if let Some(waits) = self.person_waits() {
             return waits;
         }
-        match self.again.front() {
-            _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
+        match (self.queue.acts(), self.again.front()) {
+            _ if self.visit.is_some() => Waits::New,
             // The first act of a path is as much a part of the page as its scripts are.
-            _ if self
-                .later
-                .front()
-                .is_some_and(|path| path.stand.way.all_acts(0).len() < 2) =>
-            {
-                Waits::New
-            }
+            (Some(..2), _) => Waits::New,
+            (Some(acts), _) => Waits::Acts(acts - 1),
             _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
-            Some(seek) => Waits::Again(seek.aim.led),
-            None => match self.later.front() {
-                Some(path) => Waits::Acts(path.stand.way.all_acts(1).len()),
-                None => Waits::Nothing,
-            },
+            (None, Some(seek)) => Waits::Again(seek.aim.led),
+            (None, None) => Waits::Nothing,
         }
     }
 
@@ -840,11 +854,23 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Waits { time, .. } => {
-                    if let Then::Rests(_) = self.waits(&mut here, time) {
+                    let is_lost = match self.waits(&mut here, time) {
+                        Then::Rests(_) => true,
+                        Then::Gives => false,
+                        Then::Goes => match self.acts(&mut here, false) {
+                            Next::Done => false,
+                            Next::Lost => true,
+                            Next::Nothing => {
+                                here.way.stood += 1;
+                                false
+                            }
+                        },
+                    };
+                    if is_lost {
                         break false;
                     }
                 }
-                Rest::Done if self.acts(&mut here) == Next::Done => {}
+                Rest::Done if self.acts(&mut here, true) == Next::Done => {}
                 _ => break false,
             }
         };
@@ -879,6 +905,7 @@ impl<'s> Explorer<'s> {
             others,
             aim,
             rank: Rank::default(),
+            brings: false,
         }
     }
 
@@ -914,10 +941,12 @@ impl<'s> Explorer<'s> {
             others,
             aim,
             mut rank,
+            brings,
         } = here;
+        rank.brought = brings;
         // One that is led to an arm is there for that until it came.
         if aim.is_none() {
-            (rank.met, rank.asked) = (way.met.clone(), way.questions());
+            rank.asked = way.questions();
         }
         let done = work.charged();
         let replay = replay.filter(|replay| !replay.is_there(&way));
@@ -1011,6 +1040,8 @@ impl<'s> Explorer<'s> {
                     return self.outside.push(*Self::rested(root, here, work));
                 }
                 Rest::Script(Script::Missing(code)) => {
+                    here.brings = true;
+                    self.called += 1;
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
@@ -1066,7 +1097,9 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Ask(asked) => {
+                    let count = self.records.len();
                     self.asked(&mut here, asked, true);
+                    here.brings |= self.records.len() > count;
                 }
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
@@ -1080,17 +1113,22 @@ impl<'s> Explorer<'s> {
                             false => return self.sleeps(here),
                         }
                     }
-                    if let Then::Rests(entry) = self.waits(&mut here, time) {
-                        // One that rests for good stands as one that has nothing left.
-                        let next = match self.is_unsent(entry) {
-                            true => self.acts(&mut here),
-                            false => Next::Nothing,
-                        };
-                        match next {
-                            Next::Nothing => return self.pause(here, entry),
-                            Next::Done => {}
-                            Next::Lost => return self.loses(here),
+                    let (next, entry) = match self.waits(&mut here, time) {
+                        Then::Gives => continue,
+                        Then::Goes => {
+                            let time = time.expect("it waits for its clock");
+                            (self.passes(&mut here, time), None)
                         }
+                        // One that rests for good stands as one that has nothing left.
+                        Then::Rests(entry) if self.is_unsent(entry) => {
+                            (self.acts(&mut here, true), Some(entry))
+                        }
+                        Then::Rests(entry) => (Next::Nothing, Some(entry)),
+                    };
+                    match (next, entry) {
+                        (Next::Nothing, Some(entry)) => return self.pause(here, entry),
+                        (Next::Lost, _) => return self.loses(here),
+                        _ => {}
                     }
                 }
                 Rest::Missed(what) => here.way.missed = Some(what),
@@ -1109,11 +1147,11 @@ impl<'s> Explorer<'s> {
                             false => return self.sleeps(here),
                         }
                     }
-                    match self.acts(&mut here) {
+                    match self.acts(&mut here, true) {
                         Next::Done => {}
                         Next::Lost => return self.loses(here),
                         Next::Nothing => {
-                            self.invites(&here);
+                            self.invites(&mut here, None);
                             break Pages::thrown(&self.world);
                         }
                     }
@@ -1158,12 +1196,13 @@ impl<'s> Explorer<'s> {
 
     /// Lets the path rest until the request at this place is answered.
     fn pause(&mut self, mut here: Here, entry: u32) {
+        here.rank.brought = here.brings;
         self.assumes(&mut here);
         let thrown = Pages::thrown(&self.world);
         self.pages.waits_again(&mut self.world);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         if self.is_unsent(entry) {
-            self.invites(&here);
+            self.invites(&mut here, None);
             self.end(&here, thrown, true);
             self.ends(&mut here);
         }
@@ -1326,7 +1365,7 @@ impl<'s> Explorer<'s> {
         let place = interpret::asks_at(&self.world.mem, &self.world.stack);
         let place = place.unwrap_or((u32::MAX, 0));
         here.way.asked_at(place);
-        let [no, yes] = [false, true].map(|answer| self.queue.arm(place, answer));
+        let [no, yes] = [false, true].map(|yes| self.queue.arm(To::Question(place, yes)));
         let arm_of = |answer| if answer { yes } else { no };
         if here
             .others
@@ -1343,7 +1382,6 @@ impl<'s> Explorer<'s> {
         if let Some(replay) = &here.replay {
             if let Some(answer) = replay.next(&here.way) {
                 here.way = here.way.with(answer, likely, fact(answer));
-                here.way.met.take(arm_of(answer));
                 let path = Pages::path(&self.world);
                 self.world.mem.edit(path).answer(answer);
                 return Forked::Settled;
@@ -1379,8 +1417,7 @@ impl<'s> Explorer<'s> {
                 }
             }
         }
-        let mut arm = here.way.with(!answer, likely, other.clone());
-        arm.met.take(arm_of(!answer));
+        let arm = here.way.with(!answer, likely, other.clone());
         if let Some(aim) = again {
             let known = aim.free || aim.led > 1;
             self.seek_again((&here.way, &arm, other.as_ref()), aim);
@@ -1395,7 +1432,6 @@ impl<'s> Explorer<'s> {
             self.seek(&here.way, &arm, other.as_ref(), aim);
         }
         here.way = here.way.with(answer, likely, mine);
-        here.way.met.take(arm_of(answer));
         let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
         match number >= here.from {
@@ -1406,12 +1442,7 @@ impl<'s> Explorer<'s> {
 
     /// The side of a question that the path `from` does not take: with its answer it is `way`.
     fn arm(&mut self, from: &Way, mut way: Way, answer: bool, arm: Arm) -> Aim {
-        let rank = Rank {
-            arm: Some(arm),
-            met: way.met.clone(),
-            asked: way.questions(),
-            turns: 0,
-        };
+        let rank = Rank::of([arm].into(), &way);
         let other = self.world.fork();
         let mine = self.world.switch(other);
         let path = Pages::path(&self.world);
@@ -1563,7 +1594,9 @@ pub(crate) struct Here {
     from: u32,
     others: Vec<(u32, u32)>,
     pub aim: Option<Aim>,
-    rank: Rank,
+    pub rank: Rank,
+    /// Whether it came to code or made a request in this turn that no path had.
+    brings: bool,
 }
 
 impl Here {

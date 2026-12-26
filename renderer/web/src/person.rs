@@ -342,6 +342,15 @@ pub fn takes_clicks(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref
     all
 }
 
+/// What an element is by its name and its classes: those of a kind are made by the same code of the page and do the same.
+pub fn kind(store: &Store, mem: &Mem, r: Ref<Node>) -> Name {
+    let states = States { store, mem };
+    let class = states.value(r, "class");
+    let class = class.map(|class| text::whole(store, mem, class).to_string());
+    let local = store.text(mem.get(r).name().local()).to_string();
+    store.name(&format!("{local} {}", class.unwrap_or_default()))
+}
+
 /// Where a node stands below the document: its number among the children of each that it stands in.
 pub fn place(mem: &Mem, r: Ref<Node>) -> Vec<u32> {
     let mut place = Vec::new();
