@@ -166,8 +166,12 @@ impl AesGcm {
     }
 
     /// SP 800-38D §7.1, step 2: the counter block ahead of the text's, which is the nonce's hash where the nonce has not 12 bytes. That one is
-    /// `ghash` from zeros over the nonce, and then over 8 bytes of zeros and the count of its bits as 8 bytes.
+    /// `ghash` from zeros over the nonce, and then over 8 bytes of zeros and the count of its bits as 8 bytes. Who calls has refused an empty nonce.
     pub fn first_counter(&self, nonce: &[u8]) -> Block {
+        assert!(
+            !nonce.is_empty(),
+            "a nonce has a bit at least (SP 800-38D §5.2.1.1)"
+        );
         let mut out = [0; AES_BLOCK_SIZE];
         if nonce.len() == GCM_NONCE_SIZE {
             out[..GCM_NONCE_SIZE].copy_from_slice(nonce);

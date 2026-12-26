@@ -26,6 +26,8 @@ pub mod poly1305;
 pub mod rsa;
 pub mod sha;
 pub mod third_party;
+#[cfg(test)]
+mod vectors;
 
 #[cfg(target_arch = "aarch64")]
 pub use asm::cpu_aarch64;
