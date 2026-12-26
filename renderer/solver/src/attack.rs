@@ -22,8 +22,8 @@ use renderer_js::origin::Bound;
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
-use renderer_page::Sent;
 use renderer_page::source::Class;
+use renderer_page::{Gives, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -80,6 +80,8 @@ pub enum Sink {
     InnerHtml,
     OuterHtml,
     InsertAdjacentHtml,
+    SetHtmlUnsafe,
+    ContextualFragment,
     /// What `location` and its methods are given: HTML §7.4.2.3.2 The javascript: URL special case.
     Location,
     /// The address of a link that is followed.
@@ -112,6 +114,8 @@ impl Sink {
             Sink::InnerHtml => "innerHTML",
             Sink::OuterHtml => "outerHTML",
             Sink::InsertAdjacentHtml => "insertAdjacentHTML",
+            Sink::SetHtmlUnsafe => "setHTMLUnsafe",
+            Sink::ContextualFragment => "createContextualFragment",
             Sink::Location => "location",
             Sink::Link => "a.href",
             Sink::Form => "form.action",
@@ -126,14 +130,6 @@ impl Sink {
         }
     }
 }
-
-/// The sinks of markup by the names of their members.
-const SINKS: [(&str, Sink); 4] = [
-    ("write", Sink::DocumentWrite),
-    ("innerHTML", Sink::InnerHtml),
-    ("outerHTML", Sink::OuterHtml),
-    ("insertAdjacentHTML", Sink::InsertAdjacentHtml),
-];
 
 /// Where the first of the attacker's units stands.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -281,11 +277,16 @@ fn opened(address: &str, set: &[(String, String)]) -> String {
 }
 
 impl Explorer<'_> {
-    /// A script gives the parser `text` by the member `sink`.
-    pub(crate) fn write(&mut self, here: &Here, sink: Name, parser: Ref<Parser>, text: Value) {
-        let sinks = SINKS.into_iter();
-        let mut sinks = sinks.filter(|(name, _)| self.store.name(name) == sink);
-        let (_, sink) = sinks.next().expect("a member that parses markup");
+    /// A script gives the parser `text` by this member.
+    pub(crate) fn write(&mut self, here: &Here, by: Gives, parser: Ref<Parser>, text: Value) {
+        let sink = match by {
+            Gives::Write => Sink::DocumentWrite,
+            Gives::Inner => Sink::InnerHtml,
+            Gives::Outer => Sink::OuterHtml,
+            Gives::Adjacent => Sink::InsertAdjacentHtml,
+            Gives::Unsafe => Sink::SetHtmlUnsafe,
+            Gives::Contextual => Sink::ContextualFragment,
+        };
         self.reach(here, sink, text, &Takes::Markup(parser));
     }
 

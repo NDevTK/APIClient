@@ -19,6 +19,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::frames::Frame;
+pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::person::By;
@@ -164,10 +165,10 @@ pub enum Rest {
         time: Option<f64>,
     },
     /// A script gives a parser this text, for a driver that asked with [`Pages::asks_writes`]: `document.write()` that of the
-    /// page, and the member of this name one of a fragment, whose scripts do not run. The parser stands where the text goes, and
+    /// page, and any other member one of a fragment, whose scripts do not run by that. The parser stands where the text goes, and
     /// gets it when the page goes on.
     Write {
-        sink: Name,
+        by: Gives,
         parser: Ref<Parser>,
         text: Value,
     },
@@ -1185,7 +1186,7 @@ impl<'s> Pages<'s> {
                 let text = written.expect("document.write() gives its arguments as one text");
                 world.mem.edit(page).written = text;
                 self.asks_writes.then_some(Rest::Write {
-                    sink: Name::WRITE,
+                    by: Gives::Write,
                     parser,
                     text,
                 })
@@ -1203,11 +1204,8 @@ impl<'s> Pages<'s> {
                     let member = call;
                     return self.asks_writes.then_some(Rest::Goes { member, text });
                 }
-                if let Some((parser, text)) = markup::asked(&world.mem, value) {
-                    let sink = call;
-                    return self
-                        .asks_writes
-                        .then_some(Rest::Write { sink, parser, text });
+                if let Some((by, parser, text)) = markup::asked(&world.mem, value) {
+                    return self.asks_writes.then_some(Rest::Write { by, parser, text });
                 }
                 Some(Rest::Fired(value))
             }

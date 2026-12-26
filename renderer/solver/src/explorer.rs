@@ -1056,7 +1056,7 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Source { source, example }) => {
                     self.read(&mut here, source, example);
                 }
-                Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
+                Rest::Write { by, parser, text } => self.write(&here, by, parser, text),
                 Rest::Goes { member, text } => self.goes(&here, member, text),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
@@ -1242,12 +1242,16 @@ impl<'s> Explorer<'s> {
     /// The program of the pattern that all texts of a source match, if not every text is one.
     fn language(&self, source: Name) -> Option<Arc<Program>> {
         let pattern = source_of(&self.store.text(source).to_string()).texts?;
+        Some(self.program(pattern))
+    }
+
+    fn program(&self, pattern: &'static str) -> Arc<Program> {
         let id = pattern::ready(self.store, pattern, "");
         let made = self.store.pattern(id).made().map(|made| &made.program);
         let Some(Ok(program)) = made else {
             panic!("the pattern of a source is one: {pattern}");
         };
-        Some(program.clone())
+        program.clone()
     }
 
     /// Whether a source can hold the text.
@@ -1263,7 +1267,12 @@ impl<'s> Explorer<'s> {
         let Some(program) = self.language(source) else {
             return Trail::default();
         };
-        Trail::default().with(Rc::new(Fact {
+        Trail::default().with(Self::is_of(source, program))
+    }
+
+    /// The source holds one of the texts that a pattern matches.
+    fn is_of(source: Name, program: Arc<Program>) -> Rc<Fact> {
+        Rc::new(Fact {
             test: Test::Pattern(program),
             yes: true,
             given: false,
@@ -1272,7 +1281,16 @@ impl<'s> Explorer<'s> {
             number: None,
             pattern: None,
             held: Vec::new(),
-        }))
+        })
+    }
+
+    /// The plan, behind the same for each wish that somebody has for its source.
+    fn wished(&self, plan: Plan) -> Vec<Plan> {
+        let wishes = source_of(&self.store.text(plan.source).to_string()).wishes;
+        let with = |wish: &&'static str| plan.wishing(Self::is_of(plan.source, self.program(wish)));
+        let mut all: Vec<Plan> = wishes.iter().map(with).collect();
+        all.push(plan);
+        all
     }
 
     /// The read that rests finds this text.
@@ -1453,6 +1471,10 @@ impl<'s> Explorer<'s> {
             let is_set = |of: &Source| of.class.is_attackers();
             otherwise.retain(|plan| from.source(plan.source).is_some_and(is_set));
         }
+        let mut otherwise: Vec<Plan> = otherwise
+            .into_iter()
+            .flat_map(|plan| self.wished(plan))
+            .collect();
         otherwise.reverse();
         let Some(plan) = otherwise.pop() else {
             self.give(&mut aim);

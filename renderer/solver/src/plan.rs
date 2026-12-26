@@ -53,6 +53,8 @@ pub(crate) struct Plan {
     pub proves: bool,
     /// The one thing that is asked, for a source whose text is to make a given one: with that all other facts are given.
     only: Option<Rc<Fact>>,
+    /// What is asked beside, though no path has to have it: another plan seeks without.
+    wish: Option<Rc<Fact>>,
 }
 
 impl Plan {
@@ -64,6 +66,16 @@ impl Plan {
             left: Vec::new(),
             proves: false,
             only: None,
+            wish: None,
+        }
+    }
+
+    /// The same with this beside.
+    pub fn wishing(&self, wish: Rc<Fact>) -> Plan {
+        Plan {
+            proves: false,
+            wish: Some(wish),
+            ..self.clone()
         }
     }
 
@@ -77,6 +89,7 @@ impl Plan {
             left: vec![Part { from: 0, to }],
             proves: false,
             only: Some(Rc::new(fact)),
+            wish: None,
         })
     }
 
@@ -124,6 +137,7 @@ impl Plan {
             left,
             proves,
             only: None,
+            wish: None,
         };
         let mut plans = Vec::new();
         if parts != [whole] {
@@ -148,7 +162,7 @@ impl Plan {
         let mut questions = Vec::new();
         let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
         let facts = source.facts.iter().filter(is_asked);
-        for fact in facts.chain(&self.only) {
+        for fact in facts.chain(&self.only).chain(&self.wish) {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
