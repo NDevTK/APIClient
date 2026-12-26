@@ -807,6 +807,7 @@ impl Session {
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
+            Some(solving::Standing::Full) => Solver::Full,
         }
     }
 

@@ -30,7 +30,8 @@ pub(crate) enum Does {
 /// How many milliseconds behind the load of the page, or behind what was done to it last, somebody does something; then after twice as
 /// many, and so on.
 ///
-/// A placeholder: what a page does in its first moment, as taking up its markup, is done by then, and no site has spoken for the number.
+/// A placeholder: what a page does in its first moment, as taking up its markup, is done by then. What settles it is when the last listener of
+/// a load stands on the live pages, by their own clocks.
 const LOOKS: f64 = 1000.0;
 
 /// An element.

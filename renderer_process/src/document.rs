@@ -28,6 +28,8 @@ enum State<'s> {
 pub struct Document<'s> {
     /// Which of its paths run here.
     paths: Paths,
+    /// How many bytes its paths may take.
+    memory: usize,
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
@@ -76,9 +78,10 @@ impl Said {
 }
 
 impl<'s> Document<'s> {
-    pub fn new(paths: Paths, work: u32) -> Document<'s> {
+    pub fn new(paths: Paths, work: u32, memory: usize) -> Document<'s> {
         Document {
             paths,
+            memory,
             work,
             state: State::Opening(Vec::new()),
             gaps: Known::default(),
@@ -129,7 +132,7 @@ impl<'s> Document<'s> {
         if last {
             let is_visit = self.paths == Paths::Visit;
             let found = Found::new(opens);
-            let mut explorer = Explorer::new(store, markup, &found.visit(is_visit));
+            let mut explorer = Explorer::within(self.memory, store, markup, &found.visit(is_visit));
             explorer.measures_with(Box::new(faces.clone()));
             let files = files.clone();
             explorer.reads_images_with(Box::new(Asked(files)));
@@ -291,11 +294,15 @@ impl<'s> Document<'s> {
             },
             renderer_solver::Waits::Nothing => Waits::Nothing,
             renderer_solver::Waits::Answers => Waits::Answers,
+            renderer_solver::Waits::Full => Waits::Memory,
             renderer_solver::Waits::Time(at) => Waits::Time {
                 at: at.ceil() as u32,
             },
         };
-        let is_over = matches!(waits, Waits::Nothing | Waits::Answers | Waits::Time { .. });
+        let is_over = matches!(
+            waits,
+            Waits::Nothing | Waits::Answers | Waits::Time { .. } | Waits::Memory
+        );
         self.runs = self.work > 0 && !is_over;
         waits
     }

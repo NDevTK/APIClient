@@ -329,6 +329,8 @@ pub enum Waits {
     Answers,
     /// Nothing but paths that do one more thing to the page, behind so many that were done.
     Acts(usize),
+    /// Whatever it is, it goes on no more: what is known of the paths takes all the memory that there is for it.
+    Full,
     New,
 }
 
@@ -339,6 +341,8 @@ pub struct Explorer<'s> {
     /// The empty world that stands where a path runs while none does.
     empty: Option<Root>,
     pub(crate) heap: Arc<Heap>,
+    /// What everything beside the worlds may take, in bytes: see [`Explorer::is_full`].
+    beside: usize,
     /// The page before its first step.
     first: Option<Root>,
     /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has every second one: who
@@ -390,18 +394,14 @@ pub struct Explorer<'s> {
 }
 
 impl<'s> Explorer<'s> {
-    /// Explores a document that finds this on the visit.
+    /// Explores a document that finds this on the visit, with the memory of a renderer on a small machine.
     pub fn new(store: &'s Store, markup: &str, visit: &Visit<'_>) -> Explorer<'s> {
-        Explorer::within(1 << 32, store, markup, visit)
+        Explorer::within(8 << 30, store, markup, visit)
     }
 
-    /// The same with worlds of so many bytes at most, all together.
-    pub fn within(
-        ceiling: usize,
-        store: &'s Store,
-        markup: &str,
-        visit: &Visit<'_>,
-    ) -> Explorer<'s> {
+    /// The same within so many bytes, which are all that the program may take: half of them for the worlds, three eighths for all else
+    /// that is counted, and the last for what the system's allocator loses between what it gave out, a tenth where that was looked at.
+    pub fn within(most: usize, store: &'s Store, markup: &str, visit: &Visit<'_>) -> Explorer<'s> {
         let mut pages = Pages::new(store);
         let of = &mut pages.interpreter;
         (of.start, of.seed) = (
@@ -410,7 +410,7 @@ impl<'s> Explorer<'s> {
         );
         pages.interpreter.asks_sources = true;
         pages.asks_writes = true;
-        let heap = renderer_page::heap(ceiling);
+        let heap = renderer_page::heap(most / 2);
         let mut world = World::new(&heap);
         let empty = world.fork();
         pages.open(&mut world, visit);
@@ -435,6 +435,7 @@ impl<'s> Explorer<'s> {
             world,
             empty: None,
             heap,
+            beside: most / 8 * 3,
             first: Some(kept),
             visit: Some(first.into()),
             had_visit: false,
@@ -540,8 +541,26 @@ impl<'s> Explorer<'s> {
         self.spent + BESIDE
     }
 
+    /// Whether the paths that wait take all that they may beside their worlds. The worlds go where memory is short, and are made again; but
+    /// what makes them again stays, and there is more of it with each path. A program that counts what it takes, as [`Counting`] does,
+    /// comes to its end here and not where the system refuses it the next byte.
+    ///
+    /// Residual: the answers and texts of a path have no place but memory. The diff that gives the zone's store those of the paths that
+    /// stand last has the page go on; until then it ends with `Waits::Full` while paths wait.
+    ///
+    /// [`Counting`]: renderer_heap::Counting
+    fn is_full(&self) -> bool {
+        // The person's visit is one path, which nobody ends.
+        self.person.is_none()
+            && renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
+        if self.is_full() {
+            self.spent = 0;
+            return Waits::Full;
+        }
         let mut work = Work::new(quantum);
         self.had_visit = self.visit.is_some() && (!self.had_visit || self.queue.is_empty());
         let next = match self.had_visit {

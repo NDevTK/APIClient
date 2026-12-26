@@ -89,7 +89,7 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
 fn check(source: &str, server: Server, printed: &[&[&str]], asked: &[&str]) -> usize {
     let mut lost = 0;
     for late in [false, true] {
-        let run = run(source, server, late, 1 << 32);
+        let run = run(source, server, late, 1 << 33);
         assert_eq!(run.printed, printed, "{late}: {source}");
         assert_eq!(run.asked, asked, "{late}: {source}");
         lost = run.lost;
@@ -110,7 +110,7 @@ fn an_answer_comes_when_it_took_its_time() {
 fn an_answer_is_every_path_s_that_asked_the_same() {
     let source = "if (name === 'a') print('true'); else print('false');
         fetch('one').then(r => { print(r.status); return fetch('one'); }).then(r => print(r.ok));";
-    let run = run(source, echo, false, 1 << 32);
+    let run = run(source, echo, false, 1 << 33);
     for first in ["false", "true"] {
         let printed = vec![first.to_owned(), "200".to_owned(), "true".to_owned()];
         assert!(run.printed.contains(&printed), "{:?}", run.printed);
@@ -156,8 +156,8 @@ fn worlds_that_are_made_again_have_their_answers() {
         })
     };
     let (free, short) = (
-        run(source, all, false, 1 << 32),
-        run(source, all, true, 1 << 26),
+        run(source, all, false, 1 << 33),
+        run(source, all, true, 1 << 27),
     );
     assert!(free.printed.len() >= 8, "{:?}", free.printed);
     assert_eq!(free.printed, short.printed);

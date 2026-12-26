@@ -19,6 +19,10 @@ fn whole(runs: &Runs) -> String {
     texts.collect()
 }
 
+/// It ends as the product does where memory ends.
+#[global_allocator]
+static MEMORY: renderer_heap::Counting = renderer_heap::Counting;
+
 fn main() {
     let mut given = std::env::args().skip(1);
     let file = given.next().expect("a file");
@@ -54,6 +58,10 @@ fn main() {
         let asks = explorer.asks();
         let is_idle =
             asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Answers | Waits::Again(4..));
+        if waits == Waits::Full {
+            println!("its paths take all memory at {done}");
+            break;
+        }
         for ask in asks {
             let body = files
                 .get(&ask.sent.address)

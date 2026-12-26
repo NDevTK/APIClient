@@ -1,8 +1,8 @@
-//! What the paths that wait take of the program's memory.
+//! What the paths that wait take of the program's memory, and what comes of a page that has more of them than there is memory for.
 
 use renderer_heap::{Counting, taken};
 use renderer_page::Visit;
-use renderer_solver::Explorer;
+use renderer_solver::{Explorer, Waits};
 
 #[global_allocator]
 static MEMORY: Counting = Counting;
@@ -35,4 +35,22 @@ fn an_arm_takes_what_it_adds() {
         many < few * 2,
         "{many} bytes for one behind 1000 sources, {few} behind 10"
     );
+}
+
+#[test]
+fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
+    let store = renderer_page::store();
+    let source = "var h = unknown('h', ''); if (h === 'first') print('found');
+        for (var i = 0; ; i++) if (h === 'a' + i) print(i);";
+    let markup = format!("<script>{source}</script>");
+    let mut explorer = Explorer::within(1 << 26, &store, &markup, &Visit::of(&[]));
+    let mut turns = 0;
+    while explorer.turn(1000) != Waits::Full {
+        turns += 1;
+    }
+    let found = explorer.counts.solved;
+    println!("{turns} turns, {found} arms that a text was found for");
+    assert!(found > 0);
+    assert_eq!(explorer.turn(1000), Waits::Full);
+    assert_eq!((explorer.spent(), explorer.counts.solved), (0, found));
 }

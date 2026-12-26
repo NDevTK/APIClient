@@ -96,6 +96,8 @@ pub enum Standing {
     Gone,
     /// It was ended for the room it held.
     Paused,
+    /// It ended with more paths left than there is memory for.
+    Full,
     /// It has nothing left that leads anywhere.
     Done,
 }
@@ -165,6 +167,8 @@ struct Visited {
     asked: BTreeMap<u32, AskedFor>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
+    /// Whether the solver ended for want of memory.
+    is_full: bool,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -458,6 +462,7 @@ impl Solving {
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
             is_told: false,
+            is_full: false,
         };
         self.last += 1;
         self.pages.insert(PageId(self.last), new);
@@ -686,6 +691,7 @@ impl Solving {
                 true => Standing::Done,
                 false => Standing::Works,
             },
+            _ if page.is_some_and(|page| page.is_full) => Standing::Full,
             _ => Standing::Gone,
         }
     }
@@ -802,6 +808,12 @@ impl Visited {
                 if is_visits && let Waits::Time { at } = waits {
                     // It took longer than that already.
                     self.began += Instant::now().saturating_duration_since(self.moment(at));
+                }
+                if waits == Waits::Memory {
+                    self.is_full |= !is_visits;
+                    let worker = self.worker(is_visits).as_mut().expect("just seen");
+                    worker.end();
+                    return Some("its paths take all the memory that there is for them".into());
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 let has_all = inputs == worker.inputs;

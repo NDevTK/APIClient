@@ -137,6 +137,11 @@ fn data_limit() -> libc::rlimit {
     own
 }
 
+/// How much private memory this process may commit.
+pub(crate) fn own_limit() -> Option<u64> {
+    Some(data_limit().rlim_cur)
+}
+
 /// What `start` starts, under a soft RLIMIT_DATA of `bytes`, which it inherits from this process, given it for that alone.
 fn within<T>(bytes: u64, start: impl FnOnce() -> T) -> T {
     let set = |r: &libc::rlimit| {
@@ -172,7 +177,7 @@ pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process,
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
     lockdown::lockdown(
         kept(role),
-        role == Role::Renderer,
+        crate::data_size_limit(role, platform::machine_memory()),
         &landlock::Grants {
             read,
             tcp_connect: false,

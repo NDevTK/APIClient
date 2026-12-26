@@ -29,6 +29,7 @@ pub use breakout::breakouts;
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use person::{Input, Typed};
+pub use renderer_heap::Counting;
 pub use renderer_page::picture::Picture;
 pub use renderer_page::{
     Act, Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Images,

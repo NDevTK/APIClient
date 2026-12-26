@@ -48,6 +48,11 @@ impl Heap {
         self.arena.used()
     }
 
+    /// The bytes that it took from the system for blocks and nodes.
+    pub fn taken(&self) -> usize {
+        self.arena.taken()
+    }
+
     /// Whether there is memory for another step of each world that runs. Where there is none after `Mem::full` made a world
     /// rest and `World::collect` traced it, worlds have to go before any goes on, or the instance ends and says so.
     pub fn has_room(&self) -> bool {

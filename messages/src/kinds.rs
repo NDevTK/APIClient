@@ -256,5 +256,7 @@ choice! {
         Acts { behind: u32, } = 5,
         /// The moment at which the visit does something by itself, in milliseconds since the page began.
         Time { at: u32, } = 6,
+        /// More memory than there is for its paths: none goes on.
+        Memory = 7,
     }
 }

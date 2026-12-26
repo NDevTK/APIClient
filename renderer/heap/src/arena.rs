@@ -253,6 +253,11 @@ impl Arena {
         pool.taken() + self.beside.load(Relaxed) + self.reserve <= self.ceiling + free
     }
 
+    /// Bytes taken from the system for units.
+    pub fn taken(&self) -> usize {
+        self.pool().taken()
+    }
+
     /// Counts `more` bytes beside the units, and `less` no more.
     pub fn count_beside(&self, more: usize, less: usize) {
         self.beside.fetch_add(more, Relaxed);
@@ -287,12 +292,6 @@ impl Arena {
         let used =
             |class| (pool.chunks[class] * units(class) - pool.free[class].len()) * cost(class);
         (1..=WHOLE).map(used).sum()
-    }
-
-    /// Bytes taken from the system for units.
-    #[cfg(test)]
-    fn taken(&self) -> usize {
-        self.pool().taken()
     }
 }
 

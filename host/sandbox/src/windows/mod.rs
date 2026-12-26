@@ -270,6 +270,11 @@ fn channel() -> Stream {
     Stream(unsafe { OwnedHandle::from_raw_handle(h) })
 }
 
+/// How much private memory this process may commit. The job's limit is far above what a machine has (policy.rs).
+pub(crate) fn own_limit() -> Option<u64> {
+    None
+}
+
 /// The program's side of its role's policy, in the order of target_services.cc's LowerToken: the token lowered, the
 /// handles opened under the token it started with closed, then the mitigations its start-up would not survive.
 /// Answers its end of the channel, taken first. `read` is the spawner's `Spec::read`, which it granted: each is

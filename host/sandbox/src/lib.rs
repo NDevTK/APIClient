@@ -296,6 +296,7 @@ pub struct Locked {
     role: Role,
     channel: Option<Channel>,
     region: Option<Region>,
+    memory: u64,
 }
 
 /// Proof that the role's final policy is in force on every thread.
@@ -309,11 +310,26 @@ pub struct Sealed {
 pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
     // Before anything confines the process, which has no other object of the kind afterwards.
     let region = backend::take_region();
+    let machine = backend::platform::machine_memory();
     let stream = backend::lockdown(role, read);
+    let limit = backend::own_limit().unwrap_or(u64::MAX);
     Locked {
         role,
         channel: Some(Channel(stream)),
         region,
+        memory: data_size_limit(role, machine).min(limit).min(machine),
+    }
+}
+
+/// The most private memory that a program may commit on a machine with so much: SandboxLinux's GetProcessDataSizeLimit at Chromium
+/// 159.0.8154.112. A renderer has 8 GiB, 16 where the machine holds more than that and 32 where it holds more than 32; any other 4.
+fn data_size_limit(role: Role, machine: u64) -> u64 {
+    const GIB: u64 = 1 << 30;
+    match (role, machine / GIB) {
+        (Role::Network | Role::Fonts, _) => 4 * GIB,
+        (Role::Renderer, 32..) => 32 * GIB,
+        (Role::Renderer, 16..) => 16 * GIB,
+        (Role::Renderer, _) => 8 * GIB,
     }
 }
 
@@ -328,6 +344,11 @@ impl Locked {
     /// The memory that the spawner shares with it, where it does; taken once.
     pub fn region(&mut self) -> Option<Region> {
         self.region.take()
+    }
+
+    /// How much private memory this process may count on in bytes: what its limit allows, and no more than the machine has.
+    pub fn memory(&self) -> u64 {
+        self.memory
     }
 
     /// Puts the role's final policy in force on every thread; nothing after it leaves the sandbox.

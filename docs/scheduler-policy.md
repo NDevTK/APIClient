@@ -23,7 +23,7 @@ A path from the page's start is there for no arm, and stands by the turns that i
 
 Each step of the order is of the logarithm of how many wait, so an arm's turns are counted for the arm alone. An order by the turns of an arm beside each other arm of its path found a request that needs two parameters after 137 turns, where this one takes 323; on the saved sites it was level, and it had to look at every item again as the counts rose, which was two thirds of the time on a page of short turns.
 
-**Acts of others are done where the page waits for its own clock** a second after it was loaded or after the act before, by that clock, and then after two seconds, four, and so on, and where it has nothing left to do. There one more path goes on with one of the messages and clicks that the page takes, whose arm was served least, and leaves the others to the next. The second is a placeholder. Where the first pause of the page was taken instead, linear.app was clicked at all its 57 kinds of element before its scripts had taken up its markup, and nothing came of it. The doubling keeps the acts of a page whose timers never end to a share of its paths.
+**Acts of others are done where the page waits for its own clock** a second after it was loaded or after the act before, by that clock, and then after two seconds, four, and so on, and where it has nothing left to do. There one more path goes on with one of the messages and clicks that the page takes, whose arm was served least, and leaves the others to the next. The second is a placeholder; what settles it is when the last listener of a load stands on the live pages, by their own clocks. Where the first pause of the page was taken instead, linear.app was clicked at all its 57 kinds of element before its scripts had taken up its markup, and nothing came of it. The doubling keeps the acts of a page whose timers never end to a share of its paths.
 
 Evidence (`renderer/solver/examples/explore.rs`, turns of 1,000 as in the product, one run each, 2026-12-26, pages saved from the sites, replies to linear.app's requests written by hand). "Before" is the same order with the acts behind all that the page does by itself: none ever had a turn.
 
@@ -34,7 +34,7 @@ Evidence (`renderer/solver/examples/explore.rs`, turns of 1,000 as in the produc
 | react.dev | 60 | 33 of 33 | 2,704, 2,676 | 62, 68 |
 | linear.app | 200 | 56 of 56 | 4,316, 4,586 | 353, 360 |
 
-Every address of a run before is in the one with acts. The first proof on a saved page of the Firing Range came at less work on 30 of the 35 that have one, and later on the five that check an origin or a referrer, where names of attacker.test are tried before others: at 238,000 units for 162,000 at the most.
+Every address of a run before is in the one with acts. How many of them no visit asks for is another count, and small where a visit asks for much: of linear.app's at 175M they are eight, five scripts and three addresses of calls and pages, since the live page asks for the others by itself. The first proof on a saved page of the Firing Range came at less work on 30 of the 35 that have one, and later on the five that check an origin or a referrer, where names of attacker.test are tried before others: at 238,000 units for 162,000 at the most.
 
 By age alone a request that needs two parameters at once was not made within 8M of work and one behind a loop over a list of 500 rows not within 30M; by the arms they came after 323 turns and at 0.3M.
 
@@ -42,7 +42,7 @@ By age alone a request that needs two parameters at once was not made within 8M 
 
 **A text that led astray twice** has its search go on behind all of these.
 
-**Where memory is short** the last in this order lets its world go first, and is made again from its answers when its turn comes.
+**Where memory is short** the last in this order lets its world go first, and is made again from its answers when its turn comes. What makes it again stays in memory: the texts and the answers, of which paths share what they have in common. Where that takes more than there is for it (`Explorer::within` shares out what the sandbox allows the process), the solver of the page ends, what it found stays, and the panel says why it ended.
 
 A new function and a new request count for one turn alone, and a finding for nothing beyond its place. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
 
