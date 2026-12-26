@@ -2,7 +2,7 @@
 // bodyless DELETE and POST, a POST with a body, and a cross-origin PUT with a page field `X-A` (preflighted), then `/end`. Chrome
 // loads it headed from a fresh profile (chrome_launch.mjs), then apiclient-host --seed loads it, on the same
 // port, and each request's head (Node's rawHeaders: names as sent, in order, with their values) is compared
-// between the two. Chrome's `/favicon.ico` has no host counterpart and is not compared.
+// between the two, that of the page's icon too.
 //
 //   node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
@@ -15,7 +15,7 @@ const args = hostArguments('wire_h1_native.mjs', ['chrome', 'host']);
 let port = 0;
 let run = null;
 const server = createServer((req, res) => {
-  if (run && req.url !== '/favicon.ico') run.push([`${req.method} ${req.url}`, req.rawHeaders]);
+  if (run) run.push([`${req.method} ${req.url}`, req.rawHeaders]);
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'DELETE, PUT',
                  'Access-Control-Allow-Headers': 'x-a', 'Cache-Control': 'no-store' };
   if (req.url === '/') {
@@ -33,7 +33,7 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 port = server.address().port;
 const seed = `http://127.0.0.1:${port}/`;
-const ended = () => run.some(([k]) => k === 'GET /end');
+const ended = () => ['GET /end', 'GET /favicon.ico'].every((of) => run.some(([k]) => k === of));
 
 const chrome = [];
 run = chrome;

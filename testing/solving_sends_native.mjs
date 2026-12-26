@@ -48,11 +48,11 @@ const session = await hostSession(args, seed, {
 });
 server.close();
 
-const what = asked.map((r) => r.what), of = (name) => asked.find((r) => r.what === name);
+const ICON = 'GET /favicon.ico', all = asked.map((r) => r.what), what = all.filter((r) => r !== ICON), of = (name) => asked.find((r) => r.what === name);
 const item = of('POST /api/items'), me = of('GET /api/me'), waited = item && me ? item.at - me.at : 0;
 report([
   ['control: the solver composed what the visit does not send', composed.size > 0, [...composed].join('; ') || 'nothing'],
-  ['the server was asked what the page does on a visit, in order, and nothing else', JSON.stringify(what) === JSON.stringify(VISIT), what.join(', ')],
+  ['the server was asked what the page does on a visit, in order, for its icon once, and nothing else', JSON.stringify(what) === JSON.stringify(VISIT) && all.length === VISIT.length + 1, all.join(', ')],
   ['each request carries the cookie of the answers before it', asked.slice(1).every((r) => /\bsession=s1\b/.test(r.cookie)), asked.map((r) => r.cookie || '-').join(', ')],
   ['a body holds what the reply before it said', item?.body === '{"of":7,"n":1}', item?.body],
   ['a request behind a timer leaves no sooner than its time', waited >= 700, `${waited} ms`],

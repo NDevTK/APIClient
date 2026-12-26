@@ -35,6 +35,7 @@ mod screen;
 mod send_form;
 mod session;
 mod solving;
+mod tab_icon;
 mod text_edit;
 mod text_filter;
 mod ui;

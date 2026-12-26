@@ -38,6 +38,7 @@ const SIZED = `<!doctype html><title>sized</title><style>body { margin: 0 } div 
 addEventListener('resize', () => fetch('/width?' + innerWidth + matchMedia('(max-width: 800px)').matches));</script>`;
 const asked = [];
 const server = createServer((req, res) => {
+  if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
   asked.push({ what: `${req.method} ${req.url}`, cache: req.headers['cache-control'] ?? '' });
   if (req.url === '/pixel.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(png(IMAGES[0])); }
   const page = { '/': FIRST, '/second': '<!doctype html><title>second</title><p>second', '/tall': TALL, '/parts': PARTS, '/sized': SIZED }[req.url];
@@ -112,7 +113,7 @@ const sized = [pixel('narrow', 100, 300), pixel('whole', 600, 300), pixel('whole
 const images = [25, 75].map((y) => pixel('top', 225, 44 + y)).join(', ');
 const kept = readFileSync(join(dir, 'profile', 'Default', 'Panel Width'), 'utf8').trim().split('\n').pop();
 rmSync(dir, { recursive: true, force: true });
-const visits = first.asked.filter((r) => r !== 'GET /favicon.ico' && !r.startsWith('GET /width'));
+const visits = first.asked.filter((r) => !r.startsWith('GET /width'));
 const widths = first.asked.filter((r) => r.startsWith('GET /width')).map((r) => r.slice(11));
 report([
   ['the first session ends with status 0', first.code === 0, `status ${first.code}`],
