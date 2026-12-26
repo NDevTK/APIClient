@@ -1312,3 +1312,19 @@ fn an_unknown_text_is_split_at_any_text() {
         &[("a,b,c", "2 0"), ("", "1 0")],
     );
 }
+
+/// Which of an array's functions or objects an unknown number names is asked, since each does its own.
+#[test]
+fn an_object_under_an_unknown_number_is_solved() {
+    leads(
+        "var n = unknown('h', 'a').length;
+        var f = [() => print('zero'), x => print('one', x)][n]; if (f) f(2);
+        class A { constructor(x) { this.x = x; } } var C = [A, A][n]; print(C ? new C(3).x : 'none');",
+        &[("", "zero / 3"), ("a", "one 2 / 3"), ("aa", "none")],
+    );
+    check(
+        "var h = unknown('h', 'a'); print([5, 6, 7][h.length]);",
+        &[("a", "unknown() 6")],
+        0,
+    );
+}

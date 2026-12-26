@@ -5,7 +5,9 @@ use crate::gradient::Shades;
 use crate::image::Made;
 use crate::lanes::{Lanes, Once, lanes};
 use crate::path::Area;
+use crate::repeat;
 use crate::rows::Sink;
+use crate::shadow;
 
 /// Red, green, blue and alpha of eight bits, the first three multiplied by the last.
 pub type Pixel = [u8; 4];
@@ -55,6 +57,8 @@ pub enum Ink<'s> {
     /// With what is left of its alpha.
     Shades(&'s Shades, f32),
     Image(&'s Made),
+    Repeated(&'s repeat::Made),
+    Shadow(&'s shadow::Made),
 }
 
 /// The product of two numbers of 255 parts, rounded.
@@ -265,6 +269,17 @@ impl Painter<'_> {
                     false => lay_turned(&own, cover, pixels),
                 }
             }
+            Ink::Repeated(made) => {
+                let mut own = vec![[0; 4]; pixels.len()];
+                made.row([left - self.origin[0], y - self.origin[1]], &mut own);
+                lay_row(&own, cover, pixels);
+            }
+            Ink::Shadow(made) => {
+                let y = y - self.origin[1];
+                for (x, pixel) in (left - self.origin[0]..).zip(pixels) {
+                    mask_one(made.color, product(made.at(x, y), cover), pixel);
+                }
+            }
             Ink::Shades(shades, alpha) => {
                 let shading = Shading {
                     shades,
@@ -336,15 +351,12 @@ impl Sink for Painter<'_> {
         }
     }
 
-    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]) {
+    fn one(&mut self, x: i32, y: i32, cover: u8) {
         let Ink::Flat(color) = self.ink else {
-            return self.row(x, y, &cover);
+            return self.row(x, y, &[cover]);
         };
-        if let Some((x, y, cover)) = self.part(x, y, &cover) {
-            let pixels = self.tile.row(y, x, x + cover.len() as i32);
-            for (pixel, cover) in pixels.iter_mut().zip(cover) {
-                cover_one(color, *cover, pixel);
-            }
+        if let Some((x, y, _)) = self.part(x, y, &[cover]) {
+            cover_one(color, cover, &mut self.tile.row(y, x, x + 1)[0]);
         }
     }
 }

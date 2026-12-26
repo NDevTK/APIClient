@@ -12,8 +12,8 @@ pub trait Sink {
     }
     /// The same coverage for a rectangle.
     fn block(&mut self, area: Area, cover: u8);
-    /// Two pixels beside each other, which Skia blends with a formula of their own.
-    fn pair(&mut self, x: i32, y: i32, cover: [u8; 2]);
+    /// One of two pixels beside each other, which Skia blends with a formula of their own.
+    fn one(&mut self, x: i32, y: i32, cover: u8);
 }
 
 /// How the pieces of a row are summed.
@@ -264,7 +264,11 @@ impl Rows<'_> {
     fn pair(&mut self, of: &Trapezoid, x: i32, cover: [u8; 2]) {
         if self.is_direct(of) && self.sum != Sum::Small {
             match self.pairs {
-                true => self.direct(of.y).pair(x, of.y, cover),
+                true => {
+                    let sink = self.direct(of.y);
+                    sink.one(x, of.y, cover[0]);
+                    sink.one(x + 1, of.y, cover[1]);
+                }
                 false => self.direct(of.y).row(x, of.y, &cover),
             }
         } else {

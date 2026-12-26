@@ -1701,7 +1701,8 @@ impl<'s> Interpreter<'s> {
                     let quick =
                         quick.filter(|_| r.is_none_or(|r| !self.leaves_realm(mem, mem.get(r))));
                     let (Some(r), Some(called)) = (r, quick) else {
-                        if !is_constructor(self, mem, callee) {
+                        // Whether an unknown is one is seen as it is called.
+                        if as_unknown(callee).is_none() && !is_constructor(self, mem, callee) {
                             let name = self.callee_text(mem, running(mem, frame), pc as u32 - 1);
                             let name = name.unwrap_or_else(|| self.show(mem, callee));
                             type_error!("{name} is not a constructor");

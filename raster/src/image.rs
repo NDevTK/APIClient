@@ -131,7 +131,7 @@ impl Pixels {
         Pixels { size, pixels }
     }
 
-    fn at(&self, x: i32, y: i32) -> Pixel {
+    pub(crate) fn at(&self, x: i32, y: i32) -> Pixel {
         self.pixels[y as usize * self.size[0] as usize + x as usize]
     }
 

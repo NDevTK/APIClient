@@ -10,7 +10,7 @@ use crate::map::Map;
 use crate::measure;
 use crate::object::{Accessor, Class, Environment, Object, ObjectValue, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
-use crate::property::{Descriptor, Got, Key, Property, Put};
+use crate::property::{Descriptor, Got, Key, Property, Put, elements};
 use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
 use crate::store::{
@@ -399,12 +399,28 @@ impl Interpreter<'_> {
                 return self.property_of_unknown(mem, from, of);
             }
         }
-        if let (Some(_), Some((_, example))) = (from.as_object(), known)
-            && text::is_text(example)
+        if let (Some(r), Some((_, example))) = (from.as_object(), known)
+            && (text::is_text(example) || self.has_objects(mem, r, example))
         {
             return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
         }
         Ok(self.item_by_example(mem, from, key))
+    }
+
+    /// Whether the element at `index` or the first one is an object. Which of the objects an unknown number names is asked, since each is itself;
+    /// of other values the one there is an unknown made of the number, as a table of a cipher gives them.
+    fn has_objects(&self, mem: &Mem, r: Ref<Object>, index: Value) -> bool {
+        let Some(elements) = elements(mem, r).filter(|_| index.as_number().is_some()) else {
+            return false;
+        };
+        let elements = mem.get(elements);
+        if elements.sparse.some().is_some() {
+            return false;
+        }
+        let list = elements.list;
+        let at = index.as_int().and_then(|at| u32::try_from(at).ok());
+        let is_object = |at: u32| list.get(mem, at).is_some_and(|v| v.as_object().is_some());
+        at.is_some_and(is_object) || is_object(0)
     }
 
     /// Whether `from` stands in a JSON text whose value there has no such property, so that another may be what the page expects.
