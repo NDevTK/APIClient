@@ -24,6 +24,7 @@ use renderer_js::object::ObjectValue;
 use renderer_js::store::Name;
 use renderer_js::text;
 use renderer_layout::fragment::Point;
+use renderer_layout::stacking::stacks;
 use renderer_layout::style::{Overflow, length, word, words};
 use renderer_layout::unit::LayoutUnit;
 
@@ -827,6 +828,40 @@ pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
         let around = around.find(|r| view.own(*r).is_some())?;
         let at = view.rect(around);
         Some([at[0], at[1]])
+    })?;
+    Ok(found.flatten())
+}
+
+/// The corner on the page of the box that `MouseEvent.layerX` of an event for this node counts from, if there is one.
+pub fn layer_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
+    let is_document = s.mem.get(r).is_a(Kind::Document);
+    let found = asked(s, r, |view| {
+        let scrolled = view.window().at.map(LayoutUnit::pixels);
+        if is_document {
+            return Some(scrolled);
+        }
+        if !view.is_shown(r) {
+            return None;
+        }
+        let is_layer = |r: &Ref<Node>| {
+            let style = view.style(*r);
+            let position = word(&style, "position");
+            let mut above = view.around(*r).map(|r| view.style(r));
+            let above = above.find(|style| word(style, "display") != "contents");
+            let is_item = above.is_some_and(|style| {
+                let display = word(&style, "display");
+                display.contains("flex") || display.contains("grid")
+            });
+            let has_level = position != "static" || is_item;
+            let is_out = matches!(position, "fixed" | "sticky");
+            let level = stacks(view.laid().store, &style, has_level, is_out);
+            position != "static" || level.is_some()
+        };
+        let own = |r| std::iter::once(r).chain(view.around(r));
+        let layer = own(r).filter(|r| view.is_shown(*r)).find(is_layer)?;
+        // Chrome 159 counts one in a line from the box around the line.
+        let at = view.rect(own(layer).find(|r| view.own(*r).is_some())?);
+        Some([0, 1].map(|axis| at[axis] + scrolled[axis]))
     })?;
     Ok(found.flatten())
 }

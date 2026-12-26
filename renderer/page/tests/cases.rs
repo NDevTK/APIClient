@@ -557,6 +557,11 @@ fn expressions_find_what_they_do_in_chrome() {
 }
 
 #[test]
+fn events_say_where_they_are_in_a_layer_as_in_chrome() {
+    check("layer");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }

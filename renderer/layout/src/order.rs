@@ -338,7 +338,7 @@ impl Walk {
         let is_positioned = position != Position::Static;
         // css-flexbox-1 §4.3 Flex Item Z-Ordering: a `z-index` applies to an item that is not positioned as well.
         let has_level = is_positioned || matches!(of, Of::Flexed(_));
-        let level = style.and_then(|style| stacks(style, has_level, is_out(position)));
+        let level = style.and_then(|style| stacks(laid.store, style, has_level, is_out(position)));
         let new = self.context.groups.len() as u32;
         let (inside, atomic) = match level {
             Some(level) => {

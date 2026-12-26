@@ -1,6 +1,7 @@
 //! What of a style says in which order its box is painted, and whether it is seen.
 
 use crate::style::Position;
+use renderer_content::store::Store;
 use renderer_css::grammar::Grammar;
 use renderer_css::style::{Computed, Style};
 use renderer_css::value::Item;
@@ -18,7 +19,7 @@ pub fn opacity(style: &Style) -> f64 {
 
 /// The properties that make a stacking context by any value but this one: css-transforms-1 §3, css-transforms-2 §8, filter-effects-1 §5,
 /// css-masking-1 §4 and §5, compositing-1 §3.4.
-const PLAIN: [(&str, &str); 13] = [
+const PLAIN: [(&str, &str); 14] = [
     ("backdrop-filter", "none"),
     ("clip-path", "none"),
     ("filter", "none"),
@@ -30,6 +31,7 @@ const PLAIN: [(&str, &str); 13] = [
     ("rotate", "none"),
     ("scale", "none"),
     ("transform", "none"),
+    ("transform-style", "flat"),
     ("translate", "none"),
     ("view-transition-name", "none"),
 ];
@@ -42,12 +44,53 @@ pub fn is(value: &Computed, word: &str) -> bool {
     }
 }
 
+/// Those beside `PLAIN` that css-will-change-1 §3 has make one as `will-change` names them, in Chrome 159, which leaves out `z-index`.
+const CHANGES: [&str; 11] = [
+    "contain",
+    "mask",
+    "offset",
+    "offset-position",
+    "opacity",
+    "position",
+    "-webkit-filter",
+    "-webkit-mask",
+    "-webkit-mask-box-image",
+    "-webkit-mask-image",
+    "-webkit-transform",
+];
+
+fn will_stack(store: &Store, style: &Style) -> bool {
+    let named = |item: &Item| match item {
+        Item::Ident(name) => {
+            let name = store.text(*name).to_string();
+            let is = |of: &str| name.eq_ignore_ascii_case(of);
+            PLAIN.iter().any(|(of, _)| is(of)) || CHANGES.iter().any(|of| is(of))
+        }
+        _ => false,
+    };
+    style.named("will-change").items().iter().any(named)
+}
+
+/// css-contain-2 §3.3 Layout Containment and §3.4 Paint Containment.
+fn is_contained(style: &Style) -> bool {
+    let keywords = &Grammar::get().keywords;
+    let contains = |item: &Item| match item {
+        Item::Keyword(own) => {
+            matches!(
+                keywords.name(*own),
+                "strict" | "content" | "layout" | "paint"
+            )
+        }
+        _ => false,
+    };
+    style.named("contain").items().iter().any(contains)
+}
+
 /// CSS 2 §9.9.1 Specifying the stack level: the level of the stacking context that a box makes, or none where it makes none.
-///
-/// Residual. Not covered: `will-change` and `contain`, which make one as well. The next diff builds: the lists of css-will-change-1 §3
-/// and css-contain-2 §3.4. Absence shows as: a box under another that Chrome has above it.
-pub fn stacks(style: &Style, is_positioned: bool, is_fixed: bool) -> Option<i32> {
-    let is_plain = PLAIN.iter().all(|(name, none)| is(style.named(name), none));
+pub fn stacks(store: &Store, style: &Style, is_positioned: bool, is_fixed: bool) -> Option<i32> {
+    let is_plain = PLAIN.iter().all(|(name, none)| is(style.named(name), none))
+        && !is_contained(style)
+        && !will_stack(store, style);
     let level = level(style).filter(|_| is_positioned);
     let stacks = !is_plain || is_fixed || opacity(style) < 1.0 || level.is_some();
     stacks.then_some(level.unwrap_or(0))
