@@ -1,8 +1,5 @@
-//! BoringSSL's crypto/fipsmodule/sha: SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4), and internal.h's
-//! choice of the assembly paths each CPU runs, here core::arch intrinsics in asm/.
+//! BoringSSL's crypto/fipsmodule/sha at 7968531b: SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4).
 
-pub(crate) mod asm;
-mod internal;
 pub mod sha1;
 pub mod sha256;
 pub mod sha512;
@@ -12,6 +9,7 @@ mod tests {
     use super::sha1::{ShaCtx, sha1};
     use super::sha256::{Sha256Ctx, sha256};
     use super::sha512::{Sha512Ctx, sha384, sha512};
+    use crate::asm::sha::Path;
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|b| format!("{b:02x}")).collect()
@@ -131,7 +129,7 @@ mod tests {
     }
 
     /// The padding boundaries: messages of every length around one and two blocks, fed whole and split at
-    /// every offset, agree with each other (the CAVP vectors in vectors.rs fix their values).
+    /// every offset, agree with each other (the CAVP vectors that host/net_stack reads fix their values).
     #[test]
     fn split_updates_agree() {
         let msg: Vec<u8> = (0..300u32).map(|i| (i * 131 + 7) as u8).collect();
@@ -176,116 +174,41 @@ mod tests {
     /// CPU has must also leave the state the portable block function leaves, from a state not the initial
     /// one, on those counts and on odd ones.
     fn agrees<W: Copy + PartialEq + core::fmt::Debug, const N: usize, const B: usize>(
-        paths: &[Entry<W, N, B>],
+        paths: &[Path<W, N, B>],
         nohw: fn(&mut [W; N], &[[u8; B]]),
         state: [W; N],
     ) -> usize {
         let mut ran = 0;
-        for &(name, _, path) in paths.iter().filter(|p| p.1) {
+        for path in paths {
             for (n, seed) in [(1, 1), (2, 2), (3, 3), (4, 4), (8, 5), (17, 6)] {
                 let data = pseudorandom(n * B, seed);
                 let blocks = data.as_chunks::<B>().0;
                 let (mut want, mut got) = (state, state);
                 nohw(&mut want, blocks);
-                // SAFETY: the path's capability predicate, checked by the filter, holds on this CPU.
-                unsafe { path(&mut got, blocks) };
-                assert_eq!(got, want, "{name} on {n} blocks");
+                if !path.run(&mut got, blocks) {
+                    break;
+                }
+                assert_eq!(got, want, "{} on {n} blocks", path.name);
+                ran += 1;
             }
-            ran += 1;
         }
         ran
     }
 
-    /// A block function a CPU may lack.
-    type Path<W, const N: usize, const B: usize> = unsafe fn(&mut [W; N], &[[u8; B]]);
-    /// A path's name, whether this CPU has it, and its block function.
-    type Entry<W, const N: usize, const B: usize> = (&'static str, bool, Path<W, N, B>);
-
     #[test]
     fn hardware_paths_agree_with_nohw() {
-        #[cfg(target_arch = "aarch64")]
-        use super::asm::{sha1_armv8 as sha1_asm, sha512_armv8 as sha2_asm};
-        #[cfg(target_arch = "x86_64")]
-        use super::asm::{sha1_x86_64 as sha1_asm, sha512_x86_64 as sha2_asm};
-        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-        use super::internal::*;
         use super::sha1::sha1_block_data_order_nohw;
         use super::sha256::sha256_block_data_order_nohw;
         use super::sha512::sha512_block_data_order_nohw;
-
-        #[cfg(target_arch = "x86_64")]
-        let sha1_paths: &[Entry<u32, 5, 64>] = &[
-            (
-                "sha1 hw",
-                sha1_hw_capable(),
-                sha1_asm::sha1_block_data_order_hw,
-            ),
-            (
-                "sha1 avx2",
-                sha1_avx2_capable(),
-                sha1_asm::sha1_block_data_order_avx2,
-            ),
-            (
-                "sha1 avx",
-                sha1_avx_capable(),
-                sha1_asm::sha1_block_data_order_avx,
-            ),
-            (
-                "sha1 ssse3",
-                sha1_ssse3_capable(),
-                sha1_asm::sha1_block_data_order_ssse3,
-            ),
-        ];
-        #[cfg(target_arch = "x86_64")]
-        let sha256_paths: &[Entry<u32, 8, 64>] = &[
-            (
-                "sha256 hw",
-                sha256_hw_capable(),
-                sha2_asm::sha256_block_data_order_hw,
-            ),
-            (
-                "sha256 avx",
-                sha256_avx_capable(),
-                sha2_asm::sha256_block_data_order_avx,
-            ),
-            (
-                "sha256 ssse3",
-                sha256_ssse3_capable(),
-                sha2_asm::sha256_block_data_order_ssse3,
-            ),
-        ];
-        #[cfg(target_arch = "x86_64")]
-        let sha512_paths: &[Entry<u64, 8, 128>] = &[(
-            "sha512 avx",
-            sha512_avx_capable(),
-            sha2_asm::sha512_block_data_order_avx,
-        )];
-        #[cfg(target_arch = "aarch64")]
-        let sha1_paths: &[Entry<u32, 5, 64>] = &[(
-            "sha1 hw",
-            sha1_hw_capable(),
-            sha1_asm::sha1_block_data_order_hw,
-        )];
-        #[cfg(target_arch = "aarch64")]
-        let sha256_paths: &[Entry<u32, 8, 64>] = &[(
-            "sha256 hw",
-            sha256_hw_capable(),
-            sha2_asm::sha256_block_data_order_hw,
-        )];
-        #[cfg(target_arch = "aarch64")]
-        let sha512_paths: &[Entry<u64, 8, 128>] = &[(
-            "sha512 hw",
-            sha512_hw_capable(),
-            sha2_asm::sha512_block_data_order_hw,
-        )];
+        use crate::asm::sha as asm;
 
         let s1: [u32; 5] = core::array::from_fn(|i| 0x9e3779b9u32.wrapping_mul(i as u32 + 1));
         let s256: [u32; 8] = core::array::from_fn(|i| 0x7f4a7c15u32.wrapping_mul(i as u32 + 3));
         let s512: [u64; 8] =
             core::array::from_fn(|i| 0x9e3779b97f4a7c15u64.wrapping_mul(i as u64 + 5));
-        let ran = agrees(sha1_paths, sha1_block_data_order_nohw, s1)
-            + agrees(sha256_paths, sha256_block_data_order_nohw, s256)
-            + agrees(sha512_paths, sha512_block_data_order_nohw, s512);
-        println!("{ran} hardware paths agree with the portable block functions");
+        let ran = agrees(&asm::SHA1, sha1_block_data_order_nohw, s1)
+            + agrees(&asm::SHA256, sha256_block_data_order_nohw, s256)
+            + agrees(&asm::SHA512, sha512_block_data_order_nohw, s512);
+        println!("{ran} runs by the paths of this CPU agree with the portable block functions");
     }
 }

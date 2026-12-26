@@ -74,6 +74,7 @@ dependencies = [
  "apiclient-check",
  "apiclient-compression",
  "chacha20poly1305",
+ "crypto",
  "ecdsa",
  "elliptic-curve",
  "getrandom",
@@ -83,7 +84,6 @@ dependencies = [
  "p521",
  "public_suffix",
  "rand_core",
- "sha",
  "unicode",
  "url",
  "windows-sys",
@@ -98,6 +98,7 @@ dependencies = [
  "apiclient-images",
  "apiclient-net",
  "apiclient-net-stack",
+ "crypto",
  "getrandom",
  "libfuzzer-sys",
  "rand_core",
@@ -108,8 +109,8 @@ dependencies = [
 name = "apiclient-sandbox"
 version = "0.0.0"
 dependencies = [
+ "crypto",
  "libc",
- "sha",
  "windows-sys",
 ]
 
@@ -218,6 +219,10 @@ checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "crypto"
+version = "0.0.0"
 
 [[package]]
 name = "crypto-bigint"
@@ -590,10 +595,6 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
-
-[[package]]
-name = "sha"
-version = "0.0.0"
 
 [[package]]
 name = "sha2"

@@ -9,13 +9,13 @@ use super::bytestring::{
 use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
 use super::tls_record::Reason;
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::crypto::fipsmodule::mldsa::{
     Mldsa44PublicKey, Mldsa65PublicKey, Mldsa87PublicKey, mldsa44_parse_public_key, mldsa44_verify,
     mldsa65_parse_public_key, mldsa65_verify, mldsa87_parse_public_key, mldsa87_verify,
 };
 use crate::crypto::fipsmodule::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
 use crate::crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
+use crypto::digest::EvpMd;
 
 /// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
 const SSL_GROUP_SECP521R1: u16 = 25;

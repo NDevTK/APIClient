@@ -11,7 +11,7 @@
 //! named by its key fails to load where Chrome runs it.
 
 use apiclient_net_stack::base::base64::{Base64DecodePolicy, base64_decode};
-use sha::Hash;
+use crypto::digest::EvpMd;
 
 /// §3.2 "Cryptographic hash functions", the weakest first, so a later one is a stronger one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -24,9 +24,9 @@ enum Algorithm {
 impl Algorithm {
     fn digest(self, bytes: &[u8]) -> Vec<u8> {
         let hash = match self {
-            Algorithm::Sha256 => Hash::Sha256,
-            Algorithm::Sha384 => Hash::Sha384,
-            Algorithm::Sha512 => Hash::Sha512,
+            Algorithm::Sha256 => EvpMd::Sha256,
+            Algorithm::Sha384 => EvpMd::Sha384,
+            Algorithm::Sha512 => EvpMd::Sha512,
         };
         hash.digest(bytes)
     }
@@ -114,9 +114,9 @@ mod tests {
     /// Each value and whether Chrome 159.0.8154.112 loads a script and a fetch() of BODY that states it.
     #[test]
     fn as_chrome_reads_it() {
-        let sha384 = base64_encode(&Hash::Sha384.digest(BODY));
+        let sha384 = base64_encode(&EvpMd::Sha384.digest(BODY));
         // In the other alphabet, without its padding.
-        let sha512 = base64_encode(&Hash::Sha512.digest(BODY))
+        let sha512 = base64_encode(&EvpMd::Sha512.digest(BODY))
             .replace('+', "-")
             .replace('/', "_");
         let sha512 = sha512.trim_end_matches('=');

@@ -91,8 +91,8 @@ dependencies = [
  "apiclient-check",
  "apiclient-messages",
  "apiclient-sandbox",
+ "crypto",
  "libc",
- "sha",
  "unicode",
 ]
 
@@ -111,12 +111,12 @@ dependencies = [
  "apiclient-window",
  "apiclient-zone",
  "cookie_jar",
+ "crypto",
  "fetch_metadata",
  "http_cache",
  "mime_sniff",
  "public_suffix",
  "serde_json",
- "sha",
  "url",
 ]
 
@@ -166,6 +166,7 @@ dependencies = [
  "apiclient-check",
  "apiclient-compression",
  "chacha20poly1305",
+ "crypto",
  "ecdsa",
  "elliptic-curve",
  "getrandom",
@@ -176,7 +177,6 @@ dependencies = [
  "public_suffix",
  "rand_core",
  "serde_json",
- "sha",
  "unicode",
  "url",
  "windows-sys 0.61.2",
@@ -213,8 +213,8 @@ name = "apiclient-sandbox"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "crypto",
  "libc",
- "sha",
  "windows-sys 0.61.2",
 ]
 
@@ -237,9 +237,9 @@ version = "0.0.0"
 dependencies = [
  "apiclient-net-stack",
  "apiclient-view",
+ "crypto",
  "fetch_metadata",
  "mime_sniff",
- "sha",
  "url",
 ]
 
@@ -502,6 +502,10 @@ name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
+name = "crypto"
+version = "0.0.0"
 
 [[package]]
 name = "crypto-bigint"
@@ -1807,6 +1811,7 @@ name = "renderer-web"
 version = "0.0.0"
 dependencies = [
  "cookies",
+ "crypto",
  "fonts",
  "math",
  "renderer-base",
@@ -1819,7 +1824,6 @@ dependencies = [
  "renderer-idl",
  "renderer-js",
  "renderer-layout",
- "sha",
  "unicode",
  "url",
 ]
@@ -1951,10 +1955,6 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
-
-[[package]]
-name = "sha"
-version = "0.0.0"
 
 [[package]]
 name = "sha2"

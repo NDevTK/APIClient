@@ -2,8 +2,8 @@
 //! type 1 block (RFC 8017 §9.2), MGF1 (§B.2.1) and EMSA-PSS-VERIFY (§9.1.2). Verification reads public values
 //! only, so these checks need not run in constant time.
 
-use super::super::digest::{EVP_MAX_MD_SIZE, EvpMd, EvpMdCtx};
 use super::{PssSaltLen, Rsa, RsaError};
+use crypto::digest::{EVP_MAX_MD_SIZE, EvpMd, EvpMdCtx};
 
 /// RSA_padding_check_PKCS1_type_1: the message after 00 01, at least eight ff bytes and 00.
 pub fn rsa_padding_check_pkcs1_type_1(from: &[u8]) -> Result<&[u8], RsaError> {

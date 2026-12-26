@@ -358,8 +358,8 @@ pub enum OpenError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::fipsmodule::digest::EvpMd;
     use crate::ssl::tls13_enc::traffic_key;
+    use crypto::digest::EvpMd;
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())

@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use super::bn::Bignum;
 use super::bn::montgomery::BnMontCtx;
-use super::digest::EvpMd;
+use crypto::digest::EvpMd;
 use rsa_impl::{RsaPadding, rsa_check_public_key, rsa_verify_raw};
 
 /// OPENSSL_RSA_MIN_MODULUS_BITS and OPENSSL_RSA_MAX_MODULUS_BITS: the moduli BoringSSL accepts.

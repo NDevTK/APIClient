@@ -6,22 +6,22 @@
 use crate::given::Given;
 use crate::member::{Built, next_type_error, steps, web};
 use crate::{encoding, exception};
+use crypto::digest::{EvpMd, State};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::bytes::{Bytes, Window};
 use renderer_js::machine::{A, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, tag};
 use renderer_js::property::Key;
 use renderer_js::text;
-use sha::{Hash, State};
 
 pub const MEMBERS: &[Built] = &[steps("digest", 2, digest)];
 
 /// The names by which a digest is asked for.
-const HASHES: [(&str, Hash); 4] = [
-    ("SHA-1", Hash::Sha1),
-    ("SHA-256", Hash::Sha256),
-    ("SHA-384", Hash::Sha384),
-    ("SHA-512", Hash::Sha512),
+const HASHES: [(&str, EvpMd); 4] = [
+    ("SHA-1", EvpMd::Sha1),
+    ("SHA-256", EvpMd::Sha256),
+    ("SHA-384", EvpMd::Sha384),
+    ("SHA-512", EvpMd::Sha512),
 ];
 
 /// The other algorithms that Chrome 159 knows, none of which gives a digest.
@@ -136,7 +136,7 @@ fn digest(s: &mut Step<'_, '_>) -> Next {
     let (bytes, from, length) = place(s.mem, data);
     let at = s.number(AT) as u32;
     let left = length - at;
-    let count = left.min(PIECE) / hash.block() as u32 * hash.block() as u32;
+    let count = left.min(PIECE) / hash.block_size() as u32 * hash.block_size() as u32;
     let state = hash.blocks(&state, &read(s.mem, bytes, from + at, count));
     s.work.charge(count.into());
     if left > PIECE {

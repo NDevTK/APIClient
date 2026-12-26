@@ -6,11 +6,11 @@
 
 use super::asn1_util::extract_spki_from_der_cert;
 use super::signed_certificate_timestamp::SignedEntryData;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::ssl::bytestring::{
     Asn1Tag, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OBJECT,
     CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb, Cbs,
 };
+use crypto::sha::sha256::sha256;
 
 /// kEmbeddedSCTOid: 1.3.6.1.4.1.11129.2.4.2, the X.509v3 extension holding a SignedCertificateTimestampList.
 pub const EMBEDDED_SCT_OID: &[u8] = &[0x2B, 0x06, 0x01, 0x04, 0x01, 0xD6, 0x79, 0x02, 0x04, 0x02];

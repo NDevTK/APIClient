@@ -27,8 +27,8 @@ dependencies = [
 name = "apiclient-sandbox"
 version = "0.0.0"
 dependencies = [
+ "crypto",
  "libc",
- "sha",
  "windows-sys",
 ]
 
@@ -55,6 +55,10 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "crypto"
+version = "0.0.0"
 
 [[package]]
 name = "find-msvc-tools"
@@ -104,10 +108,6 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
-
-[[package]]
-name = "sha"
-version = "0.0.0"
 
 [[package]]
 name = "shlex"

@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use serde_json::Value;
 
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
 use crate::crypto::fipsmodule::mldsa::{
     InternalInput, mldsa_verify_internal, mldsa44_parse_public_key, mldsa44_public_key_from_seed,
@@ -42,7 +41,8 @@ use crate::ssl::tls13_enc::{
     CLIENT_APPLICATION_TRAFFIC, CLIENT_HANDSHAKE_TRAFFIC, EXPORTER_MASTER, KeySchedule,
     RESUMPTION_MASTER, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC,
 };
-use crate::test::file_test::FileTest;
+use crypto::digest::EvpMd;
+use crypto::file_test::FileTest;
 
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "{s}");
@@ -85,7 +85,7 @@ fn cavp_sha_records(file: &str) -> Vec<(String, String)> {
 
 /// crypto/fipsmodule/sha's hash `md` over `parts`, one update per part.
 fn sha_parts(md: &str, parts: &[&[u8]]) -> Vec<u8> {
-    use crate::crypto::fipsmodule::sha::{sha1::ShaCtx, sha256::Sha256Ctx, sha512::Sha512Ctx};
+    use crypto::sha::{sha1::ShaCtx, sha256::Sha256Ctx, sha512::Sha512Ctx};
     match md {
         "SHA1" => {
             let mut c = ShaCtx::sha1_init();
@@ -374,7 +374,7 @@ fn hmac(file: &str, md: EvpMd) {
     let mut c = Census::new(file);
     for (_, t) in wycheproof_tests(file) {
         let (key, msg, tag) = (field(&t, "key"), field(&t, "msg"), field(&t, "tag"));
-        let mac = crate::crypto::fipsmodule::hmac::hmac(md, &key, &msg);
+        let mac = crypto::hmac::hmac(md, &key, &msg);
         assert!(tag.len() <= mac.len(), "a tag is at most the MAC");
         c.record(&t, mac[..tag.len()] == tag[..]);
     }
@@ -395,7 +395,7 @@ fn wycheproof_hmac() {
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_hkdf() {
-    use crate::crypto::fipsmodule::hkdf::hkdf;
+    use crypto::hkdf::hkdf;
     for (file, md) in [
         ("hkdf_sha256_test.json", EvpMd::Sha256),
         ("hkdf_sha384_test.json", EvpMd::Sha384),

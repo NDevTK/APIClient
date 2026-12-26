@@ -11,8 +11,8 @@ use core::arch::x86_64::{
     _mm_xor_si128,
 };
 
-use crate::crypto::fipsmodule::sha::sha256::{K256, SHA256_CBLOCK};
-use crate::crypto::fipsmodule::sha::sha512::{K512, SHA512_CBLOCK};
+use crate::sha::sha256::{K256, SHA256_CBLOCK};
+use crate::sha::sha512::{K512, SHA512_CBLOCK};
 
 /// movdqu of 16 bytes, without a raw pointer: the compiler emits the one unaligned load.
 #[inline]

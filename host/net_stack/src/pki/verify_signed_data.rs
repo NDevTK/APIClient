@@ -4,11 +4,9 @@
 
 use super::parse_values::BitString;
 use super::signature_algorithm::SignatureAlgorithm;
-use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::crypto::fipsmodule::mldsa::{
     mldsa44_marshal_public_key, mldsa65_marshal_public_key, mldsa87_marshal_public_key,
 };
-use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult,
@@ -16,6 +14,8 @@ use crate::ssl::bytestring::{
 use crate::ssl::ssl_privkey::{
     PeerKey, PointConversion, evp_digest_verify, ssl_parse_peer_subject_public_key_info,
 };
+use crypto::digest::EvpMd;
+use crypto::sha::sha256::Sha256Ctx;
 
 /// SignatureVerifyCache::Value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -15,7 +15,7 @@ use core::arch::x86_64::{
     _mm256_srli_si256, _mm256_xor_si256,
 };
 
-use crate::crypto::fipsmodule::sha::sha1::SHA_CBLOCK;
+use crate::sha::sha1::SHA_CBLOCK;
 
 /// movdqu of 16 bytes, without a raw pointer: the compiler emits the one unaligned load.
 #[inline]

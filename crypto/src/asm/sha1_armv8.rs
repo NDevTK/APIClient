@@ -8,7 +8,7 @@ use core::arch::aarch64::{
     vsha1cq_u32, vsha1h_u32, vsha1mq_u32, vsha1pq_u32, vsha1su0q_u32, vsha1su1q_u32,
 };
 
-use crate::crypto::fipsmodule::sha::sha1::SHA_CBLOCK;
+use crate::sha::sha1::SHA_CBLOCK;
 
 /// ld1 of 16 bytes, without a raw pointer: the compiler emits the one load.
 #[inline]

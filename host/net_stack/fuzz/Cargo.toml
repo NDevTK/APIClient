@@ -16,6 +16,7 @@ libfuzzer-sys = "=0.4.13"
 apiclient-net-stack = { path = ".." }
 apiclient-compression = { path = "../../compression" }
 apiclient-net = { path = "../../net" }
+crypto = { path = "../../../crypto" }
 # The image process's decoders, whose bytes are a server's too.
 apiclient-images = { path = "../../images" }
 url = { path = "../../../url" }

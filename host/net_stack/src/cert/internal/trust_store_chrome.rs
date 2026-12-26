@@ -25,7 +25,6 @@ use crate::cert::chrome_root_store_inc::{
     CHROME_ROOT_CERT_LIST, EUTL_ROOT_CERT_LIST, ROOT_STORE_VERSION,
 };
 use crate::cert::x509_util::default_parse_certificate_options;
-use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
@@ -33,6 +32,7 @@ use crate::pki::path_builder::CertPathBuilderResultPath;
 use crate::pki::trust_store::{CertificateTrust, MtcAnchor, TrustStore};
 use crate::pki::trust_store_in_memory::TrustStoreInMemory;
 use crate::pki::verify_certificate_chain::MtcCosigner;
+use crypto::sha::sha256::sha256;
 
 // The SignerSet is not built, so a build that turns kVerifyMTCs on fails here rather than verifying without it.
 const _: () = assert!(

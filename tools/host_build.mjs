@@ -20,7 +20,7 @@ export const OUT = join(ROOT, "out");
 
 /* What a compile of the programs reads. */
 const SCOPE = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "host", "renderer_process", "renderer", "messages", "cookies", "url", "unicode",
-               "sha", "math", "raster", "fonts", "testing/findings", "tools/followed_chromium.json"];
+               "crypto", "math", "raster", "fonts", "testing/findings", "tools/followed_chromium.json"];
 
 /* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at SCOPE and
    of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.

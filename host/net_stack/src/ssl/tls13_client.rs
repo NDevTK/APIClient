@@ -6,7 +6,7 @@
 //! as zone state (ssl_config.rs's send_client_cert residual). Its absence shows as a site that requires a client
 //! certificate refusing the handshake. Early data is not offered: kEnableTLS13EarlyData is disabled by default.
 
-use crate::crypto::fipsmodule::sha::sha256::sha256;
+use crypto::sha::sha256::sha256;
 
 use super::bytestring::Cbs;
 use super::client_hello::{HelloInputs, ext};

@@ -12,8 +12,8 @@ use core::arch::aarch64::{
     vsha512su0q_u64, vsha512su1q_u64,
 };
 
-use crate::crypto::fipsmodule::sha::sha256::{K256, SHA256_CBLOCK};
-use crate::crypto::fipsmodule::sha::sha512::{K512, SHA512_CBLOCK};
+use crate::sha::sha256::{K256, SHA256_CBLOCK};
+use crate::sha::sha512::{K512, SHA512_CBLOCK};
 
 /// A register of the two words `lo` and `hi`, the form ld1 of 16 bytes takes without a raw pointer: the
 /// compiler emits the one load.

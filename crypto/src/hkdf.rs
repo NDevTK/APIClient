@@ -2,8 +2,8 @@
 //! HMAC under the salt, and Expand chains HMAC blocks under the pseudorandom key, each over the previous block,
 //! the info and a one-byte counter.
 
-use super::digest::{EVP_MAX_MD_SIZE, EvpMd};
-use super::hmac::{HmacCtx, hmac};
+use crate::digest::{EVP_MAX_MD_SIZE, EvpMd};
+use crate::hmac::{HmacCtx, hmac};
 
 /// HKDF_R_OUTPUT_TOO_LARGE: Expand was asked for more than 255 blocks (RFC 5869 §2.3, L <= 255*HashLen).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +61,7 @@ pub fn hkdf_expand(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test::file_test::FileTest;
+    use crate::file_test::FileTest;
 
     /// HKDFTest.TestVectors over RFC 5869 Appendix A, the cases of hkdf_test.cc's kTests: Extract's PRK, Expand's
     /// OKM from it, and the one-shot HKDF. The original's EVP_PKEY_derive half drives an API the stack does not

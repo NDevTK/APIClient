@@ -2,9 +2,9 @@
 //! BoringSSL's ssl/tls13_enc.cc runs it: one running secret advanced by HKDF-Extract, and every traffic secret,
 //! key, IV and Finished key drawn from it with HKDF-Expand-Label over a transcript hash.
 
-use crate::crypto::fipsmodule::digest::EvpMd;
-use crate::crypto::fipsmodule::hkdf::{hkdf_expand, hkdf_extract};
-use crate::crypto::fipsmodule::hmac::hmac;
+use crypto::digest::EvpMd;
+use crypto::hkdf::{hkdf_expand, hkdf_extract};
+use crypto::hmac::hmac;
 
 /// RFC 8446 §7.1 HKDF-Expand-Label: the HkdfLabel of `len`, "tls13 " + `label`, and `context`.
 pub fn hkdf_expand_label(

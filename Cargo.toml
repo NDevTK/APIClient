@@ -5,6 +5,7 @@
 [workspace]
 members = [
     "cookies",
+    "crypto",
     "fonts",
     "host",
     "host/check",
@@ -25,7 +26,6 @@ members = [
     "raster",
     "renderer/*",
     "renderer_process",
-    "sha",
     "unicode",
     "url",
 ]
@@ -52,6 +52,7 @@ apiclient-window = { path = "host/window" }
 apiclient-zone = { path = "host/zone" }
 cookie_jar = { path = "host/modules/cookie_jar" }
 cookies = { path = "cookies" }
+crypto = { path = "crypto" }
 fetch_metadata = { path = "host/modules/fetch_metadata" }
 fonts = { path = "fonts" }
 http_cache = { path = "host/modules/http_cache" }
@@ -77,7 +78,6 @@ renderer-regexp = { path = "renderer/regexp" }
 renderer-solver = { path = "renderer/solver" }
 renderer-string-domain = { path = "renderer/string_domain" }
 renderer-web = { path = "renderer/web" }
-sha = { path = "sha" }
 unicode = { path = "unicode" }
 url = { path = "url" }
 libc = "0.2.191"

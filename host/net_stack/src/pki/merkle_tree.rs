@@ -2,8 +2,8 @@
 //! draft-ietf-plants-merkle-tree-certs-07 §4 Subtrees. A proof is a concatenation of SHA-256 node hashes, as a
 //! certificate carries it; a node is HASH(0x01 || left || right) and a leaf HASH(0x00 || entry) (RFC 9162 §2.1.1).
 
-use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
-use crate::crypto::mem::crypto_memcmp;
+use crypto::mem::crypto_memcmp;
+use crypto::sha::sha256::Sha256Ctx;
 
 pub const SHA256_DIGEST_LENGTH: usize = 32;
 
@@ -385,7 +385,7 @@ mod tests {
     use super::*;
     use crate::pki::string_util::hex_encode;
     use crate::pki::test_helpers::read_test_file_to_string;
-    use crate::test::file_test::FileTest;
+    use crypto::file_test::FileTest;
 
     /// The test's SubtreeConsistencyProof: the recursive generation of §4.4.1 Generating a Subtree Consistency
     /// Proof, for `subtree` within `tree`.
@@ -461,9 +461,7 @@ mod tests {
 
     /// The SHA-256 the accumulated tests compare against.
     fn sha256_hex(lines: &str) -> String {
-        hex_encode(&crate::crypto::fipsmodule::sha::sha256::sha256(
-            lines.as_bytes(),
-        ))
+        hex_encode(&crypto::sha::sha256::sha256(lines.as_bytes()))
     }
 
     #[test]

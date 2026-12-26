@@ -6,16 +6,14 @@
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
 
-use crate::crypto::fipsmodule::digest::EvpMd;
-use crate::crypto::fipsmodule::hmac::HmacCtx;
-use crate::crypto::fipsmodule::sha::sha1::{
-    SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state,
-};
-use crate::crypto::internal::{
+use crypto::digest::EvpMd;
+use crypto::hmac::HmacCtx;
+use crypto::internal::{
     constant_time_eq_8, constant_time_eq_int, constant_time_eq_w, constant_time_ge_8,
     constant_time_ge_w, constant_time_lt_8, value_barrier_w,
 };
-use crate::crypto::mem::crypto_memcmp;
+use crypto::mem::crypto_memcmp;
+use crypto::sha::sha1::{SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state};
 
 /// AES's block length.
 const AES_BLOCK_SIZE: usize = 16;
@@ -405,7 +403,7 @@ mod tests {
     /// whose bit count leaves no room for the suffix's is refused.
     #[test]
     fn secret_suffix_sha1() {
-        use crate::crypto::fipsmodule::sha::sha1::sha1;
+        use crypto::sha::sha1::sha1;
         let data: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
         for prefix in [0, 1, 55, 64, 100] {
             for len in [0, 1, 55, 56, 63, 64, 65, 119, 120, 200] {

@@ -2,7 +2,7 @@
 //! hashed when longer than a block and zero-padded to one, keys an inner and an outer hash once; each MAC then
 //! resumes from copies of them. Its speed and constant-time behaviour are the hash's.
 
-use super::digest::{EVP_MAX_MD_BLOCK_SIZE, EVP_MAX_MD_SIZE, EvpMd, EvpMdCtx};
+use crate::digest::{EVP_MAX_MD_BLOCK_SIZE, EVP_MAX_MD_SIZE, EvpMd, EvpMdCtx, State};
 
 /// HMAC_CTX: the keyed inner and outer hashes, and the running inner hash of the MAC in progress, which
 /// HMAC_Final consumes and `init` restores.
@@ -97,6 +97,26 @@ impl HmacCtx {
     }
 }
 
+/// What a MAC in pieces goes on from: the states of the inner and of the outer hash behind their key block (RFC 2104 §4). The inner one goes
+/// over the message by `EvpMd::blocks`.
+pub fn hmac_start(md: EvpMd, key: &[u8]) -> [State; 2] {
+    let block_size = md.block_size();
+    let mut key_block = [0; EVP_MAX_MD_BLOCK_SIZE];
+    if key.len() > block_size {
+        key_block[..md.size()].copy_from_slice(&md.digest(key));
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    [0x36, 0x5c].map(|pad| md.blocks(&md.start(), &key_block.map(|k| k ^ pad)[..block_size]))
+}
+
+/// The MAC, in the first bytes, of a message of `length` bytes whose whole blocks are in `inner` and whose bytes behind them are `rest`.
+pub fn hmac_end(md: EvpMd, inner: &State, outer: &State, rest: &[u8], length: u64) -> State {
+    let key_block = md.block_size() as u64;
+    let hashed = md.end(inner, rest, key_block + length);
+    md.end(outer, &hashed[..md.size()], key_block + md.size() as u64)
+}
+
 /// HMAC: the MAC of `data` under `key` with `md`.
 pub fn hmac(md: EvpMd, key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut ctx = HmacCtx::new(md, key);
@@ -107,7 +127,7 @@ pub fn hmac(md: EvpMd, key: &[u8], data: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test::file_test::FileTest;
+    use crate::file_test::FileTest;
 
     /// GetDigest over the names hmac_tests.txt uses; None for MD5 and SHA-224, which no TLS or certificate
     /// algorithm the stack runs names, so it has no EVP_MD for them.
@@ -150,6 +170,14 @@ mod tests {
                 ctx.init();
                 ctx.update(&input);
                 assert_eq!(ctx.finish(), output);
+                let block = digest.block_size();
+                let (whole, rest) = input.split_at(input.len() - input.len() % block);
+                let [inner, outer] = hmac_start(digest, &key);
+                let inner = whole
+                    .chunks(block)
+                    .fold(inner, |state, block| digest.blocks(&state, block));
+                let mac = hmac_end(digest, &inner, &outer, rest, input.len() as u64);
+                assert_eq!(mac[..digest.size()], output[..]);
                 ctx.init();
                 for b in &input {
                     ctx.update(std::slice::from_ref(b));

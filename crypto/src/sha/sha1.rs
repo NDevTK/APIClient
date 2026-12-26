@@ -1,4 +1,8 @@
-//! SHA-1 (FIPS 180-4 §6.1), its compression as BoringSSL's crypto/fipsmodule/sha/sha1.cc.inc unrolls it.
+//! SHA-1 (FIPS 180-4 §6.1), as BoringSSL's crypto/fipsmodule/sha/sha1.cc.inc computes it and unrolls its compression, with SHA1() and
+//! SHA1_Transform from crypto/sha/sha1.cc.
+
+use crate::asm::sha as asm;
+use crate::digest::md32_common::{Md32Ctx, Md32Traits, crypto_md32_final, crypto_md32_update};
 
 /// SHA_CBLOCK.
 pub const SHA_CBLOCK: usize = 64;
@@ -225,5 +229,68 @@ pub fn sha1_block_data_order_nohw(state: &mut [u32; 5], blocks: &[[u8; SHA_CBLOC
         state[2] = state[2].wrapping_add(a);
         state[3] = state[3].wrapping_add(b);
         state[4] = state[4].wrapping_add(c);
+    }
+}
+
+/// SHA_DIGEST_LENGTH.
+pub const SHA_DIGEST_LENGTH: usize = 20;
+
+/// SHA1Traits: md32_common.h's parameters for SHA-1.
+pub struct Sha1Traits;
+
+impl Md32Traits for Sha1Traits {
+    type State = [u32; 5];
+    fn hash_blocks(state: &mut [u32; 5], blocks: &[[u8; SHA_CBLOCK]]) {
+        sha1_block_data_order(state, blocks);
+    }
+}
+
+/// SHA_CTX.
+pub type ShaCtx = Md32Ctx<Sha1Traits>;
+
+impl ShaCtx {
+    /// SHA1_Init: FIPS 180-4 §5.3.1's initial hash value.
+    pub const fn sha1_init() -> Self {
+        Md32Ctx::new(SHA1_INITIAL)
+    }
+
+    /// SHA1_Update.
+    pub fn sha1_update(&mut self, data: &[u8]) {
+        crypto_md32_update(self, data);
+    }
+
+    /// SHA1_Final. Taking the context by value stands for the cleanse that follows it.
+    pub fn sha1_final(mut self) -> [u8; SHA_DIGEST_LENGTH] {
+        crypto_md32_final(&mut self);
+        sha1_output_state(&self.h)
+    }
+
+    /// SHA1_Transform: runs the block function on `block` alone, with no padding and no length count.
+    pub fn sha1_transform(&mut self, block: &[u8; SHA_CBLOCK]) {
+        sha1_block_data_order(&mut self.h, core::slice::from_ref(block));
+    }
+}
+
+/// SHA1: the digest of `data`.
+pub fn sha1(data: &[u8]) -> [u8; SHA_DIGEST_LENGTH] {
+    let mut ctx = ShaCtx::sha1_init();
+    ctx.sha1_update(data);
+    ctx.sha1_final()
+}
+
+/// sha1_output_state: the chaining value as the big-endian digest.
+pub fn sha1_output_state(h: &[u32; 5]) -> [u8; SHA_DIGEST_LENGTH] {
+    let mut out = [0u8; SHA_DIGEST_LENGTH];
+    for (o, h) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
+        *o = h.to_be_bytes();
+    }
+    out
+}
+
+/// sha1_block_data_order: by the first path that this CPU has, or by the portable compression.
+pub(crate) fn sha1_block_data_order(state: &mut [u32; 5], blocks: &[[u8; SHA_CBLOCK]]) {
+    let by_path = asm::SHA1.iter().any(|path| path.run(state, blocks));
+    if !by_path {
+        sha1_block_data_order_nohw(state, blocks);
     }
 }
