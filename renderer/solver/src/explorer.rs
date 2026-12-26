@@ -15,9 +15,10 @@ use crate::plan::Plan;
 use crate::queue::{Arm, BESIDE, Queue, Rank, To};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
+use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
 use crate::trail::Trail;
-use crate::way::{Mark, Read, Source, Way};
+use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_html::Parser;
@@ -42,7 +43,7 @@ pub(crate) struct Waiting {
     from: u32,
     /// Where in the code the other was asked those, for a path that goes back behind some. From the first on that is asked at another
     /// place all are this path's: a text that makes other structures may lead the page past some.
-    others: Vec<(u32, u32)>,
+    others: Trail<(u32, u32)>,
     pub aim: Option<Aim>,
     pub rank: Rank,
 }
@@ -53,11 +54,18 @@ impl Waiting {
         Waiting {
             from: stand.way.questions(),
             stand,
-            others: Vec::new(),
+            others: Trail::default(),
             aim: None,
             rank: Rank::default(),
         }
     }
+}
+
+/// Where an arm was asked for first: the path, its other side, and the fact that tells them apart.
+struct First {
+    path: Rc<Way>,
+    arm: Rc<Way>,
+    last: Learned,
 }
 
 /// Why a text was given: the path is to come to the question numbered so with these answers, and to have this one there by
@@ -73,8 +81,7 @@ pub(crate) struct Aim {
     /// How many paths they led.
     led: usize,
     pub arm: Option<Box<Waiting>>,
-    /// Where it was asked first: the path, its other side, and the fact that tells them apart.
-    first: Option<Rc<(Way, Way, Learned)>>,
+    first: Option<Rc<First>>,
     mark: Mark,
     /// The path is to run this program instead of coming to a question.
     attack: Option<Attack>,
@@ -135,14 +142,14 @@ impl Aim {
             arm.stand.let_go();
         }
         if let Some(first) = &self.first {
-            first.0.let_go();
+            first.path.let_go();
         }
     }
 
     /// Whether the text that was found answers the question of the aim by itself, where the page asks this one in its place or none: JSON
     /// with the value that was sought there, of which the page need not ask what it is.
     fn is_answered_without(&self, asks: Option<&Learned>) -> bool {
-        let Some(Learned::Value(sought)) = self.first.as_ref().map(|first| &first.2) else {
+        let Some(Learned::Value(sought)) = self.first.as_ref().map(|first| &first.last) else {
             return false;
         };
         let is_it = |of: &Wanted| of.held.name == sought.held.name && of.what == sought.what;
@@ -167,8 +174,8 @@ pub(crate) struct Seek {
     /// What is sought where the plan's text is not found, the last first.
     otherwise: Vec<Plan>,
     /// The path that goes back, and the arm whose answers are sought.
-    of: Way,
-    arm: Way,
+    of: Rc<Way>,
+    arm: Rc<Way>,
     aim: Aim,
 }
 
@@ -418,7 +425,7 @@ impl<'s> Explorer<'s> {
         let first = Waiting {
             stand: Stand::at(root, Way::default()),
             from: 0,
-            others: Vec::new(),
+            others: Trail::default(),
             aim: None,
             rank: Rank::default(),
         };
@@ -635,7 +642,7 @@ impl<'s> Explorer<'s> {
             // Behind a text that led astray there may be none, and another beside it.
             None if !seek.aim.led.is_multiple_of(2) && seek.aim.first.is_some() => {
                 let first = seek.aim.first.take().expect("just seen");
-                self.seek(&first.0, &first.1, Some(&first.2), seek.aim);
+                self.seek(&first.path, &first.arm, Some(&first.last), seek.aim);
             }
             None => self.give(&mut seek.aim),
             Some(plan) => {
@@ -668,7 +675,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// Seeks what makes the path's sources hold this, for a text that another has in it.
-    fn put(&mut self, put: Option<Put>, of: Way, arm: Way, mut aim: Aim) {
+    fn put(&mut self, put: Option<Put>, of: Rc<Way>, arm: Rc<Way>, mut aim: Aim) {
         let Some((plan, held)) = put.and_then(|put| put.plan(&of)) else {
             return self.give(&mut aim);
         };
@@ -706,8 +713,7 @@ impl<'s> Explorer<'s> {
         // With the text that the path has it goes where that went, and with those of the visit where the visit goes. A value in JSON
         // comes to either that is spelled so already.
         let known = of.source(source).expect("a plan is for a source");
-        let mut others = of.read().filter(|of| of.name != source);
-        let is_visits = known.visit == held && others.all(|of| of.held == of.visit);
+        let is_visits = known.visit == held && of.finds_visits_beside(known);
         if known.held == held || is_visits && !of.has_acts() {
             return self.give(&mut aim);
         }
@@ -717,14 +723,14 @@ impl<'s> Explorer<'s> {
             self.queue.put(Item::World(Box::new(Waiting {
                 stand,
                 from,
-                others: Vec::new(),
+                others: Trail::default(),
                 aim: None,
                 rank: aim.rank,
             })));
             return;
         }
         let from = aim.question.saturating_add(1);
-        let others = of.places(from);
+        let others = of.places().clone();
         self.queue.put(Item::World(Box::new(Waiting {
             stand,
             from,
@@ -748,18 +754,16 @@ impl<'s> Explorer<'s> {
         *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
         // The sources it read later hold what the path found there, not what they held on the visit.
-        let later = of.read().map(|of| (of.name, of.held.clone()));
-        let later = later.filter(|(other, _)| *other != source && way.source(*other).is_none());
-        way.later = later.collect();
+        way.later = Later::behind(&way, of, source, held.clone());
         way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
-        way.sources.push(Rc::new(Source {
+        way.reads(Source {
             held,
             facts: self.texts(source),
             asked: 0,
             read,
             ..known.clone()
-        }));
+        });
         Stand::at(root, way)
     }
 
@@ -797,7 +801,7 @@ impl<'s> Explorer<'s> {
         // What the page does here is nobody's visit.
         self.pages.notes = false;
         let stand = self.back(&seek.of, seek.plan.source, held);
-        let mut here = self.stand(stand, u32::MAX, Vec::new(), None);
+        let mut here = self.stand(stand, u32::MAX, Trail::default(), None);
         let mut work = Work::new(1 << 16);
         let comes = loop {
             match self.pages.run(&mut self.world, &mut work) {
@@ -886,7 +890,7 @@ impl<'s> Explorer<'s> {
         &mut self,
         stand: Stand,
         from: u32,
-        others: Vec<(u32, u32)>,
+        others: Trail<(u32, u32)>,
         aim: Option<Aim>,
     ) -> Here {
         let root = stand.root.unwrap_or_else(|| {
@@ -971,7 +975,7 @@ impl<'s> Explorer<'s> {
     /// Puts a path where it waits for its next turn.
     pub(crate) fn goes_on(&mut self, waiting: Box<Waiting>) {
         let Stand { way, replay, .. } = &waiting.stand;
-        let is_visits = Marks::of(way) == Marks::default() && way.later.is_empty();
+        let is_visits = Marks::of(way) == Marks::default() && way.later.is_over();
         if is_visits && replay.is_none() {
             let other = self.visit.replace(waiting);
             debug_assert!(other.is_none(), "two paths go where the visit does");
@@ -1255,10 +1259,8 @@ impl<'s> Explorer<'s> {
         way.printed = self.pages.interpreter.printed.clone();
         let root = RefCell::new(Some(self.world.fork()));
         let read = Rc::new(Read { root, way });
-        let later = here.way.later.iter().position(|later| later.0 == source);
-        let held = match later {
-            Some(at) => {
-                let (_, text) = here.way.later.swap_remove(at);
+        let held = match here.way.later.get(source).cloned() {
+            Some(text) => {
                 self.find(text.clone());
                 text
             }
@@ -1266,7 +1268,7 @@ impl<'s> Explorer<'s> {
         };
         let visit = text::whole(self.store, &self.world.mem, example);
         let class = source_of(&self.store.text(source).to_string()).class;
-        here.way.sources.push(Rc::new(Source {
+        here.way.reads(Source {
             name: source,
             held,
             visit,
@@ -1275,7 +1277,7 @@ impl<'s> Explorer<'s> {
             asked: 0,
             read,
             within: None,
-        }));
+        });
     }
 
     /// The program of the pattern that all texts of a source match, if not every text is one.
@@ -1367,11 +1369,7 @@ impl<'s> Explorer<'s> {
         here.way.asked_at(place);
         let [no, yes] = [false, true].map(|yes| self.queue.arm(To::Question(place, yes)));
         let arm_of = |answer| if answer { yes } else { no };
-        if here
-            .others
-            .get(number as usize)
-            .is_some_and(|other| *other != place)
-        {
+        if here.others.get(number).is_some_and(|other| *other != place) {
             here.from = here.from.min(number);
         }
         let fact = |yes| match said(self.store, &self.world.mem, question, yes) {
@@ -1394,6 +1392,7 @@ impl<'s> Explorer<'s> {
         for held in other.iter().flat_map(Learned::held) {
             here.way.know(held);
         }
+        let from = Rc::new(here.way.clone());
         let mut again = None;
         if here.aim.as_ref().is_some_and(|aim| aim.question == number) {
             let mut aim = here.aim.take().expect("just seen");
@@ -1417,19 +1416,22 @@ impl<'s> Explorer<'s> {
                 }
             }
         }
-        let arm = here.way.with(!answer, likely, other.clone());
+        let arm = Rc::new(here.way.with(!answer, likely, other.clone()));
         if let Some(aim) = again {
             let known = aim.free || aim.led > 1;
-            self.seek_again((&here.way, &arm, other.as_ref()), aim);
+            self.seek_again((&from, &arm, other.as_ref()), aim);
             if known {
                 return Forked::Repeats;
             }
         }
         if number >= here.from {
-            let mut aim = self.arm(&here.way, arm.clone(), !answer, arm_of(!answer));
+            let mut aim = self.arm(&from, (*arm).clone(), !answer, arm_of(!answer));
             let first = other.clone();
-            aim.first = first.map(|last| Rc::new((here.way.clone(), arm.clone(), last)));
-            self.seek(&here.way, &arm, other.as_ref(), aim);
+            aim.first = first.map(|last| {
+                let (path, arm) = (from.clone(), arm.clone());
+                Rc::new(First { path, arm, last })
+            });
+            self.seek(&from, &arm, other.as_ref(), aim);
         }
         here.way = here.way.with(answer, likely, mine);
         let path = Pages::path(&self.world);
@@ -1453,7 +1455,7 @@ impl<'s> Explorer<'s> {
         way.printed = self.pages.interpreter.printed.clone();
         let arm = Waiting {
             from: way.questions(),
-            others: Vec::new(),
+            others: Trail::default(),
             stand: Stand::at(root, way),
             aim: None,
             rank: rank.clone(),
@@ -1476,17 +1478,23 @@ impl<'s> Explorer<'s> {
 
     /// Seeks the next text for an aim whose last one led a path astray, by turns from there and from where it was asked first: the
     /// text found may have moved what the question is about, as `?b=&` has no value left that could be an `&`.
-    fn seek_again(&mut self, here: (&Way, &Way, Option<&Learned>), aim: Aim) {
+    fn seek_again(&mut self, here: (&Rc<Way>, &Rc<Way>, Option<&Learned>), aim: Aim) {
         let (from, way, last) = here;
         match aim.first.clone().filter(|_| aim.led.is_multiple_of(2)) {
-            Some(first) => self.seek(&first.0, &first.1, Some(&first.2), aim),
+            Some(first) => self.seek(&first.path, &first.arm, Some(&first.last), aim),
             None => self.seek(from, way, last, aim),
         }
     }
 
     /// Seeks a text that leads the path `from` to the arm `way`, whose last fact this is, or lets the arm run with its answer
     /// given.
-    pub(crate) fn seek(&mut self, from: &Way, way: &Way, last: Option<&Learned>, mut aim: Aim) {
+    pub(crate) fn seek(
+        &mut self,
+        from: &Rc<Way>,
+        way: &Rc<Way>,
+        last: Option<&Learned>,
+        mut aim: Aim,
+    ) {
         let last = match last {
             Some(Learned::Value(wanted)) => {
                 let literal = wanted.literal();
@@ -1592,7 +1600,7 @@ pub(crate) struct Here {
     replay: Option<Rc<Replay>>,
     owed: u64,
     from: u32,
-    others: Vec<(u32, u32)>,
+    others: Trail<(u32, u32)>,
     pub aim: Option<Aim>,
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.

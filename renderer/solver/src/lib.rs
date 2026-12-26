@@ -6,7 +6,6 @@
 mod act;
 mod attack;
 mod breakout;
-mod counts;
 mod explorer;
 mod fact;
 mod network;
@@ -17,8 +16,10 @@ mod program;
 mod queue;
 pub mod record;
 mod recorder;
+mod sources;
 mod stand;
 mod step;
+mod table;
 mod trail;
 mod units;
 mod way;

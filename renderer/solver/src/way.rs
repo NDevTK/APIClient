@@ -3,52 +3,56 @@
 use crate::act::Act;
 use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
+use crate::sources::{Read, Source, Sources};
 use crate::step;
+use crate::table::Table;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
-use renderer_heap::Root;
 use renderer_js::store::{Name, Store};
 use renderer_page::source::{Class, replied};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// The world as it stood at a path's first read of a source, before the read took anything.
-pub(crate) struct Read {
-    /// Taken only while a fork of it is made.
-    pub root: RefCell<Option<Root>>,
-    /// What the path was then.
-    pub way: Way,
-}
-
-/// A source that a path has read.
-#[derive(Clone)]
-pub(crate) struct Source {
-    pub name: Name,
-    /// What it holds on this path.
-    pub held: Text,
-    /// What it held on the visit.
-    pub visit: Text,
-    /// Whether an attacker sets it.
-    pub class: Class,
-    /// What the path was asked of that. A fact about two sources is in the list of each.
-    pub facts: Trail<Rc<Fact>>,
-    /// A digest of what it was asked and answered, in order.
-    pub asked: u64,
-    pub read: Rc<Read>,
-    /// The value in JSON that it is, for one that no page reads: what it holds is a part of what others do.
-    pub within: Option<Rc<Held>>,
-}
-
 /// Whether a text has led a path to an arm that runs, or waits, with its answer given: one that then goes everywhere the arm
 /// would.
 pub(crate) type Mark = Rc<Cell<bool>>;
 
+/// What a path is to find at its first read of sources, by their names.
+#[derive(Clone, Default)]
+pub(crate) struct Later {
+    texts: Table<Text>,
+    /// How many of them it did not read yet.
+    left: u32,
+}
+
+impl Later {
+    pub fn of(texts: Table<Text>) -> Later {
+        let left = texts.len();
+        Later { texts, left }
+    }
+
+    /// What the path `of` read from where it stood as `way`, but for this text in its next source.
+    pub fn behind(way: &Way, of: &Way, source: Name, held: Text) -> Later {
+        let mut texts = of.sources.texts().clone();
+        texts.set(source.0, held);
+        let left = texts.len() - way.sources.texts().len();
+        Later { texts, left }
+    }
+
+    pub fn get(&self, source: Name) -> Option<&Text> {
+        self.texts.get(source.0)
+    }
+
+    /// Whether the path has read all of them.
+    pub fn is_over(&self) -> bool {
+        self.left == 0
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Way {
-    /// In the order they were read, which is a few. A path that learns nothing of one shares it with those that it came from.
-    pub sources: Vec<Rc<Source>>,
-    /// What it is to find at the first read of others.
-    pub later: Vec<(Name, Text)>,
+    pub sources: Sources,
+    pub later: Later,
     /// The questions it was asked that nothing on it had settled: how many, and what it answered.
     questions: u32,
     answers: Trail<bool>,
@@ -100,10 +104,8 @@ impl Way {
                 (wanted.given, wanted.number) = (given, Some(self.questions));
                 wanted.all.iter().for_each(|held| way.know(held));
                 for source in wanted.held.sources() {
-                    if let Some(of) = way.sources.iter_mut().find(|of| of.name == source) {
-                        let of = Rc::make_mut(of);
-                        of.asked = wanted.digest(of.asked);
-                    }
+                    way.sources
+                        .learn(source, |of| (of.facts.clone(), wanted.digest(of.asked)));
                 }
                 way.values = self.values.with(Rc::new(wanted));
             }
@@ -123,12 +125,12 @@ impl Way {
     fn learn(&mut self, fact: Fact) {
         fact.held.iter().for_each(|held| self.know(held));
         let fact = Rc::new(fact);
-        for source in &mut self.sources {
-            if fact.is_about(source.name) {
-                let source = Rc::make_mut(source);
-                source.facts = source.facts.with(fact.clone());
-                source.asked = fact.digest(source.asked);
+        for (at, source) in fact.sources().enumerate() {
+            if fact.sources().take(at).any(|before| before == source) {
+                continue;
             }
+            let learned = |of: &Source| (of.facts.with(fact.clone()), fact.digest(of.asked));
+            self.sources.learn(source, learned);
         }
     }
 
@@ -150,7 +152,7 @@ impl Way {
         let json = self.made(&held.steps);
         let text = json.and_then(|json| json::text(&json, &held.pointer));
         let text = Text::from_units(&text.unwrap_or_default());
-        self.sources.push(Rc::new(Source {
+        self.sources.push(Source {
             name: held.name,
             held: text.clone(),
             visit: text,
@@ -159,7 +161,7 @@ impl Way {
             asked: 0,
             read,
             within: Some(held.clone()),
-        }));
+        });
     }
 
     /// The text that the steps make of what the sources hold on this path. `None` where one of them does not decode.
@@ -196,8 +198,7 @@ impl Way {
 
     /// The sources that the page reads.
     pub fn read(&self) -> impl Iterator<Item = &Source> {
-        let all = self.sources.iter().map(|of| &**of);
-        all.filter(|of| of.within.is_none())
+        self.sources.iter().filter(|of| of.within.is_none())
     }
 
     /// The sources that are no attacker's and hold another text than on the visit.
@@ -232,10 +233,9 @@ impl Way {
     }
 
     /// The path before its first step, which is to find these texts, and is due the acts of `self`.
-    pub fn start(&self, later: Vec<(Name, Text)>) -> Way {
-        let marks = self.marks.clone();
+    pub fn start(&self, later: Later) -> Way {
         Way {
-            marks,
+            marks: self.marks.clone(),
             later,
             due: self.all_acts(0),
             ..Way::default()
@@ -244,14 +244,41 @@ impl Way {
 
     /// Lets the worlds go that stand at its reads: what goes back there runs from the start.
     pub fn let_go(&self) {
-        for of in &self.sources {
+        for of in self.sources.iter() {
             of.read.root.borrow_mut().take();
         }
     }
 
     pub fn source(&self, name: Name) -> Option<&Source> {
-        let mut all = self.sources.iter().map(|of| &**of);
-        all.find(|source| source.name == name)
+        self.sources.get(name)
+    }
+
+    /// The page reads the source for the first time.
+    pub fn reads(&mut self, source: Source) {
+        if let Some(text) = self.later.get(source.name) {
+            debug_assert_eq!(*text, source.held, "a path finds what it is to find");
+            self.later.left -= 1;
+        }
+        self.sources.push(source);
+    }
+
+    /// What it found and is to find, for one that is to do the same again.
+    pub fn all_texts(&self) -> Later {
+        let found = self.sources.texts();
+        if self.later.is_over() {
+            return Later::of(found.clone());
+        }
+        let mut texts = self.later.texts.clone();
+        for of in self.read().filter(|of| self.later.get(of.name).is_none()) {
+            texts.set(of.name.0, of.held.clone());
+        }
+        Later::of(texts)
+    }
+
+    /// Whether the texts are those of the visit, but for this one.
+    pub fn finds_visits_beside(&self, source: &Source) -> bool {
+        let its = u32::from(source.held != source.visit);
+        self.sources.count_changed() == its
     }
 
     pub fn questions(&self) -> u32 {
@@ -267,13 +294,9 @@ impl Way {
         self.asked_at = self.asked_at.with(place);
     }
 
-    /// The places of its first questions, so many.
-    pub fn places(&self, count: u32) -> Vec<(u32, u32)> {
-        let all = self.asked_at.iter().copied();
-        let mut all: Vec<_> = all.collect();
-        all.reverse();
-        all.truncate(count as usize);
-        all
+    /// The place of each of its questions, by its number.
+    pub fn places(&self) -> &Trail<(u32, u32)> {
+        &self.asked_at
     }
 
     /// Whether the path has these answers and no more.
