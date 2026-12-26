@@ -271,9 +271,8 @@ mod tests {
     use super::*;
     use apiclient_view::endpoint::{Operation, RequestKind, template_text};
     use apiclient_view::identity::{Identity, Kind};
-    use apiclient_view::surface::{
-        AddressRoot, AttackerPart, PartKind, Provenance, RecordClass, Root, Segment, UrlAuthority,
-    };
+    use apiclient_view::surface::{AttackerPart, PartKind, Provenance, RecordClass, UrlAuthority};
+    use apiclient_view::unknown::{How, Read, Span, Unknown};
     use fetch_metadata::Destination;
     use std::path::PathBuf;
 
@@ -304,15 +303,25 @@ mod tests {
         }
     }
 
-    /// A record of the page whose address is `parts`, each the page's bytes or an unknown spelled `{...}`.
+    /// A record of the page whose address is `parts`, each the page's bytes or an unknown, `{<source>.<member>}`.
     fn record(digest: u128, parts: &[&str]) -> ApiRow {
-        let spans = parts.iter().map(|part| Segment {
-            text: (*part).to_owned(),
-            provenance: Provenance::Derived,
-            root: match part.starts_with('{') {
-                true => Root::Other("state".to_owned()),
-                false => Root::Literal,
-            },
+        let read = |of: &str| {
+            let (source, member) = of.split_once('.').expect("a source and a member");
+            Read {
+                source: source.to_owned(),
+                is_attackers: false,
+                path: vec![member.to_owned()],
+                how: How::Same,
+            }
+        };
+        let spans = parts.iter().map(|part| {
+            let of = part.strip_prefix('{').and_then(|of| of.strip_suffix('}'));
+            of.map_or(Span::own(*part), |of| Span {
+                text: None,
+                unknown: Some(Unknown {
+                    reads: vec![read(of)],
+                }),
+            })
         });
         let resolved = match parts[0] {
             whole if whole.starts_with("https:") => Some(whole.to_owned()),
@@ -327,16 +336,13 @@ mod tests {
             },
             class: RecordClass::PlainApi,
             kind: RequestKind::Call,
-            method: "GET".to_owned(),
-            address: parts.concat(),
-            address_spans: spans.collect(),
+            method: Span::own("GET"),
+            address: spans.collect(),
             resolved,
             operations: Vec::new(),
             operations_by_example: false,
             provenance: Provenance::Derived,
             door: "fetch".to_owned(),
-            address_class: "concrete".to_owned(),
-            address_root: AddressRoot::Concrete,
             attacker: None,
             credentials: Vec::new(),
             destinations: Vec::new(),
@@ -527,7 +533,7 @@ mod tests {
         assert_eq!(new.len(), 2);
         assert_eq!(s.observed(gql(r#"[{"operationName":"B"}]"#), None).len(), 0);
         let of = |id: u128, operations: &[&str]| ApiRow {
-            method: "POST".to_owned(),
+            method: Span::own("POST"),
             operations: operations
                 .iter()
                 .map(|value| Operation {

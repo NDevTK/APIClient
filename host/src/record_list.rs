@@ -820,9 +820,10 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest,
-        Param, PartKind, Provenance, RecordClass, RequestPart, Root, Segment, UrlAuthority,
+        ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest, Location,
+        Param, PartKind, Provenance, RecordClass, RequestPart, UrlAuthority,
     };
+    use apiclient_view::unknown::{Span, spelled};
 
     fn api(digest: u128, address: &str) -> Row {
         Row::Api(Box::new(ApiRow {
@@ -833,21 +834,14 @@ mod tests {
             },
             class: RecordClass::PlainApi,
             kind: RequestKind::Call,
-            method: "GET".to_owned(),
-            address: address.to_owned(),
+            method: Span::own("GET"),
+            address: vec![Span::own(address)],
             resolved: None,
             operations: vec![],
             operations_by_example: false,
             sent_here: Default::default(),
-            address_spans: vec![Segment {
-                text: address.to_owned(),
-                provenance: Provenance::Observed,
-                root: Root::Literal,
-            }],
             provenance: Provenance::Observed,
             door: "fetch".to_owned(),
-            address_class: "concrete".to_owned(),
-            address_root: AddressRoot::Concrete,
             attacker: None,
             credentials: vec![Some("include".to_owned())],
             destinations: vec![],
@@ -932,8 +926,8 @@ mod tests {
                 address: format!("https://a.test/{path}"),
                 params: vec![Param {
                     name: "q".to_owned(),
-                    location: "query".to_owned(),
-                    value_class: "concrete".to_owned(),
+                    location: Location::Query,
+                    unknown: None,
                     examples: vec![value("b%20c"), value("a")],
                     domain: Domain::default(),
                 }],
@@ -974,7 +968,7 @@ mod tests {
                 "innerHTML"
             }
             .to_owned(),
-            source: "location.hash".to_owned(),
+            sources: vec!["location.hash".to_owned()],
             poc: "x".to_owned(),
             request,
             input_class: vec![],
@@ -1013,7 +1007,7 @@ mod tests {
             unreachable!()
         };
         a.attacker = Some(AttackerRoots {
-            address: Some("location.hash".to_owned()),
+            address: vec!["location.hash".to_owned()],
             headers: vec![],
             body: vec![],
             victim_act: false,
@@ -1083,7 +1077,7 @@ mod tests {
         let Row::Api(mut post) = api(2, "/orders") else {
             unreachable!()
         };
-        post.method = "POST".to_owned();
+        post.method = Span::own("POST");
         post.credentials = vec![None];
         put(&mut feed, Row::Api(post));
         l.fold(&feed);
@@ -1150,7 +1144,7 @@ mod tests {
         ];
         let q = &mut users.requests[0].params;
         let mut id = q[0].clone();
-        (id.name, id.location) = ("users id".to_owned(), "path".to_owned());
+        (id.name, id.location) = ("users id".to_owned(), Location::Path);
         q.insert(0, id);
         let many = record_detail::observed_address(&users);
         assert_eq!(many, "/users/<user id>?q=b%20c", "it held several values");
@@ -1275,7 +1269,7 @@ mod tests {
             let Row::Api(mut a) = api(d, a) else {
                 unreachable!()
             };
-            a.resolved = Some(a.address.clone());
+            a.resolved = Some(spelled(&a.address));
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);

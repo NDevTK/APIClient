@@ -127,8 +127,9 @@ pub fn encode(body: &Composed) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::body::{Encoding, Leaf, LeafKind, Span};
+    use apiclient_view::body::{Encoding, Leaf, LeafKind};
     use apiclient_view::surface::Domain;
+    use apiclient_view::unknown::Span;
 
     fn node(depth: usize, wire: Option<Wire>, value: NodeValue) -> Node {
         Node {
@@ -149,10 +150,7 @@ mod tests {
         NodeValue::Leaf(Box::new(Leaf {
             kind,
             example_kind: None,
-            spans: vec![Span {
-                text: Some(text.to_owned()),
-                unknown: None,
-            }],
+            spans: vec![Span::own(text)],
             domain: Domain::default(),
             others: Vec::new(),
         }))

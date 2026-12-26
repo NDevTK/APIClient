@@ -10,9 +10,10 @@
 
 use apiclient_net_stack::base::json::json_reader;
 use apiclient_net_stack::base::values::Value;
-use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue, Span};
+use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue};
 use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Header, Param, Root, Segment};
+use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Location, Param};
+use apiclient_view::unknown::{Span, Unknown};
 
 use apiclient_window::Key;
 
@@ -20,7 +21,7 @@ use crate::fetch::{FetchRequest, site_of_origin};
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
 use crate::record_detail::{Lines, Tone};
-use crate::request_text::{Payload, RequestText, fits, hole_source};
+use crate::request_text::{Payload, RequestText, fits};
 use crate::text_edit::TextEdit;
 use crate::wire_body;
 
@@ -28,7 +29,9 @@ use crate::wire_body;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Place {
     Method,
-    /// A param of the address.
+    /// An unknown of the address up to its query, by its span.
+    Path(usize),
+    /// A param of the query.
     Param(usize),
     Header(usize),
     /// A leaf of the body, by its node.
@@ -79,10 +82,7 @@ impl Request {
     fn set_header(&mut self, k: usize, value: String) {
         match self {
             Request::Recorded(a) => {
-                a.headers[k].value = vec![Span {
-                    text: Some(value),
-                    unknown: None,
-                }];
+                a.headers[k].value = vec![Span::own(value)];
             }
             Request::Sent { request, .. } => request.headers[k].1 = value,
         }
@@ -134,8 +134,7 @@ fn origin_of(spans: &[Span], origin: &str, fixed: &str) -> (String, bool) {
         .iter()
         .find_map(|s| s.unknown.as_ref())
         .map_or((fixed.to_owned(), false), |u| {
-            let attacker = matches!(u.root, Root::Attacker(_));
-            (plain_words::source(&u.shape, origin), attacker)
+            (plain_words::unknown(u, origin), u.is_attackers())
         })
 }
 
@@ -234,55 +233,49 @@ impl SendForm {
     pub fn new(row: &ApiRow) -> Option<SendForm> {
         let origin = row.partition.as_str();
         let mut fields = Vec::new();
-        if !row.method_known() {
+        if let Some(unknown) = &row.method.unknown {
+            let sent = row.sent_here.method.clone();
             fields.push(Field {
                 place: Place::Method,
                 part: "method",
                 name: "method".to_owned(),
-                value: row.sent_here.method.clone(),
-                from: seen_here(
-                    plain_words::source(&row.method, origin),
-                    row.sent_here.method.is_some(),
-                ),
-                attacker: false,
+                from: seen_here(plain_words::unknown(unknown, origin), sent.is_some()),
+                value: sent.or_else(|| row.method.text.clone()),
+                attacker: unknown.is_attackers(),
+                others: Vec::new(),
+            });
+        }
+        // Each unknown of the path is called as the request's text calls it.
+        let mut called = RequestText::new(row).address_values.into_iter();
+        for (k, of) in row.address.iter().enumerate() {
+            let Some(unknown) = &of.unknown else {
+                continue;
+            };
+            let (name, ..) = called.next().expect("the text names each unknown");
+            fields.push(Field {
+                place: Place::Path(k),
+                part: "path",
+                name,
+                value: of.text.clone(),
+                from: plain_words::unknown(unknown, origin),
+                attacker: unknown.is_attackers(),
                 others: Vec::new(),
             });
         }
         for (k, p) in row.params.iter().enumerate() {
-            let span = row.address_spans.iter().find(|s| {
-                p.location == "path" && s.text.trim_matches(['{', '}']) == p.name.as_str()
-            });
-            let (from, attacker) = match span.map(|s| (&s.root, &s.text)) {
-                Some((Root::Attacker(r), t)) => {
-                    (plain_words::source(&hole_source(t, r), origin), true)
-                }
-                Some((Root::Other(r), t)) => {
-                    (plain_words::source(&hole_source(t, r), origin), false)
-                }
-                Some((_, text)) => (plain_words::source(text, origin), false),
-                None if p.value_class == "unknown" => {
-                    ("computed by the page's code".to_owned(), false)
-                }
-                None => (FIXED.to_owned(), false),
-            };
+            let from = p.unknown.as_ref().map(|u| plain_words::unknown(u, origin));
             let mut examples = p.examples.iter().map(|e| e.text.clone());
             fields.push(Field {
                 place: Place::Param(k),
-                part: if p.location == "path" {
-                    "path"
-                } else {
-                    "query"
-                },
+                part: "query",
                 name: p.name.clone(),
                 value: examples.next(),
-                from,
-                attacker,
+                from: from.unwrap_or_else(|| FIXED.to_owned()),
+                attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
                 others: examples.collect(),
             });
         }
-        // The names a header can have; one the page's code makes up as it runs is in no request here.
-        let named = |h: &&Header| !h.name.contains(['{', '(']);
-        for (k, h) in row.headers.iter().enumerate().filter(|(_, h)| named(h)) {
+        for (k, h) in row.headers.iter().enumerate() {
             let own = |(n, _): &&(String, String)| n.eq_ignore_ascii_case(&h.name);
             let sent = row.sent_here.headers.iter().find(own).map(|(_, v)| v);
             let value = known(&h.value);
@@ -323,7 +316,7 @@ impl SendForm {
         };
         let mut fields = Vec::new();
         let query = o.params.iter().enumerate();
-        for (k, p) in query.filter(|(_, p)| p.location == "query") {
+        for (k, p) in query.filter(|(_, p)| p.location == Location::Query) {
             let mut sent = p.examples.iter().map(|e| e.text.clone());
             let last = sent.next().expect("a sent param has its value");
             fields.push(field(
@@ -367,11 +360,17 @@ impl SendForm {
             }
             match f.place {
                 Place::Param(k) => fill_param(&mut request, k, value),
+                Place::Path(k) => {
+                    let Request::Recorded(a) = &mut request else {
+                        unreachable!("the page sent its request to a known address")
+                    };
+                    a.address[k] = Span::own(value);
+                }
                 Place::Method => {
                     let Request::Recorded(a) = &mut request else {
                         unreachable!("the page sent its request by a known method")
                     };
-                    a.method = value.trim().to_uppercase();
+                    a.method = Span::own(value.trim().to_uppercase());
                 }
                 Place::Header(k) => request.set_header(k, value),
                 Place::Body(k) => {
@@ -427,19 +426,7 @@ fn fill_param(request: &mut Request, k: usize, value: String) {
         }
     };
     let p: &mut Param = &mut row.params[k];
-    if p.location == "path" {
-        // The hole's span becomes the value's own bytes.
-        for s in &mut row.address_spans {
-            if s.root != Root::Literal && s.text.trim_matches(['{', '}']) == p.name {
-                *s = Segment {
-                    text: value.clone(),
-                    provenance: s.provenance,
-                    root: Root::Literal,
-                };
-            }
-        }
-    }
-    p.value_class = "concrete".to_owned();
+    p.unknown = None;
     p.examples = vec![Example {
         text: value,
         provenance: row.provenance,
@@ -452,10 +439,7 @@ fn fill_leaf(leaf: &mut Leaf, value: String) {
         _ => typed_kind(value),
     };
     leaf.kind = kind;
-    leaf.spans = vec![Span {
-        text: Some(value),
-        unknown: None,
-    }];
+    leaf.spans = vec![Span::own(value)];
 }
 
 /// What a line of the form does when the person clicks it.
@@ -828,22 +812,21 @@ fn body_lines(l: &mut Lines, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::body::{Composed, Name, Node, Unknown};
+    use crate::record_detail::tests_unknown;
+    use apiclient_view::body::{Composed, Name, Node};
     use apiclient_view::endpoint::{Outcome, RequestKind};
-    use apiclient_view::surface::Provenance;
+    use apiclient_view::surface::{Header, Provenance};
 
-    /// `POST https://a.test/api/users/{id}` with the body `{"role": <unknown>, "page": 1}`.
+    /// `POST https://a.test/api/users/{id}?tab=a` with the body `{"role": <unknown>, "page": 1}`.
     fn record() -> ApiRow {
         let mut a = crate::record_detail::tests_row();
-        a.method = "POST".to_owned();
-        a.address_spans
-            .retain(|s| s.text != "{t}" && s.text != "{u}");
-        a.address_spans.truncate(2);
+        a.method = Span::own("POST");
+        a.address.truncate(2);
         a.params = vec![Param {
-            name: "id".to_owned(),
-            location: "path".to_owned(),
-            value_class: "unknown".to_owned(),
-            examples: vec!["42", "7"]
+            name: "tab".to_owned(),
+            location: Location::Query,
+            unknown: None,
+            examples: vec!["a", "b"]
                 .into_iter()
                 .map(|t| Example {
                     text: t.to_owned(),
@@ -873,10 +856,7 @@ mod tests {
                 example_kind: None,
                 spans: vec![Span {
                     text: text.map(str::to_owned),
-                    unknown: from.map(|f| Unknown {
-                        root: Root::Other(f.to_owned()),
-                        shape: f.to_owned(),
-                    }),
+                    unknown: from.map(|from| tests_unknown(false, from, &["role"])),
                 }],
                 domain: Default::default(),
                 others: Vec::new(),
@@ -891,7 +871,11 @@ mod tests {
                     node(
                         1,
                         Some("role"),
-                        leaf(LeafKind::Unknown, None, Some("{cfg}.role")),
+                        leaf(
+                            LeafKind::Unknown,
+                            None,
+                            Some("reply 1 to GET https://a.test/cfg"),
+                        ),
                     ),
                     node(1, Some("page"), leaf(LeafKind::Number, Some("1"), None)),
                 ],
@@ -911,28 +895,31 @@ mod tests {
     #[test]
     fn a_form_states_its_request_once_filled() {
         let mut v = SendView::new(SendForm::new(&record()).expect("a form"), vec![]);
+        let names: Vec<&str> = v.form.fields.iter().map(|f| &f.name[..]).collect();
+        assert_eq!(names, ["id", "tab", "role", "page"]);
         assert_eq!(v.form.missing(), ["role"]);
-        typed(&mut v, 1, "");
+        typed(&mut v, 2, "");
         assert!(
             v.form.filled().is_none(),
             "a field passed through is not filled"
         );
-        typed(&mut v, 1, "ad\"min");
+        typed(&mut v, 2, "ad\"min");
         let r = v.form.filled().expect("every field holds a value");
-        assert_eq!(r.address, "https://a.test/api/users/42");
+        assert_eq!(r.address, "https://a.test/api/users/42?tab=a");
         assert_eq!(
             r.body.as_deref(),
             Some(&b"{\n  \"role\": \"ad\\\"min\",\n  \"page\": 1\n}"[..])
         );
-        typed(&mut v, 1, "\"3\"");
+        typed(&mut v, 2, "\"3\"");
         let r = v.form.filled().expect("every field holds a value");
         assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": \"3\""));
-        typed(&mut v, 1, "3");
-        v.act(LineAct::Use(0, 0));
+        typed(&mut v, 2, "3");
+        typed(&mut v, 0, "7");
+        v.act(LineAct::Use(1, 0));
         let r = v.form.filled().expect("every field holds a value");
-        assert_eq!(r.address, "https://a.test/api/users/7");
+        assert_eq!(r.address, "https://a.test/api/users/7?tab=b");
         assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": 3"));
-        assert_eq!(v.form.fields[0].others, ["42"]);
+        assert_eq!(v.form.fields[1].others, ["a"]);
     }
 
     /// A method and a header no run saw a value of are fields, filled with what the page itself sends here where it does, and
@@ -941,22 +928,19 @@ mod tests {
     fn an_unknown_method_and_header_are_fields() {
         let mut a = record();
         a.body = None;
-        a.method = "{o(ob@1f#1).method}.normalize a method()".to_owned();
-        let shape = "{o(ob@1f#1).id}".to_owned();
+        let unknown = |source| Span {
+            text: None,
+            unknown: Some(tests_unknown(false, source, &[])),
+        };
+        a.method = unknown("window.name");
         a.headers = vec![Header {
             name: "X-Id".to_owned(),
-            value: vec![Span {
-                text: None,
-                unknown: Some(Unknown {
-                    root: Root::Other(shape.clone()),
-                    shape,
-                }),
-            }],
+            value: vec![unknown("location.search")],
         }];
         let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
         assert_eq!(v.form.missing(), ["method", "X-Id"]);
         typed(&mut v, 0, "patch");
-        typed(&mut v, 2, "{a} b");
+        typed(&mut v, 3, "{a} b");
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.method, "PATCH");
         assert_eq!(r.headers, [("X-Id".to_owned(), "{a} b".to_owned())]);
@@ -984,7 +968,7 @@ mod tests {
             };
             c.encoding = encoding;
             let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
-            typed(&mut v, 1, "x\ny");
+            typed(&mut v, 2, "x\ny");
             let body = v.form.filled().expect("every field holds a value").body;
             String::from_utf8(body.expect("a body")).expect("text")
         };
@@ -1024,8 +1008,8 @@ mod tests {
             address: "https://a.test/s".to_owned(),
             params: vec![Param {
                 name: "q".to_owned(),
-                location: "query".to_owned(),
-                value_class: "concrete".to_owned(),
+                location: Location::Query,
+                unknown: None,
                 examples: vec![example("b%20c"), example("a")],
                 domain: Default::default(),
             }],
