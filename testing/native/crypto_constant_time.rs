@@ -9,6 +9,7 @@
 //! both ways and its GCM with the key and the text, by the CPU's instructions as Valgrind has them and without them.
 //! `chacha` is ChaCha20-Poly1305 with the key and texts of a few lengths, one for each way that a length takes.
 //! `ec` is the public key of a private one, the ECDH with it and a signature, whose nonce is a secret too, on P-256, P-384 and P-521.
+//! `curve25519` is Ed25519's key generation and a signature, and X25519's key share.
 //! `rsa` is the arithmetic of RSA's private numbers, with primes, exponents and an input of 512 bits.
 //! `control` branches on a marked byte, which Memcheck must report: the positive control that the marking is
 //! armed.
@@ -17,6 +18,8 @@ use crypto::aes::AesKey;
 use crypto::aes::gcm::AesGcm;
 use crypto::bn::consttime::{ModExp, Mont, SmallDivisor, lcm, mul};
 use crypto::cipher::e_chacha20poly1305::ChaCha20Poly1305;
+use crypto::curve25519::curve25519::x25519_public_from_private;
+use crypto::curve25519::ed25519::Ed25519PrivateKey;
 use crypto::ec::{Curve, EcPrivateKey, P256, P384, P521};
 use crypto::ecdsa::ecdsa_sign_with_nonce;
 use crypto::mlkem::{
@@ -158,6 +161,22 @@ fn rsa() {
     println!("rsa: {:x} {rest:x} {:x}", power[0], inverse[0]);
 }
 
+/// Ed25519's key generation and its signature, and X25519's key share.
+fn curve25519() {
+    let seed: [u8; 32] = std::array::from_fn(|i| i as u8 ^ 0xa5);
+    secret(&seed);
+    let key = Ed25519PrivateKey::from_seed(&seed);
+    // The public key is hashed as such.
+    let mut public = *key.public();
+    declassify(&public);
+    let signature = key.sign(b"a message");
+    declassify(&signature);
+    println!("ed25519: {:02x?}", &signature[..8]);
+    public = x25519_public_from_private(&seed);
+    declassify(&public);
+    println!("x25519: {:02x?}", &public[..8]);
+}
+
 fn main() {
     let mode = std::env::args()
         .nth(1)
@@ -177,6 +196,7 @@ fn main() {
         "aes" => aes(),
         "chacha" => chacha(),
         "rsa" => rsa(),
+        "curve25519" => curve25519(),
         "ec" => {
             ec::<P256, 4>();
             ec::<P384, 6>();
