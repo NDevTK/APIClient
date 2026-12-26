@@ -62,7 +62,7 @@ pub fn find<U: Unit, const N: usize>(units: &[U], from: usize, stops: [u8; N]) -
     let end = units.len().min(from + PIECE);
     let is_stop = |unit: &U| stops.iter().fold(false, |any, stop| any | (unit == stop));
     let mut at = from;
-    for row in units[from..end].chunks_exact(16) {
+    for row in units[from..end].as_chunks::<16>().0 {
         if row.iter().fold(false, |any, unit| any | is_stop(unit)) {
             break;
         }

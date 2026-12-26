@@ -248,10 +248,13 @@ fn scalar_sub(lhs: &mut Scalar, rhs: &Scalar) {
 /// element of GF(3329)[X]/(X² − MOD_ROOTS[i]). Barrett reduction multiplies two reduced values only, hence
 /// the intermediate reductions.
 fn scalar_mult(out: &mut Scalar, lhs: &Scalar, rhs: &Scalar) {
-    let pairs = out
-        .c
-        .chunks_exact_mut(2)
-        .zip(lhs.c.chunks_exact(2).zip(rhs.c.chunks_exact(2)));
+    let pairs = out.c.as_chunks_mut::<2>().0.iter_mut().zip(
+        lhs.c
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(rhs.c.as_chunks::<2>().0),
+    );
     for ((out, (l, r)), &mod_root) in pairs.zip(&MOD_ROOTS) {
         let real_real = u32::from(l[0]) * u32::from(r[0]);
         let img_img = u32::from(l[1]) * u32::from(r[1]);
@@ -358,7 +361,7 @@ fn scalar_centered_binomial_distribution_eta_2(out: &mut Scalar, entropy: &[u8; 
         let mask = 0u16.wrapping_sub(value >> 15);
         (value.wrapping_add(PRIME) & mask) | (value & !mask)
     };
-    for (pair, &byte) in out.c.chunks_exact_mut(2).zip(entropy) {
+    for (pair, &byte) in out.c.as_chunks_mut::<2>().0.iter_mut().zip(entropy) {
         pair[0] = coefficient(u16::from(byte & 0xf));
         pair[1] = coefficient(u16::from(byte >> 4));
     }
@@ -403,7 +406,7 @@ fn matrix_expand(out: &mut Matrix, rho: &[u8; 32]) {
 /// significant bit first.
 fn scalar_encode_12(out: &mut [u8; ENCODED_SCALAR_SIZE], s: &Scalar) {
     let (out, _) = out.as_chunks_mut::<3>();
-    for (out, pair) in out.iter_mut().zip(s.c.chunks_exact(2)) {
+    for (out, pair) in out.iter_mut().zip(s.c.as_chunks::<2>().0) {
         let (s0, s1) = (pair[0], pair[1]);
         debug_assert!((s0 | s1) < (1 << 12));
         *out = [s0 as u8, ((s0 >> 8) | (s1 << 4)) as u8, (s1 >> 4) as u8];
@@ -413,7 +416,7 @@ fn scalar_encode_12(out: &mut [u8; ENCODED_SCALAR_SIZE], s: &Scalar) {
 /// scalar_encode<10>: ByteEncode_10, four coefficients into five bytes.
 fn scalar_encode_10(out: &mut [u8; COMPRESSED_SCALAR_SIZE], s: &Scalar) {
     let (out, _) = out.as_chunks_mut::<5>();
-    for (out, quad) in out.iter_mut().zip(s.c.chunks_exact(4)) {
+    for (out, quad) in out.iter_mut().zip(s.c.as_chunks::<4>().0) {
         let (s0, s1, s2, s3) = (quad[0], quad[1], quad[2], quad[3]);
         debug_assert!((s0 | s1 | s2 | s3) < (1 << 10));
         *out = [
@@ -428,7 +431,7 @@ fn scalar_encode_10(out: &mut [u8; COMPRESSED_SCALAR_SIZE], s: &Scalar) {
 
 /// scalar_encode<4>: ByteEncode_4, two coefficients per byte.
 fn scalar_encode_4(out: &mut [u8; 4 * DEGREE / 8], s: &Scalar) {
-    for (out, pair) in out.iter_mut().zip(s.c.chunks_exact(2)) {
+    for (out, pair) in out.iter_mut().zip(s.c.as_chunks::<2>().0) {
         debug_assert!((pair[0] | pair[1]) < (1 << 4));
         *out = (pair[0] | (pair[1] << 4)) as u8;
     }
@@ -436,7 +439,7 @@ fn scalar_encode_4(out: &mut [u8; 4 * DEGREE / 8], s: &Scalar) {
 
 /// scalar_encode<1>: ByteEncode_1, eight coefficients per byte.
 fn scalar_encode_1(out: &mut [u8; DEGREE / 8], s: &Scalar) {
-    for (out, bits) in out.iter_mut().zip(s.c.chunks_exact(8)) {
+    for (out, bits) in out.iter_mut().zip(s.c.as_chunks::<8>().0) {
         let mut out_byte = 0u8;
         for (j, &bit) in bits.iter().enumerate() {
             debug_assert!(bit <= 1);
@@ -463,7 +466,7 @@ fn vector_encode_10(out: &mut [u8; COMPRESSED_VECTOR_SIZE], a: &Vector) {
 /// scalar_decode<10>: ByteDecode_10 (FIPS 203 Algorithm 6), infallible since every 10-bit value is below q.
 fn scalar_decode_10(out: &mut Scalar, input: &[u8; COMPRESSED_SCALAR_SIZE]) {
     let (input, _) = input.as_chunks::<5>();
-    for (quad, i) in out.c.chunks_exact_mut(4).zip(input) {
+    for (quad, i) in out.c.as_chunks_mut::<4>().0.iter_mut().zip(input) {
         quad[0] = u16::from(i[0]) | (u16::from(i[1] & 0x03) << 8);
         quad[1] = u16::from(i[1] >> 2) | (u16::from(i[2] & 0x0f) << 6);
         quad[2] = u16::from(i[2] >> 4) | (u16::from(i[3] & 0x3f) << 4);
@@ -473,7 +476,7 @@ fn scalar_decode_10(out: &mut Scalar, input: &[u8; COMPRESSED_SCALAR_SIZE]) {
 
 /// scalar_decode<4>: ByteDecode_4.
 fn scalar_decode_4(out: &mut Scalar, input: &[u8; 4 * DEGREE / 8]) {
-    for (pair, &i) in out.c.chunks_exact_mut(2).zip(input) {
+    for (pair, &i) in out.c.as_chunks_mut::<2>().0.iter_mut().zip(input) {
         pair[0] = u16::from(i & 0x0f);
         pair[1] = u16::from(i >> 4);
     }
@@ -481,7 +484,7 @@ fn scalar_decode_4(out: &mut Scalar, input: &[u8; 4 * DEGREE / 8]) {
 
 /// scalar_decode<1>: ByteDecode_1.
 fn scalar_decode_1(out: &mut Scalar, input: &[u8; DEGREE / 8]) {
-    for (bits, &byte) in out.c.chunks_exact_mut(8).zip(input) {
+    for (bits, &byte) in out.c.as_chunks_mut::<8>().0.iter_mut().zip(input) {
         for (j, bit) in bits.iter_mut().enumerate() {
             *bit = u16::from((byte >> j) & 1);
         }
@@ -493,7 +496,7 @@ fn scalar_decode_1(out: &mut Scalar, input: &[u8; DEGREE / 8]) {
 /// validity may leak.
 fn scalar_decode_12(out: &mut Scalar, input: &[u8; ENCODED_SCALAR_SIZE]) -> bool {
     let (input, _) = input.as_chunks::<3>();
-    for (pair, i) in out.c.chunks_exact_mut(2).zip(input) {
+    for (pair, i) in out.c.as_chunks_mut::<2>().0.iter_mut().zip(input) {
         let s0 = u16::from(i[0]) | (u16::from(i[1] & 0x0f) << 8);
         let s1 = u16::from(i[1] >> 4) | (u16::from(i[2]) << 4);
         if s0 >= PRIME || s1 >= PRIME {
