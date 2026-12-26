@@ -28,6 +28,8 @@ pub struct Picture {
     /// The page's size, which is the window's where it is smaller, and how far its scripts scrolled it, in whole pixels.
     pub size: [u32; 2],
     pub scrolled: [u32; 2],
+    /// How wide the window's scroll bar at its right is, and how high the one below.
+    pub bars: [u32; 2],
     /// How many turns of the person's wheel the page had when it was so, and where another one may be for something else than the
     /// window: left, top, right and bottom of each part.
     pub wheels: u32,
@@ -123,6 +125,7 @@ impl One {
                     painted,
                     size,
                     scrolled: window.at.map(whole),
+                    bars: view.laid().run.bars().map(whole),
                 });
                 There::Yes
             })

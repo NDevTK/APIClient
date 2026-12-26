@@ -81,6 +81,7 @@ dependencies = [
  "http_cache",
  "mime_sniff",
  "public_suffix",
+ "raster",
  "url",
 ]
 

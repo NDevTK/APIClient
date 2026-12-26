@@ -57,6 +57,7 @@ macro_rules! cases {
 }
 
 cases! {
+    bars,
     borders,
     effects,
     flex,

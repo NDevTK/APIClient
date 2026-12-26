@@ -590,6 +590,8 @@ mod tests {
             left: 0,
             top: 0,
             wheels: 0,
+            across: 0,
+            down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
             tiles: List::new(vec![tile]).unwrap(),

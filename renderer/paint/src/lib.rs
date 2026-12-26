@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod background;
+mod bars;
 mod border;
 mod control;
 mod corners;

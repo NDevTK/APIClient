@@ -5,7 +5,7 @@
 //! but where the page says that one may be for something else in it, which then waits for the page.
 //!
 //! Residual. Not covered: an area inside of the page that scrolls before its page has the turn, a box that stands still in the window
-//! while the page is moved under it, and a scroll bar. The next diff builds: the page's scroll areas as layers of the frame. Absence
+//! while the page is moved under it, and a scroll bar that is drawn and cannot be dragged. The next diff builds: the page's scroll areas as layers of the frame. Absence
 //! shows as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
 
 use std::collections::VecDeque;
@@ -15,6 +15,10 @@ use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, TILES};
 use apiclient_sandbox::region::Region;
 
 use crate::solving::PageId;
+use raster::list::{Item, List, Paint, Shape};
+use raster::mode::Mode;
+use raster::path::Rect;
+use raster::scroll_bar::{self, Range};
 
 /// A picture of a page that the zone has the renderer's word for.
 #[derive(Clone)]
@@ -190,11 +194,112 @@ impl PageView {
             .picture
             .as_ref()
             .map_or([0; 2], |of| [of.frame.width, of.frame.height]);
-        let room = [self.place.width, self.place.height];
+        let room = self.room();
         self.at = std::array::from_fn(|axis| {
             let most = size[axis].saturating_sub(room[axis]);
             self.at[axis].clamp(0.0, f64::from(most))
         });
+    }
+
+    /// How much of the page is seen: the area without its scroll bars.
+    fn room(&self) -> [u32; 2] {
+        let frame = self.picture.as_ref().map(|of| &of.frame);
+        let bars = frame.map_or([0; 2], |frame| [frame.across, frame.down]);
+        let Place { width, height, .. } = self.place;
+        [
+            width.saturating_sub(bars[0]),
+            height.saturating_sub(bars[1]),
+        ]
+    }
+
+    /// The bars and the corner between them, in the area's own pixels.
+    fn bars(&self, frame: &Frame) -> List {
+        let Place { width, height, .. } = self.place;
+        let [wide, high] = self.room();
+        let seen = [wide, high];
+        let whole = [frame.width, frame.height];
+        let scrolled = self.scrolled();
+        let range = |axis: usize| Range {
+            seen: seen[axis] as f32,
+            whole: whole[axis] as f32,
+            at: scrolled[axis] as f32,
+        };
+        let rect = |[left, top]: [u32; 2], [right, bottom]: [u32; 2]| {
+            Rect::new(left as f32, top as f32, right as f32, bottom as f32)
+        };
+        let mut all = Vec::new();
+        if wide < width {
+            let area = rect([wide, 0], [width, high]);
+            all.extend(scroll_bar::shapes(area, true, range(1)));
+        }
+        if high < height {
+            let area = rect([0, high], [wide, height]);
+            all.extend(scroll_bar::shapes(area, false, range(0)));
+        }
+        if wide < width && high < height {
+            let corner = Shape::Rect(rect([wide, high], [width, height]));
+            all.push((corner, scroll_bar::TRACK));
+        }
+        let item = |(shape, color)| Item {
+            transform: None,
+            clip: None,
+            group: None,
+            shape,
+            paint: Paint::Color(color),
+            mode: Mode::SrcOver,
+        };
+        List {
+            items: all.into_iter().map(item).collect(),
+            ..List::default()
+        }
+    }
+
+    fn paint_bars(&self, frame: &Frame, target: &mut [u32], across: u32) {
+        let Place {
+            left,
+            top,
+            width,
+            height,
+        } = self.place;
+        let list = self.bars(frame);
+        let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        let whole = raster::path::Area {
+            left: 0,
+            top: 0,
+            right: side(width),
+            bottom: side(height),
+        };
+        let [wide, high] = self.room().map(side);
+        let picture = raster::list::Picture::new(&list, whole);
+        for part in [
+            raster::path::Area {
+                left: wide,
+                ..whole
+            },
+            raster::path::Area {
+                top: high,
+                right: wide,
+                ..whole
+            },
+        ] {
+            if part.is_empty() {
+                continue;
+            }
+            let mut tile = raster::Tile::new(part);
+            picture.draw(&mut tile);
+            let rows = tile.pixels.chunks_exact(part.width() as usize);
+            for (y, row) in (part.top..).zip(rows) {
+                let start = (top as usize + y as usize) * across as usize;
+                let from = left as usize + part.left as usize;
+                let to = (from + row.len()).min(across as usize);
+                let Some(line) = target.get_mut(start + from.min(to)..start + to) else {
+                    break;
+                };
+                for (to, [r, g, b, _]) in line.iter_mut().zip(row) {
+                    *to = u32::from_be_bytes([0, *r, *g, *b]);
+                }
+            }
+        }
     }
 
     fn scrolled(&self) -> [u32; 2] {
@@ -261,13 +366,14 @@ impl PageView {
                 }
             }
         }
+        self.paint_bars(frame, target, width);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::List;
+    use apiclient_messages::List as Few;
     use apiclient_messages::picture::{MEMORY, Tile};
 
     fn picture(number: u32, height: u32, (top, wheels): (u32, u32), holds: Vec<Area>) -> Picture {
@@ -295,9 +401,11 @@ mod tests {
                 left: 0,
                 top,
                 wheels,
-                holds: List::new(holds).expect("a few"),
+                across: 0,
+                down: 0,
+                holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
-                tiles: List::new(vec![tile]).expect("one"),
+                tiles: Few::new(vec![tile]).expect("one"),
             }),
         }
     }

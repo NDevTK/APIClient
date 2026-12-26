@@ -30,6 +30,9 @@ record! {
         pub left: u32,
         pub top: u32,
         pub wheels: u32,
+        /// How wide the window's scroll bar at its right is, and how high the one below. The window draws them over the page.
+        pub across: u32,
+        pub down: u32,
         /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
         pub holds: List<Area, HOLDS>,
         /// Red, green and blue, the last in the least byte.

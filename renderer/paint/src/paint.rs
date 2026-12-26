@@ -5,6 +5,7 @@
 //! empty.
 
 use crate::background::{self, Ground};
+use crate::bars;
 use crate::border;
 use crate::control;
 use crate::corners::Rounded;
@@ -485,6 +486,12 @@ impl Drawing {
         }
         for (shape, color) in shapes {
             self.put(place_in, shape, color);
+        }
+        if fragment.bars != [LayoutUnit::ZERO; 2] {
+            let scrolled = (laid.scrolled)(shown.of);
+            for (shape, color) in bars::shapes(unit.style(laid), fragment, unit.at, scrolled) {
+                self.put(place_in, shape, color);
+            }
         }
         if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
             let clip = image_clip(style, laid, found, unit);
