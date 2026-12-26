@@ -68,5 +68,6 @@ cases! {
     order,
     placed,
     shadows,
+    svg,
     text,
 }

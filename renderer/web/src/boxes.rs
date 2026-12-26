@@ -636,6 +636,7 @@ pub fn view<R>(
     } = &*held(&styled.boxes.layouts);
     let answers = Answers::new(store, mem);
     let style = |r| styled.whole_style(&answers, r, None);
+    let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
     let kept = |r| kept(store, mem, scrolled, r);
     let view = View {
         laid: Laid {
@@ -646,6 +647,7 @@ pub fn view<R>(
             layouter,
             run,
             style: &style,
+            style_in: &style_in,
             scrolled: &kept,
             is_resting: false,
         },

@@ -999,6 +999,24 @@ impl Styled {
         }
     }
 
+    /// See `Resolver::within`.
+    pub fn style_in(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        around: &Arc<Style>,
+    ) -> Arc<Style> {
+        self.whole_style(answers, element, None);
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        resolver.copied(
+            &mut maker,
+            &self.scopes,
+            self.matching(answers),
+            element,
+            around,
+        )
+    }
+
     /// `style` in one go.
     pub fn whole_style(
         &self,

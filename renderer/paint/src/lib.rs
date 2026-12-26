@@ -12,7 +12,9 @@ mod glyphs;
 mod gradient;
 mod image;
 mod paint;
+mod server;
 mod shadow;
 mod style;
+mod svg;
 
 pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

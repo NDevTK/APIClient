@@ -25,6 +25,9 @@ pub type Area = [Point; 2];
 /// The same as pixels: left, top, width and height.
 pub type Rect = [f64; 4];
 
+/// What says the style that an element would have in one with another style.
+pub type StyleIn<'a> = dyn Fn(Ref<Node>, &Arc<Style>) -> Arc<Style> + 'a;
+
 /// The boxes of a document, laid out.
 #[derive(Clone, Copy)]
 pub struct Laid<'a> {
@@ -36,6 +39,8 @@ pub struct Laid<'a> {
     /// The one that laid out these boxes.
     pub run: &'a Run,
     pub style: &'a dyn Fn(Ref<Node>) -> Arc<Style>,
+    /// The style that an element would have in one with this style.
+    pub style_in: &'a StyleIn<'a>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
     pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
     /// Places are asked for as if nothing were scrolled, but for how far a box that sticks was moved by it.

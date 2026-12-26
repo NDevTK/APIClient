@@ -154,6 +154,10 @@ pub fn laid_out<R>(
             return style;
         }
     };
+    let style_in = |r: Ref<Node>, around: &Arc<Style>| {
+        style(r);
+        source.borrow_mut().style_in(r, around)
+    };
     let laid = Laid {
         store: &page.store,
         mem,
@@ -162,6 +166,7 @@ pub fn laid_out<R>(
         layouter: &layouter,
         run: &run,
         style: &style,
+        style_in: &style_in,
         scrolled: &|_| Default::default(),
         is_resting: false,
     };
@@ -184,6 +189,15 @@ pub struct Styled<'a> {
     pub plain: &'a Plain<'a>,
     pub maker: Maker,
     pub resolver: Resolver,
+}
+
+impl Styled<'_> {
+    fn style_in(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        self.resolver
+            .copied(&mut self.maker, self.rules, of, element, around)
+    }
 }
 
 impl Source for Styled<'_> {

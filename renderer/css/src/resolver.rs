@@ -331,6 +331,29 @@ impl Resolver {
         maker.alone(store, around.as_ref(), root.as_ref(), text)
     }
 
+    /// The style that an element has by its own rules in one with this style, once it has its own: that of its copy in the shadow tree of a
+    /// `use`, SVG 2 §5.6.
+    pub fn copied(
+        &self,
+        maker: &mut Maker,
+        rules: &Scopes,
+        of: Matching<'_>,
+        element: Ref<Node>,
+        around: &Arc<Style>,
+    ) -> Arc<Style> {
+        let entry = self.entries.get(element);
+        let root = self.root_style(of.mem, element);
+        let subject = Subject {
+            rules,
+            of,
+            element,
+            around: Some(around),
+            root: root.as_ref(),
+            found: &entry.expect("the element's style is made first").rules,
+        };
+        maker.made(&subject).0
+    }
+
     /// css-scoping-1 §3.5 Name-Defining Constructs: the keyframes of the name that an element's `animation-name` says, in the tree whose
     /// rule or `style` attribute says it.
     pub fn keyframes(

@@ -12,8 +12,10 @@ use crate::corners::Rounded;
 use crate::decoration;
 use crate::glyphs;
 use crate::image;
+use crate::server;
 use crate::shadow;
-use crate::style::{color, unpainted};
+use crate::style::{color, has, unpainted};
+use crate::svg::{self, Canvas};
 use raster::image::{Pixels, Source};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
@@ -21,6 +23,7 @@ use raster::mode::Mode;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
+use renderer_css::transform::Flat;
 use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
@@ -177,6 +180,57 @@ struct Drawing {
     /// What each group of the list has.
     held: Vec<Held>,
     has_text: bool,
+    /// The `svg` that is being painted.
+    walk: Option<svg::Walk>,
+    /// The transforms and the clips that no box has, by which an SVG has more.
+    transforms: Vec<list::Transform>,
+    clips: Vec<list::Clip>,
+}
+
+/// The number of a transform or a clip in `Drawing` has this bit until the others are counted.
+const OWN: u32 = 1 << 31;
+
+/// Its number behind so many others.
+fn settled(node: list::Node, others: usize) -> list::Node {
+    node.map(|at| match at & OWN {
+        0 => at,
+        _ => (at & !OWN) + others as u32,
+    })
+}
+
+impl Canvas for Drawing {
+    fn moved(&mut self, within: Space, map: Flat) -> Space {
+        self.transforms.push(list::Transform {
+            parent: within.transform,
+            matrix: server::matrix(&map),
+        });
+        let transform = Some((self.transforms.len() as u32 - 1) | OWN);
+        Space {
+            transform,
+            ..within
+        }
+    }
+
+    fn clipped(&mut self, within: Space, clip: Option<u32>, shape: Shape) -> Option<u32> {
+        self.clips.push(list::Clip {
+            parent: clip,
+            transform: within.transform,
+            shape,
+        });
+        Some((self.clips.len() as u32 - 1) | OWN)
+    }
+
+    fn faded(&mut self, within: Space, clip: Option<u32>, opacity: f32) -> Space {
+        Drawing::faded(self, within, clip, opacity)
+    }
+
+    fn put(&mut self, within: Space, clip: Option<u32>, shape: Shape, paint: Paint) {
+        self.put_with((within, clip), shape, paint);
+    }
+
+    fn gap(&mut self, what: &'static str) {
+        self.painted.gaps.insert(what);
+    }
 }
 
 /// What draws with the page's faces.
@@ -253,12 +307,19 @@ impl Painter {
             if work.is_done() {
                 return Poll::Pending;
             }
+            if let Some(mut walk) = drawing.walk.take() {
+                work.charge(1);
+                if walk.step(&svg::Tree { laid: page.laid }, drawing) {
+                    drawing.walk = Some(walk);
+                }
+                continue;
+            }
             let hand = &mut Hand {
                 page,
                 drawing: &mut *drawing,
                 faces: &mut *faces,
             };
-            if !order.step(page.laid, hand, work) {
+            if !order.step(page.laid, hand, work) && drawing.walk.is_none() {
                 break;
             }
         }
@@ -311,6 +372,22 @@ impl Painter {
             list::Transform { parent, matrix }
         });
         painted.list.transforms = transforms.collect();
+        let others = [&painted.list.transforms.len(), &painted.list.clips.len()].map(|len| *len);
+        let own = drawing.transforms.drain(..).map(|of| list::Transform {
+            parent: settled(of.parent, others[0]),
+            ..of
+        });
+        painted.list.transforms.extend(own);
+        let own = drawing.clips.drain(..).map(|of| list::Clip {
+            parent: settled(of.parent, others[1]),
+            transform: settled(of.transform, others[0]),
+            ..of
+        });
+        painted.list.clips.extend(own);
+        for item in &mut painted.list.items {
+            item.transform = settled(item.transform, others[0]);
+            item.clip = settled(item.clip, others[1]);
+        }
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
 }
@@ -347,21 +424,27 @@ impl Drawing {
             return None;
         }
         if opacity < 1.0 {
-            let parent = space.group;
-            let list = &mut self.painted.list;
-            list.groups.push(list::Group {
-                parent,
-                opacity,
-                begins_below: false,
-                mode: Mode::SrcOver,
-                clip: None,
-            });
-            space.group = Some(list.groups.len() as u32 - 1);
-            let (place, has) = ((space, unit.clip), Has::Nothing);
-            self.held.push(Held { place, has });
-            self.holds(parent, Has::More);
+            space = self.faded(space, unit.clip, opacity);
         }
         Some(Unit { space, ..unit })
+    }
+
+    /// The space of a group that is drawn as one picture.
+    fn faded(&mut self, mut space: Space, clip: Option<u32>, opacity: f32) -> Space {
+        let parent = space.group;
+        let list = &mut self.painted.list;
+        list.groups.push(list::Group {
+            parent,
+            opacity,
+            begins_below: false,
+            mode: Mode::SrcOver,
+            clip: None,
+        });
+        space.group = Some(list.groups.len() as u32 - 1);
+        let (place, has) = ((space, clip), Has::Nothing);
+        self.held.push(Held { place, has });
+        self.holds(parent, Has::More);
+        space
     }
 
     fn put(&mut self, place: In, shape: Shape, color: [u8; 4]) {
@@ -495,8 +578,41 @@ impl Drawing {
         }
         if let Content::Replaced(natural) = &laid.contents.get(unit.of).content {
             let clip = image_clip(style, laid, found, unit);
-            self.paint_image(page, (unit, clip), style, natural);
+            let tree = svg::Tree { laid };
+            match tree.tag(shown.of).as_deref() {
+                Some("svg") => self.begin_svg(&tree, found, (unit, clip), shown.of),
+                _ => self.paint_image(page, (unit, clip), style, natural),
+            }
         }
+    }
+
+    /// Has the elements of an `svg` painted next.
+    fn begin_svg(
+        &mut self,
+        tree: &svg::Tree<'_>,
+        found: &mut Found,
+        (unit, clip): (Unit, Option<u32>),
+        element: Ref<Node>,
+    ) {
+        let (border, fragment) = (unit.style(tree.laid).border, unit.fragment(tree.laid));
+        let edge = |side: usize| border[side] + fragment.padding[side];
+        let corner = [edge(LEFT), edge(TOP)];
+        let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
+        let inner = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
+        let is_open = has(&tree.style(element), "overflow-x", "visible");
+        let clip = match clip == unit.clip && !is_open {
+            true => {
+                found.clips.push(Clip {
+                    parent: clip,
+                    of: unit,
+                    is_of_content: true,
+                });
+                Some(found.clips.len() as u32 - 1)
+            }
+            false => clip,
+        };
+        let boxes = ([unit.at, fragment.size], [corner, inner]);
+        self.walk = svg::Walk::new(tree, element, (unit.space, clip), boxes.0, boxes.1, self);
     }
 
     /// What a replaced element shows, in its content box.
