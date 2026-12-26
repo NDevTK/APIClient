@@ -1035,7 +1035,7 @@ fn a_property_under_an_unknown_name_is_solved() {
         "var h = unknown('h', ''), o = { __proto__: null, a: 1 };
         o[h] = 2; o.b = 3;
         print(o.a, o[h], o.b, 'c' in o, h in o, Object.keys(o).length, delete o.d, JSON.stringify({ ...o, [h]: 4 }));",
-        &[(r#""#, r#"1 2 3 false true 3 true {"a":1,"":4,"b":3}"#), (r#"""#, r#"1 2 3 false true 3 true {"a":1,"\"":4,"b":3}"#), (r#"a"#, r#"2 2 3 false true 2 true {"a":4,"b":3}"#), (r#"b"#, r#"1 3 3 false true 2 true {"a":1,"b":4}"#), (r#"c"#, r#"1 2 3 true true 3 true {"a":1,"c":4,"b":3}"#), (r#"d"#, r#"1 2 3 false true 3 true {"a":1,"b":3,"d":4}"#), (r#"toJSON"#, r#"1 2 3 false true 3 true {"a":1,"toJSON":4,"b":3}"#)],
+        &[(r#""#, r#"1 2 3 false true 3 true unknown() {"a":1,"":4,"b":3}"#), (r#"""#, r#"1 2 3 false true 3 true unknown() {"a":1,"\"":4,"b":3}"#), (r#"a"#, r#"2 2 3 false true 2 true {"a":4,"b":3}"#), (r#"b"#, r#"1 3 3 false true 2 true {"a":1,"b":4}"#), (r#"c"#, r#"1 2 3 true true 3 true {"a":1,"c":4,"b":3}"#), (r#"d"#, r#"1 2 3 false true 3 true {"a":1,"b":3,"d":4}"#), (r#"toJSON"#, r#"1 2 3 false true 3 true {"a":1,"toJSON":4,"b":3}"#)],
     );
 }
 
