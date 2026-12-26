@@ -7,6 +7,7 @@
 "use strict";
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as createPlain } from 'node:http';
 import { createServer } from 'node:https';
 import { createServer as createSocket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -14,13 +15,13 @@ import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { launchChrome } from './chrome_launch.mjs';
 
-// Each attack is performed from what its record states and nothing else. The attacker's hosts are served by a local
-// HTTPS server, so an attacker page is a real document of its own origin: it opens the victim in a real mouse click,
+// Each attack is performed from what its record states and nothing else. The attacker's hosts are served by local
+// servers for https and http, so an attacker page is a real document of its own origin: it opens the victim in a real mouse click,
 // posts the recorded messages. The person's acts are browser input, and no script
 // runs on the victim's origin but its own. State the record asks for is written to the browser before the open.
 //
-// It fired when the victim's page showed the payload's alert; for a request class, when the recorded request reached the attacker's
-// server.
+// It fired when the victim's page showed the payload's alert; where the attack sends a request elsewhere and runs nothing, when one that
+// the attacker's own page did not make reached the attacker's server.
 const ATTACKER_SITE = 'attacker.test';
 const HOSTS = ['public-firing-range.appspot.com', 'localhost', '127.0.0.1'];   // the range's own pages and our fixtures
 const LISTENERS_WAIT = 4000;   // from the victim's open to the first message, for its listeners to stand
@@ -69,8 +70,8 @@ function findings(o) {
   return { list: out, pages };
 }
 
-// The number that a payload's program shows.
-const shownBy = (poc) => /alert\((\d+)\)/.exec(poc)?.[1];
+// The number that a payload's program shows: it stands in the address, the referrer, the window's name, a message or a reply.
+const shownBy = (f) => /alert\((\d+)\)/.exec(JSON.stringify(f.attack))?.[1];
 
 // Why the record cannot be performed as it stands, or null.
 function unperformable(f) {
@@ -78,6 +79,10 @@ function unperformable(f) {
   if (!open) return 'the record has no open step';
   if (/^https?:/.test(open.address) && !HOSTS.includes(new URL(open.address).hostname)) return `${new URL(open.address).hostname} is no host this check opens`;
   if (!/^https?:/.test(open.address)) return `the record opens ${open.address.slice(0, 40)}, which is no page of the victim's`;
+  if (open.referrer) {
+    const at = new URL(open.referrer);
+    if (!('.' + at.hostname).endsWith('.' + ATTACKER_SITE)) return `an attacker's page at ${at.origin}, which is not served here`;
+  }
   const posts = f.attack.filter((s) => s.step === 'post');
   for (const p of posts) {
     if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
@@ -138,20 +143,21 @@ class Attacker {
     const spki = execFileSync('sh', ['-c', `openssl x509 -in ${cert} -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl enc -base64`]);
     this.spki = spki.toString().trim();
     this.plan = null;
-    this.server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (q, r) => this.answer(q, r));
+    this.servers = [createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (q, r) => this.answer(q, r, 'https')), createPlain((q, r) => this.answer(q, r, 'http'))];
   }
 
-  listen() { return new Promise((r) => this.server.listen(0, '127.0.0.1', () => r(this.server.address().port))); }
+  // The ports of https and of http.
+  listen() { return Promise.all(this.servers.map((s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.address().port))))); }
 
-  close() { this.server.closeAllConnections(); this.server.close(); rmSync(this.dir, { recursive: true, force: true }); }
+  close() { for (const s of this.servers) { s.closeAllConnections(); s.close(); } rmSync(this.dir, { recursive: true, force: true }); }
 
   start(plan) { this.plan = plan; this.told = []; this.requests = []; this.acts = 0; this.held = []; }
 
   // The person has done one more act, so the messages recorded after it may go.
   acted() { this.acts++; this.held = this.held.filter(([n, r]) => { if (n <= this.acts) r.end(); return n > this.acts; }); }
 
-  answer(q, r) {
-    const url = `https://${q.headers.host}${q.url}`, plan = this.plan, chunks = [];
+  answer(q, r, scheme) {
+    const url = `${scheme}://${q.headers.host}${q.url}`, plan = this.plan, chunks = [];
     q.on('data', (c) => chunks.push(c));
     q.on('end', () => {
       if (q.url === `/__tell/${plan.id}`) { this.told.push(JSON.parse(Buffer.concat(chunks))); r.end(); return; }
@@ -160,14 +166,17 @@ class Attacker {
         if (n <= this.acts) r.end(); else this.held.push([n, r]);
         return;
       }
-      if (url === plan.page && q.headers['sec-fetch-dest'] === 'document') {
+      // An http address is told no Sec-Fetch-Dest (Fetch Metadata Request Headers §3 Integration with Fetch and HTML).
+      if (url === plan.page && (scheme === 'http' || q.headers['sec-fetch-dest'] === 'document')) {
         r.setHeader('content-type', 'text/html; charset=utf-8');
         r.end(attackerPage(plan));
         return;
       }
+      // Chrome asks for an http page over https first, and takes the http one only where that fails.
+      if (url.replace(/^https/, 'http') === plan.page) { q.socket.destroy(); return; }
       if (q.url === '/favicon.ico') { r.statusCode = 404; r.end(); return; }
       const serve = plan.serves.find((s) => new URL(s.url).href === url && (s.method === q.method || q.method === 'OPTIONS'));
-      this.requests.push({ method: q.method, url, dest: q.headers['sec-fetch-dest'], answered: !!serve });
+      this.requests.push({ method: q.method, url, dest: q.headers['sec-fetch-dest'], answered: !!serve, own: (q.headers.referer ?? '').startsWith(new URL(plan.page).origin + '/') });
       r.setHeader('access-control-allow-origin', q.headers.origin ?? '*');
       r.setHeader('access-control-allow-credentials', 'true');
       r.setHeader('access-control-allow-headers', q.headers['access-control-request-headers'] ?? '*');
@@ -303,16 +312,15 @@ async function victimLog(devtools, session) {
   }).filter(Boolean).map((t) => t.slice(0, 200));
 }
 
-async function perform(o, attacker, serverPort, row, id) {
+async function perform(o, attacker, [secure, plain], row, id) {
   const f = row.finding, open = f.attack.find((s) => s.step === 'open');
   const no = unperformable(f);
   if (no) return { fired: false, performed: false, why: no };
-  const shows = shownBy(f.poc), posts = f.attack.filter((s) => s.step === 'post');
+  const shows = shownBy(f), posts = f.attack.filter((s) => s.step === 'post');
   const page = open.referrer ?? (posts.length && posts[0].origin ? posts[0].origin + '/' : `https://${ATTACKER_SITE}/start`);
   const plan = { id, page: new URL(page).href, address: open.address, name: open.name, referrer: !!open.referrer, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
                  serves: f.attack.filter((s) => s.step === 'serve'),
                  opens: personActs(f).filter((a) => a.kind === 'open').map(({ address, window }) => ({ address, window })) };
-  if (!shows && !f.requestLeft) throw new Error(`${row.page}: a payload that shows nothing: ${f.poc}`);
   attacker.start(plan);
   const port = await freePort();
   const proxy = process.env.HTTPS_PROXY ? [`--proxy-server=${new URL(process.env.HTTPS_PROXY).host}`,
@@ -320,8 +328,8 @@ async function perform(o, attacker, serverPort, row, id) {
   const chrome = launchChrome(o.chrome, 'about:blank', [`--remote-debugging-port=${port}`, ...proxy,
     `--ignore-certificate-errors-spki-list=${attacker.spki}`,
     // The attacker's server is a public one, which Local Network Access would not take a loopback address for.
-    `--ip-address-space-overrides=127.0.0.1:${serverPort}=public`,
-    `--host-resolver-rules=MAP ${ATTACKER_SITE}:443 127.0.0.1:${serverPort},MAP *.${ATTACKER_SITE}:443 127.0.0.1:${serverPort}`]);
+    `--ip-address-space-overrides=127.0.0.1:${secure}=public,127.0.0.1:${plain}=public`,
+    `--host-resolver-rules=${[ATTACKER_SITE, `*.${ATTACKER_SITE}`].flatMap((h) => [`MAP ${h}:443 127.0.0.1:${secure}`, `MAP ${h}:80 127.0.0.1:${plain}`]).join(',')}`]);
   try {
     const devtools = await Devtools.connect(port);
     const blank = await devtools.page((t) => t.url === 'about:blank');
@@ -336,7 +344,7 @@ async function perform(o, attacker, serverPort, row, id) {
     if (!opened()) return { fired: false, performed: false, why: 'the attacker page never saw the click' };
     if (!opened().opened) return { fired: false, performed: true, why: 'Chrome blocked the window' };
     const did = () => shows ? devtools.dialog(shows)
-                             : attacker.requests.find((q) => q.method === f.requestLeft.method && q.url === new URL(f.requestLeft.url).href);
+                             : attacker.requests.find((q) => !q.own);
     const wait = async (ms) => { for (const end = Date.now() + ms; Date.now() < end && !did();) await sleep(200); };
     const victim = async () => devtools.page((t) => t.targetId !== blank.targetId);
     const acts = [], person = personActs(f);
@@ -387,10 +395,10 @@ async function perform(o, attacker, serverPort, row, id) {
 
 const o = parseArgs(process.argv.slice(2));
 const { list, pages } = findings(o);
-const attacker = new Attacker(), serverPort = await attacker.listen(), rows = [];
+const attacker = new Attacker(), ports = await attacker.listen(), rows = [];
 console.log(`${list.length} attacks to open from ${pages} results, in ${execFileSync(o.chrome, ['--version']).toString().trim()}`);
 for (const [i, row] of list.entries()) {
-  const r = await perform(o, attacker, serverPort, row, i);
+  const r = await perform(o, attacker, ports, row, i);
   const { finding } = row;
   rows.push({ page: row.page, more: row.more, ...r, finding });
   writeFileSync(o.out, JSON.stringify(rows, null, 1));
