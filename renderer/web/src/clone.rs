@@ -300,6 +300,12 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             let new = platform::make(s.interpreter, s.mem, home.expect("a Blob"), state);
             (new, None, Value::HOLE)
         }
+        Class::Platform if platform::implements(store, s.mem, r, Home::CryptoKey) => {
+            let state = platform::state(s.mem, r);
+            let state = crate::subtle::same_key(s.mem, state);
+            let new = platform::make(s.interpreter, s.mem, Home::CryptoKey, state);
+            (new, None, Value::HOLE)
+        }
         Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::DOMException) => {
             let state = platform::state(s.mem, r);
             let new = platform::make(s.interpreter, s.mem, Home::DOMException, state);

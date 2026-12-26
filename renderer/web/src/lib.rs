@@ -107,6 +107,9 @@ pub mod style;
 pub mod stylesheet;
 pub mod submission;
 mod subtle;
+mod subtle_pairs;
+mod subtle_params;
+mod subtle_work;
 pub mod svg;
 pub mod tables;
 pub mod target;
@@ -222,6 +225,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::CryptoKey, &[subtle::KEY]),
     (Home::CSSConditionRule, &[]),
     (Home::CSSContainerRule, &[]),
     (Home::Animation, &[animation::members::ANIMATION]),

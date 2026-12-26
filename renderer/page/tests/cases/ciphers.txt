@@ -1,0 +1,151 @@
+# Google Chrome for Testing 159.0.8154.112
+function CryptoKey() { [native code] } algorithm,constructor,extractable,type,usages
+secret true {"name":"HMAC","hash":{"name":"SHA-256"},"length":160} sign,verify [object CryptoKey] true true false
+sign: 7774ccaa92297aa527ecba48a36c53a461f8959b8412630bb58057549d9a49f8
+sign by an object: 7774ccaa92297aa527ecba48a36c53a461f8959b8412630bb58057549d9a49f8
+verify: true
+verify another: false
+verify a short one: false
+export: 000102030405060708090a0b0c0d0e0f10111213
+export jwk: {"alg":"HS256","ext":true,"k":"AAECAwQFBgcICQoLDA0ODxAREhM","key_ops":["sign","verify"],"kty":"oct"}
+secret true {"name":"HMAC","hash":{"name":"SHA-1"},"length":24} sign
+SHA-1: de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9
+secret true {"name":"HMAC","hash":{"name":"SHA-384"},"length":24} sign
+SHA-384: d7f4727e2c0b39ae0f1e40cc96f60242d5b7801841cea6fc592c5d3e1ae50700582a96cf35e1e554995fe4e03381c237
+secret true {"name":"HMAC","hash":{"name":"SHA-512"},"length":24} sign
+SHA-512: b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a
+a length: secret true {"name":"HMAC","hash":{"name":"SHA-1"},"length":30} sign
+a wrong length threw DataError: The optional HMAC key length must be shorter than the key data, and by no more than 7 bits. true
+an empty key threw DataError: HMAC key data must not be empty true
+no hash threw TypeError: Failed to execute 'importKey' on 'SubtleCrypto': HmacImportParams: hash: Missing or not an AlgorithmIdentifier false
+another hash threw NotSupportedError: Failed to execute 'importKey' on 'SubtleCrypto': HmacImportParams: hash: Algorithm: Unrecognized name true
+no usage threw SyntaxError: Usages cannot be empty when creating a key. true
+a wrong usage threw SyntaxError: Cannot create a key using the specified key usages. true
+eat raw threw TypeError
+sign text threw TypeError
+an unknown name threw NotSupportedError: Failed to execute 'importKey' on 'SubtleCrypto': Algorithm: Unrecognized name true
+no key threw TypeError: Failed to execute 'sign' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'. false
+no export threw InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable true
+not for that threw InvalidAccessError: key.usages does not permit this operation true
+not one that signs threw NotSupportedError: Failed to execute 'sign' on 'SubtleCrypto': AES-CBC: Unsupported operation: sign true
+a jwk: secret false {"name":"HMAC","hash":{"name":"SHA-256"},"length":24} sign
+another jwk threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+no jwk threw DataError: The JWK "kty" member was not "oct" true
+jwk of bytes threw TypeError: Failed to execute 'importKey' on 'SubtleCrypto': Key data must be an object for JWK import false
+raw of an object threw TypeError: Failed to execute 'importKey' on 'SubtleCrypto': Key data must be a BufferSource for non-JWK formats false
+spki threw NotSupportedError: Unsupported import key format for algorithm true
+no k threw DataError: The required JWK member "k" was missing true
+ext threw DataError: The "ext" member of the JWK dictionary is inconsistent what that specified by the Web Crypto call true
+key_ops threw DataError: The JWK "key_ops" member was inconsistent with that specified by the Web Crypto call. The JWK usage must be a superset of those requested true
+AES-CBC 16: secret true {"name":"AES-CBC","length":128} encrypt,decrypt
+AES-CBC 24 threw OperationError: 192-bit AES keys are not supported true
+AES-CBC 32: secret true {"name":"AES-CBC","length":256} encrypt,decrypt
+AES-CTR 16: secret true {"name":"AES-CTR","length":128} encrypt,decrypt
+AES-CTR 24 threw OperationError: 192-bit AES keys are not supported true
+AES-CTR 32: secret true {"name":"AES-CTR","length":256} encrypt,decrypt
+AES-GCM 16: secret true {"name":"AES-GCM","length":128} encrypt,decrypt
+AES-GCM 24 threw OperationError: 192-bit AES keys are not supported true
+AES-GCM 32: secret true {"name":"AES-GCM","length":256} encrypt,decrypt
+AES-KW 16: secret true {"name":"AES-KW","length":128} wrapKey,unwrapKey
+AES-KW 24 threw OperationError: 192-bit AES keys are not supported true
+AES-KW 32: secret true {"name":"AES-KW","length":256} wrapKey,unwrapKey
+a wrong size threw DataError: AES key data must be 128 or 256 bits true
+a wrong use threw SyntaxError: Cannot create a key using the specified key usages. true
+d01e62afcf81230d4c2cfe6ce8747315a523d2761a8ea69694e99a201467ae8bad94a6b0cfebf866
+open: a message of some length
+more: dce8dfd1a9c099c5332a68e063
+a long iv: 1f30a80e482815c0ee7320d1aa31a3b7
+no iv threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': AeadParams: iv: Missing required property false
+an empty iv threw OperationError:  true
+a wrong tag threw OperationError: The tag length is invalid: Must be 32, 64, 96, 104, 112, 120, or 128 bits true
+a wrong iv threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': AeadParams: iv: Not a BufferSource false
+another message threw OperationError:  true
+a short message threw OperationError: The provided data is too small true
+cbc 0: ["e9c3ef8ab23453e6f0749cd636e7a88e",0,""]
+cbc 5: ["6c37f4ef5803229369e1d4482c68b2c1",5,"07070707"]
+cbc 16: ["e5c0770201fbb91886ce00a6ef7fe3c7cab326d8",16,"07070707"]
+cbc 5000: ["7d71eeefeeee42c5901336f9b4632fef79f8f389",5000,"07070707"]
+a wrong iv threw OperationError: The "iv" has an unexpected length -- must be 16 bytes true
+wrong bytes threw OperationError:  true
+wrong padding threw OperationError:  true
+ctr: 66a6c5eb3057374f9f58d40c3f1ba3a2a290c513a38b2ababcb469a0728101f5f250b075587ecdba
+ctr around: 3c451d31ca0284246cdea892025db51cff94352e920c980051e7bfd72f824eccba7dece9408aec6f
+too much threw DataError: The input is too large for the counter length. true
+a wrong length threw OperationError: The "length" member must be >= 1 and <= 128 true
+a wrong counter threw OperationError: The "counter" has an unexpected length -- must be 16 bytes true
+secret false {"name":"PBKDF2"} deriveKey,deriveBits
+bits: 632c2812e46d4604102ba7618e9d6d7d2f8128f6266b4a03264d2a0460b7dcb3
+odd bits threw OperationError: Length for PBKDF2 key derivation must be a multiple of 8 bits. true
+no bits threw OperationError: No length was specified for the PBKDF2 Derive Bits operation. true
+0 bits: 
+no rounds threw OperationError: PBKDF2 requires iterations > 0 true
+many bits: 6e88be8bad7eae9d9e10aa061224034fed48d03fcbad968b56006784539d5214ce970d912ec2049b04231d47c2eb88506945b26b2325e6adfeeba08895ff9587
+a key: secret true {"name":"AES-GCM","length":256} encrypt
+a mac key: secret true {"name":"HMAC","hash":{"name":"SHA-256"},"length":512} sign
+a wrong key threw OperationError: AES key length must be 128 or 256 bits true
+extractable threw SyntaxError: KDF keys must set extractable=false true
+hkdf: 17549b357089ac14572d4466381640cc27d6e2d88e06c83266de68c60ad55bfa1a68a49ea9c028819fce
+no info threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': HkdfParams: info: Missing required property false
+too many threw OperationError: The length provided for HKDF is too large. true
+made: ["secret true {\"name\":\"AES-GCM\",\"length\":256} encrypt",32]
+made mac: ["secret true {\"name\":\"HMAC\",\"hash\":{\"name\":\"SHA-512\"},\"length\":1024} sign",128]
+made wrong threw OperationError: AES key length must be 128 or 256 bits true
+made of a word threw NotSupportedError: Failed to execute 'generateKey' on 'SubtleCrypto': PBKDF2: Unsupported operation: generateKey true
+made without use threw SyntaxError: Usages cannot be empty when creating a key. true
+wrapped: 0e7808f506f2c3e7aa6edad793ac4495b093eb482e5c7ca9c170c9faa07dc0cbbb87512e19fd4092
+unwrapped: ["secret true {\"name\":\"AES-CBC\",\"length\":256} decrypt","000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"]
+wrapped jwk: secret true {"name":"AES-CBC","length":256} encrypt
+not unwrapped threw OperationError:  true
+jwk of a cipher: {"alg":"A256CBC","ext":true,"k":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","key_ops":["encrypt","decrypt"],"kty":"oct"}
+a cloned one: secret true {"name":"AES-GCM","length":128} encrypt,decrypt,wrapKey,unwrapKey
+export spki threw NotSupportedError: Unsupported export key format for algorithm true
+export a word threw NotSupportedError: Failed to execute 'exportKey' on 'SubtleCrypto': PBKDF2: Unsupported operation: exportKey true
+raw-secret: secret true {"name":"AES-GCM","length":128} encrypt
+export raw-secret: 000102030405060708090a0b0c0d0e0f
+spki of a cipher threw NotSupportedError: Unsupported import key format for algorithm true
+jwk of a word threw NotSupportedError: Unsupported import key format for algorithm true
+another cipher threw InvalidAccessError: key.algorithm does not match that of operation true
+no wrapping threw InvalidAccessError: key.usages does not permit this operation true
+no way out threw InvalidAccessError: key is not extractable true
+hkdf null threw OperationError: No length was specified for the HKDF Derive Bits operation. true
+hkdf 12 threw OperationError: The length provided for HKDF is not a multiple of 8 bits. true
+hkdf 0: 
+a big octet threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': AesCtrParams: length: Outside of numeric range false
+not a number threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': AesCtrParams: length: Is not a number false
+a text: 0a
+no length threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': AesCtrParams: length: Missing required property false
+no salt threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': Pbkdf2Params: salt: Missing required property false
+no iterations threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': Pbkdf2Params: iterations: Missing required property false
+no hash threw TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': Pbkdf2Params: hash: Missing or not an AlgorithmIdentifier false
+gen no length threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': AesKeyGenParams: length: Missing required property false
+gen no hash threw TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': HmacKeyGenParams: hash: Missing or not an AlgorithmIdentifier false
+gen 0 threw OperationError: HMAC key length must not be zero true
+gen 12: secret true {"name":"HMAC","hash":{"name":"SHA-1"},"length":12} sign
+gen 192 threw OperationError: 192-bit AES keys are not supported true
+gen for another use threw SyntaxError: Cannot create a key using the specified key usages. true
+derive no length threw TypeError: Failed to execute 'deriveKey' on 'SubtleCrypto': AesDerivedKeyParams: length: Missing required property false
+derive for another use threw SyntaxError: Cannot create a key using the specified key usages. true
+derive a mac of 0 threw TypeError: HMAC key length must not be zero false
+derive a word threw OperationError: No length was specified for the PBKDF2 Derive Bits operation. true
+k extra threw DataError: The JWK member "k" could not be base64url decoded or contained padding true
+k padded threw DataError: The JWK member "k" could not be base64url decoded or contained padding true
+use enc threw DataError: The JWK "use" member was inconsistent with that specified by the Web Crypto call. The JWK usage must be a superset of those requested true
+use sig: secret true {"name":"HMAC","hash":{"name":"SHA-1"},"length":24} sign
+ops twice threw DataError: The "key_ops" member of the JWK dictionary contains duplicate usages. true
+no kty threw DataError: The required JWK member "kty" was missing true
+jwk of a wrong size threw DataError: AES key data must be 128 or 256 bits true
+jwk of 20 bits: secret true {"name":"HMAC","hash":{"name":"SHA-1"},"length":20} sign
+another cipher's jwk threw DataError: The JWK "alg" member was inconsistent with that specified by the Web Crypto call true
+wrap 5 threw OperationError: The provided data is too small true
+wrap 20 threw DataError: The AES-KW input data length is invalid: not a multiple of 8 bytes true
+unwrap 3 threw OperationError: The provided data is too small true
+unwrap 25 threw DataError: The AES-KW input data length is invalid: not a multiple of 8 bytes true
+unwrap no jwk threw DataError: JWK input could not be parsed to a JSON dictionary true
+a digest that encrypts threw NotSupportedError: Failed to execute 'encrypt' on 'SubtleCrypto': SHA-1: Unsupported operation: encrypt true
+no constructor threw TypeError: Failed to construct 'CryptoKey': Illegal constructor false
+a null name threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+additional data threw TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': AeadParams: additionalData: Not a BufferSource false
+a long key: 64ea4e12266d668a32c76ea688a860754c6e730f
+a long word: 39ca72fd3b0f2509948cd7cb22e8adaf543a63923658c13e662562981057e4d85ef5903057048430a207cdc7cd87e36db3616d25f0fbff8c4b416e0c16d58f8d0116cd298e76408fcd00110c9adaf51d38e0705f525b94dc1af64353095a65586891f114dcd6b8415ca4639e10001251e911f91061bdee05fa860ba4fef6e31436349501b79cab912d09bfd3f4ef02917095ee22be8b
+bytes of then: true
+import,encrypt,digest,job

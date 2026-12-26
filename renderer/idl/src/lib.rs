@@ -80,6 +80,9 @@ pub const TEXTS: TypeId = table::T::SequenceOfDOMString as TypeId;
 /// That of `double?`.
 pub const DOUBLE_OR_NULL: TypeId = table::T::DoubleOrNull as TypeId;
 
+/// Web Cryptography API §15 JsonWebKey dictionary, of a key that was sealed.
+pub const JSON_WEB_KEY: TypeId = table::T::JsonWebKey as TypeId;
+
 /// The dictionary that an algorithm of Streams makes of an object.
 pub const UNDERLYING_SOURCE: TypeId = table::T::UnderlyingSource as TypeId;
 

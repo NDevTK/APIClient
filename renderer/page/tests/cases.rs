@@ -549,6 +549,16 @@ fn caches_keep_what_they_do_in_chrome() {
 }
 
 #[test]
+fn keys_do_what_they_do_in_chrome() {
+    check("ciphers");
+}
+
+#[test]
+fn keys_of_two_parts_do_what_they_do_in_chrome() {
+    check("curves");
+}
+
+#[test]
 fn media_say_what_they_do_in_chrome() {
     check("media");
 }

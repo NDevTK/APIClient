@@ -205,6 +205,11 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
+    /// `subtle_params::normalize`, and those of `subtle_work`.
+    pub normalize: Machine,
+    pub hashes: Machine,
+    pub ciphers: Machine,
+    pub derives: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
     /// `cookie::read`.
@@ -906,6 +911,10 @@ pub fn tables() -> Tables {
     let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
     let lock_released = machine(&mut tables, "lock_released", 0, crate::locks::released);
     let lock_settles = machine(&mut tables, "lock_settles", 0, crate::locks::settles);
+    let normalize = machine(&mut tables, "normalize", 4, crate::subtle_params::normalize);
+    let hashes = machine(&mut tables, "hashes", 3, crate::subtle_work::hashes);
+    let ciphers = machine(&mut tables, "ciphers", 2, crate::subtle_work::ciphers);
+    let derives = machine(&mut tables, "derives", 6, crate::subtle_work::derives);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
@@ -1090,6 +1099,10 @@ pub fn tables() -> Tables {
         player,
         image_updates,
         decode,
+        normalize,
+        hashes,
+        ciphers,
+        derives,
         cache_came,
         cookies_read,
         calls_back,

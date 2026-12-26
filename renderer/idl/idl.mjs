@@ -53,6 +53,7 @@ const INTERFACES = `
   CookieStore
   CountQueuingStrategy
   Crypto
+  CryptoKey
   CSSAnimation
   CSSConditionRule
   CSSContainerRule
