@@ -14,7 +14,8 @@ use crate::state::States;
 use crate::style::tokenized;
 use crate::tree::is_connected;
 use crate::visit::Window;
-use crate::{address, body, document, imports, media, platform, script, stylesheet, tasks, window};
+use crate::{address, body, document, fonts, imports, media};
+use crate::{platform, script, stylesheet, tasks, window};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
@@ -37,16 +38,19 @@ use renderer_dom::{Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, Row, tag};
+use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_layout::style::PageFaces;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::Poll;
 use url::Url;
 
-/// The place in memory of a sheet, which its rules keep, the text of what its addresses are relative to, and where its rules stand.
-type Place = (usize, Option<String>, Range<u32>, Arc<[InLayer]>);
+/// The place in memory of a sheet, which its rules keep, the text of what its addresses are relative to, where its rules stand, and what
+/// brought it.
+type Place = (usize, Option<String>, Range<u32>, Arc<[InLayer]>, u32);
 
 /// The rules of a document, with what makes styles of them, by the sheets that they are of.
 struct Set {
@@ -94,6 +98,8 @@ pub struct Styled {
     sizes: Window,
     /// The elements that have or may have a sheet.
     owners: Arc<[Ref<Node>]>,
+    /// The page's own faces.
+    faces: Arc<PageFaces>,
     /// The sheets that the document has adopted, whose array a script writes without a change of the document.
     adopted: Vec<Ref<Object>>,
 }
@@ -355,6 +361,13 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     let sheet = answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(sheet).cells;
     Some([0, 1].map(|i| cells.get(mem, i).expect("a text and an address")))
+}
+
+/// The address that a link's sheet was asked for by, which is all that a script learns of where it is.
+pub fn asked(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+    let key = thread(interpreter).request;
+    let kept = property::kept(interpreter.store, mem, r, key)?;
+    Some(mem.get(request(kept)).address)
 }
 
 /// Where the imports of an element's sheet begin. `address`: that of `own`.
@@ -627,8 +640,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         }
         false => Vec::new(),
     };
+    let faces = fonts::of_page(interpreter, mem);
     let layouts = &mut thread(interpreter).sheets.layouts;
-    let boxes = Making::new(layouts, old.as_ref().map(|old| &old.boxes));
+    // Each text is another where its face is.
+    let kept = old.as_ref().filter(|old| old.faces == faces);
+    let boxes = Making::new(layouts, kept.map(|old| &old.boxes));
     let mut scopes = match &old {
         Some(old) => old.scopes.clone(),
         None => Scopes::new(rules.clone()),
@@ -677,6 +693,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         base,
         is_quirky,
         owners,
+        faces,
         adopted,
     });
     all.push((document, Of::Now(new.clone())));
@@ -745,7 +762,13 @@ fn within(
 fn place(used: &Used) -> Place {
     let base = used.base.as_deref().map(Url::to_string);
     let sheet = Arc::as_ptr(&used.sheet) as usize;
-    (sheet, base, used.rules.clone(), used.layers.clone())
+    (
+        sheet,
+        base,
+        used.rules.clone(),
+        used.layers.clone(),
+        used.from,
+    )
 }
 
 /// The rules of the sheets of a shadow tree, which many trees may share.
@@ -878,6 +901,16 @@ impl Styled {
     /// Each element that is shown has its style: what there was before has no more use.
     pub fn forget_past(&self) {
         held(&self.resolver).set_past(None);
+    }
+
+    pub fn faces(&self) -> &Arc<PageFaces> {
+        &self.faces
+    }
+
+    /// Whether a rule may name an image or has a face.
+    pub fn names(&self) -> bool {
+        let of = |rules: &Rules| rules.names_images || !rules.faces.is_empty();
+        of(&self.rules) || self.trees.iter().any(|tree| of(&tree.rules))
     }
 
     /// Whether a rule has something move.

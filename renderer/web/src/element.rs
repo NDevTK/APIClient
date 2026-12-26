@@ -18,6 +18,7 @@ use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
 use crate::sheets;
+use crate::shown;
 use crate::tokens;
 use crate::tree::{self, Mode};
 use crate::window;
@@ -229,6 +230,7 @@ pub fn change_of(
     }
     if let Some(value) = value.filter(|_| name == QName::plain(interpreter.store.name("style"))) {
         animation::said(interpreter, mem, value);
+        shown::said(interpreter, mem, value);
     }
     let value = value.unwrap_or(Value::NULL);
     handler::changed(interpreter, mem, element, name, value);
@@ -240,6 +242,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> O
         let style = QName::plain(interpreter.store.name("style"));
         if let Some(text) = attributes::get(mem, r, style) {
             animation::said(interpreter, mem, text);
+            shown::said(interpreter, mem, text);
         }
     }
     if player::is_one(mem, r) {

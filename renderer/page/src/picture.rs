@@ -35,8 +35,9 @@ pub struct Picture {
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
-/// something in them was scrolled, and something was drawn on a canvas in them, and how many turns of the wheel the page had.
-pub type Shows = [u32; 4];
+/// something in them was scrolled, something was drawn on a canvas in them and an image of their styles came, and how many turns of the wheel
+/// the page had.
+pub type Shows = [u32; 5];
 
 /// A page that is being painted, in a world forked from the page's for that alone.
 #[derive(Default)]
@@ -93,6 +94,7 @@ impl One {
         let mem = &*mem;
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
+        let images = boxes::images(interpreter, mem);
         boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(There::Yes);
@@ -102,6 +104,7 @@ impl One {
             let caret = boxes::caret(store, mem, self.document);
             let page = Page {
                 caret: caret.map(|(of, at)| Caret { of, at }),
+                image: &|address: &str| boxes::image(store, mem, images, address),
                 look: &|r| boxes::look(store, mem, r),
                 laid: view.laid(),
                 body: document::body(mem, self.document).some(),
@@ -165,18 +168,25 @@ impl Pages<'_> {
         let document = mem.get(world.anchor::<crate::Page>()).document;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         let drawn = mem.get(window::site(interpreter, mem)).drawn;
-        let own = [Changes::count(mem, document), frames.scrolled, drawn];
+        let own = [
+            Changes::count(mem, document),
+            frames.scrolled,
+            drawn,
+            frames.pictured,
+        ];
         let inner = frames::documents(interpreter, mem).into_iter();
         // One that another takes the place of has another count, so that the sum alone would not tell.
         let mix = |all: u32, own: u32| all.wrapping_mul(0x0100_0193) ^ own.wrapping_add(1);
-        let [changes, scrolls, draws] = inner.fold(own, |all, (document, [scrolled, drawn])| {
+        let all = inner.fold(own, |all, (document, [scrolled, drawn, pictured])| {
             [
                 mix(all[0], Changes::count(mem, document)),
                 mix(all[1], scrolled),
                 mix(all[2], drawn),
+                mix(all[3], pictured),
             ]
         });
-        let shows = [changes, scrolls, draws, frames.wheels];
+        let [changes, scrolls, draws, images] = all;
+        let shows = [changes, scrolls, draws, images, frames.wheels];
         (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
     }
 

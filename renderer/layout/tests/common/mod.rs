@@ -24,6 +24,7 @@ use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
 use renderer_layout::store::Contents;
+use renderer_layout::style::PageFaces;
 use renderer_layout::tree::{Asking, Builder, Natural, Pictured, Source, root};
 use renderer_layout::unit::LayoutUnit;
 use std::cell::RefCell;
@@ -114,6 +115,7 @@ pub fn laid_out<R>(
         page: &page,
         rules: &rules,
         plain: &plain,
+        faces: Arc::default(),
         maker: Maker::new(&page.store, rules.document(), Environment::default()),
         resolver: Resolver::new(&page.heap, &page.store),
     };
@@ -177,6 +179,7 @@ pub fn laid_out<R>(
 /// The document with its styles.
 pub struct Styled<'a> {
     pub page: &'a Page,
+    pub faces: Arc<PageFaces>,
     pub rules: &'a Scopes,
     pub plain: &'a Plain<'a>,
     pub maker: Maker,
@@ -206,6 +209,10 @@ impl Source for Styled<'_> {
             .resolver
             .pseudo(&mut self.maker, self.rules, of, element, (pseudo, 0));
         Some(style)
+    }
+
+    fn faces(&self) -> &Arc<PageFaces> {
+        &self.faces
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {

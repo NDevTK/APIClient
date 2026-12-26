@@ -83,6 +83,7 @@ fn boxes_follow_changes() {
             resolver.changed(changed.expect("few enough"));
             let plain = page.plain();
             let mut source = Styled {
+                faces: Default::default(),
                 page: &page,
                 rules: &rules,
                 plain: &plain,

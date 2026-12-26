@@ -11,7 +11,10 @@
 use crate::fields::{self, Control, Field};
 use crate::lines::{Faces, There};
 use crate::store::{BoxId, Contents, One};
-use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Size, Styled, TextStyle};
+use crate::style::{
+    BoxStyle, Collapse, Family, Float, Inner, Outer, Overflow, PageFace, PageFaces, Size, Styled,
+    TextStyle,
+};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
@@ -25,7 +28,7 @@ use renderer_dom::{Kind, QName, Space, Tree, attributes, flag, shadow};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
@@ -141,6 +144,8 @@ pub trait Source {
     fn natural(&mut self, element: Ref<Node>) -> Natural;
     /// What stands in a control: the value of a field, or the label of the option that a select shows.
     fn value(&mut self, element: Ref<Node>) -> Vec<u16>;
+    /// The page's own faces.
+    fn faces(&self) -> &Arc<PageFaces>;
 }
 
 /// What painting asks of a box, an inline box or a text, beside its fragment: a colour changes this and no box.
@@ -191,6 +196,63 @@ pub struct Boxes {
     pub window: [Overflow; 2],
     /// What was laid out as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
+    pub wants: Wants,
+}
+
+/// What the boxes show that the page has to ask for, as far as it is not known to be there: all that was made since the first of them.
+#[derive(Clone, Default, Debug)]
+pub struct Wants {
+    /// The characters of the texts in a style whose family is one of the page's own.
+    pub texts: Vec<(One<TextStyle>, BTreeSet<char>)>,
+    /// Where each style is among them.
+    places: HashMap<One<TextStyle>, usize, Seeded>,
+    /// The addresses of images that the styles of boxes name, and whether each is asked for by CORS, as css-masking-1 §7.1 has a mask.
+    pub images: Vec<(String, bool)>,
+    known: HashSet<(String, bool)>,
+}
+
+impl Wants {
+    fn image(&mut self, style: &Style) {
+        /// In the order in which Chrome 159 asks for those of one style.
+        const NAMES: [&str; 5] = [
+            "background-image",
+            "mask-image",
+            "cursor",
+            "border-image-source",
+            "list-style-image",
+        ];
+        for name in NAMES {
+            let value = style.named(name);
+            for item in value.items() {
+                let Value::Url(at) = item else { continue };
+                let address = value.values().texts[*at as usize].to_string();
+                let new = (address, name == "mask-image");
+                if self.known.insert(new.clone()) {
+                    self.images.push(new);
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, style: &One<TextStyle>, units: &[u16]) {
+        let mut families = style.font.families.iter();
+        let is_out = |face: &PageFace| face.file.is_none();
+        let has_one = |family: &Family| match family {
+            Family::Page(faces) => faces.iter().any(is_out),
+            _ => false,
+        };
+        if families.any(has_one) {
+            let next = self.texts.len();
+            let place = *self.places.entry(style.clone()).or_insert(next);
+            if place == next {
+                self.texts.push((style.clone(), BTreeSet::new()));
+            }
+            let all = char::decode_utf16(units.iter().copied()).flatten();
+            self.texts[place]
+                .1
+                .extend(all.filter(|c| !c.is_whitespace()));
+        }
+    }
 }
 
 impl Boxes {
@@ -207,6 +269,7 @@ impl Boxes {
             lines: Vec::new(),
             window: [Overflow::Visible; 2],
             gaps: BTreeSet::new(),
+            wants: Wants::default(),
         }
     }
 
@@ -534,6 +597,8 @@ impl Builder {
         contents: &mut Contents,
         work: &mut Work,
     ) -> Poll<()> {
+        // Other worlds make boxes of the same contents between two steps.
+        contents.styles.with(source.faces());
         if !self.begun {
             if self.element(source, contents, self.root, work).is_pending() {
                 return Poll::Pending;
@@ -571,9 +636,11 @@ impl Builder {
                     let style = contents.styles.of(source.store(), &open.style).text;
                     let shown = open.shown;
                     self.stack.last_mut().expect("it is open").passes(behind);
+                    let units = transformed(&units, &style);
+                    self.boxes.wants.text(&style, &units);
                     let run = self.run();
                     let first = run.lines.items.len() as u32;
-                    run.put_text(&transformed(&units, &style), &style, shown);
+                    run.put_text(&units, &style, shown);
                     let last = run.lines.items.len() as u32;
                     if first < last {
                         run.of.push(((first, last), next));
@@ -597,6 +664,9 @@ impl Builder {
     }
 
     fn show(&mut self, style: Option<&Arc<Style>>, of: Ref<Node>) -> ShownId {
+        if let Some(style) = style {
+            self.boxes.wants.image(style);
+        }
         let row = self.boxes.rows.entry(of, Row::default);
         let row = Arc::make_mut(&mut row.shown);
         row.push(Shown {
@@ -792,7 +862,9 @@ impl Builder {
     ) -> (BoxId, Vec<Option<ShownId>>) {
         let mut run = Run::default();
         for units in all {
-            run.put_text(&transformed(units, text), text, shown);
+            let units = transformed(units, text);
+            self.boxes.wants.text(text, &units);
+            run.put_text(&units, text, shown);
             // The line that a text without any has, and that behind its last line feed.
             run.put_break(shown, Ref::NONE, [false; 2]);
         }
@@ -845,6 +917,7 @@ impl Builder {
             return;
         }
         let units = transformed(&units, &styled.text);
+        self.boxes.wants.text(&styled.text, &units);
         let shown = self.show(Some(&style), element);
         if styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow {
             let run = self.run();

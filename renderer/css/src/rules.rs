@@ -11,6 +11,7 @@ use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificit
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
 use crate::styles::Registry;
+use crate::value::Item;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
@@ -18,7 +19,7 @@ use renderer_dom::{Attributes, Node, node};
 use renderer_heap::Ref;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 use url::Url;
 
@@ -131,6 +132,8 @@ pub struct Used {
     pub rules: Range<u32>,
     /// The layers that the imports which led to it put it in, the outer one first.
     pub layers: Arc<[InLayer]>,
+    /// What brought it, by the number that who uses it has for that, 0 for none.
+    pub from: u32,
 }
 
 impl Used {
@@ -142,6 +145,7 @@ impl Used {
             sheet,
             base,
             layers: Arc::new([]),
+            from: 0,
         }
     }
 }
@@ -261,6 +265,12 @@ pub struct Rules {
     pub(crate) asks_context: bool,
     /// The last `@keyframes` of each name, by its sheet and its place there.
     pub(crate) keyframes: HashMap<Name, (u32, u32), Seeded>,
+    /// The `@font-face` rules, each by its sheet and its place among those of it.
+    pub faces: Vec<(u32, u32)>,
+    /// Some declaration may name an image, and once somebody asks, the addresses of these with `Used::from` of the first sheet that
+    /// names each.
+    pub names_images: bool,
+    images: OnceLock<HashMap<String, u32, Seeded>>,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
 }
@@ -455,6 +465,8 @@ impl Rules {
             let mut at = range.start;
             layers.enter(&used.layers);
             rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
+            let is_url = |item: &Item| matches!(item, Item::Url(_));
+            rules.names_images |= sheet.values.items.iter().any(is_url);
             while let Some(rule) = sheet.rules.get(at as usize).filter(|_| at < range.end) {
                 layers.around.retain(|(behind, _)| at < *behind);
                 let goes_in = match &rule.kind {
@@ -488,6 +500,12 @@ impl Rules {
                     RuleKind::Property(name, Some(says)) => {
                         let says = sheet.registered[*says as usize].clone();
                         registered.insert(*name, says);
+                        false
+                    }
+                    RuleKind::FontFace => {
+                        let nth = sheet.faces.iter().position(|face| face.rule == at);
+                        let nth = nth.expect("each such rule was read");
+                        rules.faces.push((number as u32, nth as u32));
                         false
                     }
                     RuleKind::Keyframes(name) => {
@@ -571,6 +589,31 @@ impl Rules {
                 None => to.put(Key::Any, entry),
             }
         }
+    }
+
+    /// What brought the first sheet that names this image, 0 for none.
+    ///
+    /// Residual. Not covered: an image that two sheets name, which belongs to the one whose declaration won. The next diff builds: the sheet
+    /// beside the address in a computed value. Absence shows as: a `Referer` that is the other sheet's.
+    pub fn names(&self, address: &str) -> u32 {
+        let all = self.images.get_or_init(|| {
+            let mut all = HashMap::default();
+            for used in &self.sheets {
+                let values = &used.sheet.values;
+                for item in &values.items {
+                    let Item::Url(at) = item else { continue };
+                    let own = values.texts[*at as usize].to_string();
+                    // Such a one is nobody's to be told.
+                    if !own.starts_with("data:")
+                        && let Some(to) = Url::parse(&own, used.base.as_deref())
+                    {
+                        all.entry(to.as_str().to_owned()).or_insert(used.from);
+                    }
+                }
+            }
+            all
+        });
+        all.get(address).copied().unwrap_or(0)
     }
 
     pub fn sheets(&self) -> &[Used] {

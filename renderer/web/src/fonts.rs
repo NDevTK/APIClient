@@ -1,21 +1,28 @@
 //! css-font-loading-3: the FontFace interface, and the FontFaceSet that is a document's `fonts`.
 //!
-//! Residual. Not covered: the faces of the page's `@font-face` rules, and that a text asks for the face it is written in. The next
-//! diff builds: the faces a style sheet declares, which layout asks for as it does for those of the machine. Absence shows as:
-//! `document.fonts` of a page with fonts of its own is empty, and none of them is fetched.
+//! The set begins with a face for each `@font-face` rule of the document (§3.4 "CSS-connected"), which a text of the page has asked for
+//! that is written in it (css-fonts-4 §4.6), and that is there for layout from its answer on.
+//!
+//! Residual. Not covered: `local()`, `font-display`, of whose times Chrome shows another font behind, and `size-adjust` with the other
+//! descriptors that change a font's measures. The next diffs build: the machine's fonts by their full names; the block and the swap
+//! period as times of the page; and the measures in `PageFace`. Absence shows as: a text that has its fallback's shape from the first
+//! moment on, and one that moves its neighbours as its own font comes.
 
 use crate::address::{self, Resolved};
 use crate::body;
 use crate::given::Given;
-use crate::member::{Built, NEW, attribute, does, web};
+use crate::member::{Built, NEW, attribute, does, thread, web};
 use crate::request::{self, How, Request, Use};
-use crate::{event, exception, platform, target, tasks, window};
+use crate::{event, exception, platform, sheets, target, tasks, window};
+use crypto::digest::EvpMd;
 use renderer_base::Text;
 use renderer_css::block::Of;
+use renderer_css::rules::Rules;
 use renderer_css::serialize;
 use renderer_css::token::Source;
 use renderer_css::tokenizer::unicode_range;
 use renderer_css::value::Item;
+use renderer_dom::node::Changes;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -25,6 +32,8 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text;
+use renderer_layout::style::{Float, PageFace, PageFaces};
+use std::sync::Arc;
 
 record! {
     pub struct Face = 120 {
@@ -41,7 +50,15 @@ record! {
         loaded: Value,
         /// Which part of the source is asked for.
         place: u32,
+        /// The number of its bytes for `Faces::own`, in two halves, 0 before they are there.
+        number: [u32; 2],
         gap: u32,
+        /// The bytes, once they are there, or a hole.
+        bytes: Value,
+        /// Of one that a rule has: what tells that rule from others, else a hole. The rule's sheet, and what that has for its base.
+        rule: Value,
+        sheet: Ref<Request>,
+        base: Value,
     }
 }
 
@@ -196,10 +213,53 @@ fn descriptor(store: &Store, name: &str, given: &str) -> Option<String> {
     }
 }
 
-/// One part of a `src`: css-fonts-4 §4.3.
+/// The same as descriptors of a rule.
+const DESCRIPTORS_OF_RULES: [&str; 14] = [
+    "font-family",
+    "ascent-override",
+    "descent-override",
+    "font-display",
+    "font-feature-settings",
+    "line-gap-override",
+    "size-adjust",
+    "font-stretch",
+    "font-style",
+    "unicode-range",
+    "font-variant",
+    "font-variation-settings",
+    "font-weight",
+    "font-width",
+];
+
+/// One part of a `src`: css-fonts-4 §4.3. Of one in a format that Chrome does not have there is none.
 enum Part {
     Url(String),
     Local,
+}
+
+/// §4.3.2: whether a font may be had whose address has this behind it.
+fn is_known(behind: &str) -> bool {
+    const FORMATS: [&str; 10] = [
+        "collection",
+        "opentype",
+        "truetype",
+        "truetype-aat",
+        "woff",
+        "woff2",
+        "opentype-variations",
+        "truetype-variations",
+        "woff-variations",
+        "woff2-variations",
+    ];
+    let behind = behind
+        .trim_start_matches([')', '"', '\'', ' '])
+        .trim_start();
+    let Some(format) = behind.strip_prefix("format(") else {
+        return true;
+    };
+    let format = format.split(')').next().unwrap_or("").trim();
+    let format = format.trim_matches(['"', '\'']).to_ascii_lowercase();
+    FORMATS.contains(&format.as_str())
 }
 
 /// The parts of a `src`, or none if it has none: one that is wrong is passed over.
@@ -227,7 +287,7 @@ fn parts(given: &str) -> Vec<Part> {
                 (text.trim_end(), &inner[text.len()..])
             }),
         };
-        if !text.is_empty() {
+        if !text.is_empty() && (!is_url || is_known(behind)) {
             parts.push(match is_url {
                 true => Part::Url(text.replace('\\', "")),
                 false => Part::Local,
@@ -320,6 +380,7 @@ fn new_face(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     }
     let source = call.given(1);
     let mut status = Status::Unloaded;
+    let mut own: Vec<u8> = Vec::new();
     let mut kept = Value::HOLE;
     if text::is_text(source) {
         let given = text::whole(store, call.mem, source).to_string();
@@ -348,6 +409,7 @@ fn new_face(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         };
         if is_font([0, 1, 2, 3].map(byte), length) {
             status = Status::Loaded;
+            own = (0..length).map(byte).collect();
         } else {
             wrong = wrong.or(Some("Invalid font data in ArrayBuffer.".to_owned()));
         }
@@ -357,9 +419,13 @@ fn new_face(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     call.interpreter.be_quiet(call.mem, promise);
     let (r, face) = call.mem.make::<Face>(0);
     (face.texts, face.source, face.loaded) = (texts, kept, promise);
+    (face.bytes, face.rule, face.base) = (Value::HOLE, Value::HOLE, Value::HOLE);
     face.status = status as u16;
     let object = platform::make(call.interpreter, call.mem, Home::FontFace, face_value(r));
     call.mem.edit(r).object = Value::object(object);
+    if !own.is_empty() {
+        has_bytes(call.mem, r, &own);
+    }
     if let Some(why) = wrong {
         call.mem.edit(r).status = Status::Error as u16;
         let error = exception::object(call.interpreter, call.mem, "SyntaxError", &why);
@@ -462,13 +528,18 @@ fn ask_next(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Face>) -> b
         let Part::Url(address) = part else { continue };
         let address = text::of_str(mem, &address);
         let document = window::document(interpreter, mem);
-        if let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) {
+        let (base, sheet) = (mem.get(r).base, mem.get(r).sheet);
+        let to = match base {
+            Value::HOLE => address::resolve(interpreter, mem, document, address),
+            base => address::resolve_with(interpreter, mem, base, address),
+        };
+        if let Resolved::Is(address) = to {
             // css-fonts-4 §4.8.2: "potentially CORS-enabled" with the credentials of one's own origin.
             let how = How::of_element(Some("anonymous"));
             let asked = Request::new(interpreter, mem, address, how);
             let new = mem.edit(asked);
             new.set_purpose(Use::Font);
-            new.promise = face_value(r);
+            (new.promise, new.sheet) = (face_value(r), sheet);
             request::ask(interpreter, mem, asked);
             return true;
         }
@@ -481,9 +552,256 @@ fn network_error(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
     Value::object(exception::object(interpreter, mem, "NetworkError", why))
 }
 
+/// The faces that layout chooses among are others.
+fn changes(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let document = window::document(interpreter, mem);
+    Changes::note(mem, document);
+}
+
+/// Keeps a font's bytes, by a number of which no two fonts have the same.
+fn has_bytes(mem: &mut Mem, r: Ref<Face>, bytes: &[u8]) {
+    let digest = EvpMd::Sha256.digest(bytes);
+    let half = |at: usize| {
+        let half = digest[at..].first_chunk().expect("32 bytes");
+        u32::from_le_bytes(*half)
+    };
+    let units: Vec<u16> = bytes.iter().map(|byte| u16::from(*byte)).collect();
+    let kept = text::of_units(mem, &units);
+    let of = mem.edit(r);
+    (of.bytes, of.number) = (kept, [half(0), half(4) | 1]);
+}
+
+/// What a rule says, for a face.
+struct Said {
+    /// What tells it from others: all of its text, with how many equal ones stand before it.
+    key: String,
+    /// By the places of `NAMES`.
+    texts: [Option<String>; 14],
+    source: String,
+    from: u32,
+    base: Option<String>,
+}
+
+fn said(store: &Store, rules: &Rules) -> Vec<Said> {
+    let mut all: Vec<Said> = Vec::new();
+    for (sheet, nth) in &rules.faces {
+        let used = &rules.sheets()[*sheet as usize];
+        let base = used.base.as_deref().map(ToString::to_string);
+        let mut key = base.clone().unwrap_or_default();
+        let mut texts = [const { None }; 14];
+        let mut source = None;
+        for (name, text) in &used.sheet.faces[*nth as usize].descriptors {
+            let (name, text) = (store.text(*name).to_string(), text.to_string());
+            key += &format!(";{name}:{text}");
+            if name == "src" {
+                source = Some(text);
+            } else if let Some(at) = DESCRIPTORS_OF_RULES.iter().position(|of| *of == name) {
+                texts[at] = Some(text);
+            }
+        }
+        // §4.1: a rule without a family or a source is none.
+        let (Some(source), Some(_)) = (source, &texts[0]) else {
+            continue;
+        };
+        let before = all.iter().filter(|of| of.key.starts_with(&key)).count();
+        key += &format!("#{before}");
+        let from = used.from;
+        all.push(Said {
+            key,
+            texts,
+            source,
+            from,
+            base: base.filter(|_| from != 0),
+        });
+    }
+    all
+}
+
+/// Has the document's set begin with a face for each rule. Whether something changed by that.
+pub fn follow(interpreter: &mut Interpreter<'_>, mem: &mut Mem, rules: &Rules) -> bool {
+    let window = window::window(interpreter, mem);
+    if rules.faces.is_empty() && mem.get(window).fonts.is_none() {
+        return false;
+    }
+    let store: &Store = interpreter.store;
+    let set = set_of(interpreter, mem);
+    let said = said(store, rules);
+    let all: Vec<Ref<Face>> = mem.get(set).faces.iter(mem).map(face_of).collect();
+    let (old, scripts): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|r| mem.get(*r).rule != Value::HOLE);
+    let key = |said: &Said| Value::name(store.name(&said.key).0);
+    let keys: Vec<Value> = said.iter().map(key).collect();
+    if old
+        .iter()
+        .map(|r| mem.get(*r).rule)
+        .eq(keys.iter().copied())
+    {
+        return false;
+    }
+    for r in &old {
+        if !keys.contains(&mem.get(*r).rule) {
+            take_out(interpreter, mem, set, *r);
+        }
+    }
+    let mut faces = Vec::new();
+    for (said, key) in said.iter().zip(keys) {
+        let kept = old.iter().find(|r| mem.get(**r).rule == key).copied();
+        let r = kept.unwrap_or_else(|| of_rule(interpreter, mem, said, key));
+        faces.push(face_value(r));
+    }
+    faces.extend(scripts.into_iter().map(face_value));
+    let list = mem.get(set).faces.cut(mem, 0);
+    let list = list.extend(mem, faces);
+    mem.edit(set).faces = list;
+    changes(interpreter, mem);
+    true
+}
+
+fn of_rule(interpreter: &mut Interpreter<'_>, mem: &mut Mem, said: &Said, key: Value) -> Ref<Face> {
+    let store: &Store = interpreter.store;
+    let mut texts = List::default();
+    for (i, (name, first)) in NAMES.iter().enumerate() {
+        if *name == "width" {
+            break;
+        }
+        let given = said.texts[i].as_deref();
+        let text = match (i, given) {
+            (0, Some(given)) => {
+                let family = family(&Text::from(&*unquoted(given)));
+                text::of_units(mem, &family)
+            }
+            (_, given) => {
+                let own = given.and_then(|given| descriptor(store, name, given));
+                text::of_str(mem, own.as_deref().unwrap_or(first))
+            }
+        };
+        texts = texts.push(mem, text);
+    }
+    if let Some(width) = said.texts[13].as_deref()
+        && let Some(width) = descriptor(store, "width", width)
+    {
+        let width = text::of_str(mem, &width);
+        texts.set(mem, place("width") as u32, width);
+    }
+    let promise = interpreter.new_promise(mem);
+    interpreter.be_quiet(mem, promise);
+    let source = text::of_str(mem, &said.source);
+    let base = said.base.as_deref().map(|base| text::of_str(mem, base));
+    let sheet = request::by_number(interpreter, mem, said.from);
+    let (r, face) = mem.make::<Face>(0);
+    (face.texts, face.source, face.loaded) = (texts, source, promise);
+    (face.bytes, face.rule, face.is_in) = (Value::HOLE, key, 1);
+    (face.sheet, face.base) = (sheet, base.unwrap_or(Value::HOLE));
+    let object = platform::make(interpreter, mem, Home::FontFace, face_value(r));
+    mem.edit(r).object = Value::object(object);
+    r
+}
+
+/// The name that a `font-family` of a rule has: a string, or identifiers with a space between two.
+fn unquoted(given: &str) -> String {
+    let given = given.trim();
+    let quote = given.chars().next().filter(|c| matches!(c, '"' | '\''));
+    let inner = match quote {
+        Some(quote) => given[1..].split(quote).next().unwrap_or(""),
+        None => given,
+    };
+    match quote {
+        Some(_) => inner.replace('\\', ""),
+        None => inner.split_whitespace().collect::<Vec<_>>().join(" "),
+    }
+}
+
+/// The faces of the set as layout has them. One that is not there and will not be is none of them.
+pub fn of_page(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Arc<PageFaces> {
+    let window = window::window(interpreter, mem);
+    let Some(set) = mem.get(window).fonts.some() else {
+        return Arc::default();
+    };
+    let store: &Store = interpreter.store;
+    let mut all = PageFaces::default();
+    let mut table = thread(interpreter).faces.take();
+    for (i, r) in (0..).zip(mem.get(set).faces.iter(mem).map(face_of)) {
+        let of = mem.get(r);
+        if of.status == Status::Error as u16 {
+            continue;
+        }
+        let says = |name: &str| {
+            let text = of.texts.get(mem, place(name) as u32);
+            text::whole(store, mem, text.expect("a text for each")).to_string()
+        };
+        let is_there = of.status == Status::Loaded as u16;
+        let [low, high] = of.number.map(u64::from);
+        let file = is_there.then_some(high << 32 | low);
+        if let Some(file) = file {
+            let mut bytes = || body::bytes(store, mem, of.bytes);
+            let table = table.as_mut();
+            if !table.is_some_and(|table| table.own(file, &mut bytes)) {
+                continue;
+            }
+        }
+        let family = families(&says("family")).remove(0);
+        let ranges = ranges(&says("unicodeRange")).unwrap_or_default();
+        let is_all = ranges == [(0, 0x10FFFF)];
+        let face = PageFace {
+            number: i,
+            file,
+            weight: span(&says("weight"), &|part| match part {
+                "normal" => Some(400.0),
+                "bold" => Some(700.0),
+                part => part.parse().ok(),
+            }),
+            stretch: span(&says("stretch"), &|part| {
+                let number = part.strip_suffix('%')?;
+                number.parse().ok()
+            }),
+            is_italic: !says("style").starts_with("normal"),
+            ranges: (!is_all).then(|| ranges.into()),
+        };
+        match all.0.iter_mut().find(|(name, _)| *name == family) {
+            Some((_, faces)) => faces.push(face),
+            None => all.0.push((family, vec![face])),
+        }
+    }
+    thread(interpreter).faces = table;
+    Arc::new(all)
+}
+
+/// The least and the greatest value of a descriptor that has one or two, or for a word that is no number the usual one.
+fn span(given: &str, number: &dyn Fn(&str) -> Option<f64>) -> [Float; 2] {
+    const WIDTHS: [(&str, f64); 9] = [
+        ("ultra-condensed", 50.0),
+        ("extra-condensed", 62.5),
+        ("condensed", 75.0),
+        ("semi-condensed", 87.5),
+        ("normal", 100.0),
+        ("semi-expanded", 112.5),
+        ("expanded", 125.0),
+        ("extra-expanded", 150.0),
+        ("ultra-expanded", 200.0),
+    ];
+    let word = |part: &str| {
+        let width = WIDTHS.iter().find(|(name, _)| *name == part);
+        width.map_or(100.0, |(_, width)| *width)
+    };
+    let all = given.split_whitespace();
+    let all: Vec<f64> = all.map(|part| number(part).unwrap_or(word(part))).collect();
+    let (first, last) = (all.first(), all.last());
+    [first, last].map(|end| Float::of(end.copied().unwrap_or(100.0)))
+}
+
+/// A text of the page waits for the face at this place of the set.
+pub fn wanted(interpreter: &mut Interpreter<'_>, mem: &mut Mem, place: u32) {
+    let set = set_of(interpreter, mem);
+    if let Some(face) = mem.get(set).faces.get(mem, place) {
+        load(interpreter, mem, face_of(face));
+    }
+}
+
 /// No part of its source is to be had.
 fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Face>) {
     let error = network_error(interpreter, mem);
+    changes(interpreter, mem);
     let of = mem.edit(r);
     of.status = Status::Error as u16;
     let (promise, is_in) = (of.loaded, of.is_in != 0);
@@ -498,6 +816,11 @@ fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Face>) {
 /// The request of a face was answered.
 pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_good: bool) {
     let face = mem.get(r).promise;
+    if is_good {
+        let body = mem.get(body::of(mem.get(r).answer)).body;
+        let bytes = body::bytes(interpreter.store, mem, body);
+        has_bytes(mem, face_of(face), &bytes);
+    }
     let ended = web(interpreter.store).font_ended;
     tasks::queue(interpreter, mem, ended, [face, Value::boolean(is_good)]);
 }
@@ -514,6 +837,7 @@ pub fn ended(s: &mut Step<'_, '_>) -> Next {
     let of = s.mem.edit(r);
     of.status = Status::Loaded as u16;
     let (promise, object, is_in) = (of.loaded, of.object, of.is_in != 0);
+    changes(s.interpreter, s.mem);
     if is_in {
         let set = set_of(s.interpreter, s.mem);
         ends(s.interpreter, s.mem, set, r, true);
@@ -700,12 +1024,15 @@ fn take_out(interpreter: &Interpreter<'_>, mem: &mut Mem, set: Ref<FaceSet>, r: 
     let of = mem.edit(set);
     (of.faces, of.loading, of.loaded, of.failed) = (faces, loading, loaded, failed);
     mem.edit(r).is_in = 0;
+    changes(interpreter, mem);
     if was_loading && loading.is_empty() {
         settles(interpreter, mem, set);
     }
 }
 
 pub const DOCUMENT: &[Built] = &[does("fonts", |call| {
+    let styled = sheets::styled(call.interpreter, call.mem);
+    follow(call.interpreter, call.mem, styled.rules());
     let set = set_of(call.interpreter, call.mem);
     Ok(call.mem.get(set).object)
 })];
@@ -724,6 +1051,7 @@ pub const SET: &[Built] = &[
             call.mem.edit(r).is_in = 1;
             let faces = call.mem.get(set).faces.push(call.mem, face_value(r));
             call.mem.edit(set).faces = faces;
+            changes(call.interpreter, call.mem);
             if call.mem.get(r).status == Status::Loading as u16 {
                 begins(call.interpreter, call.mem, set, r);
             }

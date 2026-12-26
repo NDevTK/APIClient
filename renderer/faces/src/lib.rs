@@ -5,8 +5,10 @@
 //! A text is laid out once [`FaceTable::has`] says that its faces are there, and from then on nothing of it waits.
 //!
 //! Residual. Not covered: the language of a text, which a style does not have yet, so a character that no family has is asked for
-//! without one; and `@font-face`. The next diffs build: the language in `TextStyle`, and the faces of a page before those of the machine.
-//! Absence shows as: Chinese glyphs in a Japanese page, and a page's own font in the standard one.
+//! without one; a bold or slanted text whose family has no such face, for which Chrome makes one; and of a page's own face all axes of a
+//! variable font but the weight, `size-adjust` and the like. The next diffs build: the language in `TextStyle`; outlines that are made bold or slanted;
+//! and what its rule says of them. Absence shows as: Chinese glyphs in a Japanese page, and a bold text of a page's own font that
+//! looks as the others do.
 #![forbid(unsafe_code)]
 
 mod cluster;
@@ -14,7 +16,7 @@ mod cluster;
 use fonts::{Face, Placed, Run};
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Drawn, Faces, Metrics, There};
-use renderer_layout::style::{Family, Font as Asked, TextStyle};
+use renderer_layout::style::{Family, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -36,6 +38,14 @@ pub enum Question {
     Generic(&'static str, Look),
     /// A font that has a character which no family of the text's has, and whether it is to be an emoji.
     Character(char, bool),
+}
+
+/// What a character is looked for in.
+#[derive(Clone, PartialEq, Debug)]
+enum Source {
+    Machine(Font),
+    /// With the weight that a font with such an axis is taken at.
+    Page(PageFace, u16),
 }
 
 /// A font of the machine: a number that stands for its bytes, and which named instance of a variable font it is, from 1 on, or 0.
@@ -67,6 +77,10 @@ pub struct FaceTable {
     files: HashMap<u32, File, Seeded>,
     /// None for bytes that are no font.
     faces: HashMap<Font, Option<Arc<Face>>, Seeded>,
+    /// Those of pages, by numbers that their bytes have, so that no page has another's.
+    own: HashMap<u64, Option<Arc<Face>>, Seeded>,
+    /// The same at a weight.
+    weighed: HashMap<(u64, u16), Arc<Face>, Seeded>,
     asks: Vec<Ask>,
 }
 
@@ -99,6 +113,14 @@ impl Faces for Shared {
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
         self.table().first(style)
+    }
+
+    fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        self.table().own(number, bytes)
+    }
+
+    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
+        self.table().wants(style, c)
     }
 }
 
@@ -189,29 +211,58 @@ impl FaceTable {
     }
 
     /// The fonts that the families have, the first one first, and the standard one last.
-    fn fonts(&mut self, font: &Asked) -> Result<Vec<Font>, Waits> {
+    fn fonts(&mut self, font: &Asked) -> Result<Vec<Source>, Waits> {
         let look = Look::of(font);
-        let own = font.families.iter().map(|family| match family {
-            Family::Named(name) => Question::Family(name.clone(), look),
-            Family::Generic(name) => Question::Generic(name, look),
-        });
-        let standard = Question::Generic("", look);
-        // All at once, so that a list of names takes one round and not one for each.
-        let answers: Vec<_> = own
-            .chain([standard])
-            .map(|question| self.ask(question))
-            .collect();
-        let mut fonts = Vec::new();
-        for answer in answers {
-            fonts.extend(answer?.filter(|font| !fonts.contains(font)));
+        let standard = Family::Generic("");
+        let mut fonts: Vec<Source> = Vec::new();
+        let mut waits = false;
+        for family in font.families.iter().chain([&standard]) {
+            let question = match family {
+                Family::Named(name) => Question::Family(name.clone(), look),
+                Family::Generic(name) => Question::Generic(name, look),
+                Family::Page(faces) => {
+                    fonts.extend(faces.iter().map(|face| {
+                        let [least, most] = face.weight.map(|weight| weight.get() as u16);
+                        let weight = look.weight.clamp(least, most.max(least));
+                        Source::Page(face.clone(), weight)
+                    }));
+                    continue;
+                }
+            };
+            // All at once, so that a list of names takes one round and not one for each.
+            match self.ask(question) {
+                Err(Waits) => waits = true,
+                Ok(answer) => {
+                    let font = answer.map(Source::Machine);
+                    fonts.extend(font.filter(|font| !fonts.contains(font)));
+                }
+            }
         }
-        Ok(fonts)
+        if waits { Err(Waits) } else { Ok(fonts) }
     }
 
-    /// The first face there is of the families.
-    fn first_of(&mut self, fonts: &[Font]) -> Result<Option<Arc<Face>>, Waits> {
+    /// The face of a font, for the character if it is for only some. None where the font is no font, or is not there yet.
+    fn face_of(&mut self, font: &Source, c: char) -> Result<Option<Arc<Face>>, Waits> {
+        match font {
+            Source::Machine(font) => self.face(*font),
+            Source::Page(face, weight) => {
+                let Some(file) = face.file.filter(|_| face.is_for(c)) else {
+                    return Ok(None);
+                };
+                let own = self.own.get(&file).cloned().flatten();
+                Ok(own.map(|own| {
+                    let at = || Arc::new(own.instance(&[(*b"wght", f32::from(*weight))]));
+                    let weighed = self.weighed.entry((file, *weight));
+                    weighed.or_insert_with(at).clone()
+                }))
+            }
+        }
+    }
+
+    /// §5.2 "first available font": the first face there is of the families that is for a space.
+    fn first_of(&mut self, fonts: &[Source]) -> Result<Option<Arc<Face>>, Waits> {
         for font in fonts {
-            if let Some(face) = self.face(*font)? {
+            if let Some(face) = self.face_of(font, ' ')? {
                 return Ok(Some(face));
             }
         }
@@ -221,13 +272,13 @@ impl FaceTable {
     /// css-fonts-4 §5.3 Cluster Matching: the first face that has a character, and else what the machine has for it.
     fn matching(
         &mut self,
-        fonts: &[Font],
+        fonts: &[Source],
         c: char,
         wants: bool,
     ) -> Result<Option<Arc<Face>>, Waits> {
         let has = |face: &Arc<Face>| face.glyph(c).is_some();
         for font in fonts {
-            if let Some(face) = self.face(*font)?.filter(has) {
+            if let Some(face) = self.face_of(font, c)?.filter(has) {
                 return Ok(Some(face));
             }
         }
@@ -405,5 +456,32 @@ impl Faces for FaceTable {
         self.shape(style, units, 0..units.len(), |_, glyph, advance| {
             to[start + glyph.cluster as usize] += advance;
         });
+    }
+
+    fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        let read = || Face::read(bytes().into(), 0).map(Arc::new);
+        self.own.entry(number).or_insert_with(read).is_some()
+    }
+
+    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
+        let Ok(fonts) = self.fonts(&style.font) else {
+            return None;
+        };
+        for font in &fonts {
+            if let Source::Page(face, _) = font
+                && face.file.is_none()
+            {
+                if face.is_for(c) {
+                    return Some(Some(face.number));
+                }
+                continue;
+            }
+            match self.face_of(font, c) {
+                Err(Waits) => return None,
+                Ok(Some(face)) if face.glyph(c).is_some() => return Some(None),
+                Ok(_) => {}
+            }
+        }
+        Some(None)
     }
 }

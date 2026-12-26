@@ -35,6 +35,7 @@ pub struct Sheet {
     pub descriptors: Vec<Descriptor>,
     pub media: Vec<Media>,
     pub imports: Vec<Import>,
+    pub faces: Vec<FontFace>,
     pub registered: Vec<Registered>,
     pub selectors: Selectors,
     /// The names of layers, a part each (css-cascade-5 §6.4.2 Declaring Cascade Layers).
@@ -54,6 +55,14 @@ pub struct Import {
     /// Whether the condition of its `supports()` holds, if it has one.
     pub is_supported: bool,
     pub media: Media,
+}
+
+/// css-fonts-4 §4.1 The @font-face rule: what it says, each as it stands in the text.
+#[derive(Clone, Debug)]
+pub struct FontFace {
+    /// The index of the rule.
+    pub rule: u32,
+    pub descriptors: Vec<(Name, renderer_base::Text)>,
 }
 
 #[derive(Clone, Debug)]
@@ -205,16 +214,28 @@ impl Reader {
     }
 }
 
-/// css-properties-values-api-1 §3 The @property Rule: reads what each says. One without a syntax or without `inherits` says nothing, and
+/// Reads what those rules say whose descriptors are used, `@font-face` and css-properties-values-api-1 §3 The @property Rule. One without a syntax or without `inherits` says nothing, and
 /// so does one whose initial value is not of its syntax or needs an element.
 fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
     let Sheet {
         rules,
         registered,
         descriptors,
+        faces,
         ..
     } = sheet;
-    for rule in rules {
+    for (number, rule) in rules.iter_mut().enumerate() {
+        if rule.kind == RuleKind::FontFace {
+            let own = rule.descriptors.start as usize..rule.descriptors.end as usize;
+            let text = |of: &Descriptor| {
+                let units = &text.source.units[of.value.start as usize..of.value.end as usize];
+                (of.name, U::text(units))
+            };
+            faces.push(FontFace {
+                rule: number as u32,
+                descriptors: descriptors[own].iter().map(text).collect(),
+            });
+        }
         let RuleKind::Property(name, says) = &mut rule.kind else {
             continue;
         };

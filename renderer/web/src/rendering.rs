@@ -10,6 +10,7 @@ use crate::media;
 use crate::member::web;
 use crate::platform;
 use crate::request::{self, Request};
+use crate::shown;
 use crate::tasks::{self, FRAME};
 use crate::window;
 use renderer_dom::focus as kept;
@@ -75,6 +76,9 @@ record! {
         /// One more than `scrolled` was where the window was last brought to its document's target, which it stays at until the page has
         /// loaded or something else scrolls. 0 for none.
         anchored: u32,
+        /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
+        pub names: u32,
+        pub pictured: u32,
     }
 }
 
@@ -141,8 +145,8 @@ pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
 }
 
 /// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes, its styles
-/// may have something move or an element has the focus, one where an element asks for it and
-/// no sheet is waited for, and the one that was held.
+/// may have something move or ask for something, or an element has the focus, one where an element asks for it and no sheet is waited for,
+/// and the one that was held.
 pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let (all, document) = (
         tasks::of(interpreter, mem),
@@ -159,7 +163,11 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         return ask(interpreter, mem);
     }
     let is_changed = Changes::count(mem, document) != of.seen
-        && (is_watched || is_open && (of.anchored != 0 || animation::may_begin(interpreter, mem)));
+        && (is_watched
+            || is_open
+                && (of.anchored != 0
+                    || animation::may_begin(interpreter, mem)
+                    || shown::may_ask(interpreter, mem)));
     let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
     if is_changed || is_asked || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
@@ -417,6 +425,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                     return next;
                 }
                 animation::playback::all_ready(s.interpreter, s.mem);
+            }
+            if let Err(next) = shown::frame(s) {
+                return next;
             }
             s.to(SIZES)
         }

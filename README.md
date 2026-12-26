@@ -38,8 +38,8 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: selecting and copying in the page, web fonts and the pictures that a style sheet names, AVIF and SVG images, more than one
-tab, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
+Not built yet: selecting and copying in the page, AVIF and SVG images, more than one tab, the places that attacker input reached
+without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 

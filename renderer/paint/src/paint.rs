@@ -39,6 +39,9 @@ use std::task::Poll;
 /// The space and the clip that an item is painted in.
 type In = (Space, Option<u32>);
 
+/// What says the number and the size of an image by its address.
+pub type Images<'a> = &'a dyn Fn(&str) -> Option<(u32, [f64; 2])>;
+
 /// A page that is laid out.
 #[derive(Clone, Copy)]
 pub struct Page<'a> {
@@ -48,6 +51,8 @@ pub struct Page<'a> {
     /// The area that the page's background fills.
     pub canvas: Rect,
     pub caret: Option<Caret>,
+    /// The number and the size of an image that a style names, once it is there.
+    pub image: Images<'a>,
     /// What this element is, if it is a control.
     pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
     pub canvases: &'a Canvases,
@@ -315,12 +320,12 @@ impl Eye for Hand<'_> {
     }
 
     fn block(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
-        self.drawing.paint_block(&self.page, found, unit);
+        self.drawing.paint_block(self.page, found, unit);
     }
 
-    fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
+    fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
         self.drawing
-            .paint_piece(laid, found, (of, self.page.caret), self.faces, work);
+            .paint_piece(self.page, found, of, self.faces, work);
     }
 }
 
@@ -447,13 +452,14 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        for (shape, paint) in background::layers(style, ground, Some(page.canvas), current, gaps) {
+        let said = (style, page.image);
+        for (shape, paint) in background::layers(said, ground, Some(page.canvas), current, gaps) {
             self.put_with(place_in, shape, paint);
         }
         Some(of)
     }
 
-    fn paint_block(&mut self, page: &Page<'_>, found: &mut Found, unit: Unit) {
+    fn paint_block(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
         let laid = page.laid;
         let shown = unit.shown(laid);
         let Some(style) = shown.style.as_deref() else {
@@ -474,7 +480,8 @@ impl Drawing {
         let (is_whole, shapes) = drawn.unwrap_or_default();
         if !is_whole {
             let padding = fragment.padding.map(LayoutUnit::float);
-            self.paint_box(style, (area, padding), place_in, [true; 2], is_canvas);
+            let of = (style, page.image);
+            self.paint_box(of, (area, padding), place_in, [true; 2], is_canvas);
         }
         for (shape, color) in shapes {
             self.put(place_in, shape, color);
@@ -488,7 +495,7 @@ impl Drawing {
     /// What a replaced element shows, in its content box.
     fn paint_image(
         &mut self,
-        page: &Page<'_>,
+        page: Page<'_>,
         (unit, clip): (Unit, Option<u32>),
         style: &Style,
         natural: &Natural,
@@ -529,7 +536,7 @@ impl Drawing {
     /// A box with its background and borders, but for the left or right ones where it goes on in another line.
     fn paint_box(
         &mut self,
-        style: &Style,
+        (style, image): (&Style, Images<'_>),
         ([at, size], padding): ([Point; 2], [f32; 4]),
         clip: In,
         ends: [bool; 2],
@@ -558,7 +565,7 @@ impl Drawing {
         }
         if !is_canvas && !area.rect.is_empty() {
             let gaps = &mut self.painted.gaps;
-            for (shape, paint) in background::layers(style, whole, None, current, gaps) {
+            for (shape, paint) in background::layers((style, image), whole, None, current, gaps) {
                 self.put_with(clip, shape, paint);
             }
         }
@@ -574,12 +581,13 @@ impl Drawing {
 
     fn paint_piece(
         &mut self,
-        laid: Laid<'_>,
+        page: Page<'_>,
         found: &Found,
-        (of, caret): (PieceOf<'_>, Option<Caret>),
+        of: PieceOf<'_>,
         faces: &mut FaceTable,
         work: &mut Work,
     ) {
+        let (laid, caret) = (page.laid, page.caret);
         let PieceOf {
             own,
             lines,
@@ -693,7 +701,8 @@ impl Drawing {
                     let of = style.named(&format!("padding-{side}")).number();
                     of.map_or(0.0, |(width, _)| width as f32)
                 });
-                self.paint_box(style, ([at, piece.size], padding), place_in, ends, false);
+                let of = (style, page.image);
+                self.paint_box(of, ([at, piece.size], padding), place_in, ends, false);
             }
             _ => unreachable!("a text is of an item that is one"),
         }

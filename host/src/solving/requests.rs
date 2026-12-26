@@ -248,7 +248,11 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         // No script reads it, and an element uses its status and its body.
         "opaque" if asked.destination == Destination::None => nothing(),
         "opaque" => Reply {
-            address: String::new(),
+            // What a style sheet names is relative to where it came from, which no script is told.
+            address: match asked.destination {
+                Destination::Style => whole.address.clone(),
+                _ => String::new(),
+            },
             redirected: false,
             filter: Filter::Opaque,
             ..whole

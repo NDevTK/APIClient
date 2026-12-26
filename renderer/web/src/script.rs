@@ -340,7 +340,7 @@ pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<
             let deferred = of.deferred.push(mem, me);
             mem.edit(all).deferred = deferred;
         }
-        Use::Image => of.images += 1,
+        Use::Image | Use::Backdrop => of.images += 1,
         _ => {}
     }
 }

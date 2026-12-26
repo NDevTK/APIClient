@@ -352,6 +352,84 @@ pub struct Font {
 pub enum Family {
     Named(String),
     Generic(&'static str),
+    /// Those of the page's own by this name that match the text's style the best, the last of a page first. A character has the first of
+    /// them that is for it.
+    Page(Arc<[PageFace]>),
+}
+
+/// css-fonts-4 §4 Font Resources: a face that a page has by itself.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct PageFace {
+    /// By which who gave it knows it.
+    pub number: u32,
+    /// Its bytes, once they are there, as `FaceTable` numbers them.
+    pub file: Option<u64>,
+    /// The least and the greatest of each that it is for, the width in percent.
+    pub weight: [Float; 2],
+    pub stretch: [Float; 2],
+    pub is_italic: bool,
+    /// §4.5 Character range: the characters that it is for, or none for all.
+    pub ranges: Option<Arc<[(u32, u32)]>>,
+}
+
+impl PageFace {
+    pub fn is_for(&self, c: char) -> bool {
+        let c = u32::from(c);
+        let ranges = self.ranges.as_ref();
+        ranges.is_none_or(|all| all.iter().any(|(from, to)| (*from..=*to).contains(&c)))
+    }
+}
+
+/// The faces of a page by the names of their families in lower case, in the order of the page.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct PageFaces(pub Vec<(String, Vec<PageFace>)>);
+
+impl PageFaces {
+    /// §5.2 Matching font styles: by the width, then the slant, then the weight.
+    fn matching(&self, name: &str, font: &Font) -> Option<Family> {
+        let name = name.to_lowercase();
+        let (_, all) = self.0.iter().find(|(own, _)| *own == name)?;
+        /// How far a value is from a range: what is on the side that is looked at first is nearer than all on the other.
+        fn far([from, to]: [Float; 2], at: f32, is_less_first: bool) -> f32 {
+            let (from, to) = (from.get(), to.get());
+            let (by, is_first) = match () {
+                () if at < from => (from - at, !is_less_first),
+                () if at > to => (at - to, is_less_first),
+                () => return 0.0,
+            };
+            if is_first { by } else { by + 1e5 }
+        }
+        let least = |far: &dyn Fn(&PageFace) -> f32, of: Vec<&PageFace>| -> Vec<PageFace> {
+            let least = of
+                .iter()
+                .map(|face| far(face))
+                .fold(f32::INFINITY, f32::min);
+            let of = of.into_iter().filter(|face| far(face) == least);
+            of.cloned().collect()
+        };
+        let (stretch, weight) = (font.stretch.get(), font.weight.get());
+        let all = least(
+            &|face| far(face.stretch, stretch, stretch <= 100.0),
+            all.iter().collect(),
+        );
+        let slant = |face: &PageFace| f32::from(u8::from(face.is_italic != font.is_italic));
+        let all = least(&slant, all.iter().collect());
+        let mut all = least(
+            &|face| {
+                // From 400 to 500 those up to 500 come first.
+                let [from, _] = face.weight;
+                let is_near =
+                    (400.0..=500.0).contains(&weight) && from.get() > weight && from.get() <= 500.0;
+                match is_near {
+                    true => from.get() - weight,
+                    false => far(face.weight, weight, weight <= 500.0) * 2.0,
+                }
+            },
+            all.iter().collect(),
+        );
+        all.reverse();
+        Some(Family::Page(all.into()))
+    }
 }
 
 /// What layout reads of one style.
@@ -366,13 +444,16 @@ pub struct Styled {
 pub struct Styles {
     boxes: Ones<BoxStyle>,
     texts: Ones<TextStyle>,
-    /// By the places of the styles, which stand beside them.
-    read: HashMap<usize, (Arc<Style>, Styled), Seeded>,
+    /// The page's faces, and their number among all that it had.
+    faces: (Arc<PageFaces>, u32),
+    known: HashMap<Arc<PageFaces>, u32, Seeded>,
+    /// By the places of the styles, which stand beside them, and by the number of the faces.
+    read: HashMap<(usize, u32), (Arc<Style>, Styled), Seeded>,
 }
 
 impl Styles {
     pub fn of(&mut self, store: &Store, style: &Arc<Style>) -> Styled {
-        let place = Arc::as_ptr(style) as usize;
+        let place = (Arc::as_ptr(style) as usize, self.faces.1);
         if let Some((_, styled)) = self.read.get(&place) {
             return styled.clone();
         }
@@ -384,10 +465,22 @@ impl Styles {
         own.item.lines = says.then(|| Arc::new(lines));
         let styled = Styled {
             own: self.boxes.put(own),
-            text: self.texts.put(TextStyle::of(store, style)),
+            text: self.texts.put(TextStyle::of(store, style, &self.faces.0)),
         };
         self.read.insert(place, (style.clone(), styled.clone()));
         styled
+    }
+
+    /// Reads styles from now on with these faces of the page.
+    pub fn with(&mut self, faces: &Arc<PageFaces>) {
+        if !Arc::ptr_eq(&self.faces.0, faces) {
+            let next = self.known.len() as u32 + 1;
+            let number = match faces.0.is_empty() {
+                true => 0,
+                false => *self.known.entry(faces.clone()).or_insert(next),
+            };
+            self.faces = (faces.clone(), number);
+        }
     }
 
     /// How many styles were read.
@@ -873,7 +966,7 @@ fn vertical_align(value: &Computed) -> VerticalAlign {
 }
 
 impl TextStyle {
-    pub fn of(store: &Store, style: &Style) -> TextStyle {
+    pub fn of(store: &Store, style: &Style, faces: &PageFaces) -> TextStyle {
         let number = |name: &str| style.named(name).number();
         let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
         let height = |name: &str| match number(name) {
@@ -882,7 +975,7 @@ impl TextStyle {
             None => LineHeight::Normal,
         };
         TextStyle {
-            font: Font::of(store, style),
+            font: Font::of(store, style, faces),
             line_height: height("line-height"),
             letter_spacing: spacing("letter-spacing"),
             word_spacing: spacing("word-spacing"),
@@ -913,7 +1006,7 @@ impl TextStyle {
 }
 
 impl Font {
-    fn of(store: &Store, style: &Style) -> Font {
+    fn of(store: &Store, style: &Style, faces: &PageFaces) -> Font {
         let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
         let families = style.named("font-family");
         let names = &Grammar::get().keywords;
@@ -925,12 +1018,23 @@ impl Font {
             Item::Keyword(word) => Some(Family::Generic(names.name(word))),
             _ => None,
         };
-        Font {
+        let mut font = Font {
             families: families.items().iter().filter_map(family).collect(),
             size: Float::of(number("font-size")),
             weight: Float::of(number("font-weight")),
             stretch: Float::of(number("font-stretch")),
             is_italic: word(style, "font-style") != "normal",
+        };
+        let own = font.families.iter().map(|family| match family {
+            Family::Named(name) => faces.matching(name, &font),
+            _ => None,
+        });
+        let own: Vec<Option<Family>> = own.collect();
+        for (family, own) in font.families.iter_mut().zip(own) {
+            if let Some(own) = own {
+                *family = own;
+            }
         }
+        font
     }
 }

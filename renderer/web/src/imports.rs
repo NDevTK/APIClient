@@ -137,6 +137,7 @@ pub fn follow(
             base: top.base.clone(),
             rules,
             layers: top.layers.clone(),
+            from: top.by.some().map_or(0, |by| mem.get(by).id),
         };
         let count = top.sheet.rules.len() as u32;
         let first = top.sheet.imports.first().map_or(0, |import| import.rule);

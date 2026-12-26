@@ -1127,13 +1127,9 @@ pub const STYLE_SHEET: &[Built] = &[
     does("href", |call| {
         let this = call.this_node();
         let owner = cell(call.mem, this, sheet::OWNER);
-        let is_from_outside = owner
-            .as_object()
-            .is_some_and(|r| sheets::is_link(call.mem, r));
-        Ok(match is_from_outside {
-            true => cell(call.mem, this, sheet::ADDRESS),
-            false => Value::NULL,
-        })
+        let link = owner.as_object().filter(|r| sheets::is_link(call.mem, *r));
+        let href = link.and_then(|r| sheets::asked(call.interpreter, call.mem, r));
+        Ok(href.unwrap_or(Value::NULL))
     }),
     // It is no longer the sheet of an element that left its tree.
     does("ownerNode", |call| {

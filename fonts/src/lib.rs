@@ -1,8 +1,8 @@
 //! One font's bytes: how high its lines are, which glyphs a text has and how wide they are. It knows no machine's families and no CSS,
 //! and it runs in a sandbox alone, since the bytes are a stranger's.
 //!
-//! Residual. Not covered: GSUB, and of GPOS all but pairs; glyphs of several colours; and WOFF files. The next diffs build: the shaping of
-//! OpenType Layout; the layers and pictures of `drawing`; and `unpack`. Absence shows as: Arabic letters that do not join, and an emoji
+//! Residual. Not covered: GSUB, and of GPOS all but pairs; and glyphs of several colours. The next diffs build: the shaping of
+//! OpenType Layout; and the layers and pictures of `drawing`. Absence shows as: Arabic letters that do not join, and an emoji
 //! that is painted in the text's own colour or not at all.
 #![forbid(unsafe_code)]
 
@@ -16,6 +16,7 @@ mod kerning;
 pub mod table;
 #[cfg(test)]
 mod tests;
+mod unpack;
 mod variations;
 
 pub use drawing::{Drawing, Piece};
@@ -98,6 +99,10 @@ pub struct Placed {
 impl Face {
     /// The font at a place of a file, which is a plain sfnt: none where the bytes are no such.
     pub fn read(bytes: Arc<[u8]>, place: u16) -> Option<Face> {
+        let bytes = match unpack::unpacked(&bytes) {
+            Some(own) => own.into(),
+            None => bytes,
+        };
         let tables = Tables::read(bytes, place)?;
         let units_per_em = tables.get(b"head").u16(18)?;
         (16..=16384).contains(&units_per_em).then_some(())?;
