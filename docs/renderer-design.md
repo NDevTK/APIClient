@@ -1,14 +1,12 @@
-# The Rust renderer
+# The renderer
 
-The renderer (page engine, JavaScript engine and solver) is rewritten in Rust, in `renderer/`, on a design made for many
-worlds from its first line. This file is the design and the marks its
-first slice is judged by. A sentence marked *open* is a hypothesis the slice settles.
+The renderer (page engine, JavaScript engine and solver) is `renderer/`, in Rust, on a design made for many worlds from its first line. This
+file is that design, the marks it is judged by, and what it says to the host. A sentence marked *open* is a hypothesis that no
+measurement has settled.
 
-## Why not a translation
-
-QuickJS and Lexbor are built for one timeline. Worlds were added on top: every write is captured by hand, every C record says
-by hand what it owns, and a switch of worlds takes one world's writes out of memory and puts another's in. Rust written the
-same way would keep all of that. What changes is the memory.
+An engine built for one timeline can only have worlds on top: every write captured by hand, every record saying by hand what it owns,
+and a switch that takes one world's writes out of memory and puts another's in. Here the memory itself is made of worlds, so no code
+does any of it.
 
 ## 1. One heap, and a world is a root
 
@@ -24,7 +22,7 @@ same way would keep all of that. What changes is the memory.
 - A thread remembers the addresses of the blocks it used last, with the number of the run that found them. A switch and a fork
   only raise that number. A write that copies a block replaces its address.
 - **Fork** copies the root. **Switch** is using another root. **Write** copies the block if another world shares it, and the
-  table nodes above it. **Snapshot** is the root. **Park** writes the blocks the baseline does not hold, as they are,
+  table nodes above it. **Snapshot** is the root. **Park** writes the blocks of the world as they are,
   because they hold no address.
 - So the cost of a world is what it wrote, a fork and a switch cost the same however much it wrote, and no code captures
   anything.
@@ -34,13 +32,13 @@ same way would keep all of that. What changes is the memory.
 - The call stack is a small table of its own, whose cells are named by their depth: a frame takes no handle, and its place follows
   from the calls the path made. The running thread works on the stack's top in a window of bounded size, which only the heap crate
   knows of, and writes it to the table at a fork, a switch and a park. So those cost the same however deep the stack is.
-- Worlds share only blocks nobody writes, so several threads can run worlds of one instance, each on its own root. Every
+- Worlds share only blocks nobody writes, so several threads can run worlds of one process, each on its own root. Every
   world keeps its own work clock, so what a path does cannot depend on the thread. The scheduler alone orders the picks.
 
 Four things are not records of a world, and each has its one place:
 
 - **What a content names**: reply bytes, compiled code, parsed markup, style sheets, names, shapes. One store for the
-  instance, written once and found by content, so two worlds that load one script after their fork share it. A park holds the
+  process, written once and found by content, so two worlds that load one script after their fork share it. A park holds the
   name. A number of the store depends on what other worlds stored first, so it decides no order and no result, and a park for
   another session writes what it names. A content names no handle: an object holds its prototype itself, its shape the keys only.
 - **What is derived**: matched styles, boxes, layout, shaped text. An area of its own, never parked and never named by a
@@ -124,7 +122,7 @@ traces what it alone holds and takes what it shares as alive.
 - No handle comes back, so blocks thin out. One that is not full is stored packed, a bitmap of its live places and those
   records in a row, which moves no handle. A world packs what it wrote when it forks, or before it stands aside for long. A packed
   block is read where it is, one read much gets a whole copy that lasts until the next switch, and a write makes it whole again.
-- Freed memory stays with the instance for what it makes next. After many worlds went at once, by a park or an end, the scheduler
+- Freed memory stays with the process for what it makes next. After many worlds went at once, by a park or an end, the scheduler
   asks for a trim, which gives back every piece of 512 KiB that holds nothing. Units do not move, so a piece with one unit in use stays.
 - Blocks are small, 256 bytes: most worlds write few records, and what a world copies grows with the block.
 
@@ -139,181 +137,61 @@ traces what it alone holds and takes what it shares as alive.
 
 *Open:* how much two long-lived worlds keep alive between them on a real site.
 
-## 5. What stays
+## 5. What judges it
 
-- The host: the zone and its policies, the network stack, the sandbox, the window and the panel. The C engine's ABI does not stay
-  (section 12).
-- WPT, test262, html5lib's cases, `testing/findings`, and what was measured in Chrome. They judge the renderer, and nothing of the C
-  engine does: its code is no reference, for a web feature as little as for the heap, and its fixtures' expected rows are what older
-  code was made to answer. Each part is written from the standard's text and from Chrome's answers, and a test's expected value is
-  taken from one of the two, with its source.
-- A red test is allowed while the renderer grows. The counts of WPT and test262 say how far it is; only a crate's own tests, which
-  state what the crate claims, hold a commit back.
-- The rules of `CLAUDE.md` and `docs/spec/`. Where one describes today's mechanism (the delta swap, the DOM capture), the diff
-  that ships the new engine rewrites it.
-- Rust's own library only. No crate is added.
+- WPT, test262, html5lib's cases, `testing/findings`, and what was measured in Chrome. Each part is written from the standard's text and
+  from Chrome's answers, and a test's expected value is taken from one of the two, with its source.
+- A red case of a corpus holds nobody back: its counts say how far the renderer is. A crate's own tests state what the crate claims,
+  and hold a commit back.
+- The rules of `CLAUDE.md` and `docs/spec/`. Rust's own library only; no crate from outside is added.
 
-## 6. The first slice
+## 6. The marks
 
-Two parts, both kept as the start of the real thing if they pass. The interpreter part is in it because property reads are where
-an extra step through a table would hurt most.
-
-- **A.** The heap; the HTML tokenizer and tree builder, resumable at any input unit; the DOM's nodes, attributes and text.
-- **B.** The interpreter's core: values, shapes, property reads and writes, calls, closures, exceptions, and the unknown with
-  its fork at a branch.
-
-Both are measured against the C engine on the same machine in the same session, release builds, with the load stated.
-
-| Question | Passes when |
-|---|---|
-| Correct trees | html5lib tree construction and WPT parsing, and every difference is settled with Chrome |
-| Parsing the saved pages | no more processor time than Lexbor |
-| Property reads, calls and closures in loops | no more than 1.3 times the C interpreter's processor time, unknowns off |
-| The writes of real worlds, recorded from the C engine on helix, react.dev and linear, replayed on the heap | less memory a live world than the C engine's on each, and a switch whose cost does not grow with what a world wrote |
-| A loop that forks once a turn, one arm ending, 100,000 turns | flat memory |
-| The same recordings at their end | at most 1.3 bytes held for each byte alive; up to 1.4 where thousands of worlds hold almost nothing of their own, since what is over is then their nodes and roots, 0.6 KB a world |
-| Parked at every step of a small page and resumed | the same bytes |
-| A thousand different documents loaded one after the other in one world | no more held at the end than after the tenth |
-| Two and four threads on independent worlds | the same results as one thread, and at least 1.6 and 2.8 times the work a second |
-| Code | no capture written by hand; `unsafe` only in the heap; lines beside the C they replace |
-
-If the interpreter mark fails, the table is changed (a flat table of the running world's blocks, brought up to date at a
-switch) before the plan is. First reading, 2026-12-24: 0.10 to 0.45 times the C interpreter's processor time over twelve loops
-(`renderer/js/bench`), without accessors, texts made at run time and unknowns. It is read again as each of those is built.
-Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. Texts made at run time and the driver of machines
-changed them by 2 to 10%; the loops over texts read 0.79 (appending), 0.44 (a unit at an index) and 0.44 (cuts compared), and
-exceptions thrown and caught 0.44. The table read without the remembered addresses
-took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 0.5 to 1 µs, refilling them
-included. Half of the recorded turns do more than 500 (helix), 1,100 (react.dev) and 6,300 (linear) reads. At 15 ns a read with
-what stands around it, all switches together are 0.1% (linear), 0.6% (helix) and 1.4% (react.dev) of the turns. The shortest tenth
-pays most: about a third of the turn on linear and helix, and on react.dev that tenth reads nothing at all.
-
-The recordings, replayed on the heap (`renderer/heap/examples/replay.rs`, 2026-12-24; the C engine's bytes are reckoned from the
-same events and the sizes of its structures):
-
-| | worlds | a world, KB | C, a world, KB | held for each live byte |
-|---|---|---|---|---|
-| helix | 4,494 to 6,412 | 7.6 to 3.6 | 19.8 to 9.4 | 1.28 to 1.37 |
-| linear | 296 to 1,194 | 88 to 33 | 222 to 82 | 1.19 to 1.23 |
-| react.dev | 4,490 to 26,990 | 11.4 to 4.3 | 24.5 to 10.1 | 1.18 to 1.31 |
-
-The parser (`renderer/html`, 2026-12-24). Of the 3,549 runs of html5lib's cases 18 give another tree than the files say, each named
-with its reason in `html/tests/parser/trees.rs`: ten where Chrome 159 differs from the files as well, and eight where the select
-element fills a selectedcontent element, which is no parser's work. Of the newer files in WPT's parsing folder that need no script
-ten runs differ, for two of the same reasons. Each case of html5lib is also parsed with a rest after every state, a unit at a time,
-out of a text of script, and through forks in the middle of tokens whose other side reads something else. Of 60,000 random documents
-and fragments Chrome 159 builds the same trees. Where Chrome and the standard differ, the parser follows Chrome, and each place says
-so.
-
-Against Lexbor, processor time with the decoding of the bytes in it, the least of three runs, load 5 to 9. Both keep the memory of one
-parse for the next, as an engine in a linear memory does. A first reading let Lexbor give its memory back to the system after each
-parse, and so counted the system's time against it; on a page of 377 KB that is a third.
-
-| page | Lexbor, ms | here, ms | | Lexbor holds, KB | here, KB |
-|---|---|---|---|---|---|
-| 377 KB, 17,287 nodes | 2.9 | 3.4 | 1.15 | 6,305 | 1,820 |
-| 295 KB, 6,451 nodes | 1.5 | 1.8 | 1.15 | 3,457 | 827 |
-| 128 KB, 2,590 nodes | 0.6 | 0.7 | 1.08 | 1,674 | 316 |
-| 139 KB, 2,738 nodes | 0.6 | 0.8 | 1.26 | 1,786 | 341 |
-| 129 KB, 3,177 nodes | 0.6 | 0.8 | 1.20 | 1,770 | 401 |
-
-The mark is missed by 8 to 26%. A tenth of the time here decodes the bytes and finds the text in the store, which the C engine does
-where a script reads a string, and a tenth takes and gives back blocks.
-
-### The slice's table, read (2026-12-24)
-
-| Question | Reading | |
+| Question | Has to hold | Reading, 2026-12-24 |
 |---|---|---|
-| Correct trees | 18 of 3,549 runs of html5lib differ: 10 as Chrome 159 does, 8 for want of the select element, which the C engine has. 60,000 random documents as Chrome's | passed but for those 8 |
-| Parsing the saved pages | 1.08 to 1.26 times Lexbor's processor time, 18 to 29% of its memory | missed natively |
-| Property reads, calls and closures in loops | 0.11 to 0.50 of the C interpreter's in fifteen loops, 0.78 where a text is appended to | passed |
-| The writes of real worlds | a world holds less than half of what the C engine's holds on each site; a switch takes 0.5 to 1 µs whatever the world wrote | passed |
-| A loop that forks once a turn | flat | passed |
-| The same recordings at their end | 1.19 to 1.37 bytes for each byte alive | passed |
-| Parked at every step and resumed | in one session: every page case, parked at each rest, prints the same lines. Five saved pages park as 0.9 to 2.8 MB, in 0.3 to 1.6 ms, and stand again in 0.4 to 2.0 ms (`page/examples/park.rs`). For another session: not built | open |
-| A thousand documents in one world | not built: the store is not reclaimed yet | open |
-| Two and four threads | the same work done; 1.84 to 2.02 and 3.05 to 3.90 times as much a second, in five loops and two pages (`html/examples/threads.rs`) | passed |
-| Code | no capture by hand; `unsafe` in 14 blocks of the heap; the DOM and the parser take 6,700 lines, Lexbor's 40,000, tables of data not counted on either side | passed |
+| Correct trees | html5lib's tree construction and WPT's parsing cases, and every difference is settled with Chrome | 18 of html5lib's 3,549 runs give another tree, each named with its reason in `html/tests/parser/trees.rs`: ten as Chrome 159 does, eight for want of the select element. Of 60,000 random documents and fragments Chrome builds the same trees |
+| A switch of worlds and a fork | a cost that does not grow with what a world wrote | 0.5 to 1 µs, the refilling of remembered addresses included, over the recorded writes of helix, react.dev and linear (`heap/examples/replay.rs`) |
+| Memory held for each byte alive, at the end of those recordings | at most 1.3; up to 1.4 where thousands of worlds hold almost nothing of their own, since what is over is then their nodes and roots, 0.6 KB a world | 1.18 to 1.37 |
+| A loop that forks once a turn, one arm ending, 100,000 turns | flat memory | flat |
+| Parked at every step of a page and resumed | the same lines and charges | holds for every page case in one session; five saved pages park as 0.9 to 2.8 MB, in 0.3 to 1.6 ms, and stand again in 0.4 to 2.0 ms (`page/examples/park.rs`). For another session: not built |
+| A thousand different documents loaded one after the other in one world | no more held at the end than after the tenth | not read |
+| Two and four threads on independent worlds | the same results as one thread, and at least 1.6 and 2.8 times the work a second | 1.84 to 2.02 and 3.05 to 3.90 times (`html/examples/threads.rs`) |
+| Code | no capture written by hand; `unsafe` where section 2 says | holds |
 
-The time of a thread is what it ran or waited for another of ours. What it waited for a processor is left out, since the machine runs
-other programs.
+How fast scripts and pages run is measured beside Chrome's, by the processor time of the same text, and between two revisions of ours
+over `js/bench`. Unknowns cost a loop without any at most 3%.
 
-**In WebAssembly**, under the host's wasmtime 51 with its settings. The engine ships with 64-bit memory; this renderer's numbers
-for units and blocks are 32 bits wide, so it can do with 32-bit memory as long as one instance holds less than 4 GiB. Milliseconds,
-the least of two runs; a page is 300 parses:
+## 7. What holds no path state
 
-| | here, native | 32-bit memory | 64-bit memory | C engine, 64-bit memory |
-|---|---|---|---|---|
-| the page of 377 KB | 996 | 2147 | 2441 | 2536 |
-| the page of 139 KB | 215 | 527 | 570 | 489 |
-| calls | 964 | 1558 | 2378 | 14507 |
-| fib | 853 | 1421 | 1924 | 8455 |
-| prop_read | 483 | 850 | 1340 | 2700 |
-| prop_write | 451 | 770 | 1221 | 5340 |
-| object_make | 544 | 819 | 1192 | 16793 |
-| graph | 357 | 614 | 1073 | 3985 |
-| text_build | 398 | 679 | 764 | 1580 |
-| exceptions | 146 | 258 | 371 | 2210 |
-| floats | 524 | 840 | 1332 | 2495 |
+It needs no heap: its result is written once and found by content (section 1), and each is a crate or a module of its own: the lexer,
+parser and compiler of scripts, the regular expression compiler, the automata of the string domain, the conversion of numbers and
+texts, the CSS tokenizer and the parser of a sheet. One that walks page-sized input still yields at the quantum.
 
-So 32-bit memory costs 1.5 to 1.8 times the native time in the loops and 64-bit memory 1.9 to 3.0 times: with 32 bits the runtime checks no
-bounds, because the address space around the memory is reserved. As the engine ships, the parser is level with Lexbor.
-
-## 7. Order after the slice
-
-1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and Chrome. 3. The
-solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation, workers and storage. 5. CSS, layout and
-paint.
-
-Both steps are done. All pages are solved, and visited, by this renderer: its unforced path is the page's own run, whose requests go out
-as the visit's. The window shows its pictures of the visit (sections 12 and 15), judged beside Chrome's of live and saved sites. The toolbar
-and the panel are text in cells until the host's own drawing and a renderer for the zone's documents are there.
-
-## 8. The C engine
-
-It is deleted. The renderer is written from the standard's text and from what Chrome does, measured, and the C engine is no reference
-for it: not its code in the history, not its comments, not what its test documents expected. The marks below that name it were
-measured beside it while it stood.
-
-## 9. What can be built beside the first slice
-
-What holds no path state needs no heap: its result is written once and found by content (section 1). It is built at the same time,
-each part a crate of its own: the JavaScript lexer, parser and compiler; the regular expression compiler and its matcher; the
-automata of the string domain; number and text conversion; the CSS tokenizer and the parser of a sheet. A part that walks
-page-sized input still yields at the quantum.
-
-## 10. What stands in `testing/` and `tools/`
-
-A script stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command. Any other is
-deleted. The web platform tests need a runner over the messages of section 12, which is not written yet.
+(The numbers 8 to 10 are free, so that what cites a later section stands.)
 
 ## 11. One sandbox
 
-The new renderer is a native program in the OS sandbox and in no other. WebAssembly was the second wall of an engine written in C,
-where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate and in the module of `crypto/` that
-section 2 names, and the second wall costs 1.5 to 2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
-WebAssembly is gone with the C engine that needed it.
+The renderer is a native program in the OS sandbox, and there is no second wall. A runtime of WebAssembly around it would cost 1.5 to 2.5
+times the processor time, the runtime that compiles it, and a mapping of machine code in each process; it answers a fault that turns a page's
+bytes into a write anywhere, which here can only stand in the `unsafe` that section 2 names.
 
-What is lost with it: a fault in the heap crate reads and writes the whole process, and tries the system calls the sandbox still
-allows. So the process holds nothing but its own agent cluster's data, and the sandbox is judged as if the engine were hostile. Each
-row stands before the switch, on Linux, Windows and macOS:
+A fault there reads and writes the whole process, and tries the system calls the sandbox still allows. So the process holds nothing but
+its own agent cluster's data, and the sandbox is judged as if the renderer were hostile, on Linux, Windows and macOS:
 
 | What holds | How it is shown |
 |---|---|
 | Every layer the OS offers refuses what it names | `testing/native/sandbox_probe.rs`: each row beside a control where the same act succeeds. A control that has nothing to refuse on a test machine is made to have it, never left out |
-| A hostile engine gets nothing | a test program in the engine's place, with machine code of its own: files, the network, other processes and their memory, the person's windows, input and clipboard, devices, new programs, new executable memory |
-| A hostile engine gets nothing from the zone | every message (section 12) checked by the zone before it is used, and fuzzed from the engine's side: wrong lengths, handles, orders and origins end that engine and nothing else |
-| No machine code but the program's own | Linux: no mapping or protection with PROT_EXEC after the seal. Windows: dynamic code prohibited, and hardware shadow stacks, which wasmtime could not have. macOS: a signed program without the right to make code |
-| A ceiling on memory | the heap refuses its next block at the ceiling the zone gave and the instance ends as a stated result; the OS holds a limit above it where it has one |
+| A hostile renderer gets nothing | a test program in the renderer's place, with machine code of its own: files, the network, other processes and their memory, the person's windows, input and clipboard, devices, new programs, new executable memory |
+| A hostile renderer gets nothing from the zone | every message (section 12) checked by the zone before it is used, and fuzzed from the renderer's side: wrong lengths, handles, orders and origins end that renderer and nothing else |
+| No machine code but the program's own | Linux: no mapping or protection with PROT_EXEC after the seal. Windows: dynamic code prohibited, and hardware shadow stacks. macOS: a signed program without the right to make code |
+| A ceiling on memory | the heap refuses its next block at the ceiling the zone gave and the renderer ends as a stated result; the OS holds a limit above it where it has one |
 | No other site's data to read, by a fault or by timing | one process for one agent cluster, and no process kept for another after its end |
 | No less than the followed Chrome's renderer | its sandbox policy at the followed version read beside ours for each OS, and each difference where ours allows more is closed or stated with its reason |
 
 ## 12. The edge to the host
 
-`qjs_abi.h` is a hundred C functions for a WebAssembly instance that the host steps: it calls in, waits, and copies text out of linear
-memory. None of its reasons outlives that instance, so nothing of it is kept, and no layer translates for it. The messages below start
-from what a page, egress and the window need, divided as Chromium's Mojo interfaces divide it (`NavigationClient`, `LocalFrameHost`,
-`URLLoaderFactory`, `WidgetInputHandler`, `StorageArea`, `RemoteFrame`).
+The messages start from what a page, egress and the window need, divided as Chromium's Mojo interfaces divide it (`NavigationClient`,
+`LocalFrameHost`, `URLLoaderFactory`, `WidgetInputHandler`, `StorageArea`, `RemoteFrame`).
 
 - **Messages between two processes, both ways, and no calls.** The renderer runs its own loop and sends what it has. No handler of the
   host waits for an answer, so no renderer holds a frame, an input, another renderer or the person who quits.
@@ -339,18 +217,20 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 
 ### The families
 
-| Family | To the renderer | To the host | In the host |
-|---|---|---|---|
-| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` | `navigation_controller`, `registry` and `error_page` stay; what seats a document in `session.rs` is written anew |
-| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` go, and `host/renderer` gathers a request before anything judges it. Redirects stay in the zone |
-| Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are `web_storage.rs` |
-| The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font | `host/fonts` chooses, on a thread of `font_service.rs`. The renderer keeps the answers for all its paths in `renderer/faces` |
-| Input and the window | `Input`, with its moment on the page's clock: the window's sizes so far; pointer, wheel, key, text, editing command, display, visibility | `Resting`: how many inputs it had by then; `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
-| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles | `page_view.rs` in the window's thread, which scrolls what it has |
-| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | `host/src/solving` makes the panel's rows of the typed values; the record store and the panel stay |
-| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | the store that keeps them and the division of work by what pages found are written anew |
-| Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
-| Work, memory and life | `Solve` and `Commit`: for how much work, and how far a visit's clock may go; `Ceiling`, `End` | `Resting`: what waits, or when the visit goes on by itself; `Holds`, `Wants`, `Crashed` | how the zone divides memory stays |
+`messages/src/kinds.rs` holds those that are built. The others have their place here and their shape from the diff that builds them.
+
+| Family | To the renderer | To the host |
+|---|---|---|
+| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` |
+| Cookies and storage | `Changed` | `SetCookie`, `Write` |
+| The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
+| Input and the window | `Input`, with its moment on the page's clock: the window's sizes so far; pointer, wheel, key, text, editing command, display, visibility | `Resting`: how many inputs it had by then; `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard |
+| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles |
+| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
+| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
+| Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock |
+| Work, memory and life | `Solve` and `Commit`: for how much work, and how far a visit's clock may go; `Ceiling`, `End` | `Resting`: what waits, or when the visit goes on by itself; `Holds`, `Wants`, `Crashed` |
 
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
 side makes room for; a download is a request whose answer the zone keeps for the person and only names to the renderer.
@@ -386,23 +266,17 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - The renderer has one thread for the channel. Its loop takes the person's input first, then a frame that is due, then the page's tasks.
   Solving runs in processes of its own.
 - The host has one loop over all that arrives, with one handler for each kind, which changes the host's record and sends what follows.
-  Of `session.rs` the loop, the registry, the person's view and history, quitting, grants, and the choice of what runs stay.
-  Stepping an instance goes, with the queue of what is written before its next step, the lines pulled after one, and the calls answered in
-  place.
 - The host draws the last whole frame it has and scrolls it itself. A renderer has at most two frames that were not shown, and `Shown`
   lets it make the next.
 - The host sends an input and goes on. Moves and wheels that the renderer has not taken are joined into one.
 - How long the oldest input may stay untaken before the window says that the page does not respond is a policy of the window, named and
   set there, with Chrome's own time as its evidence. Closing works at any time.
 
-### The order
+### How the edge is tested
 
-1. The crate with `Commit`, `Body` and `Solve`, `Found`, `Gap`, `Threw`, `Resting` and `Crashed`, and the renderer as a program that
-   seals itself and runs the solver on the documents it is sent. Its test (`testing/native/renderer_process.rs`) starts it in the
-   sandbox, sends the pages of `testing/findings` and compares the findings with `rows.json`, on Linux, Windows and macOS; stand-ins
-   in its place send wrong lengths, numbers, orders and kinds. A fuzz target (`host/renderer/fuzz`) reads any bytes.
-2. Requests, so that a page's own scripts load and WPT runs on it.
-3. The person's page: input, frames, storage and cookies, with the parts of the renderer they need.
+`testing/native/renderer_process.rs` starts the program in the sandbox, sends the pages of `testing/findings` and compares the findings
+with `rows.json`, on Linux, Windows and macOS; stand-ins in its place send wrong lengths, numbers, orders and kinds. A fuzz target
+(`host/renderer/fuzz`) reads any bytes.
 
 ## 13. Style
 
@@ -496,7 +370,7 @@ which writes down what no one could make again. A world's maps go with its last 
 ## 14. What the person had and has not got back
 
 The sandbox, the network stack, the egress decision, the history, the record store's rules, the confirmations and the window were
-designed for the browser and stand. Some of what they had left with the C engine, because nothing drew a page or took an act on one,
+designed for the browser and stand. Some of what they had was lost for a while with the engine before this one,
 and it comes back from the history at `a76bbe4347`, not written anew, each with the message of section 12 that it works on. A row leaves
 this list in the commit that brings it back.
 
