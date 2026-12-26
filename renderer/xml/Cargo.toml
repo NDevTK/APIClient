@@ -1,0 +1,17 @@
+# The XML parser: the lexer, the grammar and the tree that Chrome's makes, one machine that rests at any character.
+[package]
+name = "renderer-xml"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-content.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-html.workspace = true
+renderer-js.workspace = true

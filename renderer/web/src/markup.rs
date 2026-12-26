@@ -1,8 +1,8 @@
 //! HTML §8.5.5 The innerHTML property, §8.5.6 The outerHTML property and §8.5.7 The insertAdjacentHTML() method: the parser and
 //! the serializer as machines that script waits for.
 //!
-//! Residual: the markup of an XML document. The diff that brings an XML parser and §8.5.9 The XMLSerializer interface builds it;
-//! until then a path that asks for it ends by that name.
+//! Residual: the markup of a part of an XML document, read or written. The diffs that bring HTML §14.4 Parsing XML fragments and §8.5.9 The
+//! XMLSerializer interface build it; until then a path that asks for it ends by that name.
 
 use crate::convert::given_back;
 use crate::custom_elements;
@@ -27,6 +27,7 @@ use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text::{self, Flat};
+use renderer_xml::Parser as Xml;
 
 pub const XML: &str = "the markup of an XML document";
 
@@ -201,12 +202,13 @@ pub const PARSES: &[Built] = &[
     steps("parseFromString", 0, |s| {
         let store: &Store = s.interpreter.store;
         let html = Value::name(store.name("text/html").0);
-        if s.given(1) != html {
-            return Next::Gap(XML);
-        }
         let document = window::document(s.interpreter, s.mem);
-        let given = [s.given(0), node::address(s.mem, document)];
-        s.run_last(web(store).parse_document, given)
+        let (text, address) = (s.given(0), node::address(s.mem, document));
+        if s.given(1) != html {
+            let given = [text, address, s.given(1), Value::FALSE];
+            return s.run_last(web(store).parse_xml, given);
+        }
+        s.run_last(web(store).parse_document, [text, address])
     }),
 ];
 
@@ -248,6 +250,34 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
         Rest::Quantum | Rest::Full => Next::More,
         Rest::Input => unreachable!("the input is closed"),
         Rest::Custom => unreachable!("nothing is defined for its document"),
+    }
+}
+
+/// The document that the text in `A` makes as XML, whose address is in `B` and whose content type in `C`, and in which no script runs. Null
+/// for one that is not well formed, if `D` is true.
+pub fn parse_xml(s: &mut Step<'_, '_>) -> Next {
+    const PARSER: usize = OWN;
+    let store: &Store = s.interpreter.store;
+    if s.stage() == 0 {
+        let document = node::document(s.mem, Home::XMLDocument, s.interpreter.realm);
+        node::set_address(s.mem, document, s.at(B));
+        let kind = platform::own_name(store, "type");
+        platform::keep(s.interpreter, s.mem, document, kind, s.at(C));
+        let (parser, text) = (Xml::new(s.mem, document), s.at(A));
+        Xml::feed(s.mem, parser, text);
+        Xml::close(s.mem, parser);
+        s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
+        s.enter(1);
+    }
+    let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Xml>();
+    let parser = parser.expect("made in the first stage");
+    match Xml::parse(store, s.mem, parser, s.work) {
+        renderer_xml::Rest::Done if s.at(D) == Value::TRUE && Xml::is_wrong(s.mem, parser) => {
+            Next::Return(Value::NULL)
+        }
+        renderer_xml::Rest::Done => Next::Return(Value::object(Xml::document(s.mem, parser))),
+        renderer_xml::Rest::Quantum | renderer_xml::Rest::Full => Next::More,
+        renderer_xml::Rest::Input => unreachable!("the input is closed"),
     }
 }
 

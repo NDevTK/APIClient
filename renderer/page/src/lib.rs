@@ -142,6 +142,7 @@ pub fn heap(ceiling: usize) -> Arc<Heap> {
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
+        renderer_xml::KINDS,
         renderer_web::KINDS,
         KINDS,
     ];

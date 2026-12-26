@@ -1,0 +1,38 @@
+<!doctype html><script>/*print*/</script>
+<script>
+const names = { 1: "element", 3: "text", 4: "cdata", 7: "instruction", 8: "comment", 10: "doctype" };
+const shown = (node) => {
+  if (node.nodeType === 10) { return `!${node.name}|${node.publicId}|${node.systemId}`; }
+  if (node.nodeType !== 1) { return `${names[node.nodeType]}:${node.nodeType === 7 ? node.target + " " : ""}${JSON.stringify(node.data)}`; }
+  const own = Array.from(node.attributes, (of) => `${of.name}{${of.namespaceURI ?? ""}|${of.prefix ?? ""}|${of.localName}}=${JSON.stringify(of.value)}`);
+  return `<${node.nodeName}{${node.namespaceURI ?? ""}|${node.prefix ?? ""}|${node.localName}} ${own.join(" ")}>[${Array.from(node.childNodes, shown).join(",")}]`;
+};
+const reads = (text, type = "text/xml") => {
+  const of = new DOMParser().parseFromString(text, type);
+  print(JSON.stringify(text), "=>", Array.from(of.childNodes, shown).join(","));
+};
+const one = new DOMParser().parseFromString("<a/>", "application/xhtml+xml");
+print(one.constructor.name, one.contentType, one.URL === document.URL, one.compatMode, one.characterSet, one.readyState, one.defaultView, one.documentElement.constructor.name);
+print(new DOMParser().parseFromString("<svg xmlns='http://www.w3.org/2000/svg'><path/></svg>", "image/svg+xml").documentElement.firstChild.constructor.name);
+print(new DOMParser().parseFromString("<html xmlns='http://www.w3.org/1999/xhtml'><Div/><div/></html>", "application/xhtml+xml").documentElement.lastChild.constructor.name);
+for (const text of [
+  "<a/>", "<a></a >", "<a b='1' c=\"2\"/>", "<a>x</a>", "<a> <b/> </a>", "\n<a/>\n", "<a><b>1</b>2<c/>3</a>", "<A b='x' B='y'/>",
+  "<?xml version='1.0'?><a/>", "<?xml version=\"1.0\" encoding=\"utf-8\" standalone='yes'?>\n<a/>", "<?xml version='1.1'?><a/>", "<?xml version='2.0'?><a/>",
+  "<!-- c --><a><!--d--></a><!--e-->", "<?p d  e ?><a><?q?></a><?r s?>", "<a><![CDATA[<x>&amp;]]]></a>", "<a>1<![CDATA[]]>2</a>",
+  "<a>&lt;&gt;&amp;&apos;&quot;&#65;&#x42;&#x1F600;</a>", "<a b='&lt;&#10;&#x9; \n\t x'/>", "<a>1\r\n2\r3</a>",
+  "<a xmlns='u'><b/><c xmlns=''/><d xmlns='v' e=''/></a>", "<p:a xmlns:p='u' p:b='1' b='2'><p:c/><c/></p:a>", "<a xml:lang='en' xml:space='preserve'/>",
+  "<!DOCTYPE a><a/>", "<!DOCTYPE a SYSTEM 'x.dtd'><a/>", "<!DOCTYPE a PUBLIC \"p\" 's'><a/>",
+  "<!DOCTYPE a [<!ENTITY e 'text'><!ENTITY f '<b>&e;</b>'>]><a c='&e;'>&e;&f;</a>", "<!DOCTYPE a [<!ATTLIST a b CDATA 'dflt' c ID #IMPLIED>]><a/>",
+  "<!DOCTYPE a [<!ELEMENT a (b)*> <!-- c --> <?p i?> ]><a/>", "<\u00e9l\u00e9ment \u00e0='1'/>", "<a\u{10000}b/>", "\uFEFF<a/>",
+]) { reads(text); }
+print("-- not well formed");
+for (const text of [
+  "", " ", "x", "<a>", "<a><b></a>", "<a></b>", "<a", "<a b>", "<a b=1/>", "<a b='1' b='2'/>", "<a b='<'/>", "<a>&nbsp;</a>", "<a>&x</a>", "<a>& </a>", "<a/><b/>", "<a/>x",
+  "x<a/>", "<a>]]></a>", "<a><!-- -- --></a>", "<a><!--x", "<a><![CDATA[x", "<p:a/>", "<a p:b='1'/>", "<a>\u0001</a>", "<a>&#1;</a>", "<a>&#xFFFFFF;</a>", "<1/>", "< a/>",
+  " <?xml version='1.0'?><a/>", "<?xml?><a/>", "<a><?xml version='1.0'?></a>", "<?xml version='1.0' encoding='nope'?><a/>", "<a b='1'c='2'/>", "<a xmlns:p=''/>", "<a xmlns:xml='u'/>",
+  "<a xmlns:p='u' xmlns:q='u' p:b='' q:b=''/>", "<!DOCTYPE><a/>", "<!DOCTYPE a [<a/>", "<!DOCTYPE a [<!ENTITY e '&e;'>]><a>&e;</a>", "<a><b>1</b>\n<c>\n  <d x='></c></a>", "<a:b:c/>", "<a><b/>\n&y;</a>",
+  "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>1<br></p></body></html>", "<svg xmlns='http://www.w3.org/2000/svg'><g></svg>",
+]) { reads(text); }
+reads("<html xmlns='http://www.w3.org/1999/xhtml'><body>&nbsp;&eacute;</body></html>", "application/xhtml+xml");
+reads("<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Strict//EN' 'http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd'><html xmlns='http://www.w3.org/1999/xhtml'>&nbsp;&eacute;</html>", "application/xhtml+xml");
+</script>

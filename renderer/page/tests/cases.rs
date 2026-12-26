@@ -404,6 +404,11 @@ fn the_keys_do_to_a_page_what_they_do_in_chrome() {
 }
 
 #[test]
+fn xml_is_read_as_in_chrome() {
+    check("xml");
+}
+
+#[test]
 fn a_sheet_in_the_body_holds_the_parser_as_in_chrome() {
     check("body_sheets");
 }

@@ -295,6 +295,7 @@ pub struct Web {
     pub exchange: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub parse_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse`.
@@ -861,6 +862,7 @@ pub fn tables() -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, crate::markup::Of::Inside)
     });
@@ -1188,6 +1190,7 @@ pub fn tables() -> Tables {
         exchange,
         extract,
         parse_document,
+        parse_xml,
         serialize,
         rejects,
         traverse,
