@@ -5,18 +5,15 @@
 //! for the tests that derive keys from seeds. BoringSSL's two- and four-way Keccak paths compute the same
 //! matrix as the one-way path ported here.
 
-use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
-use crypto::internal::{CryptoWord, constant_time_select_32};
+use crate::internal::{CryptoWord, constant_time_select_32};
+use crate::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
 
 const DEGREE: usize = 256;
 const RHO_BYTES: usize = 32;
 const TR_BYTES: usize = 64;
 pub const MLDSA_MU_BYTES: usize = 64;
-#[cfg(test)]
 pub const MLDSA_SEED_BYTES: usize = 32;
-#[cfg(test)]
 const SIGMA_BYTES: usize = 64;
-#[cfg(test)]
 const K_BYTES: usize = 32;
 
 /// 2^23 − 2^13 + 1.
@@ -100,7 +97,6 @@ const fn omega(k: usize) -> usize {
     }
 }
 
-#[cfg(test)]
 const fn eta(k: usize) -> u32 {
     if k == 6 { 4 } else { 2 }
 }
@@ -805,9 +801,8 @@ pub fn mldsa87_verify(
 }
 
 /// power2_round: Power2Round (FIPS 204 Algorithm 35), r = r1·2^d + r0 with r0 centered, as (r1, r0), by masks.
-#[cfg(test)]
 fn power2_round(r: u32) -> (u32, u32) {
-    use crypto::internal::{CryptoWord, constant_time_lt_w, constant_time_select_32};
+    use crate::internal::{CryptoWord, constant_time_lt_w, constant_time_select_32};
     let r1 = r >> DROPPED_BITS;
     let r0 = r - (r1 << DROPPED_BITS);
     let r0_adjusted = mod_sub(r0, 1 << DROPPED_BITS);
@@ -822,7 +817,6 @@ fn power2_round(r: u32) -> (u32, u32) {
 
 /// coefficient_from_nibble: CoeffFromHalfByte (FIPS 204 Algorithm 15), whether `nibble` is accepted for
 /// η = `eta` and the coefficient η − (nibble mod (2η + 1)).
-#[cfg(test)]
 fn coefficient_from_nibble(eta: u32, nibble: u32) -> (bool, u32) {
     if eta == 4 {
         (nibble < 9, mod_sub(4, nibble))
@@ -834,7 +828,6 @@ fn coefficient_from_nibble(eta: u32, nibble: u32) -> (bool, u32) {
 }
 
 /// scalar_uniform: RejBoundedPoly (FIPS 204 Algorithm 31), coefficients in [−η, η] from a SHAKE256 stream.
-#[cfg(test)]
 fn scalar_uniform(out: &mut Scalar, eta: u32, keccak_ctx: &mut KeccakSt) {
     debug_assert!(keccak_ctx.at_squeeze_block_start() && keccak_ctx.rate_bytes() == SHAKE256_RATE);
     let mut done = 0;
@@ -859,7 +852,6 @@ fn scalar_uniform(out: &mut Scalar, eta: u32, keccak_ctx: &mut KeccakSt) {
 /// The public half of mldsa_generate_key_external_entropy: ML-DSA.KeyGen_internal (FIPS 204 Algorithm 6)
 /// steps 1 to 8 from `seed`, as EVP_PKEY_from_private_seed and EncodePublic derive it. ExpandS (Algorithm 33)
 /// draws s1 then s2, one SHAKE256 stream per polynomial.
-#[cfg(test)]
 fn public_key_from_seed<const K: usize, const L: usize>(seed: &[u8; MLDSA_SEED_BYTES]) -> Vec<u8> {
     const { assert!(l_of(K) == L) };
     let mut augmented_entropy = [0u8; MLDSA_SEED_BYTES + 2];
@@ -905,23 +897,19 @@ fn public_key_from_seed<const K: usize, const L: usize>(seed: &[u8; MLDSA_SEED_B
 }
 
 /// The encoded ML-DSA-44, -65 and -87 public keys of `seed`.
-#[cfg(test)]
 pub fn mldsa44_public_key_from_seed(seed: &[u8; MLDSA_SEED_BYTES]) -> Vec<u8> {
     public_key_from_seed::<4, 4>(seed)
 }
 
-#[cfg(test)]
 pub fn mldsa65_public_key_from_seed(seed: &[u8; MLDSA_SEED_BYTES]) -> Vec<u8> {
     public_key_from_seed::<6, 5>(seed)
 }
 
-#[cfg(test)]
 pub fn mldsa87_public_key_from_seed(seed: &[u8; MLDSA_SEED_BYTES]) -> Vec<u8> {
     public_key_from_seed::<8, 7>(seed)
 }
 
 /// What ACVP's internal interface verifies: the message M' itself, or μ given directly.
-#[cfg(test)]
 pub enum InternalInput<'a> {
     Message(&'a [u8]),
     Mu(&'a [u8; MLDSA_MU_BYTES]),
@@ -929,7 +917,6 @@ pub enum InternalInput<'a> {
 
 /// BCM_mldsa*_verify_internal with no context prefix, or BCM_mldsa*_verify_message_representative, for the
 /// parameter set of `pk`'s length: ACVP's internal interface, which TLS never calls, on the same core.
-#[cfg(test)]
 pub fn mldsa_verify_internal(pk: &[u8], signature: &[u8], input: InternalInput) -> bool {
     fn run<const K: usize, const L: usize>(
         pk: &[u8],
@@ -959,7 +946,6 @@ pub fn mldsa_verify_internal(pk: &[u8], signature: &[u8], input: InternalInput) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pki::test_helpers::{read_test_data_from_pem_file, required};
 
     /// kNTTRootsMontgomery is montgomery_transform(1753^bitreverse8(i)) with R = 2^32, as its comment derives.
     #[test]
@@ -996,63 +982,6 @@ mod tests {
             *c = reduce_montgomery(u64::from(*c));
         }
         assert_eq!(s.c, original.c);
-    }
-
-    /// The public key, data and signature of BoringSSL's verify_signed_data_unittest mldsa-*.pem (Wycheproof's
-    /// first vectors): the raw key from the SubjectPublicKeyInfo's BIT STRING.
-    fn pem_vector(name: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-        let blocks = read_test_data_from_pem_file(
-            &format!("testdata/verify_signed_data_unittest/{name}"),
-            &[
-                required("PUBLIC KEY"),
-                required("DATA"),
-                required("SIGNATURE"),
-            ],
-        );
-        // A sequence of the algorithm identifier and a bit string, each outer length in two bytes, and the bit
-        // string's unused-bits byte before the key.
-        let spki = &blocks["PUBLIC KEY"];
-        let key = spki[4 + 2 + 11 + 4 + 1..].to_vec();
-        let signature = blocks["SIGNATURE"][4 + 1..].to_vec();
-        (key, blocks["DATA"].clone(), signature)
-    }
-
-    /// Each parameter set verifies its known signature with the empty context, and refuses it with another
-    /// context, a context over 255 bytes, a flipped bit, a truncation or another message.
-    #[test]
-    fn verify_known_signatures() {
-        type Verify = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
-        let cases: [(&str, usize, Verify); 3] = [
-            ("mldsa-44.pem", MLDSA44_SIGNATURE_BYTES, |k, s, m, c| {
-                let key = mldsa44_parse_public_key(k).unwrap();
-                assert_eq!(mldsa44_marshal_public_key(&key), k);
-                mldsa44_verify(&key, s, m, c)
-            }),
-            ("mldsa-65.pem", MLDSA65_SIGNATURE_BYTES, |k, s, m, c| {
-                let key = mldsa65_parse_public_key(k).unwrap();
-                assert_eq!(mldsa65_marshal_public_key(&key), k);
-                mldsa65_verify(&key, s, m, c)
-            }),
-            ("mldsa-87.pem", MLDSA87_SIGNATURE_BYTES, |k, s, m, c| {
-                let key = mldsa87_parse_public_key(k).unwrap();
-                assert_eq!(mldsa87_marshal_public_key(&key), k);
-                mldsa87_verify(&key, s, m, c)
-            }),
-        ];
-        for (name, signature_len, verify) in cases {
-            let (key, data, signature) = pem_vector(name);
-            assert_eq!(signature.len(), signature_len, "{name}");
-            assert!(verify(&key, &signature, &data, b""), "{name}");
-            assert!(!verify(&key, &signature, &data, b"ctx"), "{name}");
-            assert!(!verify(&key, &signature, &data, &[0; 256]), "{name}");
-            let mut flipped = signature.clone();
-            flipped[0] ^= 1;
-            assert!(!verify(&key, &flipped, &data, b""), "{name}");
-            assert!(!verify(&key, &signature[1..], &data, b""), "{name}");
-            assert!(!verify(&key, &signature, b"other", b""), "{name}");
-        }
-        assert!(mldsa65_parse_public_key(&[0; MLDSA65_PUBLIC_KEY_BYTES - 1]).is_none());
-        assert!(mldsa65_parse_public_key(&[0; MLDSA65_PUBLIC_KEY_BYTES + 1]).is_none());
     }
 
     /// HintBitUnpack refuses a count past ω, a falling count, indices that do not increase, and nonzero

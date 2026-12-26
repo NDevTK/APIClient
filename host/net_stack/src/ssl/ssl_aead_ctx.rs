@@ -6,6 +6,7 @@
 //! encrypt under a random explicit IV (tls_cbc.rs).
 
 use super::tls_cbc::TlsCbcSha1;
+use crate::base::rand_util::rand_bytes;
 use crypto::cipher::{EvpAead, EvpAeadCtx};
 
 /// RFC 8446 §B.4 cipher suites, with their AEAD key lengths.
@@ -184,7 +185,7 @@ impl SslAeadContext {
         self.check_sequence()?;
         let out = if let Aead::CbcSha1(cbc) = &self.aead {
             let mut iv = [0u8; 16];
-            rand_core::Rng::fill_bytes(&mut rand_core::UnwrapErr(getrandom::SysRng), &mut iv);
+            rand_bytes(&mut iv);
             let ad: [u8; 11] = self
                 .tls12_ad(content_type, version, None)
                 .try_into()

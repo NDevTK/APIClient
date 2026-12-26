@@ -1,16 +1,17 @@
-//! BoringSSL crypto/rsa/rsa_test.cc at 7968531b, for the public-key operations ported here: ASN1's and
+//! crypto's RSA by BoringSSL crypto/rsa/rsa_test.cc at 7968531b, for the public-key operations ported here: ASN1's and
 //! BadExponent's refused keys, KeyLimits over the test/ public keys, TestDecrypt's known answer, and
 //! RSAEncryptTest's PKCS#1 v1.5 round trip. A key's private half is the tests' own (test/rsa_private.rs); the
 //! original's private-key, key-generation and OAEP tests cover code the stack does not have. Each constant is
 //! the original's bytes, as hex.
 
-use super::rsa_asn1::rsa_public_key_from_bytes;
-use super::rsa_crypt::rsa_encrypt_pkcs1;
-use crate::crypto::fipsmodule::rsa::{PssSaltLen, RsaError, rsa_verify, rsa_verify_pss_mgf1};
+use crate::base::rand_util::rand_bytes;
 use crate::pki::pem::PemTokenizer;
-use crate::ssl::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_SEQUENCE, Cbs};
 use crate::test::rsa_private::RsaPrivateKey;
+use crypto::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_SEQUENCE, Cbs};
 use crypto::digest::EvpMd;
+use crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
+use crypto::rsa::rsa_crypt::rsa_encrypt_pkcs1;
+use crypto::rsa::{PssSaltLen, RsaError, rsa_verify, rsa_verify_pss_mgf1};
 
 fn bytes(hex: &[&str]) -> Vec<u8> {
     let hex = hex.concat();
@@ -110,7 +111,7 @@ const K_EXPONENT1_RSA_KEY: &[&str] = &[
 ];
 
 /// RSA_public_key_from_bytes over the RSAPublicKey inside a PEM SubjectPublicKeyInfo (PEM_read_bio_RSA_PUBKEY).
-fn read_public_key(pem: &str) -> Result<crate::crypto::fipsmodule::rsa::Rsa, RsaError> {
+fn read_public_key(pem: &str) -> Result<crypto::rsa::Rsa, RsaError> {
     let mut tokenizer = PemTokenizer::new(pem, &["PUBLIC KEY"]);
     assert!(tokenizer.get_next(), "a PUBLIC KEY block");
     let mut cbs = Cbs::new(tokenizer.data());
@@ -144,21 +145,21 @@ fn bad_exponent() {
 #[test]
 fn key_limits() {
     assert_eq!(
-        read_public_key(include_str!("test/rsa511pub.pem")).err(),
+        read_public_key(include_str!("rsa_testdata/rsa511pub.pem")).err(),
         Some(RsaError::KeySizeTooSmall)
     );
     for (pem, bits) in [
-        (include_str!("test/rsa512pub.pem"), 512),
-        (include_str!("test/rsa8192pub.pem"), 8192),
-        (include_str!("test/rsa8193pub.pem"), 8193),
-        (include_str!("test/rsa16384pub.pem"), 16384),
+        (include_str!("rsa_testdata/rsa512pub.pem"), 512),
+        (include_str!("rsa_testdata/rsa8192pub.pem"), 8192),
+        (include_str!("rsa_testdata/rsa8193pub.pem"), 8193),
+        (include_str!("rsa_testdata/rsa16384pub.pem"), 16384),
     ] {
         let rsa = read_public_key(pem).expect("a key within the limits");
         assert_eq!(rsa.bits(), bits);
         assert_eq!(rsa.size(), bits.div_ceil(8));
     }
     assert_eq!(
-        read_public_key(include_str!("test/rsa16385pub.pem")).err(),
+        read_public_key(include_str!("rsa_testdata/rsa16385pub.pem")).err(),
         Some(RsaError::ModulusTooLarge)
     );
 }
@@ -179,22 +180,21 @@ fn test_decrypt() {
 /// private half; and a ciphertext is never the same twice, its padding being random.
 #[test]
 fn encrypt_round_trip() {
-    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
     for der in [K_KEY1, K_KEY2, K_KEY3] {
         let key = RsaPrivateKey::from_der(&bytes(der));
         let rsa = key.public();
         let plaintext = bytes(K_PLAINTEXT);
-        let ciphertext = rsa_encrypt_pkcs1(rsa, &mut rng, &plaintext).expect("a short message");
+        let ciphertext = rsa_encrypt_pkcs1(rsa, rand_bytes, &plaintext).expect("a short message");
         assert_eq!(ciphertext.len(), rsa.size());
         assert_eq!(key.decrypt_pkcs1(&ciphertext), plaintext);
-        let again = rsa_encrypt_pkcs1(rsa, &mut rng, &plaintext).expect("a short message");
+        let again = rsa_encrypt_pkcs1(rsa, rand_bytes, &plaintext).expect("a short message");
         assert_ne!(ciphertext, again);
         // RSA_PKCS1_PADDING_SIZE bytes of overhead: the longest message fits, one more does not.
         let longest = vec![0x5a; rsa.size() - 11];
-        let ct = rsa_encrypt_pkcs1(rsa, &mut rng, &longest).expect("fits");
+        let ct = rsa_encrypt_pkcs1(rsa, rand_bytes, &longest).expect("fits");
         assert_eq!(key.decrypt_pkcs1(&ct), longest);
         assert_eq!(
-            rsa_encrypt_pkcs1(rsa, &mut rng, &vec![0x5a; rsa.size() - 10]).err(),
+            rsa_encrypt_pkcs1(rsa, rand_bytes, &vec![0x5a; rsa.size() - 10]).err(),
             Some(RsaError::DataTooLargeForKeySize)
         );
     }

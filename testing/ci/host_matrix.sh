@@ -26,6 +26,8 @@ fi
 step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
 # The other process that reads a stranger's files, and the zone's side of it. Under `test` where all runs.
 [ "$part" = all ] || step "font process" cargo test --locked -p apiclient-fonts --no-fail-fast
+# The cryptography's vectors by the instructions of this runner's processor.
+[ "$part" = all ] || step "crypto" cargo test --locked -p crypto --no-fail-fast
 # A program in an engine's place that tries what native code could.
 step "hostile engine" cargo run --locked -p apiclient-sandbox --example hostile_engine
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.

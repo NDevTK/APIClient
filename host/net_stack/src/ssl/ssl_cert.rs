@@ -3,16 +3,16 @@
 //! Certificate Fields, §4.2.1.3 Key Usage). Only these fields are parsed; the certificate is otherwise opaque here.
 //! Also TLS 1.2's Certificate chain and leaf checks, and the CA name list a CertificateRequest carries.
 
-use super::bytestring::{
-    CBS_ASN1_BITSTRING, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC,
-    CBS_ASN1_INTEGER, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbs,
-};
 use super::cipher_suites::Auth;
 use super::extensions::tls1_check_group_id;
 use super::handshake::SslHandshake;
 use super::ssl_config::TLS1_2_VERSION;
 use super::ssl_privkey::{PeerKey, PointConversion, ssl_parse_peer_subject_public_key_info};
 use super::tls_record::{Reason, SSL_AD_DECODE_ERROR, SSL_AD_ILLEGAL_PARAMETER, SslError};
+use crypto::bytestring::{
+    CBS_ASN1_BITSTRING, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC,
+    CBS_ASN1_INTEGER, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbs,
+};
 
 /// ssl_key_usage_t: KeyUsage bits by their RFC 5280 §4.2.1.3 position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

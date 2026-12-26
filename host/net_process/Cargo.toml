@@ -15,9 +15,6 @@ apiclient-net.workspace = true
 apiclient-net-stack.workspace = true
 apiclient-sandbox.workspace = true
 url.workspace = true
-# A TLS connection's random source (ssl_client_socket_impl.rs's ConnectionInputs), net_stack's versions.
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
-rand_core = "=0.10.1"
 
 # A CONNECT's proxy authentication rounds through the sealed network process this crate builds.
 [[test]]

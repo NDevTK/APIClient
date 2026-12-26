@@ -3,19 +3,17 @@
 //! point with the precomputed table and maps the result to its Montgomery u-coordinate, all over
 //! fiat-crypto's curve25519_64 field.
 
-use rand_core::CryptoRng;
-
 use super::curve25519_tables::K25519_PRECOMP;
+use crate::internal::{
+    constant_time_conditional_memxor, constant_time_eq_w, constant_time_is_zero_w,
+    constant_time_msb_w,
+};
+use crate::mem::crypto_memcmp;
 use crate::third_party::fiat::curve25519_64::{
     fiat_25519_add, fiat_25519_carry, fiat_25519_carry_mul, fiat_25519_carry_scmul_121666,
     fiat_25519_carry_square, fiat_25519_from_bytes, fiat_25519_opp, fiat_25519_sub,
     fiat_25519_to_bytes,
 };
-use crypto::internal::{
-    constant_time_conditional_memxor, constant_time_eq_w, constant_time_is_zero_w,
-    constant_time_msb_w,
-};
-use crypto::mem::crypto_memcmp;
 
 /// curve25519.h's sizes: a private key, a public value and a shared key are each 32 bytes.
 pub const X25519_PRIVATE_KEY_LEN: usize = 32;
@@ -480,14 +478,14 @@ pub fn x25519_public_from_private(
     fe_tobytes(&fe_mul_impl(&zplusy.0, &zminusy_inv.0))
 }
 
-/// X25519_keypair: a fresh private key from `rng` and its public value. The key's bits that RFC 7748 §5's
+/// X25519_keypair: a fresh private key from what `random` fills bytes with and its public value. The key's bits that RFC 7748 §5's
 /// clamping fixes are set to the opposite of their clamped values, so an implementation that does not clamp
 /// fails with every key this client sends rather than with some; the clamped scalar is unchanged.
-pub fn x25519_keypair<R: CryptoRng + ?Sized>(
-    rng: &mut R,
+pub fn x25519_keypair(
+    mut random: impl FnMut(&mut [u8]),
 ) -> ([u8; X25519_PUBLIC_VALUE_LEN], [u8; X25519_PRIVATE_KEY_LEN]) {
     let mut private_key = [0u8; X25519_PRIVATE_KEY_LEN];
-    rng.fill_bytes(&mut private_key);
+    random(&mut private_key);
     private_key[0] |= !248;
     private_key[31] &= !64;
     private_key[31] |= !127;
@@ -583,7 +581,7 @@ mod tests {
                 "key {i}"
             );
         }
-        let (public, private) = x25519_keypair(&mut rand_core::UnwrapErr(getrandom::SysRng));
+        let (public, private) = x25519_keypair(|out| out.fill(0x5a));
         assert_eq!((private[0] & 7, private[31] & 0xc0), (7, 0x80));
         assert_eq!(public, x25519_scalar_mult_generic(&private, &base));
     }

@@ -15,7 +15,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rand_core::CryptoRng;
+use crate::base::rand_util::CryptoRng;
 
 use crate::base::host_port_pair::HostPortPair;
 use crate::base::ip_address::IpAddress;
@@ -949,6 +949,7 @@ pub fn new_session_cache_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::rand_util::OsRng;
     use crate::cert::cert_verify_proc::InstanceParams;
     use crate::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
     use crate::cert::crl_set::CrlSet;
@@ -980,7 +981,7 @@ mod tests {
         };
         let (transport, data) = MockTransport::new();
         let inputs = ConnectionInputs {
-            rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+            rng: Box::new(OsRng),
             current_time: crate::ssl::test_clock(),
             verify_time: Time::from_time_t(1_765_000_000),
             network_time: None,

@@ -4,7 +4,7 @@
 //! connection flushed; resumable sessions (a TLS 1.2 handshake's, TLS 1.3's NewSessionTickets) are handed out
 //! for the zone, which keeps them.
 
-use rand_core::CryptoRng;
+use crate::base::rand_util::CryptoRng;
 
 use super::client_hello::{ClientHello, Platform, client_hello, client_hello_for_renegotiation};
 use super::handshake::{CertVerifyResult, SslHandshake, Wait};
@@ -612,6 +612,7 @@ impl Ssl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::rand_util::{OsRng, rand_bytes};
     use crate::ssl::client_hello::ext;
     use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
     use crate::ssl::key_share::SslKeyShare;
@@ -665,7 +666,7 @@ mod tests {
     }
 
     fn rng() -> Box<dyn CryptoRng + Send> {
-        Box::new(rand_core::UnwrapErr(getrandom::SysRng))
+        Box::new(OsRng)
     }
 
     /// RFC 8448 §3's ClientHello as this client's first hello, with the RFC's x25519 private key.
@@ -1103,9 +1104,7 @@ mod tests {
             [0, 69, 0, 23, 0, 65],
             "one P-256 share, no GREASE share"
         );
-        let server = EcPrivateKeyP256::generate(|out| {
-            getrandom::fill(out).expect("the OS entropy source answers");
-        });
+        let server = EcPrivateKeyP256::generate(rand_bytes);
         let shared = server.ecdh(&EcPublicKey::from_bytes(&ks[6..]).unwrap());
         let server_point = server.public_key().to_bytes(false);
         let sh = handshake_message(2, |c| {

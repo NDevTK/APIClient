@@ -3,7 +3,7 @@
 //! only, so these checks need not run in constant time.
 
 use super::{PssSaltLen, Rsa, RsaError};
-use crypto::digest::{EVP_MAX_MD_SIZE, EvpMd, EvpMdCtx};
+use crate::digest::{EVP_MAX_MD_SIZE, EvpMd, EvpMdCtx};
 
 /// RSA_padding_check_PKCS1_type_1: the message after 00 01, at least eight ff bytes and 00.
 pub fn rsa_padding_check_pkcs1_type_1(from: &[u8]) -> Result<&[u8], RsaError> {
@@ -115,7 +115,6 @@ pub fn rsa_verify_pkcs1_pss_mgf1(
 
 /// RSA_padding_add_PKCS1_type_1: `to` = 00 01 ff... 00 `from` (RFC 8017 §9.2 step 5). Only the tests' signing
 /// servers pad, since the stack never signs.
-#[cfg(test)]
 pub fn rsa_padding_add_pkcs1_type_1(to: &mut [u8], from: &[u8]) -> Result<(), RsaError> {
     use super::RSA_PKCS1_PADDING_SIZE;
     let to_len = to.len();
@@ -136,7 +135,6 @@ pub fn rsa_padding_add_pkcs1_type_1(to: &mut [u8], from: &[u8]) -> Result<(), Rs
 /// RSA_padding_add_PKCS1_PSS_mgf1: `em`, RSA_size bytes, = EMSA-PSS-ENCODE of `m_hash` (RFC 8017 §9.1.1) with
 /// a salt of `s_len_requested` drawn by `rand_bytes`, BCM_rand_bytes's stand-in. Only the tests' signing
 /// servers encode, since the stack never signs.
-#[cfg(test)]
 pub fn rsa_padding_add_pkcs1_pss_mgf1(
     rsa: &Rsa,
     em: &mut [u8],

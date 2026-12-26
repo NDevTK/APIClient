@@ -5,26 +5,24 @@
 
 use std::cmp::Ordering;
 
-use rand_core::CryptoRng;
+use super::{RSA_PKCS1_PADDING_SIZE, Rsa, RsaError};
+use crate::bn::exponentiation::bn_mod_exp_mont;
+use crate::bn::{Bignum, ucmp};
 
-use crate::crypto::fipsmodule::rsa::{RSA_PKCS1_PADDING_SIZE, Rsa, RsaError};
-use crypto::bn::exponentiation::bn_mod_exp_mont;
-use crypto::bn::{Bignum, ucmp};
-
-/// rand_nonzero: `out` filled from `rng`, RAND_bytes's stand-in, each zero byte drawn again. Which bytes were
+/// rand_nonzero: `out` filled by `random`, RAND_bytes's stand-in, each zero byte drawn again. Which bytes were
 /// zero is public.
-fn rand_nonzero<R: CryptoRng + ?Sized>(rng: &mut R, out: &mut [u8]) {
-    rng.fill_bytes(out);
+fn rand_nonzero(mut random: impl FnMut(&mut [u8]), out: &mut [u8]) {
+    random(out);
     for b in out.iter_mut() {
         while *b == 0 {
-            rng.fill_bytes(std::slice::from_mut(b));
+            random(std::slice::from_mut(b));
         }
     }
 }
 
 /// rsa_padding_add_PKCS1_type_2: `to` = 00 02, non-zero random bytes, 00, `from`.
-fn rsa_padding_add_pkcs1_type_2<R: CryptoRng + ?Sized>(
-    rng: &mut R,
+fn rsa_padding_add_pkcs1_type_2(
+    random: impl FnMut(&mut [u8]),
     to: &mut [u8],
     from: &[u8],
 ) -> Result<(), RsaError> {
@@ -38,21 +36,21 @@ fn rsa_padding_add_pkcs1_type_2<R: CryptoRng + ?Sized>(
     to[0] = 0;
     to[1] = 2;
     let padding_len = to_len - 3 - from.len();
-    rand_nonzero(rng, &mut to[2..2 + padding_len]);
+    rand_nonzero(random, &mut to[2..2 + padding_len]);
     to[2 + padding_len] = 0;
     to[to_len - from.len()..].copy_from_slice(from);
     Ok(())
 }
 
-/// RSA_encrypt with RSA_PKCS1_PADDING: `input` under `rsa`, RSA_size bytes, the padding's randomness from `rng`.
-pub fn rsa_encrypt_pkcs1<R: CryptoRng + ?Sized>(
+/// RSA_encrypt with RSA_PKCS1_PADDING: `input` under `rsa`, RSA_size bytes, the padding's randomness from `random`.
+pub fn rsa_encrypt_pkcs1(
     rsa: &Rsa,
-    rng: &mut R,
+    random: impl FnMut(&mut [u8]),
     input: &[u8],
 ) -> Result<Vec<u8>, RsaError> {
     let rsa_size = rsa.size();
     let mut buf = vec![0u8; rsa_size];
-    rsa_padding_add_pkcs1_type_2(rng, &mut buf, input)?;
+    rsa_padding_add_pkcs1_type_2(random, &mut buf, input)?;
     let f = Bignum::bin2bn(&buf);
     if ucmp(&f, rsa.n()) != Ordering::Less {
         // The padding's leading zero normally keeps f below n.

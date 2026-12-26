@@ -3,21 +3,21 @@
 //! crypto/evp's decoders), which signature algorithm fits which key (ssl_pkey_supports_algorithm), and the
 //! verification itself (ssl_public_key_verify).
 
-use super::bytestring::{
-    CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
-};
 use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
 use super::tls_record::Reason;
-use crate::crypto::fipsmodule::mldsa::{
-    Mldsa44PublicKey, Mldsa65PublicKey, Mldsa87PublicKey, mldsa44_parse_public_key, mldsa44_verify,
-    mldsa65_parse_public_key, mldsa65_verify, mldsa87_parse_public_key, mldsa87_verify,
+use crypto::bytestring::{
+    CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
 };
-use crate::crypto::fipsmodule::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
-use crate::crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
 use crypto::digest::EvpMd;
 use crypto::ec::{self, EcPublicKey, EcPublicKeyP256, EcPublicKeyP384, EcPublicKeyP521};
 use crypto::ecdsa;
+use crypto::mldsa::{
+    Mldsa44PublicKey, Mldsa65PublicKey, Mldsa87PublicKey, mldsa44_parse_public_key, mldsa44_verify,
+    mldsa65_parse_public_key, mldsa65_verify, mldsa87_parse_public_key, mldsa87_verify,
+};
+use crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
+use crypto::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
 
 /// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
 const SSL_GROUP_SECP521R1: u16 = 25;
@@ -385,7 +385,7 @@ fn ecdsa_sig_parse(signature: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut cbs = Cbs::new(signature);
     let mut seq = cbs.get_asn1(CBS_ASN1_SEQUENCE)?;
     let mut integer = || {
-        let i = seq.get_asn1(super::bytestring::CBS_ASN1_INTEGER)?;
+        let i = seq.get_asn1(crypto::bytestring::CBS_ASN1_INTEGER)?;
         let d = i.data();
         i.is_unsigned_asn1_integer()
             .then(|| &d[d.iter().position(|&b| b != 0).unwrap_or(d.len())..])
@@ -476,10 +476,10 @@ pub fn evp_digest_verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssl::bytestring::Cbb;
     use crate::ssl::ssl_cert::{KeyUsage, ssl_cert_check_key_usage, ssl_cert_parse_pubkey};
     use crate::ssl::ssl_config::TLS1_2_VERSION;
     use crate::ssl::test_vector;
+    use crypto::bytestring::Cbb;
     use crypto::ec::{EcPrivateKeyP256, EcPrivateKeyP384};
     use crypto::ecdsa::{ecdsa_sig_to_bytes, ecdsa_sign_with_nonce};
 

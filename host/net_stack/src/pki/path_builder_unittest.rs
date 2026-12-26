@@ -42,7 +42,7 @@ use super::verify_certificate_chain::{
 use super::verify_error::StatusCode;
 use super::verify_signed_data::{PublicKey, SignatureVerifyCache};
 use crate::base::base64::{Base64DecodePolicy, base64_decode};
-use crate::ssl::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
+use crypto::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
 
 /// CheckPathAfterVerification's override, given the path.
 type CheckPath = Box<dyn FnMut(&mut CertPathBuilderResultPath)>;
@@ -1739,7 +1739,7 @@ fn check_path_sets_delegate_data() {
 /// id-ml-dsa-44 }, BIT STRING { the encoded key } }, the algorithm's parameters absent.
 fn export_public_key_from_seed(seed: &[u8; 32]) -> Vec<u8> {
     const OID_ML_DSA_44: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11];
-    let public_key = crate::crypto::fipsmodule::mldsa::mldsa44_public_key_from_seed(seed);
+    let public_key = crypto::mldsa::mldsa44_public_key_from_seed(seed);
     let mut spki = Cbb::new();
     spki.add_asn1(CBS_ASN1_SEQUENCE, |spki| {
         spki.add_asn1(CBS_ASN1_SEQUENCE, |algorithm| {

@@ -3,6 +3,7 @@
 //! the transport parameters' shuffle, padding choices) comes from xoshiro256++ 1.0, whose per-thread state is
 //! seeded from the OS.
 
+use crate::base::rand_util::rand_bytes;
 use std::cell::Cell;
 
 pub trait QuicheRandom {
@@ -16,14 +17,9 @@ pub trait QuicheRandom {
     fn insecure_rand_uint64(&self) -> u64;
 }
 
-/// The OS's entropy; a source that cannot answer is fatal, as it is for BoringSSL's RAND_bytes.
-fn os_rand_bytes(data: &mut [u8]) {
-    getrandom::fill(data).expect("the OS entropy source answers");
-}
-
 fn os_rand_u64() -> u64 {
     let mut b = [0u8; 8];
-    os_rand_bytes(&mut b);
+    rand_bytes(&mut b);
     u64::from_ne_bytes(b)
 }
 
@@ -60,7 +56,7 @@ struct DefaultQuicheRandom;
 
 impl QuicheRandom for DefaultQuicheRandom {
     fn rand_bytes(&self, data: &mut [u8]) {
-        os_rand_bytes(data);
+        rand_bytes(data);
     }
 
     fn rand_uint64(&self) -> u64 {

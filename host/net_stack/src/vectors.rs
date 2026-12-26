@@ -17,17 +17,6 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
-use crate::crypto::fipsmodule::mldsa::{
-    InternalInput, mldsa_verify_internal, mldsa44_parse_public_key, mldsa44_public_key_from_seed,
-    mldsa44_verify, mldsa65_parse_public_key, mldsa65_public_key_from_seed, mldsa65_verify,
-    mldsa87_parse_public_key, mldsa87_public_key_from_seed, mldsa87_verify,
-};
-use crate::crypto::fipsmodule::mlkem::{
-    Mlkem768PrivateKey, mlkem768_decap, mlkem768_encap_external_entropy,
-    mlkem768_generate_key_external_seed, mlkem768_marshal_private_key, mlkem768_marshal_public_key,
-    mlkem768_parse_private_key, mlkem768_parse_public_key, mlkem768_private_key_from_seed,
-};
 use crate::pki::parse_values::BitString;
 use crate::pki::signature_algorithm::SignatureAlgorithm;
 use crate::pki::verify_signed_data::verify_signed_data;
@@ -44,6 +33,17 @@ use crypto::cipher::{EvpAead, EvpAeadCtx};
 use crypto::digest::EvpMd;
 use crypto::ec::EcPrivateKey;
 use crypto::file_test::FileTest;
+use crypto::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
+use crypto::mldsa::{
+    InternalInput, mldsa_verify_internal, mldsa44_parse_public_key, mldsa44_public_key_from_seed,
+    mldsa44_verify, mldsa65_parse_public_key, mldsa65_public_key_from_seed, mldsa65_verify,
+    mldsa87_parse_public_key, mldsa87_public_key_from_seed, mldsa87_verify,
+};
+use crypto::mlkem::{
+    Mlkem768PrivateKey, mlkem768_decap, mlkem768_encap_external_entropy,
+    mlkem768_generate_key_external_seed, mlkem768_marshal_private_key, mlkem768_marshal_public_key,
+    mlkem768_parse_private_key, mlkem768_parse_public_key, mlkem768_private_key_from_seed,
+};
 
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "{s}");

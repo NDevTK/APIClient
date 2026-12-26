@@ -1,4 +1,4 @@
-//! testing/net_stack_constant_time.sh's driver: a primitive of crypto/ or of host/net_stack's crypto run with its secrets marked
+//! testing/net_stack_constant_time.sh's driver: a primitive of crypto/ run with its secrets marked
 //! undefined to Valgrind's Memcheck, as BoringSSL's constant-time validation marks them (CONSTTIME_SECRET). Memcheck
 //! reports a conditional jump, or a memory address, computed from an undefined value, so a run with no report shows
 //! that the compiled code has no branch or index that depends on a secret. Outside Valgrind the requests are no-ops.
@@ -12,15 +12,15 @@
 //! `control` branches on a marked byte, which Memcheck must report: the positive control that the marking is
 //! armed.
 
-use apiclient_net_stack::crypto::fipsmodule::mlkem::{
-    MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey, mlkem768_decap,
-    mlkem768_generate_key_external_seed,
-};
 use crypto::aes::AesKey;
 use crypto::aes::gcm::AesGcm;
 use crypto::cipher::e_chacha20poly1305::ChaCha20Poly1305;
 use crypto::ec::{Curve, EcPrivateKey, P256, P384, P521};
 use crypto::ecdsa::ecdsa_sign_with_nonce;
+use crypto::mlkem::{
+    MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey, mlkem768_decap,
+    mlkem768_generate_key_external_seed,
+};
 
 /// memcheck.h's VG_USERREQ__MAKE_MEM_UNDEFINED and VG_USERREQ__MAKE_MEM_DEFINED: VG_USERREQ_TOOL_BASE('M', 'C')
 /// plus one and two.

@@ -21,7 +21,7 @@ use apiclient_net_stack::pki::verify_certificate_chain::{
     InitialAnyPolicyInhibit, InitialExplicitPolicy, InitialPolicyMappingInhibit, KeyPurpose,
     verify_certificate_chain, verify_certificate_is_self_signed,
 };
-use apiclient_net_stack::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 use libfuzzer_sys::fuzz_target;
 

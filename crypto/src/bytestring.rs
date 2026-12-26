@@ -1,6 +1,8 @@
 //! BoringSSL's CBS and CBB (include/openssl/bytestring.h): reading and writing big-endian integers and
 //! length-prefixed children, the encoding TLS's presentation language uses (RFC 8446 §3 Presentation Language).
 
+use crate::mem::crypto_memcmp;
+
 /// A byte string being read (CBS). Each getter consumes what it returns, and answers None, consuming nothing,
 /// when the input is too short: bytes a peer sent are input, so running out is the caller's decode_error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +30,7 @@ impl<'a> Cbs<'a> {
     /// CBS_mem_equal: whether the remaining bytes equal `data`, compared in constant time (CRYPTO_memcmp) once
     /// the lengths, which are public, agree.
     pub fn mem_equal(&self, data: &[u8]) -> bool {
-        self.data.len() == data.len() && crypto::mem::crypto_memcmp(self.data, data) == 0
+        self.data.len() == data.len() && crypto_memcmp(self.data, data) == 0
     }
 
     pub fn get_bytes(&mut self, n: usize) -> Option<&'a [u8]> {

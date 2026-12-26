@@ -13,6 +13,7 @@
 //!
 //!   tls_client <port> <host> <root.der> [connections]
 
+use apiclient_net_stack::base::rand_util::OsRng;
 use std::cell::{Cell, RefCell};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpStream};
@@ -366,7 +367,7 @@ fn connect(
     config.session = session.clone();
     // This driver answers the stack's clock reads from the system clock, as the zone answers them in the host.
     let inputs = ConnectionInputs {
-        rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        rng: Box::new(OsRng),
         current_time: Box::new(|| now().as_secs()),
         verify_time: Time::from_milliseconds_since_unix_epoch(now().as_millis() as i64),
         network_time: None,

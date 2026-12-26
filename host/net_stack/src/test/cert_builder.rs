@@ -20,7 +20,7 @@ use crate::pki::encode_values::{encode_generalized_time, encode_utc_time};
 use crate::pki::extended_key_usage::SERVER_AUTH;
 use crate::pki::parse_certificate::*;
 use crate::pki::signature_algorithm::{SignatureAlgorithm, parse_signature_algorithm};
-use crate::ssl::bytestring::*;
+use crypto::bytestring::*;
 
 /// kSimpleChainHostname: the dNSName CreateSimpleChain's leaf carries.
 pub const SIMPLE_CHAIN_HOSTNAME: &str = "www.example.com";

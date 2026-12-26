@@ -1,10 +1,43 @@
-//! base/rand_util.cc at 159.0.8154.112: RandUint64 from the OS's entropy source, and RandDouble, RandGenerator and
-//! RandIntInclusive over it.
+//! base/rand_util.cc and crypto/random.cc at 159.0.8154.112: RandBytes, which is the OS's own randomness each time
+//! (apiclient-sandbox's platform module) with no generator of the process's before it, and RandUint64, RandDouble,
+//! RandGenerator and RandIntInclusive over it.
+
+/// RandBytes, which does not return where the OS gives none.
+pub fn rand_bytes(out: &mut [u8]) {
+    apiclient_sandbox::platform::fill_random(out);
+}
+
+/// What a handshake draws its randomness from, so that a check can give it bytes that it knows.
+pub trait CryptoRng {
+    fn fill_bytes(&mut self, out: &mut [u8]);
+
+    fn next_u32(&mut self) -> u32 {
+        let mut bytes = [0; 4];
+        self.fill_bytes(&mut bytes);
+        u32::from_le_bytes(bytes)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut bytes = [0; 8];
+        self.fill_bytes(&mut bytes);
+        u64::from_le_bytes(bytes)
+    }
+}
+
+/// `rand_bytes` as a `CryptoRng`.
+#[derive(Clone, Copy, Debug)]
+pub struct OsRng;
+
+impl CryptoRng for OsRng {
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        rand_bytes(out);
+    }
+}
 
 /// RandUint64: eight bytes of the OS's entropy.
 pub fn rand_uint64() -> u64 {
     let mut bytes = [0u8; 8];
-    getrandom::fill(&mut bytes).expect("the OS entropy source answers");
+    rand_bytes(&mut bytes);
     u64::from_ne_bytes(bytes)
 }
 

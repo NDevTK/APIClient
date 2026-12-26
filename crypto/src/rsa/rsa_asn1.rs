@@ -1,9 +1,9 @@
 //! RSA_parse_public_key, as BoringSSL's crypto/rsa/rsa_asn1.cc reads an RSAPublicKey (RFC 8017 §A.1.1), with
 //! crypto/bn/bn_asn1.cc's BN_parse_asn1_unsigned for its integers.
 
-use crate::crypto::fipsmodule::rsa::{Rsa, RsaError};
-use crate::ssl::bytestring::{CBS_ASN1_INTEGER, CBS_ASN1_SEQUENCE, Cbs};
-use crypto::bn::Bignum;
+use super::{Rsa, RsaError};
+use crate::bn::Bignum;
+use crate::bytestring::{CBS_ASN1_INTEGER, CBS_ASN1_SEQUENCE, Cbs};
 
 /// BN_parse_asn1_unsigned: a minimally encoded INTEGER (CBS_is_valid_asn1_integer) that is not negative.
 fn bn_parse_asn1_unsigned(cbs: &mut Cbs) -> Option<Bignum> {

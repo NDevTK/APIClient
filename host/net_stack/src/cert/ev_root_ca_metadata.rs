@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::chrome_ev_roots_inc::EV_ROOT_CA_METADATA;
-use crate::ssl::bytestring::Cbb;
+use crypto::bytestring::Cbb;
 
 /// EVMetadata: a root's SHA-256 fingerprint and its EV policy OIDs in dotted decimal, at most two, as the
 /// compiled metadata holds them.

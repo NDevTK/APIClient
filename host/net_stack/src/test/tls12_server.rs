@@ -4,7 +4,6 @@
 //! loopback socket), so every message it reads back is asserted rather than refused: a malformed client flight
 //! is the test's failure.
 
-use crate::crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
 use crate::ssl::cipher_suites::tls12_cipher;
 use crate::ssl::handshake_client::{
     NAMED_CURVE_TYPE, SSL3_MT_CLIENT_KEY_EXCHANGE, SSL3_MT_SERVER_HELLO, SSL3_MT_SERVER_HELLO_DONE,
@@ -18,6 +17,7 @@ use crate::ssl::tls13_both::{
 };
 use crate::test::ecdsa_sign;
 use crate::test::rsa_private::RsaPrivateKey;
+use crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
 use crypto::digest::EvpMd;
 use crypto::ec::EcPrivateKeyP256;
 

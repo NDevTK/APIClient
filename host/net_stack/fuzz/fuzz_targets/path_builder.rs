@@ -29,7 +29,7 @@ use apiclient_net_stack::pki::trust_store_in_memory::TrustStoreInMemory;
 use apiclient_net_stack::pki::verify_certificate_chain::{
     InitialAnyPolicyInhibit, InitialExplicitPolicy, InitialPolicyMappingInhibit, KeyPurpose,
 };
-use apiclient_net_stack::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 use libfuzzer_sys::fuzz_target;
 

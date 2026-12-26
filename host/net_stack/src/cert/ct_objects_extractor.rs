@@ -6,7 +6,7 @@
 
 use super::asn1_util::extract_spki_from_der_cert;
 use super::signed_certificate_timestamp::SignedEntryData;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OBJECT,
     CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb, Cbs,
 };

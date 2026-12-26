@@ -5,8 +5,8 @@ use super::signed_certificate_timestamp::{
     DigitallySigned, HashAlgorithm, Origin, SignatureAlgorithm, SignedEntryData,
 };
 use crate::base::time::{Time, TimeDelta};
-use crate::ssl::bytestring::Cbs;
 use crate::test::ct_test_util::*;
+use crypto::bytestring::Cbs;
 
 #[test]
 fn decodes_digitally_signed() {

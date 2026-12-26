@@ -3,6 +3,7 @@
 //! sequence, so a failure seen with one key can be replayed. UniformInRange and Skewed are ported with the first
 //! test that draws them.
 
+use crate::base::rand_util::rand_bytes;
 use crypto::chacha::crypto_chacha_20;
 
 pub struct Http2Random {
@@ -15,7 +16,7 @@ impl Http2Random {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         let mut key = [0u8; 32];
-        getrandom::fill(&mut key).expect("the OS entropy source answers");
+        rand_bytes(&mut key);
         Self { key, counter: 0 }
     }
 

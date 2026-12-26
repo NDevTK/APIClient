@@ -12,11 +12,11 @@
 //! testing/net_stack_constant_time.sh checks the compiled decapsulation under Valgrind's Memcheck with the
 //! whole decapsulation key secret.
 
-use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
-use crypto::internal::{
+use crate::internal::{
     CryptoWord, constant_time_eq_int_8, constant_time_lt_w, constant_time_select_8,
 };
-use crypto::mem::crypto_memcmp;
+use crate::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
+use crate::mem::crypto_memcmp;
 
 /// FIPS 203 §8 Parameter Sets, ML-KEM-768: the encapsulation key, ciphertext, shared key and key-generation
 /// seed (d ‖ z) lengths.
@@ -25,9 +25,7 @@ pub const MLKEM768_CIPHERTEXT_BYTES: usize = 1088;
 pub const MLKEM_SHARED_SECRET_BYTES: usize = 32;
 pub const MLKEM_SEED_BYTES: usize = 64;
 /// The encapsulation randomness m, and the expanded decapsulation key's length (FIPS 203 §7.3).
-#[cfg(test)]
 pub const BCM_MLKEM_ENCAP_ENTROPY: usize = 32;
-#[cfg(test)]
 pub const BCM_MLKEM768_PRIVATE_KEY_BYTES: usize = 2400;
 
 const DEGREE: usize = 256;
@@ -493,7 +491,6 @@ fn scalar_decode_1(out: &mut Scalar, input: &[u8; DEGREE / 8]) {
 /// scalar_decode_12: ByteDecode_12, refusing a coefficient of q or more (FIPS 203 §7.2's modulus check). It
 /// branches on its input, which is a public key or, in the test-only expanded key format, a secret whose
 /// validity may leak.
-#[cfg(test)]
 fn scalar_decode_12(out: &mut Scalar, input: &[u8; ENCODED_SCALAR_SIZE]) -> bool {
     let (input, _) = input.as_chunks::<3>();
     for (pair, i) in out.c.chunks_exact_mut(2).zip(input) {
@@ -515,7 +512,6 @@ fn vector_decode_10(out: &mut Vector, input: &[u8; COMPRESSED_VECTOR_SIZE]) {
     }
 }
 
-#[cfg(test)]
 fn vector_decode_12(out: &mut Vector, input: &[u8; ENCODED_VECTOR_SIZE]) -> bool {
     let (input, _) = input.as_chunks::<ENCODED_SCALAR_SIZE>();
     out.iter_mut()
@@ -725,7 +721,6 @@ pub fn mlkem768_decap(
     out
 }
 
-#[cfg(test)]
 impl Mlkem768PrivateKey {
     /// BCM_mlkem768_public_of_private.
     pub fn public_key(&self) -> &Mlkem768PublicKey {
@@ -735,7 +730,6 @@ impl Mlkem768PrivateKey {
 
 /// MLKEM768_private_key_from_seed: the key ML-KEM.KeyGen_internal derives from a 64-byte `seed`; None for any
 /// other length.
-#[cfg(test)]
 pub fn mlkem768_private_key_from_seed(seed: &[u8]) -> Option<Box<Mlkem768PrivateKey>> {
     let seed: &[u8; MLKEM_SEED_BYTES] = seed.try_into().ok()?;
     let mut public_key = [0; MLKEM768_PUBLIC_KEY_BYTES];
@@ -743,7 +737,6 @@ pub fn mlkem768_private_key_from_seed(seed: &[u8]) -> Option<Box<Mlkem768Private
 }
 
 /// MLKEM768_marshal_public_key.
-#[cfg(test)]
 pub fn mlkem768_marshal_public_key(pub_key: &Mlkem768PublicKey) -> [u8; MLKEM768_PUBLIC_KEY_BYTES] {
     let mut out = [0; MLKEM768_PUBLIC_KEY_BYTES];
     marshal_public_key(&mut out, pub_key);
@@ -752,7 +745,6 @@ pub fn mlkem768_marshal_public_key(pub_key: &Mlkem768PublicKey) -> [u8; MLKEM768
 
 /// mlkem_parse_public_key_with_trailing_data: an encapsulation key from the front of `input`, refused when a
 /// coefficient of t̂ is q or more, and the rest of `input`.
-#[cfg(test)]
 fn parse_public_key_with_trailing_data(input: &[u8]) -> Option<(Mlkem768PublicKey, &[u8])> {
     let (t_bytes, rest) = input.split_at_checked(ENCODED_VECTOR_SIZE)?;
     let (rho, rest) = rest.split_at_checked(32)?;
@@ -770,7 +762,6 @@ fn parse_public_key_with_trailing_data(input: &[u8]) -> Option<(Mlkem768PublicKe
 }
 
 /// MLKEM768_parse_public_key: an encapsulation key that is the whole of `input`.
-#[cfg(test)]
 pub fn mlkem768_parse_public_key(input: &[u8]) -> Option<Box<Mlkem768PublicKey>> {
     match parse_public_key_with_trailing_data(input)? {
         (pub_key, []) => Some(Box::new(pub_key)),
@@ -780,7 +771,6 @@ pub fn mlkem768_parse_public_key(input: &[u8]) -> Option<Box<Mlkem768PublicKey>>
 
 /// BCM_mlkem768_parse_private_key: the expanded decapsulation key ByteEncode_12(ŝ) ‖ ek ‖ H(ek) ‖ z (FIPS 203
 /// §7.3), refused when H(ek) is not the key's hash or a coefficient is q or more.
-#[cfg(test)]
 pub fn mlkem768_parse_private_key(input: &[u8]) -> Option<Box<Mlkem768PrivateKey>> {
     let (s_bytes, rest) = input.split_at_checked(ENCODED_VECTOR_SIZE)?;
     let mut s = [ZERO; RANK];
@@ -801,7 +791,6 @@ pub fn mlkem768_parse_private_key(input: &[u8]) -> Option<Box<Mlkem768PrivateKey
 }
 
 /// BCM_mlkem768_marshal_private_key: the expanded decapsulation key.
-#[cfg(test)]
 pub fn mlkem768_marshal_private_key(priv_key: &Mlkem768PrivateKey) -> Vec<u8> {
     let mut s = [0; ENCODED_VECTOR_SIZE];
     vector_encode_12(&mut s, &priv_key.s);
@@ -817,7 +806,6 @@ pub fn mlkem768_marshal_private_key(priv_key: &Mlkem768PrivateKey) -> Vec<u8> {
 /// BCM_mlkem768_encap_external_entropy: ML-KEM.Encaps_internal (FIPS 203 Algorithm 17) with the randomness m
 /// `entropy`: the ciphertext and the shared key. Only a server encapsulates; the tests drive decapsulation
 /// with it.
-#[cfg(test)]
 pub fn mlkem768_encap_external_entropy(
     pub_key: &Mlkem768PublicKey,
     entropy: &[u8; BCM_MLKEM_ENCAP_ENTROPY],

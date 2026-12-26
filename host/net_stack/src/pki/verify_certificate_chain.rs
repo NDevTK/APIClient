@@ -36,7 +36,7 @@ use super::verify_signed_data::{
     PublicKey, SignatureVerifyCache, parse_public_key, verify_signed_data,
     verify_signed_data_with_key,
 };
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult, Cbs,
 };

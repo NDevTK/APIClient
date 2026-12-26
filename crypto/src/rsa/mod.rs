@@ -1,17 +1,20 @@
 //! RSA public keys and their operations, as BoringSSL's crypto/fipsmodule/rsa computes them: rsa.cc.inc's key,
 //! RSA_verify and RSA_verify_pss_mgf1 here, rsa_impl.cc.inc's key check and raw public operation in rsa_impl.rs,
-//! and padding.cc.inc's PKCS#1 v1.5 and PSS padding in padding.rs, over bn's Montgomery exponentiation. A
-//! signature's verification reads public values only, while RSA_encrypt (crypto/rsa/rsa_crypt.rs) raises a
+//! and padding.cc.inc's PKCS#1 v1.5 and PSS padding in padding.rs, over bn's Montgomery exponentiation, with crypto/rsa's key parsing
+//! and encryption in rsa_asn1.rs and rsa_crypt.rs. A
+//! signature's verification reads public values only, while RSA_encrypt (rsa_crypt.rs) raises a
 //! secret message, which the exponentiation's Montgomery steps keep out of every branch and index.
 
 pub mod padding;
-pub mod rsa_impl;
+pub mod rsa_asn1;
+pub mod rsa_crypt;
+mod rsa_impl;
 
 use std::sync::OnceLock;
 
-use crypto::bn::Bignum;
-use crypto::bn::montgomery::BnMontCtx;
-use crypto::digest::EvpMd;
+use crate::bn::Bignum;
+use crate::bn::montgomery::BnMontCtx;
+use crate::digest::EvpMd;
 use rsa_impl::{RsaPadding, rsa_check_public_key, rsa_verify_raw};
 
 /// OPENSSL_RSA_MIN_MODULUS_BITS and OPENSSL_RSA_MAX_MODULUS_BITS: the moduli BoringSSL accepts.
@@ -88,7 +91,7 @@ impl Rsa {
     }
 
     /// The Montgomery context of n (BN_MONT_CTX_set_locked).
-    pub(crate) fn mont_n(&self) -> &BnMontCtx {
+    pub fn mont_n(&self) -> &BnMontCtx {
         self.mont_n.get_or_init(|| {
             BnMontCtx::new_for_modulus(&self.n)
                 .expect("rsa_check_public_key admitted n: odd, and within the Montgomery bound")

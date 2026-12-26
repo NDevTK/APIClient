@@ -16,7 +16,7 @@ use super::parse_values::{
 };
 use super::parser::Parser;
 use super::signature_algorithm::parse_algorithm_identifier;
-use crate::ssl::bytestring::{
+use crypto::bytestring::{
     Asn1Tag, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC,
     CBS_ASN1_GENERALIZEDTIME, CBS_ASN1_INTEGER, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING,
     CBS_ASN1_RELATIVE_OID, CBS_ASN1_UTCTIME, Cbs,

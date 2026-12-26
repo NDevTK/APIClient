@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The constant-time check of crypto/ and host/net_stack's crypto (docs/net-stack-design.md §2): Valgrind's Memcheck over the release
+# The constant-time check of crypto/ (docs/net-stack-design.md §2): Valgrind's Memcheck over the release
 # build of testing/native/crypto_constant_time.rs, the shipped codegen. The armed control's branch on a secret byte must
 # be reported, and each primitive with its secrets marked must report nothing.
 #

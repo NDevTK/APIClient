@@ -7,7 +7,7 @@
 
 use apiclient_net_stack::pki::signature_algorithm::SignatureAlgorithm;
 use apiclient_net_stack::pki::trust_store::MtcAnchor;
-use apiclient_net_stack::ssl::bytestring::Cbs;
+use crypto::bytestring::Cbs;
 
 use libfuzzer_sys::fuzz_target;
 

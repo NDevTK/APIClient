@@ -1,20 +1,20 @@
 //! BoringSSL's SSLKeyShare (ssl/ssl_key_share.cc): the client's half of a key exchange in the group a key share
 //! names (RFC 8446 §4.2.8 Key Share), keeping the private key until the server's share arrives.
 
-use rand_core::CryptoRng;
+use crate::base::rand_util::CryptoRng;
 
-use crate::crypto::curve25519::curve25519::{
-    X25519_PRIVATE_KEY_LEN, X25519_PUBLIC_VALUE_LEN, x25519, x25519_keypair,
-};
-use crate::crypto::fipsmodule::mlkem::{
-    MLKEM_SEED_BYTES, MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey,
-    mlkem768_decap, mlkem768_generate_key_external_seed,
-};
 use crate::ssl::ssl_config::{
     SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, SSL_GROUP_X25519, SSL_GROUP_X25519_MLKEM768,
 };
 use crate::ssl::tls_record::{Reason, SSL_AD_ILLEGAL_PARAMETER, SslError};
+use crypto::curve25519::curve25519::{
+    X25519_PRIVATE_KEY_LEN, X25519_PUBLIC_VALUE_LEN, x25519, x25519_keypair,
+};
 use crypto::ec::{Curve, EcPrivateKey, EcPrivateKeyP256, EcPrivateKeyP384, EcPublicKey};
+use crypto::mlkem::{
+    MLKEM_SEED_BYTES, MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey,
+    mlkem768_decap, mlkem768_generate_key_external_seed,
+};
 
 /// A generated key share and its private key.
 pub enum SslKeyShare {
@@ -47,7 +47,7 @@ impl SslKeyShare {
     pub fn generate<R: CryptoRng + ?Sized>(group_id: u16, rng: &mut R) -> (Self, Vec<u8>) {
         match group_id {
             SSL_GROUP_X25519 => {
-                let (public, private_key) = x25519_keypair(rng);
+                let (public, private_key) = x25519_keypair(|out| rng.fill_bytes(out));
                 (SslKeyShare::X25519(private_key), public.to_vec())
             }
             SSL_GROUP_X25519_MLKEM768 => {
@@ -56,7 +56,7 @@ impl SslKeyShare {
                 rng.fill_bytes(&mut seed);
                 let mut mlkem_public_key = [0u8; MLKEM768_PUBLIC_KEY_BYTES];
                 let mlkem = mlkem768_generate_key_external_seed(&mut mlkem_public_key, &seed);
-                let (x25519_public, x25519) = x25519_keypair(rng);
+                let (x25519_public, x25519) = x25519_keypair(|out| rng.fill_bytes(out));
                 let mut public = mlkem_public_key.to_vec();
                 public.extend_from_slice(&x25519_public);
                 (SslKeyShare::X25519MlKem768 { mlkem, x25519 }, public)
@@ -134,12 +134,13 @@ impl SslKeyShare {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::rand_util::OsRng;
 
     /// The key_exchange lengths Chrome 155's ClientHello carries: 1216 for X25519MLKEM768 (FIPS 203's 1184-byte
     /// ML-KEM-768 encapsulation key and X25519's 32), 32 for X25519.
     #[test]
     fn share_lengths() {
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        let mut rng = OsRng;
         let (k, b) = SslKeyShare::generate(SSL_GROUP_X25519_MLKEM768, &mut rng);
         assert_eq!((k.group_id(), b.len()), (SSL_GROUP_X25519_MLKEM768, 1216));
         let (k, b) = SslKeyShare::generate(SSL_GROUP_X25519, &mut rng);
@@ -149,8 +150,7 @@ mod tests {
     /// ECDH over P-256 and P-384 agrees with the peer's computation; a compressed or truncated share is refused.
     #[test]
     fn ec_decap() {
-        use rand_core::Rng;
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        let mut rng = OsRng;
         let (share, public) = SslKeyShare::generate(SSL_GROUP_SECP256R1, &mut rng);
         assert_eq!(public.len(), 65);
         let server = EcPrivateKeyP256::generate(|out| rng.fill_bytes(out));
@@ -171,8 +171,8 @@ mod tests {
     /// a bad server point is refused as decap refuses it.
     #[test]
     fn encap() {
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-        let (server_public, server) = x25519_keypair(&mut rng);
+        let mut rng = OsRng;
+        let (server_public, server) = x25519_keypair(|out| rng.fill_bytes(out));
         let (public, secret) =
             SslKeyShare::encap(SSL_GROUP_X25519, &server_public, &mut rng).unwrap();
         let client: [u8; 32] = public.try_into().unwrap();
@@ -217,17 +217,14 @@ mod tests {
     /// The hybrid's secret is ML-KEM-768's shared key then X25519's, from a server encapsulating to the share.
     #[test]
     fn x25519_mlkem768_decap() {
-        use crate::crypto::fipsmodule::mlkem::{
-            mlkem768_encap_external_entropy, mlkem768_parse_public_key,
-        };
-        use rand_core::Rng;
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        use crypto::mlkem::{mlkem768_encap_external_entropy, mlkem768_parse_public_key};
+        let mut rng = OsRng;
         let (share, public) = SslKeyShare::generate(SSL_GROUP_X25519_MLKEM768, &mut rng);
         let ek = mlkem768_parse_public_key(&public[..MLKEM768_PUBLIC_KEY_BYTES]).unwrap();
         let mut entropy = [0; 32];
         rng.fill_bytes(&mut entropy);
         let (ct, kem_secret) = mlkem768_encap_external_entropy(&ek, &entropy);
-        let (server_public, server) = x25519_keypair(&mut rng);
+        let (server_public, server) = x25519_keypair(|out| rng.fill_bytes(out));
         let client_x: [u8; 32] = public[1184..].try_into().unwrap();
         let mut ciphertext = ct.to_vec();
         ciphertext.extend_from_slice(&server_public);
