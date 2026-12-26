@@ -57,6 +57,7 @@ fn priority(destination: Destination) -> (RequestPriority, bool) {
         Destination::Script | Destination::Font => (RequestPriority::Medium, false),
         Destination::Image => (RequestPriority::Low, true),
         Destination::Worker => (RequestPriority::Idle, true),
+        Destination::Audio | Destination::Video => (RequestPriority::Lowest, true),
         _ => (RequestPriority::Medium, true),
     }
 }
@@ -234,12 +235,22 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     }
     // net::URLRequestHttpJob::Start adds `Referer`, then AddExtraHeaders adds `Accept-Encoding` and the
     // `Accept-Language` a request does not already carry, then AddCookieHeaderAndStart adds `Cookie`.
-    put("Accept-Encoding", ACCEPT_ENCODING.as_bytes());
+    // HTML §4.8.11.5's resource fetch algorithm asks for a file from its first byte on, which a coding would hide.
+    let is_media = matches!(c.destination, Destination::Audio | Destination::Video);
+    let coding = if is_media {
+        "identity"
+    } else {
+        ACCEPT_ENCODING
+    };
+    put("Accept-Encoding", coding.as_bytes());
     if !page_has("accept-language") {
         put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
     }
     if let Some(k) = c.cookie {
         put("Cookie", k);
+    }
+    if is_media {
+        put("Range", b"bytes=0-");
     }
     for (n, v) in c.validators {
         put(&String::from_utf8_lossy(n), v);
@@ -376,6 +387,32 @@ mod tests {
         assert_eq!(
             (script.priority, script.priority_incremental),
             (RequestPriority::Medium, false)
+        );
+        // Of Chrome 159.0.8154.112, over HTTP/2.
+        let video = compose(&Composition {
+            url: "https://wire.test:48491/v.webm",
+            destination: Destination::Video,
+            is_prefetch: false,
+            navigation: false,
+            page_headers: &[],
+            body_length: None,
+            origin: None,
+            redirected: false,
+            fetch_metadata: &md,
+            referer: Some("https://wire.test:48491/"),
+            cookie: None,
+            validators: &[],
+            cache_mode: CacheMode::Default,
+        });
+        let last = &video.headers[video.headers.len() - 3..];
+        let last = last.iter().map(|(name, value)| [&name[..], value].concat());
+        assert_eq!(
+            last.collect::<Vec<_>>(),
+            [
+                &b"Accept-Encodingidentity"[..],
+                b"Accept-Languageen-US,en;q=0.9",
+                b"Rangebytes=0-"
+            ]
         );
     }
 
@@ -616,6 +653,7 @@ mod tests {
             (Destination::Script, "u=1", 220),
             (Destination::Font, "u=1", 220),
             (Destination::Image, "u=2, i", 183),
+            (Destination::Video, "i", 147),
             (Destination::Worker, "u=4, i", 110),
             (Destination::None, "u=1, i", 220),
         ] {

@@ -101,6 +101,9 @@ fuzz_target!(|input: &[u8]| {
                 assert!(!std::mem::replace(&mut rests, true), "one rests twice");
                 continue;
             }
+            ToHost::FrameGone { .. } => {
+                panic!("no request of a frame was answered")
+            }
             ToHost::Threw { document, .. } => document,
         };
         assert!(matches!(document.0, 1 | 2), "{document:?} was not given");

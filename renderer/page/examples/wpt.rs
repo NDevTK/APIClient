@@ -17,6 +17,12 @@ use std::path::{Path, PathBuf};
 
 const HOST: &str = "http://web-platform.test:8000";
 
+/// What a file of sound or video says of itself.
+fn media(body: &[u8]) -> Answer {
+    let facts = media::facts(body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+}
+
 /// What a page prints of its tests, beside what testharness.js does.
 const REPORT: &str = "setup({ output: false }); add_result_callback(function (test) { print((test.status === 0 ? 'PASS ' : 'FAIL ') + test.name + (test.message ? ': ' + test.message : '')); }); add_completion_callback(function (tests, status) { print('ENDED ' + status.status + ' ' + (status.message || '')); });";
 
@@ -111,11 +117,14 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     "/resources/testharnessreport.js" => Ok(REPORT.as_bytes().to_vec()),
                     place => std::fs::read(root.join(&place[1..])),
                 };
+                let is_far = sent.loads != 0 || sent.frame.is_some() && sent.is_far(HOST);
                 let answer = match found {
+                    _ if is_far => Answer::Elsewhere,
                     Ok(_) if asked.purpose == Use::Image => Answer::Image {
                         size: [1; 2],
                         name: 1,
                     },
+                    Ok(body) if asked.purpose == Use::Media => media(&body),
                     Ok(body) => Answer::Reply(Reply {
                         url: sent.address.clone(),
                         status: 200,
@@ -125,7 +134,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     }),
                     Err(_) => Answer::Failed,
                 };
-                pages.answer(&mut world, asked.id, answer);
+                pages.answer(&mut world, asked.id, asked.id, answer);
             }
             Rest::Waits { requests: 0, time } => {
                 waited += time.unwrap_or(0.0);

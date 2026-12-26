@@ -318,7 +318,7 @@ fn note(
     value: Option<Value>,
 ) {
     let store = interpreter.store;
-    visit::happened(interpreter, || Happened::Stored {
+    visit::happened(interpreter, mem, || Happened::Stored {
         kind,
         key: key.map(|key| store.text(key).to_string()),
         value: value.map(|v| {

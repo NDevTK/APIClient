@@ -1,31 +1,37 @@
 //! cssom-view-1 §4 to §8: what a script asks of the boxes of its document, and what scrolls them.
 //!
-//! Residual. Not covered: a smooth scroll, which is there with the next frame; `scroll-margin`, `scroll-padding` and snapping;
-//! caretPositionFromPoint(); and `zoom`. The next diffs build: the positions between, with the animations; the place in a text at a point;
-//! and the rest at `target`. Absence shows as: a carousel that ends beside its slide, and an editor that finds no caret where the
-//! pointer is.
+//! Residual. Not covered: a smooth scroll, which is there with the next frame; `scroll-margin`, `scroll-padding` and snapping; and `zoom`.
+//! The next diffs build: the positions between, with the animations; and the rest at `target`. Absence shows as: a carousel that ends
+//! beside its slide.
 
 use crate::boxes::{self, Port, Rect, View, client_size, corner, scroll_size};
 use crate::given::Given;
+use crate::member::thread;
 use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
-use crate::{document, geometry, node, rendering, window};
+use crate::{document, geometry, node, platform, range, rendering, window};
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
+use renderer_dom::node as dom;
+use renderer_dom::ranges::{Point, index};
 use renderer_dom::shadow;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::List;
 use renderer_heap::{Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::builtins::Call;
 use renderer_js::machine::{A, B, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
-use renderer_js::object::ObjectValue;
+use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::fragment::Point;
-use renderer_layout::style::{Overflow, length, word, words};
+use renderer_layout::place::Advances;
+use renderer_layout::stacking::stacks;
+use renderer_layout::style::{Overflow, TextStyle, length, word, words};
 use renderer_layout::unit::LayoutUnit;
+use std::collections::HashSet;
 
 /// What the boxes of the document say of an element, once they are made: none where the document has none, or the element is not in it.
 fn asked<R>(
@@ -41,6 +47,27 @@ fn asked<R>(
     let styled = boxes::ready(s)?;
     let view = |view: Option<View<'_>>| view.map(|view| ask(&view));
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
+}
+
+/// The same with how wide each letter of a text is, for what is asked of a place within one.
+fn asked_with_faces<R>(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    ask: impl FnOnce(&View<'_>, Advances<'_>) -> R,
+) -> Early<Option<R>> {
+    // The layout takes the faces too.
+    asked(s, r, |_| ())?;
+    let mut faces = thread(s.interpreter).faces.take();
+    let mut advances = |style: &TextStyle, units: &[u16]| {
+        let mut to = Vec::new();
+        if let Some(faces) = &mut faces {
+            faces.advances(style, units, &mut to);
+        }
+        to
+    };
+    let found = asked(s, r, |view| ask(view, &mut advances));
+    thread(s.interpreter).faces = faces;
+    found
 }
 
 /// A member whose value is a whole number, 0 for an element without a box.
@@ -571,6 +598,74 @@ fn at_point(s: &mut Step<'_, '_>) -> Early<Vec<Ref<Node>>> {
     Ok(found.unwrap_or_default())
 }
 
+/// The place in the document next to the point given, as it is seen from these shadow roots, if the window shows the point.
+fn caret_at(s: &mut Step<'_, '_>, roots: &[Ref<Node>]) -> Early<Option<Point>> {
+    let point = [0, 1].map(|i| s.given(i).as_number().expect("a number was made of it"));
+    let document = s.this_node();
+    let mut looked = Work::new(u32::MAX);
+    let found = asked_with_faces(s, document, |view, advances| {
+        let size = view.window().size.map(LayoutUnit::pixels);
+        let mut axes = [0, 1].into_iter();
+        if !axes.all(|axis: usize| (0.0..size[axis]).contains(&point[axis])) {
+            return None;
+        }
+        let (mut r, mut offset) = view.caret(point, advances, &mut looked)?;
+        let mem = view.mem();
+        while let Some(root) = shadow::tree_of(mem, r).filter(|root| !roots.contains(root)) {
+            let host = mem.get(root).host();
+            (r, offset) = (mem.get(host).parent(), index(mem, host));
+        }
+        Some((r, offset))
+    });
+    s.work.charge(looked.charged());
+    Ok(found?.flatten())
+}
+
+/// §5.1 Interface CaretPosition, whose state is the node and the offset in it.
+pub const CARET: &[Built] = &[
+    does("offsetNode", |call| Ok(caret_part(call, 0))),
+    does("offset", |call| Ok(caret_part(call, 1))),
+    steps("getClientRect", 0, |s| {
+        let state = Row::at(platform::state(s.mem, s.object(B)));
+        let part = |i| s.mem.get(state).cells.get(s.mem, i).expect("it has both");
+        let place = (
+            dom::of_value(part(0)),
+            part(1).as_number().expect("a number") as u32,
+        );
+        let all = need!(range_rects(s, [place; 2]));
+        let rect = boxes::around(&all);
+        Next::Return(geometry::make(s.interpreter, s.mem, Home::DOMRect, rect))
+    }),
+];
+
+fn caret_part(call: &Call<'_, '_>, i: u32) -> Value {
+    let state = Row::at(platform::state(call.mem, call.this_node()));
+    let part = call.mem.get(state).cells.get(call.mem, i);
+    part.expect("it has both")
+}
+
+/// §5 caretPositionFromPoint ( x, y, options ), and what Chrome has beside it, which gives a range.
+pub const CARETS: &[Built] = &[
+    steps("caretPositionFromPoint", 0, |s| {
+        let roots = s.mem.get(Row::at(s.given_field(2, 0))).cells;
+        let roots: Vec<Ref<Node>> = roots.iter(s.mem).map(dom::of_value).collect();
+        let Some((r, offset)) = need!(caret_at(s, &roots)) else {
+            return Next::Return(Value::NULL);
+        };
+        let place = [Value::object(r), Value::number(offset.into())];
+        let state = List::default().extend(s.mem, place);
+        let state = Row::value(Row::of(s.mem, state));
+        let made = platform::make(s.interpreter, s.mem, Home::CaretPosition, state);
+        Next::Return(Value::object(made))
+    }),
+    steps("caretRangeFromPoint", 0, |s| {
+        match need!(caret_at(s, &[])) {
+            Some(place) => Next::Return(range::make(s.interpreter, s.mem, place, place)),
+            None => Next::Return(Value::NULL),
+        }
+    }),
+];
+
 /// The mixin DocumentOrShadowRoot.
 pub const SCOPE: &[Built] = &[
     steps("elementFromPoint", 0, |s| {
@@ -595,7 +690,7 @@ pub fn show(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// css-scroll-snap-1 §4.2 `scroll-padding` and §6.1 `scroll-margin`: that of each side of an element's box, a share being of `whole`.
-fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: Point) -> Rect {
+fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> Rect {
     let style = view.style(r);
     let of = |(side, axis): (&str, usize)| {
         let length = length(style.named(&format!("{name}-{side}")));
@@ -633,7 +728,7 @@ fn bring(
     let document = window::document(s.interpreter, s.mem);
     let found = need!(asked(s, r, |view| {
         let own = view.rect(r);
-        let margin = edges(view, r, "scroll-margin", Point::default());
+        let margin = edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]);
         let own = [0, 1].map(|axis: usize| {
             let from = own[axis] - margin[axis];
             [from, own[axis] + own[axis + 2] + margin[axis + 2]]
@@ -827,6 +922,85 @@ pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
         let around = around.find(|r| view.own(*r).is_some())?;
         let at = view.rect(around);
         Some([at[0], at[1]])
+    })?;
+    Ok(found.flatten())
+}
+
+/// cssom-view-1 §8 Extensions to the Range Interface: the boxes of the elements that are all in the range, and the places of its texts, in the
+/// order of the document. An element in one of those is not told of again, and its texts are.
+pub fn range_rects(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<Rect>> {
+    let mut count = 0;
+    let found = asked_with_faces(s, start.0, |view, advances| {
+        let mem = view.mem();
+        let around = |r: Ref<Node>| std::iter::successors(Some(r), |r| mem.get(*r).parent().some());
+        let ends: HashSet<Ref<Node>> = around(start.0).chain(around(end.0)).collect();
+        let behind = |r: Ref<Node>| around(r).find_map(|r| mem.get(r).next().some());
+        let child = |(r, at): Point| match mem.get(r).has_children() {
+            true => dom::children(mem, r).nth(at as usize),
+            false => None,
+        };
+        let is_data = |r: Ref<Node>| !mem.get(r).has_children();
+        let first = match child(start) {
+            Some(child) => Some(child),
+            None if is_data(start.0) || start.1 == 0 => Some(start.0),
+            None => behind(start.0),
+        };
+        let last = child(end).or_else(|| behind(end.0));
+        let mut whole: HashSet<Ref<Node>> = HashSet::new();
+        let (mut all, corner) = (Vec::new(), view.window().at);
+        let mut next = first;
+        while let Some(r) = next.filter(|_| next != last) {
+            let node = mem.get(r);
+            let is_inner = whole.contains(&node.parent());
+            if node.is_a(Kind::Element) && (is_inner || !ends.contains(&r)) {
+                whole.insert(r);
+                if !is_inner {
+                    all.extend(view.rects(r));
+                }
+            } else if matches!(node.kind(), Kind::Text | Kind::CDataSection) {
+                let from = if r == start.0 { start.1 } else { 0 };
+                let to = if r == end.0 { end.1 } else { u32::MAX };
+                all.extend(view.laid().text_rects(r, [from, to], corner, advances));
+            }
+            count += 1;
+            next = dom::after(mem, Ref::NONE, r).map(|next| next.0);
+        }
+        all
+    });
+    s.work.charge(count);
+    Ok(found?.unwrap_or_default())
+}
+
+/// The corner on the page of the box that `MouseEvent.layerX` of an event for this node counts from, if there is one.
+pub fn layer_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
+    let is_document = s.mem.get(r).is_a(Kind::Document);
+    let found = asked(s, r, |view| {
+        let scrolled = view.window().at.map(LayoutUnit::pixels);
+        if is_document {
+            return Some(scrolled);
+        }
+        if !view.is_shown(r) {
+            return None;
+        }
+        let is_layer = |r: &Ref<Node>| {
+            let style = view.style(*r);
+            let position = word(&style, "position");
+            let mut above = view.around(*r).map(|r| view.style(r));
+            let above = above.find(|style| word(style, "display") != "contents");
+            let is_item = above.is_some_and(|style| {
+                let display = word(&style, "display");
+                display.contains("flex") || display.contains("grid")
+            });
+            let has_level = position != "static" || is_item;
+            let is_out = matches!(position, "fixed" | "sticky");
+            let level = stacks(view.laid().store, &style, has_level, is_out);
+            position != "static" || level.is_some()
+        };
+        let own = |r| std::iter::once(r).chain(view.around(r));
+        let layer = own(r).filter(|r| view.is_shown(*r)).find(is_layer)?;
+        // Chrome 159 counts one in a line from the box around the line.
+        let at = view.rect(own(layer).find(|r| view.own(*r).is_some())?);
+        Some([0, 1].map(|axis| at[axis] + scrolled[axis]))
     })?;
     Ok(found.flatten())
 }

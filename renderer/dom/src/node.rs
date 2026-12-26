@@ -99,6 +99,9 @@ record! {
     pub struct Changes = 19 {
         gap: u16,
         count: u32,
+        /// How many of the changes were of children, attributes or text.
+        tree: u32,
+        gap2: u32,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
         row: [Value],
@@ -106,7 +109,7 @@ record! {
 }
 
 /// Changes a document remembers: the record fills its block, so a world copies one block for them however many it makes.
-const REMEMBERED: usize = 30;
+const REMEMBERED: usize = 29;
 
 /// DOM §4.4 Interface Node, nodeType.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -831,7 +834,7 @@ pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) 
         };
         mem.edit(r).set_own_cell(cell::ATTRIBUTES, held);
     }
-    Changes::note(mem, r);
+    Changes::note_tree(mem, r);
 }
 
 /// HTML §4.12.3 "template contents", none for another element.
@@ -1010,14 +1013,14 @@ pub fn set_data(mem: &mut Mem, r: Ref<Node>, data: Value) {
     let old = mem.get(r).data();
     observe::changes(mem, r, None, old);
     mem.edit(r).set_own_cell(cell::DATA, data);
-    Changes::note(mem, r);
+    Changes::note_tree(mem, r);
 }
 
 /// DOM §4.2.3 "insert", of a node without a parent, before `before`, a child of `parent`, or behind the last.
 pub fn insert(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>) {
     link(mem, parent, node, before);
     observe::added(mem, parent, node);
-    Changes::note(mem, parent);
+    Changes::note_tree(mem, parent);
 }
 
 /// `insert` for who notes the change and tells it: a step that inserts many nodes into one parent does it once.
@@ -1129,7 +1132,7 @@ pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
         Some(next) => mem.edit(next).set_own_cell(cell::PREVIOUS, value(previous)),
         None => mem.edit(parent).set_own_cell(cell::LAST, value(previous)),
     }
-    Changes::note(mem, parent);
+    Changes::note_tree(mem, parent);
 }
 
 /// The node behind `at` in the order of a walk over `root` and what is in it, children before siblings, and how many levels it
@@ -1225,12 +1228,24 @@ impl Changes {
         mem.edit(changes).watch = watch;
     }
 
-    /// Notes that the children, the attributes, the text or a state of `r` changed, or that what it shows was loaded.
+    /// Notes that a state of `r` changed, or that what it shows was loaded.
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
         changes.count = changes.count.wrapping_add(1);
         let at = changes.count as usize % changes.row.len();
         changes.row[at] = value(r);
+    }
+
+    /// Notes that the children, the attributes or the text of `r` changed.
+    pub fn note_tree(mem: &mut Mem, r: Ref<Node>) {
+        Changes::note(mem, r);
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        changes.tree = changes.tree.wrapping_add(1);
+    }
+
+    /// The number of the last change that `note_tree` noted.
+    pub fn of_tree(mem: &Mem, document: Ref<Node>) -> u32 {
+        mem.get(Changes::of(mem, document)).tree
     }
 
     /// The number of the document's last change.

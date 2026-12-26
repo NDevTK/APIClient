@@ -57,7 +57,8 @@ fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
     let mut goes = goes.iter();
     loop {
         let rest = pages.run(&mut world, &mut Work::new(1 << 20));
-        came.happened.extend(pages.happened(&mut world));
+        let noted = pages.happened(&mut world);
+        came.happened.extend(noted.into_iter().map(|of| of.what));
         match rest {
             Rest::Leaves(Leaves::To(asked)) => {
                 let sent = pages.sent(&world, asked);

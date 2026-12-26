@@ -15,7 +15,7 @@ use crate::step::Step;
 use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::source::is_attackers;
-use renderer_page::{Aim, Answer, Asked, Filter, Leaves, Pages, Reply, Sent, Use};
+use renderer_page::{Aim, Answer, Asked, Destination, Filter, Leaves, Pages, Reply, Sent, Use};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -45,6 +45,7 @@ impl Marks {
 /// A request for who drives the page.
 #[derive(Clone, Debug)]
 pub struct Ask {
+    /// What [`Sent::document`] and [`Sent::loads`] of later ones say for its document is one more than this, so that 0 is the page's own.
     pub number: u32,
     pub marks: Marks,
     pub sent: Rc<Sent>,
@@ -230,7 +231,8 @@ impl Explorer<'_> {
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
         let sent = self.pages.sent(&self.world, asked);
         if !leaves(&sent) {
-            self.pages.answer(&mut self.world, asked.id, Answer::Failed);
+            self.pages
+                .answer(&mut self.world, asked.id, 0, Answer::Failed);
             return true;
         }
         if self.serves(here, asked, &sent) {
@@ -254,7 +256,7 @@ impl Explorer<'_> {
             sent,
             asks.then_some((since, self.did.len())),
         );
-        if asks && !here.is_made_again() {
+        if asks && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             self.record(here, asked, entry);
         }
@@ -309,7 +311,7 @@ impl Explorer<'_> {
             ..Reply::default()
         };
         let answer = Answer::Reply(reply);
-        self.pages.answer(&mut self.world, asked.id, answer);
+        self.pages.answer(&mut self.world, asked.id, 0, answer);
         true
     }
 
@@ -427,8 +429,9 @@ impl Explorer<'_> {
         let Some(Came::Answer { answer, .. }) = came else {
             unreachable!("only an answer is given");
         };
-        let answer = answer.clone();
-        self.pages.answer(&mut self.world, given.open.id, answer);
+        let (answer, number) = (answer.clone(), given.open.entry + 1);
+        self.pages
+            .answer(&mut self.world, given.open.id, number, answer);
     }
 
     /// Whether the request at this place did not leave: a path that rests for it does so for good.
@@ -494,7 +497,10 @@ fn is_of_a_script(purpose: Use) -> bool {
 /// Whether a request is one that a server answers. Fetch §4.3 "scheme fetch" gives every other scheme but a few a network error, and
 /// an address that is none has one too.
 /// The browser answers a `data:` and a `blob:` one itself, of which nobody is told.
+/// Where a frame goes, who runs the page says of any address.
 fn leaves(sent: &Sent) -> bool {
     debug_assert!(!NOTHING.starts_with("http"), "an attack's image fails");
-    sent.address.starts_with("http:") || sent.address.starts_with("https:")
+    sent.destination == Destination::Frame
+        || sent.address.starts_with("http:")
+        || sent.address.starts_with("https:")
 }

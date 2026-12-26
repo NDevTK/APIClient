@@ -2,8 +2,8 @@
 
 use crate::images::Files;
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, End, Filter, Mode, Redirect, Request, Str,
-    ToHost, ToRenderer, Way,
+    Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
+    Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_solver::{Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent};
 use std::collections::HashMap;
@@ -11,10 +11,15 @@ use std::sync::Arc;
 
 /// A request that has no answer yet.
 struct Open {
+    /// The page that asked, and not its frame.
     document: Document,
-    /// Its number in the document's solver.
+    /// The document that asked, that or one of a frame.
+    asker: Document,
+    /// Its number in the page's solver.
     number: u32,
     is_image: bool,
+    is_frames: bool,
+    is_media: bool,
     /// The answer as far as it came.
     reply: Reply,
 }
@@ -24,7 +29,32 @@ pub struct Requests {
     open: HashMap<Request, Open>,
     /// Which each request of a document's solver became, by its number there. They stay, since a later record may name one.
     numbers: HashMap<(Document, u32), Request>,
+    /// The number that the zone gave the document of a frame, by the page and what the solver calls it (`Sent::document`).
+    frames: HashMap<(Document, u32), Document>,
+    /// Those whose documents are in other renderers, and of these the documents that asked, until no frame shows them.
+    far: HashMap<Request, Far>,
+    askers: HashMap<Request, Document>,
     files: Arc<Files>,
+}
+
+/// What is known of a document in another renderer.
+#[derive(Clone, Copy)]
+enum Far {
+    /// It is not loaded. Who waits for it, a page and its number there.
+    Loads(Option<(Document, u32)>),
+    /// It was, behind so many milliseconds.
+    Is(u32),
+}
+
+/// What a request comes to at once.
+pub enum Asks {
+    /// These messages ask for it.
+    Zone(Vec<ToHost>),
+    /// It is a wait for a document of another renderer, of which a message will come.
+    Waits,
+    Came(Came),
+    /// No message holds it, so it does not leave.
+    Unsaid,
 }
 
 impl Requests {
@@ -33,24 +63,63 @@ impl Requests {
             last: 0,
             open: HashMap::new(),
             numbers: HashMap::new(),
+            frames: HashMap::new(),
+            far: HashMap::new(),
+            askers: HashMap::new(),
             files,
         }
     }
 
-    /// The messages that ask for it, or none where a message does not hold it, and then it does not leave.
-    pub fn ask(&mut self, document: Document, ask: &Ask) -> Option<Vec<ToHost>> {
+    pub fn ask(&mut self, page: Document, ask: &Ask) -> Asks {
+        if let Some(number) = ask.sent.loads.checked_sub(1) {
+            let request = self.number(page, number);
+            let request = request.expect("a document that was asked for");
+            let far = self.far.get_mut(&request);
+            return match far.expect("a document that is in another renderer") {
+                Far::Is(took) => Asks::Came(is_loaded(*took)),
+                far => {
+                    *far = Far::Loads(Some((page, ask.number)));
+                    Asks::Waits
+                }
+            };
+        }
         let request = Request(self.last + 1);
-        let messages = asking(document, request, ask)?;
+        let document = self.document(page, ask.sent.document);
+        let Some(messages) = asking(document, request, ask) else {
+            return Asks::Unsaid;
+        };
         self.last += 1;
         let open = Open {
-            document,
+            document: page,
+            asker: document,
             number: ask.number,
             is_image: ask.sent.destination == For::Image,
+            is_frames: ask.sent.destination == For::Frame,
+            is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             reply: Reply::default(),
         };
         self.open.insert(request, open);
-        self.numbers.insert((document, ask.number), request);
-        Some(messages)
+        self.numbers.insert((page, ask.number), request);
+        Asks::Zone(messages)
+    }
+
+    /// The zone's number of a document, by what the solver of its page calls it.
+    pub fn document(&self, page: Document, number: u32) -> Document {
+        match number {
+            0 => page,
+            number => {
+                let found = self.frames.get(&(page, number));
+                *found.expect("the zone gave it one")
+            }
+        }
+    }
+
+    /// The message that no frame of the visit shows any more what a request led to in another renderer. None for one that did not leave,
+    /// whose document is in none.
+    pub fn gone(&mut self, page: Document, number: u32) -> Option<ToHost> {
+        let request = self.number(page, number - 1)?;
+        let document = self.askers.remove(&request)?;
+        Some(ToHost::FrameGone { document, request })
     }
 
     /// The zone's number of a request, or none for one that was never asked for.
@@ -100,15 +169,41 @@ impl Requests {
                 reply.body.extend_from_slice(&bytes);
                 None
             }
+            ToRenderer::FrameIs { request, document } => {
+                let open = self.open.get(&request).expect(OPEN);
+                let number = (open.document, open.number + 1);
+                self.frames.insert(number, document);
+                None
+            }
+            ToRenderer::FrameLoaded { request, took } => {
+                let was = self.far.insert(request, Far::Is(took));
+                match was.expect("a document that is in another renderer") {
+                    Far::Loads(waits) => {
+                        waits.map(|(document, number)| (document, number, is_loaded(took)))
+                    }
+                    Far::Is(_) => panic!("{request:?} was loaded before"),
+                }
+            }
             ToRenderer::Ended { request, end, took } => {
                 let open = self.open.remove(&request).expect(OPEN);
                 let answer = match end {
+                    End::Elsewhere => {
+                        self.far.insert(request, Far::Loads(None));
+                        self.askers.insert(request, open.asker);
+                        Answer::Elsewhere
+                    }
+                    // Which document the frame would have is not known, but that it has one is.
+                    End::Unsent if open.is_frames => {
+                        self.far.insert(request, Far::Is(0));
+                        Answer::Elsewhere
+                    }
                     End::Unsent => return Some((open.document, open.number, Came::Unsent)),
                     End::Failed => Answer::Failed,
                     End::Whole if open.is_image => match self.files.read(open.reply.body) {
                         Some((size, name)) => Answer::Image { size, name },
                         None => Answer::Failed,
                     },
+                    End::Whole if open.is_media => played(&open.reply),
                     End::Whole => Answer::Reply(open.reply),
                 };
                 let took = took.into();
@@ -116,6 +211,14 @@ impl Requests {
             }
             message => unreachable!("{message:?} is about no request"),
         }
+    }
+}
+
+/// What a wait for a document comes to.
+fn is_loaded(took: u32) -> Came {
+    Came::Answer {
+        answer: Answer::Elsewhere,
+        took: took.into(),
     }
 }
 
@@ -148,7 +251,23 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
         // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
         // end; until then what a page sends as it is left may not arrive.
         keepalive: _,
+        document: _,
+        frame,
+        loads: _,
     } = &*ask.sent;
+    let frame = match frame {
+        Some(of) => Some(FrameOf {
+            name: Str::new(&of.name[..])?,
+            sandbox: match &of.sandbox {
+                Some(words) => Some(Str::new(&words[..])?),
+                None => None,
+            },
+            allow: Str::new(&of.allow[..])?,
+            policy: Str::new(&of.policy[..])?,
+            replaces: of.replaces,
+        }),
+        None => None,
+    };
     let headers: Vec<_> = headers.iter().map(|of| (&of.0, bytes(&of.1))).collect();
     let size: usize = headers.iter().map(|of| of.0.len() + of.1.len()).sum();
     let count = body.as_ref().map_or(0, Vec::len);
@@ -169,6 +288,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             "same-origin" => Mode::SameOrigin,
             "no-cors" => Mode::NoCors,
             "cors" => Mode::Cors,
+            "navigate" => Mode::Navigate,
             mode => unreachable!("a page asks nothing with the mode {mode}"),
         },
         credentials: credentials_mode(credentials),
@@ -197,9 +317,12 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Font => Destination::Font,
             For::Track => Destination::Track,
             For::Frame => Destination::Frame,
+            For::Audio => Destination::Audio,
+            For::Video => Destination::Video,
             For::Document => unreachable!("a page leaves for a document"),
         },
         is_prefetch: *is_prefetch,
+        frame,
         integrity: Str::new(integrity)?,
         headers: u32::try_from(headers.len()).ok()?,
         bytes: body.as_ref().map(|_| count as u32),
@@ -225,4 +348,16 @@ pub fn credentials_mode(of: &str) -> Credentials {
         "include" => Credentials::Include,
         of => unreachable!("no credentials mode is {of}"),
     }
+}
+
+/// What a file of sound or video says of itself, or a failure for the answer of a server that has none.
+///
+/// Residual. Not covered: a file is read once all of it came, and all of it comes. The next diff builds: `Cancel` behind the bytes that say
+/// it, and the rest as it plays. Absence shows as: a page with a long video whose `loadedmetadata` comes late.
+fn played(reply: &Reply) -> Answer {
+    if !(200..300).contains(&reply.status) {
+        return Answer::Failed;
+    }
+    let facts = media::facts(&reply.body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
 }

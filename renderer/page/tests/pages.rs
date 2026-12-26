@@ -37,7 +37,7 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
-            Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+            Rest::Ask(asked) => pages.answer(&mut world, asked.id, 0, Answer::Failed),
             Rest::Waits { .. } | Rest::Missed(_) => {}
             Rest::Input => {
                 let parser = Pages::parser(&world);
@@ -219,7 +219,7 @@ fn a_request_says_what_of_its_address_is_unknown() {
                 let address = world.mem.get(of.request).address;
                 let text = text::whole(&store, &world.mem, address).to_string();
                 asked.push((text, text::has_parts(&store, &world.mem, address)));
-                pages.answer(&mut world, of.id, Answer::Failed);
+                pages.answer(&mut world, of.id, 0, Answer::Failed);
             }
             Rest::Missed(what) => missed.push(what),
             Rest::Done => break,

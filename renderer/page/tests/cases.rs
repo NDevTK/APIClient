@@ -3,6 +3,12 @@
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
+/// What a file of sound or video says of itself.
+fn media(body: &[u8]) -> Answer {
+    let facts = media::facts(body);
+    Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
+}
+
 use ahem::Ahem;
 use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
@@ -303,6 +309,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
+                        _ if sent.loads != 0 => Answer::Elsewhere,
+                        _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
                         Err(_)
                             if asked.purpose == Use::Fetch
@@ -327,13 +335,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             },
                             name: 1,
                         },
+                        Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
                             Answer::Reply(good(url, &kind_of(&address), source))
                         }
                     };
                     pages.pass(&mut world, passes);
-                    pages.answer(&mut world, asked.id, answer);
+                    pages.answer(&mut world, asked.id, asked.id, answer);
                 }
             }
             Rest::Done => {
@@ -537,6 +546,41 @@ fn fonts_are_ready_when_they_are_in_chrome() {
 #[test]
 fn caches_keep_what_they_do_in_chrome() {
     check("caches");
+}
+
+#[test]
+fn keys_do_what_they_do_in_chrome() {
+    check("ciphers");
+}
+
+#[test]
+fn keys_of_two_parts_do_what_they_do_in_chrome() {
+    check("curves");
+}
+
+#[test]
+fn media_say_what_they_do_in_chrome() {
+    check("media");
+}
+
+#[test]
+fn expressions_find_what_they_do_in_chrome() {
+    check("xpath");
+}
+
+#[test]
+fn events_say_where_they_are_in_a_layer_as_in_chrome() {
+    check("layer");
+}
+
+#[test]
+fn a_part_of_a_text_has_the_place_that_it_has_in_chrome() {
+    check("places");
+}
+
+#[test]
+fn a_point_is_beside_the_letter_that_it_is_in_chrome() {
+    check("caret");
 }
 
 #[test]

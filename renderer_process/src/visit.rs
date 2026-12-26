@@ -8,7 +8,7 @@ use apiclient_messages::visit::{
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
     Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
-    Keys, Left, Pointer, Sent, Typed, Visit, Window,
+    Keys, Left, Noted, Pointer, Sent, Typed, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -150,14 +150,32 @@ fn points(of: &told::Pointer) -> Pointer {
     }
 }
 
-/// What the page did at this moment, or none where it is longer than there may be.
-pub fn did((at, did): (f64, Done)) -> Option<Long> {
-    let did = match did {
-        Done::Here(of) => happened(of),
-        Done::Left(of) => left(of),
+/// What is said of a document, by the solver's number for it.
+pub enum Told {
+    /// None for what is longer than there may be.
+    Did(u32, Option<Box<Long>>),
+    /// No frame shows any more what the request of this number led to.
+    Gone(u32),
+}
+
+/// What the page did at this moment.
+pub fn did((at, did): (f64, Done)) -> Told {
+    let (document, did) = match did {
+        Done::Here(Noted {
+            what: Happened::FrameGone(number),
+            ..
+        }) => return Told::Gone(number),
+        Done::Here(of) => (of.document, happened(of.what)),
+        Done::Left(of) => {
+            let document = match &of {
+                Left::To { sent, .. } => sent.document,
+                _ => 0,
+            };
+            (document, left(of))
+        }
     };
     let at = at as u32;
-    did.map(|did| Long::Did { at, did })
+    Told::Did(document, did.map(|did| Box::new(Long::Did { at, did })))
 }
 
 fn happened(of: Happened) -> Option<Did> {
@@ -199,6 +217,7 @@ fn happened(of: Happened) -> Option<Did> {
             key: maybe(key)?,
             value: maybe(value)?,
         },
+        Happened::FrameGone(_) => unreachable!("it has a message of its own"),
     })
 }
 

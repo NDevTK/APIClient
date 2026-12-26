@@ -153,6 +153,9 @@ fn server(asked: &Asked) -> Answer {
     if asked.way.forced || asked.way.pinned {
         return Answer::Unsent;
     }
+    if asked.frame.is_some() && !asked.address.starts_with("http://page.test/") {
+        return Answer::Elsewhere;
+    }
     let address = asked
         .address
         .split(['?', '#'])
@@ -208,7 +211,14 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 said.threw.push(what.to_string());
             }
             Event::Asked(asked) if asked.document.0 == number => {
-                heard.renderer.answer(asked.request, server(&asked), 5);
+                let answer = server(&asked);
+                let is_far = answer == Answer::Elsewhere;
+                heard.renderer.answer(&asked, answer, 5);
+                if is_far {
+                    let request = asked.request;
+                    let loaded = ToRenderer::FrameLoaded { request, took: 0 };
+                    heard.renderer.say(&loaded);
+                }
                 said.asked.push(*asked);
             }
             Event::Long(document, long) if document.0 == number => match *long {
@@ -813,6 +823,7 @@ fn stand_in(mode: &str) -> ! {
             redirect: Redirect::Follow,
             destination: Destination::None,
             is_prefetch: false,
+            frame: None,
             integrity: Str::new("").expect("short"),
             headers,
             bytes,

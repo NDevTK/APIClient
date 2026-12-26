@@ -72,7 +72,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
             Rest::Script(Script::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
-            Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+            Rest::Ask(asked) => pages.answer(&mut world, asked.id, 0, Answer::Failed),
             Rest::Waits { .. } => {}
             Rest::Fired(_) => return true,
             Rest::Done => return false,

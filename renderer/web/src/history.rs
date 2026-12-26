@@ -372,7 +372,7 @@ fn entered(s: &mut Step<'_, '_>, how: How, state: Ref<Row>) {
         state,
         how,
     };
-    visit::happened(s.interpreter, || entry);
+    visit::happened(s.interpreter, s.mem, || entry);
 }
 
 /// The task that goes as many entries on as the number in `A` says: §7.4.4.3 "apply the traverse history step".

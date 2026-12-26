@@ -223,7 +223,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 _ => need!(view::on_top(s, act.at)),
             };
             if let Some((_, cursor)) = found {
-                happened(s.interpreter, || Happened::Cursor(cursor));
+                happened(s.interpreter, s.mem, || Happened::Cursor(cursor));
             }
             let found = found.map(|found| found.0);
             let mut plan = Plan {

@@ -30,7 +30,7 @@ pub use network::{Ask, Came, Left, Marks};
 pub use person::{Input, Typed};
 pub use renderer_page::picture::Picture;
 pub use renderer_page::{
-    Act, Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Keys,
+    Act, Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Keys, Noted,
     Pointer, Reply, Sent, Visit, Window,
 };
 pub use step::{Key, Step};

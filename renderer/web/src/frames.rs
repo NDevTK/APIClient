@@ -5,9 +5,8 @@
 //! The window of a frame is made when something first asks for it: nothing of an `about:blank` that nobody looks at can be told from
 //! its absence.
 //!
-//! Residual. Not covered: a document of another origin, or one that `sandbox` gives an opaque one: it is not asked for, and its frame says
-//! `load` at once. The next diff builds: the message by which the host opens it in another process. Absence shows as: no request for the
-//! document of an embedded player, and a page whose `event.source` of one never comes.
+//! A document of another origin, or one that `sandbox` gives an origin of its own, is in another renderer: who runs the page says so as it is
+//! asked for, and again once it is loaded.
 //!
 //! Residual. Not covered: `beforeunload` of a frame that navigates and `pagehide` of one whose container goes, `frame` of a frameset,
 //! `object` and `embed`. The next diff builds: the containers, by the same functions. Absence shows as: a frame whose `pagehide` listener
@@ -30,6 +29,7 @@ use crate::request::{self, Aim, Request, Use};
 use crate::scan;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
+use crate::visit::{self, Happened};
 use crate::window::{self, Window};
 use renderer_base::{Text, Work};
 use renderer_dom::node::{self, Changes, Node};
@@ -43,7 +43,6 @@ use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use url::Url;
 
 record! {
     /// HTML §7.3.1 "navigable".
@@ -52,10 +51,13 @@ record! {
         is_initial: u16,
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
-        /// `COMES` before it shows a document that no script here sees, and `FAR` from then on.
+        /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such.
         is_far: u32,
         /// How far who runs the page is with the document: its own `Phase`.
         pub phase: u32,
+        /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
+        pub shown: u32,
+        comes: u32,
         /// Its container, or none for the page's own.
         pub element: Ref<Node>,
         /// That of its window, or none before something asked for it.
@@ -93,6 +95,12 @@ pub fn top(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
 /// The one whose realm runs.
 pub fn current(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
     mem.get(window::window(interpreter, mem)).frame
+}
+
+/// The number of the document whose realm runs: that which who runs the page gave with the answer that it came with, or of the document
+/// that made it for one that no answer brought, and 0 for the page's own.
+pub fn number(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
+    mem.get(current(interpreter, mem)).shown
 }
 
 pub fn is_top(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
@@ -250,7 +258,7 @@ pub fn step_in<R>(
 
 /// The WindowProxy of a frame.
 pub fn global(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) -> Value {
-    if mem.get(frame).proxy.is_none() && mem.get(frame).is_far == FAR {
+    if mem.get(frame).proxy.is_none() && mem.get(frame).is_far & FAR != 0 {
         let proxy = remote::window(interpreter, mem, frame, None);
         mem.edit(frame).proxy = proxy;
     }
@@ -379,7 +387,17 @@ fn forget(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     if let Some(realm) = mem.get(frame).realm.some() {
         drop_requests(interpreter, mem, realm);
     }
+    leaves_far(interpreter, mem, frame);
     is_there(interpreter, mem, frame);
+}
+
+/// What the frame showed from another renderer is for nobody any more.
+fn leaves_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let of = mem.edit(frame);
+    if of.is_far & FAR != 0 && of.shown != 0 {
+        let shown = std::mem::take(&mut of.shown);
+        visit::happened(interpreter, mem, || Happened::FrameGone(shown));
+    }
 }
 
 /// Its navigation that is under way ends.
@@ -426,8 +444,9 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
         mem.edit(site).frames = others;
         forget(interpreter, mem, old);
     }
+    let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
-    (new.element, new.is_initial) = (r, 1);
+    (new.element, new.is_initial, new.shown) = (r, 1, shown);
     let frames = mem.get(site).frames.push(mem, value(frame));
     mem.edit(site).frames = frames;
     match goal(interpreter, mem, r) {
@@ -502,17 +521,19 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
     match goal {
         Goal::Text(text) => {
             cancel(interpreter, mem, frame);
-            if is_alone(interpreter, mem, element) {
-                return is_elsewhere(interpreter, mem, frame);
-            }
             let address = Value::name(interpreter.store.name("about:srcdoc").0);
-            show(interpreter, mem, frame, address, text);
+            if is_apart(interpreter, mem, element) {
+                let aim = aim_of(interpreter, mem, element);
+                let r = history::request(interpreter, mem, address, &aim);
+                let text = body::encoded(interpreter.store, mem, text);
+                mem.edit(r).body = text;
+                return asks(interpreter, mem, frame, r);
+            }
+            let number = number(interpreter, mem);
+            show(interpreter, mem, frame, (address, text), number);
         }
         Goal::Address(to) => {
-            let aim = Aim {
-                replaces: true,
-                ..Aim::default()
-            };
+            let aim = aim_of(interpreter, mem, element);
             let r = history::request(interpreter, mem, to, &aim);
             if image::is_lazy(interpreter, mem, element) {
                 mem.edit(r).element = element;
@@ -529,6 +550,17 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
             }
             departs(interpreter, mem, frame, r);
         }
+    }
+}
+
+/// What its container says of the document that the attributes of it lead to.
+fn aim_of(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> Aim {
+    let policy = attribute_of(interpreter, mem, element, "referrerpolicy");
+    let policy = policy.map(|of| text::whole(interpreter.store, mem, of).to_string());
+    Aim {
+        replaces: true,
+        policy: policy.unwrap_or_default(),
+        ..Aim::default()
     }
 }
 
@@ -567,33 +599,68 @@ pub fn told(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`: the one that is there hears of
-/// it first.
+/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, or one that is not in this
+/// renderer: the one that is there hears of it first.
 pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let (frame, address, text) = (at(s.at(A)), s.at(B), s.at(C));
-    if !is_alive(s.mem, frame) {
+    let of = s.mem.get(frame);
+    // Another one may have been chosen meanwhile.
+    let is_meant = (address == Value::HOLE) == (of.is_far & COMES != 0);
+    if !is_meant || !is_alive(s.mem, frame) {
         return Next::Return(Value::UNDEFINED);
     }
-    let of = s.mem.get(frame);
     let is_told = s.stage() != 0 || of.is_initial != 0;
     if let Some(realm) = of.realm.some().filter(|_| !is_told) {
         let hide = Value::int(web(s.interpreter.store).hide.number());
         return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, 1);
     }
-    commit(s.interpreter, s.mem, frame, address, text);
+    if address != Value::HOLE {
+        commit(s.interpreter, s.mem, frame, address, text);
+        return Next::Return(Value::UNDEFINED);
+    }
+    goes_far(s.interpreter, s.mem, frame);
+    let number = s.mem.get(frame).shown;
+    if number == 0 {
+        // Nothing came, and no one says when that is loaded.
+        return s.run_last(web(s.interpreter.store).frame_loads, [value(frame)]);
+    }
+    let how = request::How {
+        mode: request::How::NAVIGATE,
+        ..request::How::FETCH
+    };
+    let empty = Value::name(Name::EMPTY.0);
+    let r = Request::new(s.interpreter, s.mem, empty, how);
+    let element = s.mem.get(frame).element;
+    let of = s.mem.edit(r);
+    of.set_purpose(Use::FrameLoads);
+    (of.element, of.number) = (element, number);
+    s.mem.edit(frame).request = r;
+    request::ask(s.interpreter, s.mem, r);
     Next::Return(Value::UNDEFINED)
 }
 
-/// Queues that task among those of the window that runs.
+/// Queues that task among those of the window that runs, for a document of this renderer that has this number.
 fn show(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
-    address: Value,
-    text: Value,
+    (address, text): (Value, Value),
+    number: u32,
 ) {
+    let of = mem.edit(frame);
+    (of.comes, of.is_far) = (number, of.is_far & !COMES);
     let machine = web(interpreter.store).frame_shows;
     tasks::queue(interpreter, mem, machine, [value(frame), address, text]);
+}
+
+/// The document that another renderer has is loaded, as the container is to say.
+pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let frame = of_element(interpreter, mem, mem.get(r).element);
+    if let Some(frame) = frame.filter(|frame| mem.get(*frame).request == r) {
+        mem.edit(frame).request = Ref::NONE;
+        let machine = web(interpreter.store).frame_loads;
+        tasks::queue(interpreter, mem, machine, [value(frame)]);
+    }
 }
 
 /// §7.3.1.7 "choose a navigable": the frame of this name that is there, as the window that runs sees it. None is a new one.
@@ -623,12 +690,13 @@ pub fn navigate(
     delays(mem, frame);
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
-    let (element, to) = (mem.get(frame).element, mem.get(r).address);
+    let to = mem.get(r).address;
     within(interpreter, mem, realm, |interpreter, mem| {
         let store: &Store = interpreter.store;
         let whole = text::whole(store, mem, to).to_string();
         if whole.starts_with("about:") {
-            return show(interpreter, mem, frame, to, Value::name(Name::EMPTY.0));
+            let (empty, number) = (Value::name(Name::EMPTY.0), number(interpreter, mem));
+            return show(interpreter, mem, frame, (to, empty), number);
         }
         if whole.starts_with("javascript:") {
             // It runs in the window that it goes to, which this makes.
@@ -638,33 +706,38 @@ pub fn navigate(
             });
             return;
         }
-        let is_near = Url::parse(&whole, None).is_some_and(|url| {
-            let own = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
-            url.origin().to_string() == own && own != "null"
-        });
-        if !is_near || is_alone(interpreter, mem, element) {
-            return is_elsewhere(interpreter, mem, frame);
-        }
-        let own = interpreter.realm;
-        let of = mem.edit(r);
-        (of.element, of.realm) = (element, own);
-        of.set_purpose(Use::Frame);
-        let how = request::How {
-            mode: request::How::SAME_ORIGIN,
-            credentials: 1,
-            cache: 0,
-            redirect: 0,
-        };
-        Request::set_how(mem, r, how);
-        mem.edit(frame).request = r;
-        request::ask(interpreter, mem, r);
+        asks(interpreter, mem, frame, r);
     });
+}
+
+/// Asks for the next document of the frame, whose container is in the window that runs. Who runs the page says whether it is one of this
+/// renderer.
+fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: Ref<Request>) {
+    let store: &Store = interpreter.store;
+    let mut aim = Aim::of(store, mem, r);
+    aim.window = target_name(interpreter, mem, frame);
+    aim.give(store, mem, r);
+    let (own, element) = (interpreter.realm, mem.get(frame).element);
+    let of = mem.edit(r);
+    (of.element, of.realm) = (element, own);
+    of.set_purpose(Use::Frame);
+    let how = request::How {
+        mode: request::How::NAVIGATE,
+        credentials: 2,
+        cache: 0,
+        redirect: 0,
+    };
+    Request::set_how(mem, r, how);
+    mem.edit(frame).request = r;
+    request::ask(interpreter, mem, r);
 }
 
 /// What the frame showed is gone, and its window is one that no script here sees into.
 fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
     (of.is_far, of.is_initial, of.parser) = (FAR, 0, Ref::NONE);
+    of.shown = of.comes;
     let old = std::mem::take(&mut of.realm).some();
     if let Some(proxy) = mem.get(frame).proxy.some() {
         let new = remote::window(interpreter, mem, frame, Some(proxy));
@@ -675,22 +748,27 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     }
 }
 
-/// HTML §7.1.5 Sandboxing: whether the documents of the container have an origin that is no one else's.
-fn is_alone(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
+/// HTML §7.1.5 Sandboxing: whether documents have an origin that is no one else's by these words of `sandbox`.
+pub fn is_alone(sandbox: &str) -> bool {
+    let mut words = sandbox.split_ascii_whitespace();
+    !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
+}
+
+/// Whether those of the container do.
+fn is_apart(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
     let words = attribute_of(interpreter, mem, element, "sandbox");
     words.is_some_and(|words| {
         let words = text::whole(interpreter.store, mem, words).to_string();
-        let mut words = words.split_ascii_whitespace();
-        !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
+        is_alone(&words)
     })
 }
 
-/// The frame shows a document that is none of this world, or none at all.
-fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+/// The frame is to show the document of this number, which another renderer has, or with 0 none at all.
+fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, number: u32) {
     let of = mem.edit(frame);
-    of.is_far = of.is_far.max(COMES);
-    let machine = web(interpreter.store).frame_loads;
-    tasks::queue(interpreter, mem, machine, [value(frame)]);
+    (of.comes, of.is_far) = (number, of.is_far | COMES);
+    let given = [value(frame), Value::HOLE, Value::HOLE];
+    tasks::queue(interpreter, mem, web(interpreter.store).frame_shows, given);
 }
 
 /// §7.4.6 "load a document" of what came, in the realm around the frame.
@@ -707,9 +785,12 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
         return;
     }
     mem.edit(frame).request = Ref::NONE;
-    let store: &Store = interpreter.store;
+    let (store, number): (&Store, _) = (interpreter.store, mem.get(r).number);
+    if answer == Value::TRUE {
+        return is_elsewhere(interpreter, mem, frame, number);
+    }
     if answer == Value::NULL || body::refuses_frames(store, mem, body::of(answer)) {
-        return is_elsewhere(interpreter, mem, frame);
+        return is_elsewhere(interpreter, mem, frame, 0);
     }
     let reply = body::of(answer);
     // §7.4.2.2: nothing comes of these.
@@ -735,7 +816,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     };
     // Where a redirect led is where the document is; what the page asked for is told as it wrote it.
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
-    show(interpreter, mem, frame, to, text);
+    show(interpreter, mem, frame, (to, text), number);
 }
 
 /// Another document takes the place of the one that the frame shows, with this text for its parser.
@@ -746,7 +827,10 @@ pub fn commit(
     address: Value,
     text: Value,
 ) {
-    let is_kept = mem.get(frame).is_initial != 0;
+    leaves_far(interpreter, mem, frame);
+    let of = mem.edit(frame);
+    of.shown = of.comes;
+    let is_kept = of.is_initial != 0;
     match mem.get(frame).realm.some() {
         Some(realm) if is_kept => {
             let around = around(mem, frame).expect("a frame that is alive has a window around it");
@@ -850,24 +934,7 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
 /// §4.8.5 "iframe load event steps" for the frame in `A`, a task of the document around it.
 pub fn loads(s: &mut Step<'_, '_>) -> Next {
     let frame = at(s.at(A));
-    const LEAVES: i32 = 2;
     if s.stage() == 0 && is_alive(s.mem, frame) {
-        // The document that is there hears of it first.
-        let of = s.mem.get(frame);
-        let old = of
-            .realm
-            .some()
-            .filter(|_| of.is_far == COMES && of.is_initial == 0);
-        if let Some(realm) = old {
-            let hide = Value::int(web(s.interpreter.store).hide.number());
-            return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, LEAVES);
-        }
-        return s.to(LEAVES);
-    }
-    if s.stage() == LEAVES && is_alive(s.mem, frame) {
-        if s.mem.get(frame).is_far == COMES {
-            goes_far(s.interpreter, s.mem, frame);
-        }
         let element = Value::object(s.mem.get(frame).element);
         let kind = Value::name(s.interpreter.store.name("load").0);
         return s.run(web(s.interpreter.store).fire, [element, kind], OWN, 1);
@@ -970,7 +1037,7 @@ pub const CONTAINER: &[Built] = &[
 fn document(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let r = call.this_node();
     let frame = of_element(call.interpreter, call.mem, r);
-    let Some(frame) = frame.filter(|frame| call.mem.get(*frame).is_far != FAR) else {
+    let Some(frame) = frame.filter(|frame| call.mem.get(*frame).is_far & FAR == 0) else {
         return Ok(Value::NULL);
     };
     let realm = realm(call.interpreter, call.mem, frame);

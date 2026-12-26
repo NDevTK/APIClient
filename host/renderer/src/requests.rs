@@ -3,8 +3,8 @@
 
 use crate::Broken;
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, End, Filter, Mode, Redirect, Request, Str,
-    ToHost, ToRenderer, Way,
+    Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
+    Request, Str, ToHost, ToRenderer, Way,
 };
 
 /// What a page asks for, as its renderer says it.
@@ -23,6 +23,8 @@ pub struct Asked {
     pub redirect: Redirect,
     pub destination: Destination,
     pub is_prefetch: bool,
+    /// Of a request for a frame's document alone, which has the mode "navigate".
+    pub frame: Option<FrameOf>,
     pub integrity: String,
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
@@ -54,6 +56,7 @@ impl Asking {
             redirect,
             destination,
             is_prefetch,
+            frame,
             integrity,
             headers,
             bytes,
@@ -62,7 +65,9 @@ impl Asking {
             unreachable!("only an Ask begins a request");
         };
         let count = bytes.unwrap_or(0) as usize;
-        if count > Request::BODY {
+        let is_frames = destination == Destination::Frame;
+        let is_one = is_frames == frame.is_some() && is_frames == (mode == Mode::Navigate);
+        if count > Request::BODY || !is_one {
             return Err(Broken::Request(request));
         }
         Ok(Asking {
@@ -79,6 +84,7 @@ impl Asking {
                 redirect,
                 destination,
                 is_prefetch,
+                frame,
                 integrity: integrity.to_string(),
                 headers: Vec::new(),
                 body: bytes.map(|_| Vec::new()),
@@ -123,10 +129,6 @@ impl Asking {
         self.headers == 0 && self.bytes == 0
     }
 
-    pub fn request(&self) -> Request {
-        self.asked.request
-    }
-
     pub fn whole(self) -> Asked {
         self.asked
     }
@@ -138,6 +140,8 @@ pub enum Answer {
     Reply(Reply),
     Failed,
     Unsent,
+    /// The document of a frame is in another renderer.
+    Elsewhere,
 }
 
 /// What the zone lets a page have of a response.
@@ -161,6 +165,7 @@ pub(crate) fn messages(request: Request, answer: Answer, took: u32) -> Vec<ToRen
     let end = match answer {
         Answer::Failed => End::Failed,
         Answer::Unsent => End::Unsent,
+        Answer::Elsewhere => End::Elsewhere,
         Answer::Reply(reply) => match told(request, reply) {
             Some(mut messages) => {
                 messages.push(ended(request, End::Whole, took));

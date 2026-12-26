@@ -5,7 +5,7 @@ use crate::animation;
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::visit::Happened;
+use crate::visit::Noted;
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
     platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
@@ -205,6 +205,11 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
+    /// `subtle_params::normalize`, and those of `subtle_work`.
+    pub normalize: Machine,
+    pub hashes: Machine,
+    pub ciphers: Machine,
+    pub derives: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
     /// `cookie::read`.
@@ -233,6 +238,8 @@ pub struct Web {
     pub fail_request: Machine,
     pub tell_abort: Machine,
     pub proceed: Machine,
+    /// `player::run`.
+    pub player: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
     /// `image::decode`.
@@ -311,7 +318,7 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
-    pub happened: Vec<Happened>,
+    pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
     pub html: Html,
@@ -321,6 +328,8 @@ pub struct Thread {
     pub request: Name,
     /// The key under which an element keeps its `image::Loader`.
     pub image: Name,
+    /// The key under which a video or a sound keeps its `player::Player`.
+    pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
     /// What texts are measured with: none where who runs the page gave none.
@@ -331,6 +340,8 @@ pub struct Thread {
     pub has_measured: bool,
     pub handlers: handler::Names,
     pub queries: Queries,
+    /// Those read as XPath expressions.
+    pub xpaths: crate::xpath::Programs,
     pub styles: Blocks,
     pub sheets: sheets::Read,
 }
@@ -900,6 +911,10 @@ pub fn tables() -> Tables {
     let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
     let lock_released = machine(&mut tables, "lock_released", 0, crate::locks::released);
     let lock_settles = machine(&mut tables, "lock_settles", 0, crate::locks::settles);
+    let normalize = machine(&mut tables, "normalize", 4, crate::subtle_params::normalize);
+    let hashes = machine(&mut tables, "hashes", 3, crate::subtle_work::hashes);
+    let ciphers = machine(&mut tables, "ciphers", 2, crate::subtle_work::ciphers);
+    let derives = machine(&mut tables, "derives", 6, crate::subtle_work::derives);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
@@ -941,6 +956,7 @@ pub fn tables() -> Tables {
         crate::indexed_db::transaction::tell_abort,
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let player = machine(&mut tables, "player", 2, crate::player::run);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
@@ -1080,8 +1096,13 @@ pub fn tables() -> Tables {
         range_contents,
         range_insert,
         clone_node,
+        player,
         image_updates,
         decode,
+        normalize,
+        hashes,
+        ciphers,
+        derives,
         cache_came,
         cookies_read,
         calls_back,
@@ -1160,12 +1181,14 @@ pub fn tables() -> Tables {
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
             image: platform::own_name(store, "image"),
+            player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             images: None,
             has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
+            xpaths: crate::xpath::Programs::default(),
             styles: Blocks::default(),
             sheets: sheets::Read::default(),
         })

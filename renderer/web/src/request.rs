@@ -14,6 +14,7 @@ use crate::links;
 use crate::member::{Thread, web};
 use crate::mime::Mime;
 use crate::module;
+use crate::player;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
@@ -27,7 +28,7 @@ use renderer_js::object::{Row, tag};
 use renderer_js::realm::Realm;
 use renderer_js::store::Store;
 use renderer_js::text;
-use url::percent;
+use url::{Url, percent};
 
 record! {
     pub struct Request = 49 {
@@ -35,6 +36,10 @@ record! {
         purpose: u16,
         /// The number that its answer names, or 0 for one that was not sent.
         pub id: u32,
+        /// The number that who runs the page gave it with its answer, from 1 on, and that of the document that asked: see
+        /// `frames::number`.
+        pub number: u32,
+        pub document: u32,
         /// The realm that asked, in which its answer is taken.
         pub realm: Ref<Realm>,
         /// The element that asked, or none.
@@ -76,8 +81,8 @@ record! {
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
         aim: Value,
-        /// The answer: a hole before it, null for a failure, else the `Row` of an image (`image`) or a `Reply`. False: nobody
-        /// waits for it any more.
+        /// The answer: a hole before it, null for a failure, else the `Row` of an image (`image`) or a `Reply`. True for
+        /// a document that is not in this renderer, and for one there that is loaded. False: nobody waits for it any more.
         pub answer: Value,
     }
 }
@@ -111,6 +116,8 @@ pub enum Use {
     Navigation,
     /// The same for the place of a document in a frame, which is the request's element.
     Frame,
+    /// No request: a document that another renderer shows in a frame, of which who runs the page says when it is loaded.
+    FrameLoads,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
     /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
@@ -123,9 +130,13 @@ pub enum Use {
     /// What only a preload asks for as yet.
     Font,
     Track,
+    /// HTML §4.8.11.5 "resource fetch algorithm", of a video or a sound.
+    Media,
+    /// No request: a video that plays by itself once it is in view, which `rendering::waits_near` waits for.
+    Shown,
 }
 
-const USES: [Use; 20] = [
+const USES: [Use; 23] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -139,6 +150,7 @@ const USES: [Use; 20] = [
     Use::TextModule,
     Use::Navigation,
     Use::Frame,
+    Use::FrameLoads,
     Use::Fetch,
     Use::Exchange,
     Use::Pauses,
@@ -146,6 +158,8 @@ const USES: [Use; 20] = [
     Use::Prefetch,
     Use::Font,
     Use::Track,
+    Use::Media,
+    Use::Shown,
 ];
 
 impl Use {
@@ -190,6 +204,7 @@ pub const REDIRECTS: [&str; 3] = ["follow", "error", "manual"];
 
 impl How {
     pub const SAME_ORIGIN: u8 = 1;
+    pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
     /// What `fetch()` begins with.
@@ -255,6 +270,7 @@ impl Request {
     ) -> Ref<Request> {
         let headers = Headers::new(mem, Guard::Request, List::default());
         let empty = Value::name(renderer_js::store::Name::EMPTY.0);
+        let document = frames::number(interpreter, mem);
         let (r, new) = mem.make::<Request>(0);
         (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
@@ -263,6 +279,7 @@ impl Request {
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
         new.realm = interpreter.realm;
+        new.document = document;
         r
     }
 
@@ -518,7 +535,10 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let address = text::whole(interpreter.store, mem, of.address).to_string();
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
     let is_image = matches!(purpose, Use::Image | Use::LazyImage);
-    if !(is_blob || is_data) || purpose == Use::Navigation {
+    // The document of a `data:` address has an origin of its own, and so is none for a frame here.
+    let is_away =
+        matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
+    if !(is_blob || is_data) || is_away {
         return None;
     }
     let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
@@ -611,8 +631,19 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     }
 }
 
+/// Who runs the page names it so: a document that it brings has that number.
+pub fn numbered(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, number: u32) {
+    let all = mem.get(window::site(interpreter, mem)).requests;
+    let me = all.get(mem, id - 1);
+    let me = me.expect("an answer names a request that was made");
+    let of = mem.edit(request(me));
+    if of.purpose() != Use::FrameLoads {
+        of.number = number;
+    }
+}
+
 /// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
-/// null.
+/// null. The document of a frame that is in another renderer: with true.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
     let found = mem.get(window::site(interpreter, mem)).requests;
     let me = found.get(mem, id - 1);
@@ -659,7 +690,13 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
+        Use::Navigation | Use::Beacon | Use::Shown => {
+            unreachable!("nothing waits for its answer")
+        }
+        Use::Media => {
+            mem.edit(r).answer = answer;
+            player::answered(interpreter, mem, r);
+        }
         Use::Font if mem.get(r).promise != Value::HOLE => {
             mem.edit(r).answer = answer;
             let is_good = is_good(mem, r, answer) && fonts::is_one(interpreter.store, mem, answer);
@@ -686,6 +723,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         Use::Frame => {
             mem.edit(r).answer = answer;
             frames::answered(interpreter, mem, r);
+        }
+        Use::FrameLoads => {
+            mem.edit(r).answer = answer;
+            frames::is_loaded(interpreter, mem, r);
         }
         Use::Style | Use::BlockingStyle => {
             sheets::answered(interpreter, mem, r, answer);
@@ -732,6 +773,8 @@ pub enum Destination {
     Track,
     Document,
     Frame,
+    Audio,
+    Video,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -751,9 +794,59 @@ pub struct Sent {
     pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
     pub keepalive: bool,
+    /// The number of the document that asks: see `frames::number`.
+    pub document: u32,
+    /// Of the document of a frame.
+    pub frame: Option<FrameOf>,
+    /// The number of the request for a document that another renderer has, where nothing is asked for but when that is loaded: 0 for a
+    /// request.
+    pub loads: u32,
+}
+
+/// What the container of a frame and its navigation say of the document that comes: HTML §7.4.2.2 "navigate".
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct FrameOf {
+    /// §7.3.1 "target name".
+    pub name: String,
+    /// The attributes `sandbox`, if it has one, and `allow`.
+    pub sandbox: Option<String>,
+    pub allow: String,
+    /// The referrer policy that the element or the link states, or nothing.
+    pub policy: String,
+    pub replaces: bool,
+}
+
+impl FrameOf {
+    fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
+        let (store, element) = (interpreter.store, mem.get(r).element);
+        let attribute = |name| {
+            let v = script::attribute_of(interpreter, mem, element, name)?;
+            Some(text::whole(store, mem, v).to_string())
+        };
+        let aim = Aim::of(store, mem, r);
+        FrameOf {
+            name: aim.window,
+            sandbox: attribute("sandbox"),
+            allow: attribute("allow").unwrap_or_default(),
+            policy: aim.policy,
+            replaces: aim.replaces,
+        }
+    }
 }
 
 impl Sent {
+    /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
+    /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
+    pub fn is_far(&self, page: &str) -> bool {
+        let sandbox = self.frame.as_ref().and_then(|of| of.sandbox.as_deref());
+        let origin = |address: &str| {
+            let url = Url::parse(address, None)?;
+            Some(url.origin().to_string()).filter(|origin| origin != "null")
+        };
+        let own = origin(&self.address);
+        sandbox.is_some_and(frames::is_alone) || own.is_none() || own != origin(page)
+    }
+
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
         let (store, of) = (interpreter.store, mem.get(r));
         let text = |v| text::whole(store, mem, v).to_string();
@@ -769,6 +862,12 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
+            document: of.document,
+            frame: (of.purpose() == Use::Frame).then(|| FrameOf::of(interpreter, mem, r)),
+            loads: match of.purpose() {
+                Use::FrameLoads => of.number,
+                _ => 0,
+            },
             is_prefetch: of.purpose() == Use::Prefetch,
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
@@ -781,7 +880,9 @@ impl Sent {
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,
-                Use::Frame => Destination::Frame,
+                Use::Frame | Use::FrameLoads => Destination::Frame,
+                Use::Media if player::is_video(mem, of.element) => Destination::Video,
+                Use::Media => Destination::Audio,
                 _ => Destination::Script,
             },
         }
@@ -812,6 +913,19 @@ impl Parts {
         }
     }
 }
+
+/// What a file of sound or video says of itself, as `answer` takes it: its width and height, and at `LENGTH` how many seconds it has. None
+/// for a file that is none.
+pub fn media(mem: &mut Mem, facts: Option<([u32; 2], f64)>) -> Value {
+    let mut all = List::default();
+    if let Some(([width, height], length)) = facts {
+        let facts = [width.into(), height.into(), length].map(Value::number);
+        all = all.extend(mem, facts);
+    }
+    Row::value(Row::of(mem, all))
+}
+
+pub const LENGTH: u32 = 2;
 
 /// The value of an image as `answer` takes it: its size, and the number that who draws the page knows it by.
 pub fn image(mem: &mut Mem, [width, height]: [u32; 2], name: u32) -> Value {

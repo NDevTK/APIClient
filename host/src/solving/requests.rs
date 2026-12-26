@@ -10,7 +10,9 @@ use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
 
-use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response};
+use url::Url;
+
+use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url};
 
 /// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
 fn is_token(bytes: &[u8]) -> bool {
@@ -55,10 +57,6 @@ pub fn request(
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
     }
-    // What it brings is this renderer's to read, so no other mode may bring it.
-    if asked.destination == Destination::Frame && asked.mode != Mode::SameOrigin {
-        return Err(format!("a frame's document in the mode {:?}", asked.mode));
-    }
     // The visit's own act, by this browser, is the person's; what the solver's renderer asks is the tool's.
     let own = is_visits;
     if own && (asked.way.forced || asked.way.pinned) {
@@ -76,6 +74,8 @@ pub fn request(
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,
             Mode::Cors => fetch_metadata::Mode::Cors,
+            // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
+            Mode::Navigate => fetch_metadata::Mode::SameOrigin,
         },
         credentials: asked.credentials.clone(),
         referrer: Some(document.url.clone()),
@@ -116,6 +116,20 @@ pub fn request(
     })
 }
 
+/// Whether it asks for the document of a frame that is none for the renderer of this page: it is of another origin, or of one that is no
+/// one else's.
+pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
+    let Some(frame) = &asked.frame else {
+        return false;
+    };
+    let is_alone = frame.sandbox.as_ref().is_some_and(|words| {
+        let mut words = words.split_ascii_whitespace();
+        !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
+    });
+    let is_near = |url: Url| origin_of_url(&url) == page.origin;
+    is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
+}
+
 /// The destinations that a page's own requests have, among the standard's.
 pub fn destination(of: &Destination) -> fetch_metadata::Destination {
     use fetch_metadata::Destination as To;
@@ -129,6 +143,8 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Font => To::Font,
         Destination::Track => To::Track,
         Destination::Frame => To::IFrame,
+        Destination::Audio => To::Audio,
+        Destination::Video => To::Video,
     }
 }
 
@@ -211,7 +227,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use apiclient_messages::{Cache, Document, Request, Way};
+    use apiclient_messages::{Cache, Document, FrameOf, Request, Str, Way};
     use apiclient_net::Header;
     use apiclient_zone::egress_policy::DocRecord;
 
@@ -249,6 +265,7 @@ pub mod tests {
             redirect: Redirect::Follow,
             destination: Destination::None,
             is_prefetch: false,
+            frame: None,
             integrity: String::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
@@ -332,17 +349,42 @@ pub mod tests {
             method("GET / HTTP/1.1\r\n"),
             method(""),
             method("GET"),
-            Asked {
-                destination: Destination::Frame,
-                mode: Mode::NoCors,
-                ..asked()
-            },
         ] {
             assert!(
                 request(&wrong, &document(), true, Instant::now()).is_err(),
                 "{wrong:?}"
             );
         }
+    }
+
+    /// The document of a frame comes to the renderer that asks at its own origin alone.
+    #[test]
+    fn a_far_document_is_none_for_this_renderer() {
+        let goes = |address: &str, sandbox: Option<&str>| {
+            let sandbox = sandbox.map(|of| Str::new(of).expect("it is short"));
+            let asked = Asked {
+                address: address.to_owned(),
+                destination: Destination::Frame,
+                mode: Mode::Navigate,
+                frame: Some(FrameOf {
+                    name: Str::new("").expect("it is short"),
+                    sandbox,
+                    allow: Str::new("").expect("it is short"),
+                    policy: Str::new("").expect("it is short"),
+                    replaces: true,
+                }),
+                ..asked()
+            };
+            is_far(&asked, &document())
+        };
+        assert!(!goes("https://a.test/x", None));
+        assert!(!goes(
+            "https://a.test/x",
+            Some("allow-scripts ALLOW-same-origin")
+        ));
+        assert!(goes("https://a.test/x", Some("allow-scripts")));
+        assert!(goes("https://b.test/x", None) && goes("http://a.test/x", None));
+        assert!(goes("about:srcdoc", Some("")) && goes("data:text/html,a", None));
     }
 
     #[test]

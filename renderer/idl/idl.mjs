@@ -43,6 +43,7 @@ const INTERFACES = `
   ByteLengthQueuingStrategy
   CDATASection
   Cache
+  CaretPosition
   CacheStorage
   CharacterData
   CloseEvent
@@ -53,6 +54,7 @@ const INTERFACES = `
   CookieStore
   CountQueuingStrategy
   Crypto
+  CryptoKey
   CSSAnimation
   CSSConditionRule
   CSSContainerRule
@@ -138,6 +140,7 @@ const INTERFACES = `
   LockManager
   MathMLElement
   MediaDevices
+  MediaError
   MediaQueryList
   MediaQueryListEvent
   MemoryInfo
@@ -220,6 +223,8 @@ const INTERFACES = `
   TextDecoderStream
   TextEncoder
   TextEncoderStream
+  TimeRanges
+  VideoPlaybackQuality
   ToggleEvent
   TransformStream
   TransformStreamDefaultController
@@ -302,8 +307,10 @@ const KNOWN = {
 // What HTML's text says of a reflecting attribute beside its IDL: "limited to only positive numbers and has a default value of 20".
 const SAYS = { "HTMLInputElement.size": "[ReflectPositive, ReflectDefault=20]" }; // §4.10.5.3.3
 
-// Types that Chrome 159 gives an attribute in the place of the file's (web/tests/cases/reflect.txt).
+// Types that Chrome 159 gives an attribute or an argument in the place of the file's (web/tests/cases/reflect.txt).
 const TYPES = {
+  "Document.caretPositionFromPoint.x": "float", // page/tests/cases/caret.txt
+  "Document.caretPositionFromPoint.y": "float",
   "HTMLScriptElement.referrerPolicy": "DOMString?",
   // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
   "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
@@ -314,6 +321,7 @@ const TYPES = {
   "CSSPageRule.style": "CSSStyleDeclaration",
   "CSSStyleRule.style": "CSSStyleDeclaration",
 };
+const given = name => TYPES[name] && parse(`interface X { attribute ${TYPES[name]} x; };`)[0].members[0].idlType;
 
 // The interface that Chrome 159 has above one, where it is not the file's.
 const PARENTS = { CSSStyleRule: "CSSRule", Range: "NodeRange", StaticRange: "NodeRange" };
@@ -563,8 +571,7 @@ for (const home of homes) {
           else constructors.push(argumentsOf(member));
           break;
         case "attribute": {
-          const type = TYPES[`${home.name}.${member.name}`];
-          if (type) member.idlType = parse(`interface X { attribute ${type} x; };`)[0].members[0].idlType;
+          member.idlType = given(`${home.name}.${member.name}`) ?? member.idlType;
           const forwards = attribute(member, "PutForwards");
           const set = forwards ? `Forwards(${quote(forwards.rhs.value)})` : attribute(member, "Replaceable") ? "Replaces"
             : attribute(member, "LegacyLenientSetter") ? "Nothing" : member.readonly ? "Never" : "Yes";
@@ -579,6 +586,8 @@ for (const home of homes) {
           }
           if (member.special === "stringifier" && !member.name) { indexed.push(`stringifier: Some("")`); break; }
           if (!member.name) break;
+          for (const argument of member.arguments)
+            argument.idlType = given(`${home.name}.${member.name}.${argument.name}`) ?? argument.idlType;
           const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(member.idlType)} }`;
           // One that is static is another than one of the same name that is not, as Response's `json`.
           const key = member.special === "static" && members.has(member.name) || members.get(member.name)?.isStatic ? ` ${member.name}` : member.name;

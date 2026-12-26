@@ -1,10 +1,9 @@
 //! UI Events §3.4 Mouse Events with what CSSOM View §8 Extensions to the MouseEvent Interface adds, and Pointer Events §4.1 the
 //! PointerEvent interface. The other members are those of the dictionaries.
 //!
-//! Residual: `layerX` and `layerY` count from the layer that Chrome paints the target in, and are absent; the diff that builds layers brings
-//! them, and until then a page finds no such member. `pageX` counts with how far the page is scrolled as it is asked, where
-//! Chrome has what it was as the event was made. The coordinates that a script gives a PointerEvent lose their
-//! fractions as those of a MouseEvent do, where Chrome 159 keeps them; they need a type of their own in the table of the interfaces.
+//! Residual: `pageX` counts with how far the page is scrolled as it is asked, where Chrome has what it was as the event was made. The
+//! coordinates that a script gives a PointerEvent lose their fractions as those of a MouseEvent do, where Chrome 159 keeps them; they need a
+//! type of their own in the table of the interfaces.
 
 use crate::event::{self, field, fill, member};
 use crate::keyboard;
@@ -16,7 +15,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{B, Next, Step};
+use renderer_js::machine::{B, Early, Next, Step};
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue};
 use renderer_js::store::Store;
@@ -50,6 +49,8 @@ pub const MOUSE: &[Built] = &[
     does("toElement", |call| Ok(beside(call, true))),
     steps("offsetX", 0, offset::<0>),
     steps("offsetY", 0, offset::<1>),
+    steps("layerX", 0, layer::<0>),
+    steps("layerY", 0, layer::<1>),
     does("initMouseEvent", |call| {
         let names = [
             "view",
@@ -71,10 +72,20 @@ pub const MOUSE: &[Built] = &[
 
 /// CSSOM View §8 `pageX` and `pageY`: from the corner of the page.
 fn page<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
-    let scrolled = need!(view::window_at(s))[AXIS];
+    let at = need!(on_page(s, AXIS));
+    Next::Return(Value::number(at))
+}
+
+/// Chrome 159 knows of no page for an event that a script gave no `view`, whose place is that in the window.
+fn on_page(s: &mut Step<'_, '_>, axis: usize) -> Early<f64> {
     let this = s.object(B);
-    let own = member(s.mem, this, Home::MouseEvent, ["clientX", "clientY"][AXIS]);
-    Next::Return(Value::number(own.as_number().expect("a number") + scrolled))
+    let own = member(s.mem, this, Home::MouseEvent, ["clientX", "clientY"][axis]);
+    let own = own.as_number().expect("a coordinate is a number");
+    let view = member(s.mem, this, Home::UIEvent, "view");
+    Ok(match view.as_object() {
+        Some(_) => own + view::window_at(s)?[axis],
+        None => own,
+    })
 }
 
 /// Where a person's pointer comes from, or goes to with `goes`: of an event that leaves, the target is the former.
@@ -108,6 +119,20 @@ fn offset<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     };
     let corner = corner.map_or(0.0, |corner| corner[AXIS]);
     Next::Return(Value::number((at - corner).round() + 0.0))
+}
+
+/// UI Events §B.2.1 `layerX` and `layerY`, which it does not define: in Chrome 159 from the corner of the nearest box around the target that
+/// is positioned or makes a stacking context, on the page, and of an event for the document from that of the page.
+fn layer<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let at = need!(on_page(s, AXIS));
+    let r = s.object(B);
+    let target = s.mem.get(event::of(s.mem, r)).target.as_object();
+    let corner = match target.filter(|r| s.mem.get(*r).is_node()) {
+        Some(target) => need!(view::layer_corner(s, target)),
+        None => None,
+    };
+    let corner = corner.map_or(0.0, |corner| corner[AXIS]);
+    Next::Return(Value::number((at - corner).trunc() + 0.0))
 }
 
 /// The four angles of a pointer: Pointer Events §4.1.4 and §4.1.5, where the ones that were given say what the others are.

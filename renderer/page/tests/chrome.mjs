@@ -23,7 +23,7 @@ const PRINT = milliseconds => `const kept = sessionStorage.getItem("printed"), l
 // The tests' font is one of the machine's for this Chrome, so a page has it from its first line on.
 const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
   fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
-const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml" };
+const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml", wav: "audio/wav", webm: "video/webm" };
 
 // Does the acts to the page by Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
 async function act(browser, acts) {
@@ -104,6 +104,12 @@ async function load(name) {
     setTimeout(() => {
       if (pathname === "/favicon.ico" || !existsSync(file)) { response.statusCode = 404; return response.end(); }
       response.setHeader("content-type", TYPES[file.split(".").pop()]);
+      const range = /^bytes=(\d+)-$/.exec(request.headers.range || "");
+      if (range) {
+        const bytes = readFileSync(file);
+        response.writeHead(206, { "accept-ranges": "bytes", "content-range": `bytes ${range[1]}-${bytes.length - 1}/${bytes.length}` });
+        return response.end(bytes.subarray(Number(range[1])));
+      }
       if (file.endsWith(".png")) return response.end(readFileSync(file));
       response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${print}}`));
     }, Number(search.slice(1)));

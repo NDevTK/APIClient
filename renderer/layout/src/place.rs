@@ -4,10 +4,10 @@
 //! Absence shows as: a `span` with `position: sticky` that scrolls out of sight.
 
 use crate::flow::{Layouter, Run};
-use crate::fragment::{Away, Fragment, Parts, Point, Shows};
+use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
 use crate::store::{BoxId, Contents};
-use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP};
-use crate::tree::{Boxes, Content, Item};
+use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
+use crate::tree::{self, Boxes, Content, Inline, Item};
 use crate::unit::LayoutUnit;
 use renderer_css::style::Style;
 use renderer_css::transform::{self, Flat};
@@ -15,6 +15,8 @@ use renderer_dom::node::Node;
 use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
+use renderer_js::text;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// The corner of a box on the page, and its width and height.
@@ -168,8 +170,41 @@ fn staged([at, size]: Area, stages: &[Stage], corner: Point) -> Rect {
 /// What an element or a text has, with the transforms around it.
 enum Found<'a> {
     Box(Own<'a>, Vec<Stage>),
-    Inline(Vec<Area>, Vec<Stage>),
+    Inline(Vec<Area>, Vec<Stage>, Texts<'a>),
 }
+
+/// The text that a node in lines is of, its items there, and the pieces whose areas were found.
+struct Texts<'a> {
+    of: &'a Inline,
+    items: (u32, u32),
+    pieces: Vec<&'a Piece>,
+}
+
+/// How many units stand in the lines before each unit of a node's text, and behind its last, by its items there. None where it has none.
+pub fn text_places(
+    laid: Laid<'_>,
+    r: Ref<Node>,
+    inline: &Inline,
+    items: Range<u32>,
+) -> Option<Vec<u32>> {
+    let items = &inline.items[items.start as usize..items.end as usize];
+    let texts = items.iter().filter_map(|item| match item {
+        Item::Text(start, end, style) => Some((*start, *end, style)),
+        _ => None,
+    });
+    let (first, _, style) = texts.clone().next()?;
+    let is_break = |item: &&Item| matches!(item, Item::Break);
+    let breaks = items.iter().filter(is_break).count() as u32;
+    let count = texts.map(|(start, end, _)| end - start).sum::<u32>() + breaks;
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
+    // Those before its first text are breaks.
+    let begins = first - items.iter().take_while(is_break).count() as u32;
+    let places = tree::places(&units, style, count).into_iter();
+    Some(places.map(|at| begins + at).collect())
+}
+
+/// How wide the units of a text are, each character's width with its first.
+pub type Advances<'a> = &'a mut dyn FnMut(&TextStyle, &[u16]) -> Vec<f32>;
 
 impl<'a> Laid<'a> {
     /// The border boxes of an element, one for each line that its inline box goes through, and none where it has no box: the rectangles
@@ -194,7 +229,7 @@ impl<'a> Laid<'a> {
                     open.extend(shadow::flat_children(self.store, self.mem, r));
                     open[start..].reverse();
                 }
-                Some(Found::Inline(own, stages)) => {
+                Some(Found::Inline(own, stages, _)) => {
                     all.extend(own.into_iter().map(|area| rect(area, &stages)));
                 }
                 // What is out of the lines is no part of an inline box around it.
@@ -209,11 +244,81 @@ impl<'a> Laid<'a> {
         }
         // One without anything in it has a place all the same.
         if all.is_empty()
-            && let Some(Found::Inline(own, stages)) = self.find(element)
+            && let Some(Found::Inline(own, stages, _)) = self.find(element)
         {
             return own.into_iter().map(|area| rect(area, &stages)).collect();
         }
         all
+    }
+
+    /// What the lines have that a text is in.
+    pub fn lines_of(self, r: Ref<Node>) -> Option<&'a Inline> {
+        match self.find(r)? {
+            Found::Inline(.., texts) => Some(texts.of),
+            Found::Box(..) => None,
+        }
+    }
+
+    /// cssom-view-1 §8 of a Range: the rectangles of a text's units from the one to before the other, one for each line that they go through,
+    /// from a corner on the page. As Chrome 159 has it, pieces that the units only touch count where they are in none, and a part of a
+    /// piece goes from the 64th of a pixel before its first unit.
+    pub fn text_rects(
+        self,
+        r: Ref<Node>,
+        [from, to]: [u32; 2],
+        corner: Point,
+        advances: Advances<'_>,
+    ) -> Vec<Rect> {
+        let Some(Found::Inline(areas, stages, texts)) = self.find(r) else {
+            return Vec::new();
+        };
+        let Some(places) = text_places(self, r, texts.of, texts.items.0..texts.items.1) else {
+            return Vec::new();
+        };
+        let place = |at: u32| places[(at as usize).min(places.len() - 1)];
+        let (from, to) = (place(from), place(to));
+        let rect = |area: Area| match stages.is_empty() || self.is_resting {
+            true => {
+                let side = |axis: usize| (area[0][axis] - corner[axis]).pixels();
+                [side(0), side(1), area[1][0].pixels(), area[1][1].pixels()]
+            }
+            false => staged(area, &stages, corner),
+        };
+        let (mut full, mut touched) = (Vec::new(), Vec::new());
+        for (piece, [at, size]) in texts.pieces.iter().zip(areas) {
+            let (start, end, style) = match (piece.shows, &texts.of.items[piece.item as usize]) {
+                (Shows::Text(start, end), Item::Text(.., style)) => (start, end, style),
+                (Shows::Text(own, _), Item::Break) => {
+                    if (from..to).contains(&own) {
+                        full.push(rect([at, size]));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            // A space that the end of a line took has no place.
+            if from > end || to < start || start == end {
+                continue;
+            }
+            let (from, to) = (from.max(start), to.min(end));
+            let units = &texts.of.units[start as usize..end as usize];
+            let widths = advances(style, units);
+            let width = |to: u32| widths[..(to - start) as usize].iter().sum::<f32>();
+            let left = LayoutUnit::floor_of(width(from));
+            let right = match to == end {
+                true => size[0],
+                false => LayoutUnit::ceil_of(width(to)),
+            };
+            let area = |right: LayoutUnit| [[at[0] + left, at[1]], [right - left, size[1]]];
+            match from < to {
+                true => full.push(rect(area(right))),
+                false => touched.push(rect(area(left))),
+            }
+        }
+        match full.is_empty() {
+            true => touched,
+            false => full,
+        }
     }
 
     /// Whether Chrome 159 makes a box for an inline element. One without is where what is in it is.
@@ -324,8 +429,15 @@ impl<'a> Laid<'a> {
             );
             self.enter(&stand, place.of, &mut stages);
             let (origin, _) = self.inside(&stand, place.of);
-            let areas = pieces.map(|piece| [moved(origin, piece.at), piece.size]);
-            return Some(Found::Inline(areas.collect(), stages));
+            let pieces: Vec<&Piece> = pieces.collect();
+            let areas = pieces.iter();
+            let areas = areas.map(|piece| [moved(origin, piece.at), piece.size]);
+            let texts = Texts {
+                of: inline,
+                items: (first, last),
+                pieces: pieces.clone(),
+            };
+            return Some(Found::Inline(areas.collect(), stages, texts));
         }
         stages.truncate(stand.depth);
         let own = Own {

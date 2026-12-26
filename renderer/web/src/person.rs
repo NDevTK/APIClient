@@ -63,6 +63,9 @@ const ACT: &str = "act";
 
 fn tell(s: &mut Step<'_, '_>, by: Option<By>, into: usize, then: i32) -> Next {
     let call = Value::name(s.interpreter.store.name(ACT).0);
+    if by.is_some() {
+        window::touches(s.interpreter, s.mem);
+    }
     let by = by.map_or(0, |by| by as i32);
     s.run(Machine::Host, [call, Value::int(by)], into, then)
 }

@@ -2,6 +2,7 @@
 //! `LocalFrameHost`, as far as they are built.
 
 use crate::cookie;
+use crate::frames;
 use crate::history;
 use crate::kept;
 use crate::keys;
@@ -232,6 +233,15 @@ pub enum Happened {
         key: Option<String>,
         value: Option<String>,
     },
+    /// No frame shows any more what the request of this number led to in another renderer.
+    FrameGone(u32),
+}
+
+/// The same with the number of the document that did it: see `frames::number`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Noted {
+    pub document: u32,
+    pub what: Happened,
 }
 
 /// What changed outside of the page.
@@ -271,10 +281,11 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
 }
 
 /// Notes it for who runs the page, if that one asks for it.
-pub fn happened(interpreter: &mut Interpreter<'_>, what: impl FnOnce() -> Happened) {
-    let thread = thread(interpreter);
-    if thread.notes {
-        thread.happened.push(what());
+pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
+    if thread(interpreter).notes {
+        let document = frames::number(interpreter, mem);
+        let what = what();
+        thread(interpreter).happened.push(Noted { document, what });
     }
 }
 

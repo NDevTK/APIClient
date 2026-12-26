@@ -78,6 +78,7 @@ pub mod parent;
 pub mod performance;
 pub mod person;
 pub mod platform;
+mod player;
 pub mod plugins;
 mod pointer;
 pub mod policy;
@@ -106,6 +107,9 @@ pub mod style;
 pub mod stylesheet;
 pub mod submission;
 mod subtle;
+mod subtle_pairs;
+mod subtle_params;
+mod subtle_work;
 pub mod svg;
 pub mod tables;
 pub mod target;
@@ -122,6 +126,7 @@ pub mod validity;
 pub mod view;
 pub mod visit;
 pub mod window;
+pub mod xpath;
 
 pub use member::tables;
 pub use visit::open;
@@ -150,6 +155,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<image::Loader>(),
+    Kind::of::<player::Player>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
     Kind::of::<url_record::Address>(),
@@ -209,6 +215,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Blob, &[blob::BLOB]),
     (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
+    (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
     (Home::CDATASection, &[]),
@@ -219,6 +226,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::CryptoKey, &[subtle::KEY]),
     (Home::CSSConditionRule, &[]),
     (Home::CSSContainerRule, &[]),
     (Home::Animation, &[animation::members::ANIMATION]),
@@ -301,12 +309,15 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 html_element::DOCUMENT,
                 range::DOCUMENT,
                 fonts::DOCUMENT,
+                player::DOCUMENT,
                 policy::DOCUMENT,
         selection::DOCUMENT,
         focus::SCOPE,
         view::SCOPE,
         view::DOCUMENT,
+        view::CARETS,
         traversal::DOCUMENT,
+        xpath::BASE,
         document::LOADING,
         document::COLLECTIONS,
         cookie::DOCUMENT,
@@ -372,6 +383,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
     (Home::HTMLIFrameElement, &[frames::CONTAINER]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
+    (Home::HTMLAudioElement, &[player::AUDIO]),
+    (Home::HTMLMediaElement, &[player::MEMBERS]),
+    (Home::HTMLVideoElement, &[player::VIDEO]),
+    (Home::MediaError, &[player::ERROR]),
+    (Home::TimeRanges, &[player::RANGES]),
+    (Home::VideoPlaybackQuality, &[player::QUALITY]),
     (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),
@@ -539,4 +556,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::XMLHttpRequest, &[exchange::MEMBERS]),
     (Home::XMLHttpRequestEventTarget, &[]),
     (Home::XMLHttpRequestUpload, &[]),
+    (Home::XPathEvaluator, &[xpath::EVALUATOR, xpath::BASE]),
+    (Home::XPathExpression, &[xpath::EXPRESSION]),
+    (Home::XPathResult, &[xpath::RESULT]),
 ];

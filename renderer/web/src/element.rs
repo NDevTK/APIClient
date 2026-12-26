@@ -12,6 +12,7 @@ use crate::image;
 use crate::links;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
+use crate::player;
 use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
@@ -239,6 +240,9 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> O
             animation::said(interpreter, mem, text);
         }
     }
+    if player::is_one(mem, r) {
+        player::made(interpreter, mem, r);
+    }
     match mem.get(r).name() {
         _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
         _ if frames::is_container(mem, r) => {
@@ -249,6 +253,9 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> O
             }
         }
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
+        name if name == QName::html(Name::SOURCE) => {
+            player::inserted(interpreter, mem, mem.get(r).parent(), r);
+        }
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
         // One that a script took away meanwhile loads where it goes in again.
         _ if links::may_load(mem, r) && tree::is_connected(mem, r) => {

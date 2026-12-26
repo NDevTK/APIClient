@@ -288,10 +288,17 @@ pub const CONNECTION: &[Built] = &[
     does("saveData", |_| Ok(Value::FALSE)),
 ];
 
-/// HTML §6.4.1 "sticky activation" and "transient activation": nobody has done anything with the page yet.
+/// HTML §6.4.1 "sticky activation" and "transient activation", which Chrome 159 lets last for five seconds.
 pub const ACTIVATION: &[Built] = &[
-    does("hasBeenActive", |_| Ok(Value::FALSE)),
-    does("isActive", |_| Ok(Value::FALSE)),
+    does("hasBeenActive", |call| {
+        let is_touched = window::is_touched(call.interpreter, call.mem);
+        Ok(Value::boolean(is_touched))
+    }),
+    does("isActive", |call| {
+        let site = call.mem.get(window::site(call.interpreter, call.mem));
+        let gone = tasks::now(call.interpreter, call.mem) - site.touched_at;
+        Ok(Value::boolean(site.touched != 0 && gone < 5000.0))
+    }),
 ];
 
 pub const STORAGE: &[Built] = &[

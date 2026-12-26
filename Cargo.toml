@@ -22,6 +22,7 @@ members = [
     "host/window",
     "host/zone",
     "math",
+    "media",
     "messages",
     "raster",
     "renderer/*",
@@ -57,6 +58,7 @@ fetch_metadata = { path = "host/modules/fetch_metadata" }
 fonts = { path = "fonts" }
 http_cache = { path = "host/modules/http_cache" }
 math = { path = "math" }
+media = { path = "media" }
 mime_sniff = { path = "host/modules/mime_sniff" }
 public_suffix = { path = "host/modules/public_suffix" }
 raster = { path = "raster" }
