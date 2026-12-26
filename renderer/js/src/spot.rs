@@ -14,14 +14,17 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 record! {
     /// A place: the whole text's, or that of a member of the one above.
     pub struct Spot = 34 {
-        gap: u16,
-        /// How many elements an array there has.
+        /// 1 for an object of which the path knows that it has no further member.
+        is_whole: u16,
+        /// How many elements an array there has, or how many further members the path was given of an object.
         pub length: u32,
-        /// The key of the member, or of the whole the unknown that holds the text.
+        /// The key of the member, an unknown text for a further one, or of the whole the unknown that holds the text.
         pub key: Value,
         pub above: Ref<Spot>,
         /// The members that were read of an object there and that the text lacks: each key and its unknown.
         lacks: List,
+        /// The same of the further members, whose names are unknown too.
+        further: List,
     }
 }
 
@@ -143,7 +146,10 @@ impl Spot {
             let key = match Key::from_kept(key) {
                 Key::Name(name) => store.text(name).to_string(),
                 Key::Index(index) => index.to_string(),
-                Key::Open(_) => unreachable!("no member of a text has an unknown name"),
+                Key::Open(name) => {
+                    let example = unknown::example(mem, name).expect("made with one");
+                    text::whole(store, mem, example).to_string()
+                }
             };
             pointer.push('/');
             pointer += &key.replace('~', "~0").replace('/', "~1");
@@ -223,6 +229,101 @@ pub fn has_none(
         interpreter.define_own(mem, object, key, member, PLAIN);
     }
     Ok(is_none)
+}
+
+/// Has the path say that an object of the text has no member but those that are `known`, or how many more: the name of each is an unknown
+/// that is none of the others, and its value a member that the text at hand lacks. Gives the names of those that it has.
+pub fn further(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    object: Ref<Object>,
+    known: &[Value],
+) -> Result<Vec<Value>, Question> {
+    let place = mem.get(object).own_cell(0);
+    let place = place
+        .as_handle::<{ tag::STATE }, Spot>()
+        .expect("an object of JSON has its place");
+    let store = interpreter.store;
+    let mut read: Vec<Value> = Vec::new();
+    let lacks = mem.get(place).lacks;
+    for at in (0..lacks.len()).step_by(2) {
+        let kept = lacks.get(mem, at).expect("a key");
+        let key = Key::from_kept(kept);
+        if !read.contains(&kept) && interpreter.own(mem, object, key).is_none() {
+            has_none(interpreter, mem, object, key)?;
+        }
+        read.push(kept);
+    }
+    while mem.get(place).is_whole == 0 {
+        let of = mem.get(place);
+        let (further, count) = (of.further, of.length);
+        let member = match further.get(mem, 2 * count + 1) {
+            Some(member) => member,
+            None => {
+                let names = (0..count).filter_map(|i| further.get(mem, 2 * i));
+                let names: Vec<Value> = names.chain(known.iter().chain(&read).copied()).collect();
+                let name = other_name(store, mem, place, &names);
+                let at = Spot::member(mem, place, name);
+                let member = held(mem, at, Value::UNDEFINED);
+                mem.edit(place).further = further.push(mem, name).push(mem, member);
+                member
+            }
+        };
+        let is_none = Question::Is(member, Sort::Nothing);
+        if unknown::fixed(store, mem, is_none).ok_or(is_none)? {
+            mem.edit(place).is_whole = 1;
+        } else {
+            let name = mem.get(place).further.get(mem, 2 * count);
+            let name = Key::Open(name.expect("beside its value"));
+            interpreter.define_own(mem, object, name, member, PLAIN);
+            mem.edit(place).length = count + 1;
+        }
+    }
+    let of = mem.get(place);
+    let names = (0..of.length).filter_map(|i| of.further.get(mem, 2 * i));
+    Ok(names.collect())
+}
+
+/// An unknown text that is none of these keys. Its example is the first letter, or letters, that none of them is.
+fn other_name(store: &Store, mem: &mut Mem, place: Ref<Spot>, keys: &[Value]) -> Value {
+    let texts = keys.iter().map(|key| match Key::from_kept(*key) {
+        Key::Open(name) => unknown::example(mem, name).expect("made with one"),
+        Key::Index(index) => Value::name(store.name(&index.to_string()).0),
+        Key::Name(name) => Value::name(name.0),
+    });
+    let texts: Vec<Value> = texts.collect();
+    let spelled: Vec<String> = texts
+        .iter()
+        .map(|v| text::whole(store, mem, *v).to_string())
+        .collect();
+    let letters = |i: usize| {
+        char::from(b'a' + (i % 26) as u8)
+            .to_string()
+            .repeat(i / 26 + 1)
+    };
+    let mut all = (0..).map(letters);
+    let example = all.find(|name| !spelled.contains(name));
+    let mut whole = mem.get(place);
+    while let Some(above) = whole.above.some() {
+        whole = mem.get(above);
+    }
+    let of = whole.key;
+    let example = Value::name(
+        store
+            .name(&example.expect("there are more names than keys"))
+            .0,
+    );
+    let name = unknown::as_text(store, mem, of, example);
+    for (key, text) in keys.iter().zip(texts) {
+        let other = if as_unknown(*key).is_some() {
+            *key
+        } else {
+            text
+        };
+        let is_it = Question::Compare(Compare::StrictEqual, name, other);
+        unknown::settle(store, mem, is_it, false);
+    }
+    name
 }
 
 /// The value of a JSON text of which the path was given that it is one, where the text at hand is none.

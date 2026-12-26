@@ -382,6 +382,8 @@ impl Interpreter<'_> {
         if let (Some(from), Some(key)) = (unknown::known(mem, from), unknown::known(mem, key)) {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
         }
+        // What the path has settled one of them to be, an object as well.
+        let [from, key] = [from, key].map(|v| unknown::known(mem, v).unwrap_or(v));
         let known = unknown::example(mem, from).zip(unknown::example(mem, key));
         if known.is_some_and(|known| text::is_text(known.0))
             && let Some(at) = unknown::known(mem, key).and_then(Value::as_int)

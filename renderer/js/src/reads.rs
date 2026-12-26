@@ -483,7 +483,7 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
 /// A property of a value in a JSON text that has none there: whether the value is of the sort that has it is asked of the path, and
 /// then the page goes on as with any value of that sort. The value and the key.
 pub(crate) fn of_spot(step: &mut Step<'_, '_>) -> Next {
-    let (from, key) = (step.at(A), Key::from_kept(step.at(B)));
+    let (from, key) = (step.at(A), step.key(B));
     let sort = step.interpreter.expected(step.mem, key);
     let is_it = Question::Is(from, sort);
     let Some(is_it) = unknown::fixed(step.interpreter.store, step.mem, is_it) else {

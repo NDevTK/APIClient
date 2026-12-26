@@ -209,7 +209,7 @@ impl Step<'_, '_> {
 /// ECMAScript §7.3.12 HasProperty and then §7.3.2 Get: a hole if the object has no such property.
 pub fn get_if_has(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C};
-    let key = Key::from_kept(s.at(B));
+    let key = s.key(B);
     match s.stage() {
         0 => s.has(s.object(A), key, C, 1),
         1 if s.at(C) == Value::FALSE => Next::Return(Value::HOLE),

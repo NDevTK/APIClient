@@ -563,7 +563,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             s.to(1)
         }
         4 => {
-            let (r, key) = (s.object(OWN), Key::from_kept(s.at(B)));
+            let (r, key) = (s.object(OWN), s.key(B));
             crate::builtins::typed_array::set_element(
                 s.interpreter.store,
                 s.mem,
@@ -691,7 +691,7 @@ pub fn has(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         return Next::Return(s.at(C));
     }
-    let key = Key::from_kept(s.at(B));
+    let key = s.key(B);
     let r = s.object(A);
     if let Got::Ask(question) = s.interpreter.get(s.mem, r, key) {
         return Next::Ask(question);
@@ -845,7 +845,7 @@ pub fn needs_machine(mem: &Mem, on: Ref<Object>, key: Key, to: &Descriptor) -> b
 
 /// ECMAScript §7.3.8 DefinePropertyOrThrow ( O, P, desc ).
 pub fn define(s: &mut Step<'_, '_>) -> Next {
-    let (r, key) = (s.object(A), Key::from_kept(s.at(B)));
+    let (r, key) = (s.object(A), s.key(B));
     let mut to = descriptor_of(s.mem, s.at(C));
     let throws = s.at(D) != Value::TRUE;
     match s.stage() {

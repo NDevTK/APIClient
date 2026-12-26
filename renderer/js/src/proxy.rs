@@ -46,7 +46,7 @@ fn trap(s: &mut Step<'_, '_>, name: &str) -> Early<(Value, Value, Option<Value>)
 
 /// The key as script has it.
 fn key_value(s: &mut Step<'_, '_>) -> Value {
-    Key::from_kept(s.at(B)).value(s.mem)
+    s.key(B).value(s.mem)
 }
 
 fn truthy(s: &Step<'_, '_>, cell: usize) -> bool {
@@ -63,7 +63,7 @@ pub fn own_of(s: &mut Step<'_, '_>, of: Value, kept: Value, into: usize, then: i
     if s.mem.get(r).is(Class::Proxy) {
         return s.run(Machine::ProxyGetOwn, [of, kept], into, then);
     }
-    let key = Key::from_kept(kept);
+    let key = s.interpreter.key(s.mem, kept);
     if s.interpreter.is_early(s.mem, r, key) {
         let name = key.value(s.mem);
         let text = format!("{} is not defined", s.interpreter.show(s.mem, name));
@@ -126,7 +126,7 @@ pub fn get(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         1 => {
             let Some(method) = method else {
-                let key = Key::from_kept(s.at(B));
+                let key = s.key(B);
                 return s.get_with(target, key, s.at(C), TRAP, FORWARDED);
             };
             let (key, receiver) = (key_value(s), s.at(C));
@@ -188,7 +188,7 @@ pub fn has(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         1 => {
             let Some(method) = method else {
-                return s.has(object(target), Key::from_kept(s.at(B)), TRAP, FORWARDED);
+                return s.has(object(target), s.key(B), TRAP, FORWARDED);
             };
             let key = key_value(s);
             s.call(method, handler, &[target, key], TRAP, 2)

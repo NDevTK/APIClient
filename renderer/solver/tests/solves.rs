@@ -1328,3 +1328,25 @@ fn an_object_under_an_unknown_number_is_solved() {
         0,
     );
 }
+
+/// What goes over the members of an object finds those of other texts too: each has a name that no other member has.
+#[test]
+fn further_members_of_json_are_solved() {
+    finds(
+        "var o = JSON.parse(unknown('h', '{\"x\":1}')); for (var k in o) print(k, o[k] === 1 ? 'one' : 'other');",
+        &[
+            (r#"{"x":1}"#, "x one"),
+            (r#"{"x":1,"a":null}"#, "x one / a other"),
+            (r#"{"x":1,"a":null,"b":null}"#, "x one / a other / b other"),
+            (r#"{"x":2,"a":1}"#, "x other / a one"),
+        ],
+    );
+    finds(
+        "var o = JSON.parse(unknown('h', '{}')); o.b = 1; print(Object.keys(o).length, { ...o }.b, o.a ? 'a' : 'none');",
+        &[
+            ("{}", "1 1 none"),
+            (r#"{"a":null}"#, "2 1 none"),
+            (r#"{"a":true}"#, "2 1 a"),
+        ],
+    );
+}
