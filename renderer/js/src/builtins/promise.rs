@@ -207,6 +207,12 @@ pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
 }
 
+/// §27.2.6 [[PromiseIsHandled]]: nobody is told that the promise is rejected.
+pub fn handle(mem: &mut Mem, promise: Value) {
+    let r = promise.as_object().expect("a promise");
+    mem.edit(r).set_own_cell(HANDLED, Value::TRUE);
+}
+
 pub fn is_pending(mem: &Mem, promise: Value) -> bool {
     let r = promise.as_object().expect("a promise");
     mem.get(r).own_cell(STATE) == Value::int(PENDING)

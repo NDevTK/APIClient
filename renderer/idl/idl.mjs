@@ -29,7 +29,11 @@ const INTERFACES = `
   AbortController
   AbortSignal
   AbstractRange
+  Animation
+  AnimationEffect
   AnimationEvent
+  AnimationPlaybackEvent
+  AnimationTimeline
   Attr
   BarProp
   BatteryManager
@@ -49,6 +53,7 @@ const INTERFACES = `
   CookieStore
   CountQueuingStrategy
   Crypto
+  CSSAnimation
   CSSConditionRule
   CSSContainerRule
   CSSCounterStyleRule
@@ -78,12 +83,14 @@ const INTERFACES = `
   CSSStyleRule
   CSSStyleSheet
   CSSSupportsRule
+  CSSTransition
   CSSViewTransitionRule
   CustomElementRegistry
   CustomEvent
   DeprecatedStorageQuota
   Document
   DocumentFragment
+  DocumentTimeline
   DocumentType
   DOMException
   DOMImplementation
@@ -125,6 +132,7 @@ const INTERFACES = `
   Keyboard
   KeyboardEvent
   KeyboardLayoutMap
+  KeyframeEffect
   Location
   Lock
   LockManager

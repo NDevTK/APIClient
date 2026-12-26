@@ -40,7 +40,7 @@ pub struct Sheet {
     /// The names of layers, a part each (css-cascade-5 §6.4.2 Declaring Cascade Layers).
     pub layers: Vec<Box<[Name]>>,
     /// The places of keyframes, from 0 to 1.
-    pub offsets: Vec<f32>,
+    pub offsets: Vec<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -463,7 +463,7 @@ impl Making<'_> {
             };
             // Chrome 159 leaves one outside of the range, and `-0%`, out of the list, where css-animations-1 §3 ignores its keyframe.
             if (0.0..=1.0).contains(&offset) && offset.is_sign_positive() {
-                self.maker.sheet.offsets.push(offset as f32);
+                self.maker.sheet.offsets.push(offset);
             }
             at = text.skip_spaces(at + 1);
             if at >= prelude.end {
@@ -653,7 +653,8 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 Kind::Ident => Some(self.name(text, prelude.start)),
                 Kind::String if known.ends_with("keyframes") => {
                     let text = renderer_base::Text::from_units(&text.source.text(token));
-                    Some(self.store.intern(text))
+                    // Chrome 159 takes none without a letter.
+                    (!text.is_empty()).then(|| self.store.intern(text))
                 }
                 _ => None,
             }

@@ -5,6 +5,7 @@ use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
 use crate::memo::Memo;
+use crate::motion;
 use crate::pseudo::{Element, State};
 use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
@@ -212,6 +213,10 @@ pub struct Rules {
     /// Some selector asks of the host more than whether it is that, or of what is around it.
     pub(crate) asks_host: bool,
     pub(crate) asks_context: bool,
+    /// The last `@keyframes` of each name, by its sheet and its place there.
+    pub(crate) keyframes: HashMap<Name, (u32, u32), Seeded>,
+    /// One of them has an animation or a transition begin.
+    pub moves: bool,
 }
 
 /// Selectors by their keys, while they are gathered.
@@ -397,6 +402,7 @@ impl Rules {
             rules.asks_host |= is_asked;
             let mut at = 0;
             layers.around.clear();
+            rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
             while let Some(rule) = sheet.rules.get(at as usize) {
                 layers.around.retain(|(behind, _)| at < *behind);
                 let goes_in = match &rule.kind {
@@ -430,6 +436,10 @@ impl Rules {
                     RuleKind::Property(name, Some(says)) => {
                         let says = sheet.registered[*says as usize].clone();
                         registered.insert(*name, says);
+                        false
+                    }
+                    RuleKind::Keyframes(name) => {
+                        rules.keyframes.insert(*name, (number as u32, at));
                         false
                     }
                     _ => false,

@@ -5,6 +5,7 @@ pub mod abort;
 pub mod activation;
 pub mod address;
 pub mod ambient;
+pub mod animation;
 pub mod attr;
 pub mod base64;
 pub mod blob;
@@ -214,6 +215,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CSSConditionRule, &[]),
     (Home::CSSContainerRule, &[]),
+    (Home::Animation, &[animation::members::ANIMATION]),
+    (Home::AnimationEffect, &[animation::effects::TIMED]),
+    (Home::AnimationEvent, &[event::NEW_ONE]),
+    (Home::AnimationPlaybackEvent, &[event::NEW_ONE]),
+    (Home::AnimationTimeline, &[animation::members::TIMELINE]),
+    (Home::CSSAnimation, &[animation::css::ANIMATION]),
+    (Home::CSSTransition, &[animation::css::TRANSITION]),
+    (Home::DocumentTimeline, &[animation::members::DOCUMENT_TIMELINE]),
+    (Home::KeyframeEffect, &[animation::effects::EFFECT]),
+    (Home::TransitionEvent, &[event::NEW_ONE]),
     (Home::CSSCounterStyleRule, &[]),
     (Home::CSSFontFaceRule, &[]),
     (Home::CSSFontFeatureValuesRule, &[]),
@@ -276,6 +287,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Document, &[
         document::MEMBERS,
         attr::DOCUMENT,
+        animation::members::DOCUMENT,
+        animation::members::SCOPE,
         markup::DOCUMENT,
                         ambient::DOCUMENT,
                 browser::DOCUMENT,
@@ -313,6 +326,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
+        animation::effects::ANIMATABLE,
         element::MEMBERS,
         attr::ELEMENT,
         view::ELEMENT,
@@ -428,7 +442,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Selection, &[selection::MEMBERS]),
-    (Home::ShadowRoot, &[shadow::ROOT, focus::SCOPE, view::SCOPE, markup::INNER, stylesheet::SCOPE]),
+    (Home::ShadowRoot, &[animation::members::SCOPE, shadow::ROOT, focus::SCOPE, view::SCOPE, markup::INNER, stylesheet::SCOPE]),
         (Home::Screen, &[ambient::SCREEN, browser::SCREEN]),
     (Home::ScreenOrientation, &[browser::ORIENTATION]),
         (Home::StaticRange, &[range::STATIC]),

@@ -7,19 +7,56 @@
 use crate::invalidation::{Reach, Subjects, Ways};
 use crate::matching::Matching;
 use crate::memo::Own;
+use crate::motion;
 use crate::pseudo::State;
-use crate::resolver::{Entry, Maker, Resolver, split};
+use crate::resolver::{Entry, Made, Maker, Resolver, Subject, split};
 use crate::rules::{Key, Rules};
 use crate::scopes::{self, Scopes, Sets};
 use crate::selector_parser::lowered;
+use crate::style::Style;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
-use renderer_heap::{Mem, Ref};
+use renderer_heap::{Derived, Mem, Ref};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::task::Poll;
+
+/// An element whose style a change made another.
+pub struct Moved {
+    pub element: Ref<Node>,
+    /// The one that the rules gave it then, if it had one.
+    pub before: Option<Arc<Style>>,
+    /// The one that the rules give it, and that with the animations and transitions that there are.
+    pub after: Arc<Style>,
+    pub shown: Arc<Style>,
+}
+
+/// The styles that a tree had under other rules, or before a question was answered: what there was before a change.
+#[derive(Clone)]
+pub struct Past {
+    entries: Derived<Node, Entry>,
+    moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
+    /// What there was before that, for those whose styles were not made again in between.
+    older: Option<Arc<Past>>,
+}
+
+impl Past {
+    fn of(&self, r: Ref<Node>) -> Option<Arc<Style>> {
+        let mut at = Some(self);
+        while let Some(past) = at {
+            if let Some(before) = past.moved.get(&r) {
+                return before.clone();
+            }
+            if let Some(entry) = past.entries.get(r) {
+                return Some(entry.plain.clone());
+            }
+            at = past.older.as_deref();
+        }
+        None
+    }
+}
 
 /// Elements of which boxes were told, beyond which all count as changed.
 const TOLD: usize = 1 << 14;
@@ -44,6 +81,9 @@ pub(crate) struct Round {
     /// Elements whose boxes may be others, or none where all may be.
     told: Vec<Ref<Node>>,
     is_all_told: bool,
+    /// Elements that may begin to move, each with the style that it had at the last style change event, if it had one.
+    moved: HashMap<Ref<Node>, Option<Arc<Style>>, Seeded>,
+    past: Option<Arc<Past>>,
 }
 
 /// A look through the elements that a change may reach.
@@ -162,6 +202,27 @@ impl Round {
         }
     }
 
+    /// css-transitions-1 §3 "style change event": the rules give the element another style than what `was`.
+    pub(crate) fn moved(&mut self, r: Ref<Node>, was: Option<Arc<Style>>, plain: &Style) {
+        let may_move = match &was {
+            Some(was) => {
+                motion::moves(plain)
+                    || motion::moves(was)
+                    || motion::is_none(was) != motion::is_none(plain)
+            }
+            None => motion::animates(plain),
+        };
+        if may_move {
+            self.moved.entry(r).or_insert(was);
+        }
+    }
+
+    /// The same for one whose style is made for the first time under these rules.
+    pub(crate) fn began(&mut self, r: Ref<Node>, plain: &Style) {
+        let was = self.past.as_ref().and_then(|past| past.of(r));
+        self.moved(r, was, plain);
+    }
+
     fn is_done(&self) -> bool {
         self.nodes.is_empty()
             && self.gone.is_empty()
@@ -217,6 +278,79 @@ impl Resolver {
         (!is_all).then_some(told)
     }
 
+    /// The elements whose styles are others since the last style change event, which is now.
+    pub fn take_moved(&mut self, mem: &Mem) -> Vec<Moved> {
+        debug_assert!(self.round.is_done(), "the changes are followed up first");
+        let moved = std::mem::take(&mut self.round.moved).into_iter();
+        let one = |(element, before): (Ref<Node>, Option<Arc<Style>>)| {
+            let entry = self.entries.get(element).filter(|_| mem.stands(element))?;
+            Some(Moved {
+                element,
+                before,
+                after: entry.plain.clone(),
+                shown: entry.style.clone(),
+            })
+        };
+        moved.filter_map(one).collect()
+    }
+
+    /// Has the change of one be told once more, behind a change around it.
+    pub fn put_back(&mut self, moved: Moved) {
+        self.round.moved.insert(moved.element, moved.before);
+    }
+
+    pub fn has_moved(&self) -> bool {
+        !self.round.moved.is_empty()
+    }
+
+    /// What the resolver that takes its place is to know of the styles that there were.
+    pub fn past(&self) -> Past {
+        Past {
+            entries: self.entries.clone(),
+            moved: self.round.moved.clone(),
+            older: self.round.past.clone(),
+        }
+    }
+
+    /// None is needed once each element that is shown has its style.
+    pub fn set_past(&mut self, past: Option<Arc<Past>>) {
+        self.round.past = past;
+    }
+
+    /// An element and those in it whose own rules give them an animation, as far as they have styles.
+    /// Each as one that had no style before.
+    pub fn animated_in(&self, mem: &Mem, element: Ref<Node>) -> Vec<Moved> {
+        let (mut open, mut all) = (vec![element], Vec::new());
+        while let Some(r) = open.pop() {
+            let Some(entry) = self.entries.get(r) else {
+                continue;
+            };
+            if motion::animates(&entry.plain) {
+                all.push(Moved {
+                    element: r,
+                    before: None,
+                    after: entry.plain.clone(),
+                    shown: entry.style.clone(),
+                });
+            }
+            open.extend(entry.children.iter());
+            let root = node::shadow(mem, r).some().filter(|_| entry.is_host);
+            let within = root.map(|root| children(mem, root));
+            open.extend(within.iter().flat_map(|all| all.iter()));
+        }
+        all
+    }
+
+    /// The style that the rules give an element that has one.
+    pub fn plain(&self, element: Ref<Node>) -> Option<&Arc<Style>> {
+        self.entries.get(element).map(|entry| &entry.plain)
+    }
+
+    /// The style of an element that has one.
+    pub fn shown(&self, element: Ref<Node>) -> Option<&Arc<Style>> {
+        self.entries.get(element).map(|entry| &entry.style)
+    }
+
     /// Goes on with what the changes reach, behind which each style that is there is the one of now.
     pub fn follow(
         &mut self,
@@ -232,14 +366,23 @@ impl Resolver {
             if work.is_done() {
                 return Poll::Pending;
             }
+            // What the changes were of may be gone by now, and nothing goes by it any more.
             if let Some(r) = self.round.nodes.pop() {
-                self.look(rules, of, r);
+                if of.mem.stands(r) {
+                    self.look(rules, of, r);
+                }
                 work.charge(8);
             } else if let Some(r) = self.round.gone.pop() {
                 self.forget(rules, of.mem, r);
                 work.charge(1);
-            } else if let Some(walk) = self.round.walks.pop() {
-                self.walk(rules, of, walk);
+            } else if let Some(mut walk) = self.round.walks.pop() {
+                let mut here = walk.at.map(|(at, _)| at).into_iter().chain(walk.behind);
+                if !here.all(|r| of.mem.stands(r)) {
+                    (walk.at, walk.behind) = (None, None);
+                }
+                if of.mem.stands(walk.root) {
+                    self.walk(rules, of, walk);
+                }
                 work.charge(1);
             } else if let Some((r, matches)) = self.round.now.take().or_else(|| self.round.next()) {
                 if self
@@ -265,12 +408,16 @@ impl Resolver {
     }
 
     fn forget(&mut self, rules: &Scopes, mem: &Mem, r: Ref<Node>) {
-        self.memos.forget(rules.of(mem, r), r);
+        let stands = mem.stands(r);
+        if stands {
+            self.memos.forget(rules.of(mem, r), r);
+        }
         self.round.tell(r);
+        self.round.moved.remove(&r);
         if let Some(entry) = self.entries.get(r) {
             self.round.gone.extend(entry.children.iter());
-            let root = node::shadow(mem, r).some();
-            let within = root.filter(|_| entry.is_host);
+            let root = (stands && entry.is_host).then_some(r);
+            let within = root.and_then(|r| node::shadow(mem, r).some());
             let within = within.map(|root| children(mem, root));
             self.round
                 .gone
@@ -336,7 +483,9 @@ impl Resolver {
                 now.iter().copied().collect(),
             );
             let others: Vec<Ref<Node>> = old.symmetric_difference(&new).copied().collect();
-            if others.iter().any(|r| has_control(of.mem, *r)) {
+            // Of one that is gone it is not known what it was.
+            let may_have = |r: &Ref<Node>| !of.mem.stands(*r) || has_control(of.mem, *r);
+            if others.iter().any(may_have) {
                 for set in sets.iter() {
                     let forms = &rules.get(set).invalidation.forms;
                     self.look_anywhere(forms, of, r, (sets, set));
@@ -646,10 +795,11 @@ impl Resolver {
         (r, matches): (Ref<Node>, bool),
         work: &mut Work,
     ) -> Poll<()> {
-        let Some(old) = self.entries.get(r).cloned() else {
+        let Some(old) = self.entries.get(r).cloned().filter(|_| of.mem.stands(r)) else {
             return Poll::Ready(());
         };
         let parent = shadow::around(of.store, of.mem, r).and_then(|r| self.entries.get(r));
+        let around = parent.map(|entry| entry.passed.clone());
         let parent = parent.map(|entry| entry.style.clone());
         let root = self.root_style(of.mem, r);
         let (own, pseudo) = if matches {
@@ -667,12 +817,31 @@ impl Resolver {
             (old.rules.clone(), old.pseudo.clone())
         };
         work.charge(8);
-        let (mut style, placed) = maker.made(rules, of, r, parent.as_ref(), root.as_ref(), &own);
+        let subject = Subject {
+            rules,
+            of,
+            element: r,
+            around: parent.as_ref(),
+            root: root.as_ref(),
+            found: &own,
+        };
+        let Made {
+            mut style,
+            plain,
+            mut passed,
+            placed,
+        } = maker.each(&subject, around.as_ref());
+        if !plain.is(&old.plain) {
+            self.round.moved(r, Some(old.plain.clone()), &plain);
+        }
         // One that says the same stays the one it was, so what is in the element keeps its own.
         if !self.round.anew && old.style.is(&style) {
             style = old.style.clone();
         }
-        let is_same = Arc::ptr_eq(&style, &old.style);
+        if !self.round.anew && old.passed.is(&passed) {
+            passed = old.passed.clone();
+        }
+        let is_same = Arc::ptr_eq(&style, &old.style) && Arc::ptr_eq(&passed, &old.passed);
         if !is_same {
             self.round.anew |= parent.is_none();
             if node::has_shadows(of.mem, of.mem.get(r).owner()) {
@@ -700,6 +869,8 @@ impl Resolver {
         let entry = self.entries.entry(r, || unreachable!("it is there"));
         *entry = Entry {
             style,
+            plain,
+            passed,
             pseudo,
             rules: own,
             placed,

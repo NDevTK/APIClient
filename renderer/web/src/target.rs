@@ -11,6 +11,7 @@ use crate::indexed_db;
 use crate::member::{Built, NEW, does, steps, thread, web};
 use crate::module;
 use crate::platform;
+use crate::rendering;
 use crate::tasks;
 use crate::tree::PIECE;
 use crate::window;
@@ -180,6 +181,17 @@ pub fn has(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, kin
     list.is_some_and(|list| all(mem, list).any(|r| mem.get(r).kind == kind))
 }
 
+/// Whether it has one of events of the type.
+pub fn hears_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    kind: Name,
+) -> bool {
+    let list = heard(interpreter, mem, r, kind);
+    list.is_some_and(|list| all(mem, list).any(|r| mem.get(r).kind == Value::name(kind.0)))
+}
+
 /// The list of an object that hears events of the type, as far as one that has none would not hear them.
 pub fn heard(
     interpreter: &mut Interpreter<'_>,
@@ -240,10 +252,14 @@ fn find(
 }
 
 /// Notes for who runs the page that it listens for this. A `message` is one of another page only at the window.
-pub fn noted(interpreter: &mut Interpreter<'_>, mem: &Mem, target: Ref<Object>, kind: Name) {
+pub fn noted(interpreter: &mut Interpreter<'_>, mem: &mut Mem, target: Ref<Object>, kind: Name) {
     let is_window = target == interpreter.intrinsic(mem, Intrinsic::Global);
     if is_window || kind != interpreter.store.name("message") {
         thread(interpreter).listens.push(kind);
+    }
+    // There are frames for the iterations of animations where somebody hears of them.
+    if kind == interpreter.store.name("animationiteration") {
+        rendering::ask(interpreter, mem);
     }
 }
 

@@ -12,6 +12,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Work | Revision | Used in | License |
 |---|---|---|---|
 | Chromium | 159.0.8154.112 | `host/fonts/src/windows.rs`'s families of a character, from `third_party/blink/renderer/platform/fonts/win/{font_fallback_win,font_cache_skia_win}.cc`, and with `macos.rs` those of the generic families, from `chrome/app/resources/locale_settings_{win,mac}.grd`; `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `renderer/css/src/easing.rs`'s Bézier curve beyond its ends, after `ui/gfx/geometry/cubic_bezier.cc` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `renderer/paint/src`, from `third_party/blink/renderer/core/paint`: `border.rs`, from `box_border_painter.cc`, `box_decoration_data.cc` and `../style/border_edge.cc`, `corners.rs`, from `contoured_border_geometry.cc`, `decoration.rs`, from `{text_decoration_info,text_decoration_offset,decoration_line_painter,text_painter}.cc`, and `paint.rs`'s folding of an opacity, from `cc/paint/paint_op_buffer_iterator.cc`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc` | BSD-3-Clause |
 | V8 | ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `renderer/js/src/date.rs`'s reading of the dates that are not in the standard's format, from `src/date/{dateparser-inl.h,dateparser.cc,dateparser.h}` | BSD-3-Clause |
 | Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `glyph.rs` and `glyph/embedded.rs`, from `src/ports/SkTypeface_fontations.cpp` and `src/ports/fontations/src/bitmap.rs`, and `glyph/sample.rs`, from `src/core/{SkMipmap,SkMipmapAccessor,SkMipmapHQDownSampler,SkBitmapProcState,SkBitmapProcState_matrixProcs}.cpp`; `fonts/src/drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`; `raster/src`: `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs`, from `src/core/SkScan_Antihair.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, and `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
@@ -75,12 +76,14 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-59 drafts of the CSS Working Group and other W3C groups, each
+67 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
 - Content Security Policy Level 3, <https://w3c.github.io/webappsec-csp/> (fetched 2026-09-03)
 - CSS Anchor Positioning Module Level 1, <https://drafts.csswg.org/css-anchor-position-1/> (fetched 2026-09-07)
+- CSS Animations Level 1, <https://drafts.csswg.org/css-animations-1/> (fetched 2026-12-24)
+- CSS Animations Level 2, <https://drafts.csswg.org/css-animations-2/> (fetched 2026-12-24)
 - CSS Backgrounds and Borders Module Level 3, <https://drafts.csswg.org/css-backgrounds-3/> (fetched 2026-09-03)
 - CSS Basic User Interface Module Level 4, <https://drafts.csswg.org/css-ui-4/> (fetched 2026-10-11)
 - CSS Box Alignment Module Level 3, <https://drafts.csswg.org/css-align-3/> (fetched 2026-10-31)
@@ -92,6 +95,8 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Conditional Rules Module Level 5, <https://drafts.csswg.org/css-conditional-5/> (fetched 2026-09-06)
 - CSS Custom Functions and Mixins Module Level 1, <https://drafts.csswg.org/css-mixins-1/> (fetched 2026-09-07)
 - CSS Display Module Level 3, <https://drafts.csswg.org/css-display-3/> (fetched 2026-09-03)
+- CSS Display Module Level 4, <https://drafts.csswg.org/css-display-4/> (fetched 2026-12-24)
+- CSS Easing Functions Level 2, <https://drafts.csswg.org/css-easing-2/> (fetched 2026-12-24)
 - CSS Extensions Module Level 1, <https://drafts.csswg.org/css-extensions-1/> (fetched 2026-09-07)
 - CSS Flexible Box Layout Module Level 1, <https://drafts.csswg.org/css-flexbox-1/> (fetched 2026-09-03)
 - CSS Fonts Module Level 4, <https://drafts.csswg.org/css-fonts-4/> (fetched 2026-09-03)
@@ -114,6 +119,9 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Text Module Level 3, <https://drafts.csswg.org/css-text-3/> (fetched 2026-09-03)
 - CSS Text Module Level 4, <https://drafts.csswg.org/css-text-4/> (fetched 2026-09-03)
 - CSS Transforms Module Level 1, <https://drafts.csswg.org/css-transforms-1/> (fetched 2026-09-03)
+- CSS Transforms Module Level 2, <https://drafts.csswg.org/css-transforms-2/> (fetched 2026-12-24)
+- CSS Transitions Level 1, <https://drafts.csswg.org/css-transitions-1/> (fetched 2026-12-24)
+- CSS Transitions Level 2, <https://drafts.csswg.org/css-transitions-2/> (fetched 2026-12-24)
 - CSS Typed OM Level 1, <https://drafts.css-houdini.org/css-typed-om-1/> (fetched 2026-09-06)
 - CSS Values and Units Module Level 4, <https://drafts.csswg.org/css-values-4/> (fetched 2026-09-07)
 - CSS Writing Modes Level 4, <https://drafts.csswg.org/css-writing-modes-4/> (fetched 2026-09-03)
@@ -137,6 +145,7 @@ Copyright © 2026 World Wide Web Consortium.
 - UI Events, <https://w3c.github.io/uievents/> (fetched 2026-09-06)
 - User Timing, <https://w3c.github.io/user-timing/> (fetched 2026-09-04)
 - Web Animations Module Level 1, <https://drafts.csswg.org/web-animations-1/> (fetched 2026-09-28)
+- Web Animations Module Level 2, <https://drafts.csswg.org/web-animations-2/> (fetched 2026-12-24)
 - Web Cryptography API Level 2, <https://w3c.github.io/webcrypto/> (fetched 2026-09-06)
 
 The license's notice:

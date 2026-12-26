@@ -1,8 +1,9 @@
 //! HTML §8.1.7.3 Processing model, "update the rendering": the task of a frame, which there is once something asked for it.
 //!
-//! Residual. Not covered: the steps of a window that is resized, of media queries that turn, and of animations and transitions. The
-//! next diffs build: each with what makes it. Absence shows as: a page that waits for `transitionend` waits for ever.
+//! Residual. Not covered: the steps of a window that is resized, and of media queries that turn. The next
+//! diffs build: each with what makes it. Absence shows as: a page that waits for a `resize` waits for ever.
 
+use crate::animation;
 use crate::event;
 use crate::member::web;
 use crate::tasks::{self, FRAME};
@@ -23,14 +24,18 @@ use renderer_layout::fragment::Point;
 record! {
     /// What waits for the next frame of a window, and who watches what it shows.
     pub struct Frames = 78 {
-        /// Whether the task of a frame waits, and that of `intersection`.
+        /// Whether the task of a frame waits, whether a `style` attribute may have something move, and whether the task of
+        /// `intersection` waits.
         is_framed: u16,
+        pub moves: u32,
         pub is_told: u32,
         /// How many changes the document had at the last frame.
         seen: u32,
         /// The same where the targets of the IntersectionObservers were looked at last, and one more. 0 where something else has them
         /// looked at again: a scroll, or an observer that watches another.
         crossed: u32,
+        /// How many it had when animations and transitions were last begun by its styles.
+        pub settled: u32,
         gap: u32,
         /// The number of the last callback.
         pub last: u32,
@@ -40,6 +45,17 @@ record! {
         scrolls: List<Value>,
         pub sizes: List<Value>,
         pub crossings: List<Value>,
+        /// The task of the next frame, and when it is due.
+        waits: Value,
+        due: f64,
+        /// The events of animations that the next frame tells of, each a row of `animation::tell`, and the animations whose finish
+        /// notification steps wait as a microtask.
+        pub events: List<Value>,
+        pub finishing: List<Value>,
+        /// How many animations began.
+        pub begun: f64,
+        /// See `animation::clock`.
+        pub clock: f64,
     }
 }
 
@@ -76,36 +92,52 @@ pub fn has_crossed(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the next frame come.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    ask_at(interpreter, mem, 0.0);
+}
+
+/// Has the first frame come that is no sooner than a time of the page.
+pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
     let r = of(interpreter, mem);
-    if mem.get(r).is_framed != 0 {
-        return;
-    }
-    mem.edit(r).is_framed = 1;
-    let shown = tasks::now(interpreter, mem);
+    let now = tasks::now(interpreter, mem);
     // One that runs at its time is at a whole number of frames but for what the numbers lose, and the next is a frame later.
-    let last = (shown / FRAME + 0.01).floor();
-    let delay = (last + 1.0) * FRAME - shown;
+    let last = (now / FRAME + 0.01).floor();
+    let due = (last + 1.0).max((time / FRAME - 0.01).ceil()) * FRAME;
+    let of = mem.get(r);
+    if of.is_framed != 0 {
+        if of.due <= due {
+            return;
+        }
+        let waits = of.waits;
+        tasks::cancel(mem, waits, 0);
+    }
+    let delay = due - now;
     debug_assert!(
         delay > FRAME * 0.005,
         "a frame comes behind what asks for it"
     );
-    tasks::queue_later(interpreter, mem, web(interpreter.store).frame, [], delay);
+    let machine = web(interpreter.store).frame;
+    let waits = tasks::queue_later(interpreter, mem, machine, [], delay);
+    let of = mem.edit(r);
+    (of.is_framed, of.waits, of.due) = (1, waits, due);
 }
 
-/// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes or an element
-/// has the focus, and one where an element asks for it and no sheet is waited for.
-pub fn wake(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+/// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes, its styles
+/// may have something move or an element has the focus, and one where an element asks for it and no sheet is waited for.
+pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let (all, document) = (
         tasks::of(interpreter, mem),
         window::document(interpreter, mem),
     );
     let of = mem.get(of(interpreter, mem));
-    if of.is_framed != 0 {
+    let next = (tasks::now(interpreter, mem) / FRAME + 1.02).floor() * FRAME;
+    if of.is_framed != 0 && of.due <= next {
         return;
     }
     let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty();
-    let is_changed = is_watched && Changes::count(mem, document) != of.seen;
-    let is_asked = kept::has_candidates(mem, document) && mem.get(all).blocking == 0;
+    let is_open = mem.get(all).blocking == 0;
+    let is_changed = Changes::count(mem, document) != of.seen
+        && (is_watched || is_open && animation::may_begin(interpreter, mem));
+    let is_asked = is_open && kept::has_candidates(mem, document);
     if is_changed || is_asked || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
     }
@@ -152,6 +184,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const SCROLLS: usize = OWN;
     const DONE: usize = OWN + 1;
     const GOT: usize = OWN + 2;
+    /// The events of animations.
+    const TOLD: usize = OWN + 3;
     const SCROLLED: i32 = 1;
     const ENDS: i32 = 2;
     const CALLS: i32 = 3;
@@ -160,6 +194,10 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const SETTLES: i32 = 6;
     const BEGINS: i32 = 7;
     const FOCUSES: i32 = 8;
+    const MOVES: i32 = 9;
+    const TELLS: i32 = 10;
+    const MOVED: i32 = 11;
+    const RESTS: i32 = 12;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -195,7 +233,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
                 s.set_number(DONE, 0.0);
-                return s.to(if stage == SCROLLED { ENDS } else { CALLS });
+                return s.to(if stage == SCROLLED { ENDS } else { MOVES });
             };
             s.set_number(DONE, f64::from(done + 1));
             let target = cell(s.mem, now, TARGET);
@@ -218,7 +256,44 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let given = [Value::object(new), target, outside];
             s.run(web(s.interpreter.store).dispatch, given, GOT, stage)
         }
-        CALLS => s.run(web(s.interpreter.store).callbacks, [], GOT, SIZES),
+        // Web Animations §4.4 "update animations and send events".
+        MOVES => match animation::update_all(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
+            false => s.to(CALLS),
+        },
+        TELLS => {
+            let events = animation::take_events(s.interpreter, s.mem);
+            // The scrolls are kept for `SETTLES`.
+            let events = List::default().extend(s.mem, events);
+            let events = row(s.mem, events);
+            s.set(TOLD, events);
+            s.set_number(DONE, 0.0);
+            s.to(MOVED)
+        }
+        MOVED => {
+            let done = s.number(DONE) as u32;
+            let events = s.mem.get(s.row(TOLD)).cells;
+            let Some(event) = events.get(s.mem, done) else {
+                s.set_number(DONE, 0.0);
+                return s.to(CALLS);
+            };
+            s.set_number(DONE, f64::from(done + 1));
+            let outside = Value::int(crate::target::OUTSIDE);
+            let [event, target] = [0, 1].map(|i| cell(s.mem, event, i));
+            let given = [event, target, outside];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, MOVED)
+        }
+        CALLS => s.run(web(s.interpreter.store).callbacks, [], GOT, RESTS),
+        // "Recalculate styles", with which animations and transitions begin.
+        RESTS => {
+            if animation::may_begin(s.interpreter, s.mem) {
+                if let Err(next) = crate::boxes::styles_ready(s) {
+                    return next;
+                }
+                animation::playback::all_ready(s.interpreter, s.mem);
+            }
+            s.to(SIZES)
+        }
         SIZES => match s.mem.get(all).sizes.is_empty() {
             true => s.to(FOCUSES),
             false => s.run(web(s.interpreter.store).resized, [], GOT, FOCUSES),

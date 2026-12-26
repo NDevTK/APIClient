@@ -1,5 +1,6 @@
 //! DOM §4.9 Interface Element, its attributes.
 
+use crate::animation;
 use crate::collection::{self, Filter};
 use crate::control;
 use crate::details;
@@ -22,7 +23,7 @@ use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
 use renderer_dom::shadow;
-use renderer_dom::{Attributes, QName, Tree, attributes};
+use renderer_dom::{Attributes, Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -223,12 +224,21 @@ pub fn change_of(
     if refresh::is_meta(mem, element) {
         refresh::meta(interpreter, mem, element);
     }
+    if let Some(value) = value.filter(|_| name == QName::plain(interpreter.store.name("style"))) {
+        animation::said(interpreter, mem, value);
+    }
     let value = value.unwrap_or(Value::NULL);
     handler::changed(interpreter, mem, element, name, value);
 }
 
 /// What an element that a parser or a clone made does for the attributes that it came with.
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    if mem.get(r).is_a(Kind::Element) {
+        let style = QName::plain(interpreter.store.name("style"));
+        if let Some(text) = attributes::get(mem, r, style) {
+            animation::said(interpreter, mem, text);
+        }
+    }
     match mem.get(r).name() {
         _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
         _ if frames::is_container(mem, r) => {

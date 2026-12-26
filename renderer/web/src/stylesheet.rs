@@ -635,7 +635,7 @@ pub fn declare(
     let siblings = parent.map(|parent| (parent, count(interpreter, mem, parent)));
     let place = own.written(store, |written| written.declared(own.at));
     let mut new = vec![0x20];
-    new.extend(block.css_text(store));
+    new.extend(block.kept_text(store));
     new.push(0x20);
     splice(interpreter, mem, &own, &place, &new);
     siblings.map_or(Ok(()), |(parent, count)| {
@@ -836,7 +836,7 @@ fn insert_nested(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         });
         let is_nested =
             around.any(|at| matches!(own.sheet.rules[at as usize].kind, RuleKind::Style(_)));
-        let block = crate::style::read(call.interpreter.store, &given, own.is_quirky);
+        let block = renderer_css::block::read(call.interpreter.store, &given, own.is_quirky);
         if is_nested && !block.declarations.is_empty() {
             return Err(Stop::Gap(BESIDE));
         }

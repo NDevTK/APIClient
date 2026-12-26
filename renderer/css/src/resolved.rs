@@ -314,7 +314,7 @@ impl Resolved<'_> {
                     let mut side = side.length(whole.get(at).copied().unwrap_or_default());
                     // Chrome 159 has the second one in the units of layout.
                     if name == "perspective-origin" {
-                        side = (side * 64.0).floor() / 64.0;
+                        side = f64::from((side as f32 * 64.0).floor() / 64.0);
                     }
                     let side = values.wide(side, Unit::Px);
                     values.items.push(side);

@@ -1,6 +1,15 @@
 # What Google Chrome for Testing 159.0.8154.112 lacks of the Web IDL files: written by idl.mjs --ask.
 AbstractRange.endContainer
 AbstractRange.startContainer
+Animation.trigger
+AnimationEffect.after
+AnimationEffect.before
+AnimationEffect.nextSibling
+AnimationEffect.parent
+AnimationEffect.previousSibling
+AnimationEffect.remove
+AnimationEffect.replace
+AnimationTimeline.play
 CSSFontFeatureValuesRule.historicalForms
 CSSMediaRule.matches
 CSSSupportsRule.matches
@@ -69,6 +78,7 @@ HTMLMediaElement.videoTracks
 HTMLModelElement
 HTMLPortalElement
 Keyboard.onlayoutchange
+KeyframeEffect.iterationComposite
 MathMLElement.onfencedtreeclick
 MathMLElement.onsnapchanged
 MathMLElement.onsnapchanging

@@ -2,11 +2,14 @@
 //! declarations match in one style share theirs. All of it is derived: made anew where the rules change. What a `Maker`
 //! keeps is good for any tree under the same rules, a `Resolver` is one tree's.
 
-use crate::block::{Block, BlockReader};
+use crate::block::{self, Block, Declaration};
 use crate::cascade::{Declared, Origin};
 use crate::compute::Environment;
+use crate::effects::Layer;
 use crate::hints::hints;
+use crate::keyframes::Frame;
 use crate::matching::Matching;
+use crate::motion;
 use crate::pseudo::Element;
 use crate::recalc::{self, Round};
 use crate::rules::{Found, Rules, context};
@@ -17,7 +20,7 @@ use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -33,15 +36,28 @@ struct Key {
     rules: Vec<(usize, u32)>,
     hints: usize,
     own: usize,
+    /// Those of keyframes, over all others.
+    over: Vec<(usize, Origin)>,
     kind: ElementKind,
     pseudo: Option<(Element, u32)>,
+}
+
+/// An element that a style is made for: its rules in the order of the cascade, and the styles of what is around it and of the root.
+#[derive(Clone, Copy)]
+pub(crate) struct Subject<'a> {
+    pub rules: &'a Scopes,
+    pub of: Matching<'a>,
+    pub element: Ref<Node>,
+    pub around: Option<&'a Arc<Style>>,
+    pub root: Option<&'a Arc<Style>>,
+    pub found: &'a [Found],
 }
 
 /// A style, with what its key names by a place in memory: nothing else comes to stand there as long as the key is there.
 struct Shared {
     style: Arc<Style>,
     _around: Option<Arc<Style>>,
-    _blocks: [Option<Arc<Block>>; 2],
+    _blocks: Vec<Arc<Block>>,
     _rules: Vec<Arc<Rules>>,
 }
 
@@ -52,6 +68,11 @@ const KEPT: usize = 1 << 15;
 #[derive(Clone)]
 pub(crate) struct Entry {
     pub style: Arc<Style>,
+    /// The one that its rules give it alone, in what is around it without transitions: css-transitions-1 §3 "after-change style".
+    pub plain: Arc<Style>,
+    /// That one with its animations and no transition, which what is in it has its own of these from. The same as `style` where nothing
+    /// around has a transition.
+    pub passed: Arc<Style>,
     /// The rules for its pseudo-elements, if there are such.
     pub pseudo: Option<Arc<[Found]>>,
     /// Its own in the order of the cascade.
@@ -62,6 +83,15 @@ pub(crate) struct Entry {
     /// How many elements are around it.
     pub depth: u32,
     /// Its style asked for its place among its siblings.
+    pub placed: bool,
+}
+
+/// What `Maker::each` makes for one.
+pub(crate) struct Made {
+    pub style: Arc<Style>,
+    pub plain: Arc<Style>,
+    pub passed: Arc<Style>,
+    /// They asked for the element's place among its siblings.
     pub placed: bool,
 }
 
@@ -159,6 +189,7 @@ impl Resolver {
             }
             let parent = around(next).and_then(|r| self.entries.get(r));
             let depth = parent.map_or(0, |entry| entry.depth + 1);
+            let passed = parent.map(|entry| entry.passed.clone());
             let parent = parent.map(|entry| entry.style.clone());
             if parent.is_none() {
                 self.root = Some(next);
@@ -174,15 +205,26 @@ impl Resolver {
             };
             self.now = None;
             let (own, pseudo) = split(rules, found);
-            let (style, placed) = maker.made(rules, of, next, parent.as_ref(), root.as_ref(), &own);
+            let subject = Subject {
+                rules,
+                of,
+                element: next,
+                around: parent.as_ref(),
+                root: root.as_ref(),
+                found: &own,
+            };
+            let made = maker.each(&subject, passed.as_ref());
+            self.round.began(next, &made.plain);
             let entry = Entry {
-                style,
+                style: made.style,
+                plain: made.plain,
+                passed: made.passed,
                 pseudo,
                 rules: own,
                 children: recalc::children(of.mem, next),
                 is_host: !node::shadow(of.mem, next).is_none(),
                 depth,
-                placed,
+                placed: made.placed,
             };
             self.entries.entry(next, || entry);
         }
@@ -213,6 +255,7 @@ impl Resolver {
             rules: places(rules, &own),
             hints: 0,
             own: 0,
+            over: Vec::new(),
             kind: ElementKind::Generated,
             pseudo: Some(name),
         };
@@ -241,11 +284,61 @@ impl Resolver {
                 key,
                 &style,
                 Some(&entry.style),
-                [None, None],
+                Vec::new(),
                 held(rules, &own),
             );
         }
         style
+    }
+
+    /// The style that an element would have by its rules with this declaration, or none, over all of them, once it has its own.
+    pub fn over(
+        &self,
+        maker: &mut Maker,
+        rules: &Scopes,
+        of: Matching<'_>,
+        element: Ref<Node>,
+        text: Text,
+    ) -> Option<Arc<Style>> {
+        let entry = self.entries.get(element)?;
+        let around = shadow::around(of.store, of.mem, element);
+        let around = around.and_then(|r| self.entries.get(r));
+        let root = self.root_style(of.mem, element);
+        let subject = Subject {
+            rules,
+            of,
+            element,
+            around: around.map(|entry| &entry.style),
+            root: root.as_ref(),
+            found: &entry.rules,
+        };
+        let over = [(maker.over_all(of.store, &text), Origin::Transition)];
+        Some(maker.made_over(&subject, &over, false).0)
+    }
+
+    /// css-scoping-1 §3.5 Name-Defining Constructs: the keyframes of the name that an element's `animation-name` says, in the tree whose
+    /// rule or `style` attribute says it.
+    pub fn keyframes(
+        &self,
+        scopes: &Scopes,
+        (store, mem): (&Store, &Mem),
+        element: Ref<Node>,
+        name: Name,
+    ) -> Option<Vec<Frame>> {
+        let entry = self.entries.get(element)?;
+        let says = |all: &[Declaration]| all.iter().any(|one| motion::is_name(one.of));
+        let own = attribute(store, mem, element, QName::plain(store.name("style")));
+        let own = own.filter(|text| says(&block::read(store, text, false).declarations));
+        let by_rule = || {
+            let mut found = entry.rules.iter().rev();
+            let found = found.find(|found| says(declared(scopes, &[**found])[0].declarations));
+            found.map(|found| found.set)
+        };
+        let set = match own {
+            Some(_) => scopes.of(mem, element).iter().last(),
+            None => by_rule(),
+        };
+        scopes.get(set?).keyframes(store, name)
     }
 
     /// The style of the root of the element's tree, if it is made.
@@ -271,7 +364,7 @@ impl Maker {
         key: Key,
         style: &Arc<Style>,
         around: Option<&Arc<Style>>,
-        blocks: [Option<Arc<Block>>; 2],
+        blocks: Vec<Arc<Block>>,
         rules: Vec<Arc<Rules>>,
     ) {
         if self.shared.len() >= KEPT {
@@ -287,39 +380,83 @@ impl Maker {
         self.shared.insert(key, shared);
     }
 
-    fn block(&mut self, store: &Store, text: Text, quirks: bool) -> Arc<Block> {
+    pub(crate) fn block(&mut self, store: &Store, text: Text, quirks: bool) -> Arc<Block> {
         if let Some(block) = self.blocks.get(&text) {
             return block.clone();
         }
-        let mut reader = BlockReader::new(quirks);
-        let work = &mut Work::new(u32::MAX);
-        let block = match &text {
-            Text::Latin1(units) => reader.step(&units[..], store, work),
-            Text::Units(units) => reader.step(&units[..], store, work),
-        };
-        let Poll::Ready(block) = block else {
-            unreachable!("it rests with work left");
-        };
+        let block = block::read(store, &text, quirks);
         let block = Arc::new(block);
         self.blocks.insert(text, block.clone());
         block
     }
 
     /// The style of an element by its rules, and whether it asked for its place among its siblings.
-    pub(crate) fn made(
+    pub(crate) fn made(&mut self, subject: &Subject<'_>) -> (Arc<Style>, bool) {
+        self.made_over(subject, &[], true)
+    }
+
+    /// The styles of an element for its `Entry`. `passed`: the one that it has its own from but for transitions.
+    pub(crate) fn each(&mut self, subject: &Subject<'_>, passed: Option<&Arc<Style>>) -> Made {
+        let (own, placed) = self.made(subject);
+        let mut layers = subject.of.elements.effects(subject.element, None);
+        let shown =
+            |maker: &mut Maker, subject: &Subject<'_>, own: &Arc<Style>, layers: &[Layer]| {
+                match layers.is_empty() {
+                    true => own.clone(),
+                    false => maker.moved(subject, own, layers),
+                }
+            };
+        let style = shown(self, subject, &own, &layers);
+        let is_alike = match (subject.around, passed) {
+            (Some(around), Some(passed)) => Arc::ptr_eq(around, passed),
+            _ => true,
+        };
+        let count = layers.len();
+        layers.retain(|layer| !layer.is_transition);
+        if is_alike && layers.len() == count {
+            let passed = style.clone();
+            return Made {
+                style,
+                plain: own,
+                passed,
+                placed,
+            };
+        }
+        let subject = &Subject {
+            around: passed,
+            ..*subject
+        };
+        let plain = if is_alike { own } else { self.made(subject).0 };
+        let passed = shown(self, subject, &plain, &layers);
+        Made {
+            style,
+            plain,
+            passed,
+            placed,
+        }
+    }
+
+    /// The same with some declarations over all others. `keeps`: they come again.
+    pub(crate) fn made_over(
         &mut self,
-        rules: &Scopes,
-        of: Matching<'_>,
-        element: Ref<Node>,
-        around: Option<&Arc<Style>>,
-        root: Option<&Arc<Style>>,
-        found: &[Found],
+        subject: &Subject<'_>,
+        over: &[(Arc<Block>, Origin)],
+        keeps: bool,
     ) -> (Arc<Style>, bool) {
+        let Subject {
+            rules,
+            of,
+            element,
+            around,
+            root,
+            found,
+        } = *subject;
         let (store, mem) = (of.store, of.mem);
         let hints = hints(store, mem, element);
         let hints =
             (!hints.is_empty()).then(|| self.block(store, Text::from(hints.as_str()), false));
-        let own = attribute(store, mem, element, self.own);
+        let own = attribute(store, mem, element, self.own)
+            .map(|text| of.elements.exact_style(element).unwrap_or(text));
         let own = own.map(|text| self.block(store, text, of.quirks));
         let is_svg = |r: Ref<Node>| mem.get(r).name().space() == Space::Svg;
         let parent = mem.get(element).parent().some();
@@ -346,6 +483,10 @@ impl Maker {
             rules: places(rules, found),
             hints: place(&hints),
             own: place(&own),
+            over: over
+                .iter()
+                .map(|(block, origin)| (Arc::as_ptr(block) as usize, *origin))
+                .collect(),
             kind,
             pseudo: None,
         };
@@ -365,6 +506,8 @@ impl Maker {
             let behind = behind.unwrap_or(declared.len());
             declared.insert(behind, Declared::of_block(own, Origin::Author, base));
         }
+        let above = over.iter();
+        declared.extend(above.map(|(block, origin)| Declared::of_block(block, *origin, base)));
         // One that asks for what the key does not say is the element's alone.
         let (asked, placed) = (Cell::new(false), Cell::new(false));
         let on = On {
@@ -382,8 +525,10 @@ impl Maker {
         };
         let style = Arc::new(self.styles.make(store, &on, &declared));
         self.made += 1;
-        if !asked.get() && !placed.get() {
-            self.keep(key, &style, around, [hints, own], held(rules, found));
+        if keeps && !asked.get() && !placed.get() {
+            let blocks = over.iter().map(|(block, _)| block.clone());
+            let blocks = blocks.chain([hints, own].into_iter().flatten());
+            self.keep(key, &style, around, blocks.collect(), held(rules, found));
         }
         (style, placed.get())
     }

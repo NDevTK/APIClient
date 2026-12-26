@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<style id="sheet">#w { width: 20px }</style>
+<div id="t"></div><div id="u" style="color:red ;"></div><div id="w"></div>
+<script>/*print*/
+const m = new MutationObserver(() => {});
+for (const e of [t, u]) {
+  m.observe(e, { attributes: true });
+  const n = (name, f) => { f(); print(e.id, name, m.takeRecords().length, e.getAttribute("style")); };
+  n("set", () => (e.style.color = "red"));
+  n("same", () => (e.style.color = "red"));
+  n("same by its name", () => e.style.setProperty("color", "red"));
+  n("important", () => e.style.setProperty("color", "red", "important"));
+  n("important again", () => e.style.setProperty("color", "red", "important"));
+  n("back", () => (e.style.color = "red"));
+  n("margin", () => (e.style.margin = "1px"));
+  n("same margin", () => (e.style.margin = "1px"));
+  n("a part of it", () => (e.style.marginTop = "1px"));
+  n("another part", () => (e.style.marginTop = "2px"));
+  n("text", () => (e.style.cssText = "color: red"));
+  n("same text", () => (e.style.cssText = "color: red"));
+  n("long", () => (e.style.width = "33.333333px"));
+  n("longer", () => (e.style.width = "33.3333334px"));
+  n("nothing to remove", () => e.style.removeProperty("top"));
+  n("custom", () => e.style.setProperty("--a", "1"));
+  n("same custom", () => e.style.setProperty("--a", " 1"));
+  n("waits", () => (e.style.padding = "var(--b)"));
+  n("waits for the same", () => (e.style.padding = "var(--b)"));
+  n("waits for another", () => (e.style.padding = "var(--c)"));
+  n("refused", () => (e.style.color = "zz"));
+}
+const wide = w.style, rule = sheet.sheet.cssRules[0].style;
+const says = (name) => print(name, wide.cssText, "|", getComputedStyle(w).width, getComputedStyle(w).opacity, w.getBoundingClientRect().width);
+for (const width of ["12345.6789px", "1234.56789px", "calc(100px / 3 * 3)", "333333.3125px"]) { wide.width = width; says(width); }
+wide.opacity = "0.123456789"; says("opacity");
+wide.border = "1px solid"; says("beside a shorthand"); wide.padding = "var(--none, 1px)"; says("beside one that waits");
+w.setAttribute("style", w.getAttribute("style")); says("its own text");
+wide.width = "2345.678901px"; w.removeAttribute("style"); says("without");
+rule.width = "2345.678901px"; print(rule.cssText, sheet.sheet.cssRules[0].cssText, getComputedStyle(w).width);
+</script>
