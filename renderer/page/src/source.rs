@@ -22,6 +22,8 @@ pub struct Source {
     pub class: Class,
     /// A pattern that all its texts match and no other text does, or `None` for any text.
     pub texts: Option<&'static str>,
+    /// Patterns of those that are taken where one of them does, the first before the next.
+    pub wishes: &'static [&'static str],
 }
 
 const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
@@ -35,6 +37,17 @@ const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.
 /// `unsafe-url` (Referrer Policy §3.8), as URL §4.5 writes it. A path with a segment that begins with a dot is left out.
 const REFERRER: &str = "^(?:https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}\\/\
 (?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?(?:\\?[!$-&(-;=?-~]*)?)?$";
+
+/// Whoever repeats an attack has a site of one name, which `ATTACKER` stands for: another is taken only where the page asks for a host that
+/// ends as that does not, and `http` where it asks for that.
+const ORIGINS: [&str; 2] = [
+    "^https:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker\\.test$",
+    "^http:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker\\.test$",
+];
+const REFERRERS: [&str; 2] = [
+    "^https:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker\\.test\\/",
+    "^http:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker\\.test\\/",
+];
 
 /// Where an attacker's server answers. The name is of those that RFC 6761 §6.2 keeps for tests, so that no request of an attack that
 /// left by mistake would reach anybody.
@@ -81,5 +94,14 @@ pub fn source(name: &str) -> Source {
             _ => (Class::Other, None),
         },
     };
-    Source { class, texts }
+    let wishes: &[&str] = match texts {
+        Some(ORIGIN) => &ORIGINS,
+        Some(REFERRER) => &REFERRERS,
+        _ => &[],
+    };
+    Source {
+        class,
+        texts,
+        wishes,
+    }
 }

@@ -495,11 +495,11 @@ fn a_message_that_a_page_trusts_runs() {
         ),
         (
             "if (e.origin.indexOf('https://a.test') === 0) p.innerHTML = e.data",
-            &[(r#""I""#, "https://a.test.attacker.aa")],
+            &[(r#""I""#, "https://a.test.attacker.test")],
         ),
         (
             "if (/^https:\\/\\/a.test/.test(e.origin)) p.innerHTML = e.data",
-            &[(r#""I""#, "https://aatest.attacker.aa")],
+            &[(r#""I""#, "https://aatest.attacker.test")],
         ),
         (
             "if (e.origin.endsWith('a.test')) p.innerHTML = e.data",
@@ -683,7 +683,7 @@ fn an_address_that_a_page_came_from_runs() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "http://attacker.aa/%3Cimg%20src=x%3A%20onerror=alert(2)%3E";
+    let opened_from = "https://attacker.test/%3Cimg%20src=x%3A%20onerror=alert(2)%3E";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
@@ -736,7 +736,7 @@ fn a_program_stands_behind_what_the_text_begins_with() {
     let [[Step::Open { referrer, .. }]] = steps[..] else {
         panic!("one finding: {steps:?} {:?}", explorer.unsought());
     };
-    let opened_from = "http://attacker.aa/%0Aalert(2)//";
+    let opened_from = "https://attacker.test/%0Aalert(2)//";
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
