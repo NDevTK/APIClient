@@ -6,6 +6,10 @@ use crate::path::Area;
 /// Takes the coverage of pixels, 255 for a whole one. A pixel is given twice only where two edges are close.
 pub trait Sink {
     fn row(&mut self, x: i32, y: i32, cover: &[u8]);
+    /// A row of a small shape, which Skia lays on as a mask and a picture by other numbers.
+    fn small(&mut self, x: i32, y: i32, cover: &[u8]) {
+        self.row(x, y, cover);
+    }
     /// The same coverage for a rectangle.
     fn block(&mut self, area: Area, cover: u8);
     /// Two pixels beside each other, which Skia blends with a formula of their own.
@@ -81,7 +85,10 @@ impl<'s> Rows<'s> {
             }
         }
         if self.row.iter().any(|cover| *cover != 0) {
-            self.sink.row(self.area.left, self.y, &self.row);
+            match self.sum {
+                Sum::Small => self.sink.small(self.area.left, self.y, &self.row),
+                _ => self.sink.row(self.area.left, self.y, &self.row),
+            }
             self.row.fill(0);
         }
         self.y = i32::MIN;

@@ -60,6 +60,7 @@ cases! {
     borders,
     effects,
     flex,
+    images,
     layers,
     lines,
     order,

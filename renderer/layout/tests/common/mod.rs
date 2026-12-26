@@ -1,5 +1,6 @@
 //! A document with its styles, and where all its elements are, for the tests and the example.
 
+pub mod bitmap;
 #[path = "../../../css/tests/common/page.rs"]
 pub mod page;
 
@@ -15,9 +16,10 @@ use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
-use renderer_dom::{Node, Tree};
+use renderer_dom::{Node, QName, Tree, attributes};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
+use renderer_js::text;
 use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
@@ -217,8 +219,17 @@ impl Source for Styled<'_> {
             .to_string()
             .as_str()
         {
-            // Nothing comes over the network, so an image has no size of its own.
-            "img" => Natural::of([Some(LayoutUnit::ZERO); 2]),
+            // Nothing comes over the network, so an image that is not in the page has no size of its own.
+            "img" => {
+                let src = attributes::get(mem, element, QName::plain(store.name("src")));
+                let src = src.map(|src| text::whole(store, mem, src).to_string());
+                let bitmap = src.as_deref().and_then(bitmap::read);
+                let size = bitmap.as_ref().map_or([0; 2], |bitmap| bitmap.size);
+                Natural {
+                    image: bitmap.map(|bitmap| bitmap.name),
+                    ..Natural::of(size.map(|side| Some(LayoutUnit::whole(side))))
+                }
+            }
             _ => renderer_layout::tree::natural(store, mem, element),
         }
     }

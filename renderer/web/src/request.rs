@@ -11,7 +11,7 @@ use crate::frames;
 use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::links;
-use crate::member::web;
+use crate::member::{Thread, web};
 use crate::mime::Mime;
 use crate::module;
 use crate::script;
@@ -76,7 +76,7 @@ record! {
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
         aim: Value,
-        /// The answer: a hole before it, null for a failure, else a `Row` of an image's width and height or a `Reply`. False: nobody
+        /// The answer: a hole before it, null for a failure, else the `Row` of an image (`image`) or a `Reply`. False: nobody
         /// waits for it any more.
         pub answer: Value,
     }
@@ -486,24 +486,27 @@ pub fn is_told(mem: &Mem, r: Ref<Request>) -> bool {
 
 /// Fetch §4.3 "scheme fetch" of what the browser has itself: the answer to a request for a `blob:` or a `data:` address, null for a
 /// network error, or none for another scheme.
-///
-/// Residual: an image, whose size a decoder outside of the renderer says, is asked of who runs the page by its `data:` address, and
-/// one of a `blob:` address fails. The message that takes the bytes of an image to the decoder brings both.
 fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Value> {
     let of = mem.get(r);
     let (purpose, method) = (of.purpose(), of.method);
     let address = text::whole(interpreter.store, mem, of.address).to_string();
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
     let is_image = matches!(purpose, Use::Image | Use::LazyImage);
-    if !(is_blob || is_data) || purpose == Use::Navigation || is_image && is_data {
+    if !(is_blob || is_data) || purpose == Use::Navigation {
         return None;
     }
     let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
     let reply = match is_blob {
-        true => blob::reply(interpreter, mem, &address).filter(|_| is_get && !is_image),
+        true => blob::reply(interpreter, mem, &address).filter(|_| is_get),
         false => of_data(&address),
     };
+    let reads = interpreter.thread.downcast_ref::<Thread>();
+    let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
+        Some(reply) if is_image => match reads.and_then(|reads| reads(reply.body)) {
+            Some((size, name)) => image(mem, size, name),
+            None => Value::NULL,
+        },
         Some(reply) => body::reply(interpreter, mem, &reply),
         None => Value::NULL,
     })
@@ -582,7 +585,7 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     }
 }
 
-/// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
+/// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
 /// null.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
     let found = mem.get(window::site(interpreter, mem)).requests;
@@ -777,9 +780,9 @@ impl Parts {
     }
 }
 
-/// The value of an image's size as `answer` takes it.
-pub fn size(mem: &mut Mem, width: u32, height: u32) -> Value {
-    let size = [width, height].map(|v| Value::number(f64::from(v)));
+/// The value of an image as `answer` takes it: its size, and the number that who draws the page knows it by.
+pub fn image(mem: &mut Mem, [width, height]: [u32; 2], name: u32) -> Value {
+    let size = [width, height, name].map(|v| Value::number(f64::from(v)));
     let size = List::default().extend(mem, size);
     Row::value(Row::of(mem, size))
 }

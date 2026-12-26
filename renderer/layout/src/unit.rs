@@ -50,6 +50,14 @@ impl LayoutUnit {
         LayoutUnit::of(self.float() * percent / 100.0)
     }
 
+    /// As much more or less as one length is of another.
+    pub fn scaled(self, by: LayoutUnit, of: LayoutUnit) -> LayoutUnit {
+        let of = i64::from(of.0);
+        debug_assert!(of != 0, "a length is a share of one that is something");
+        let length = i64::from(self.0) * i64::from(by.0) / of;
+        LayoutUnit(length.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+    }
+
     pub fn half(self) -> LayoutUnit {
         self.over(2)
     }

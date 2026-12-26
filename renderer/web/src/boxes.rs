@@ -266,7 +266,10 @@ impl Source for Sized<'_> {
             return tree::natural(store, mem, element);
         }
         let size = size.unwrap_or_default();
-        Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
+        Natural {
+            image: image::shown_name(store, mem, element, self.image),
+            ..Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
+        }
     }
 }
 

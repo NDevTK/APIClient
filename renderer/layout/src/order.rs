@@ -78,11 +78,12 @@ struct Placed {
     within: Within,
 }
 
-/// The box that leaves of what is in it only what is inside of its borders, in the clip around it.
+/// The box that leaves of what is in it only what is inside of its borders, or of its paddings too, in the clip around it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Clip {
     pub parent: Option<u32>,
     pub of: Unit,
+    pub is_of_content: bool,
 }
 
 /// What a line's box, by its item, is painted as.
@@ -208,7 +209,11 @@ impl Walk {
             [Overflow::Visible, Overflow::Visible] => unit.clip,
             _ => {
                 let parent = unit.clip;
-                found.clips.push(Clip { parent, of: unit });
+                found.clips.push(Clip {
+                    parent,
+                    of: unit,
+                    is_of_content: false,
+                });
                 Some(found.clips.len() as u32 - 1)
             }
         };
@@ -437,8 +442,8 @@ pub trait Eye {
     /// seen.
     fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
 
-    /// A box, before the lines in it.
-    fn block(&mut self, laid: Laid<'_>, found: &Found, unit: Unit);
+    /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
+    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
@@ -518,7 +523,7 @@ impl Order {
                 };
                 let unit = context.groups[group as usize].blocks[block];
                 self.tasks.push(Task::Blocks(context, group, range));
-                eye.block(laid, &self.found, unit);
+                eye.block(laid, &mut self.found, unit);
             }
             Task::Floats(context, group, float) => {
                 let floats = &context.groups[group as usize].floats;

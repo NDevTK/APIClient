@@ -467,9 +467,7 @@ impl Requests {
 
 /// Whether a request is one that a server answers. Fetch §4.3 "scheme fetch" gives every other scheme but a few a network error, and
 /// an address that is none has one too.
-///
-/// Residual: `data:` and `blob:` addresses, which the browser answers itself, fail with the others. The next diff has Fetch §6
-/// "data: URLs" processor. It shows as a page whose `data:` image fires `error`.
+/// The browser answers a `data:` and a `blob:` one itself, of which nobody is told.
 fn leaves(sent: &Sent) -> bool {
     debug_assert!(!NOTHING.starts_with("http"), "an attack's image fails");
     sent.address.starts_with("http:") || sent.address.starts_with("https:")

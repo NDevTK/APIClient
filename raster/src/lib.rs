@@ -7,6 +7,7 @@ mod edge;
 mod fill;
 mod fixed;
 pub mod gradient;
+pub mod image;
 mod lanes;
 pub mod list;
 pub mod matrix;

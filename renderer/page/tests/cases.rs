@@ -121,6 +121,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
+    // As any image that comes over the network.
+    pages.reads_images_with(Box::new(|_| Some(([3, 4], 1))));
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -215,8 +217,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
-                        Ok(_) if is_image && address.starts_with("wide") => Answer::Image(120, 60),
-                        Ok(_) if is_image => Answer::Image(3, 4),
+                        Ok(_) if is_image => Answer::Image {
+                            size: match address.starts_with("wide") {
+                                true => [120, 60],
+                                false => [3, 4],
+                            },
+                            name: 1,
+                        },
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
                             Answer::Reply(good(url, &kind_of(&address), source))

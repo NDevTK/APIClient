@@ -61,7 +61,10 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                     "text/javascript"
                 };
                 let answer = match of.purpose {
-                    Use::Image | Use::LazyImage => Answer::Image(1, 1),
+                    Use::Image | Use::LazyImage => Answer::Image {
+                        size: [1; 2],
+                        name: 1,
+                    },
                     _ => Answer::Reply(Reply {
                         url: format!("https://a.test/{name}"),
                         status: 200,

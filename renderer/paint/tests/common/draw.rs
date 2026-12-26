@@ -1,14 +1,25 @@
 //! Paints a page and draws a corner of it.
 
-use super::common::laid_out;
+use super::common::{bitmap, laid_out};
 use super::faces::Machine;
+use raster::image::{Album, Pixels};
 use raster::list::Picture;
 use raster::path::{Area, Rect};
 use raster::{Pixel, Tile};
 use renderer_base::Work;
 use renderer_paint::{Page, Painter};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::task::Poll;
+
+/// The images that stand in a page's own text.
+fn album(html: &str) -> Arc<Album> {
+    let all = html.split('"').filter_map(bitmap::read);
+    let all: HashMap<u32, Pixels> = all
+        .map(|bitmap| (bitmap.name, Pixels::of(bitmap.size, bitmap.pixels)))
+        .collect();
+    Arc::new(Album::new(Box::new(move |image| all.get(&image).cloned())))
+}
 
 /// The pixels of a page so wide and so high, and what was left out. It rests after `piece` units of work each.
 pub fn draw(
@@ -40,7 +51,7 @@ pub fn draw(
         };
         let mut tile = Tile::new(area);
         tile.pixels.fill([255; 4]);
-        Picture::new(&painted.list, area).draw(&mut tile);
+        Picture::with_images(&painted.list, area, album(html)).draw(&mut tile);
         let mut gaps = painted.gaps;
         gaps.extend(laid.boxes.gaps.iter().copied());
         (tile.pixels, gaps)

@@ -26,7 +26,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
 use renderer_page::source::source as source_of;
-use renderer_page::{Faces, Happened, Pages, Rest, Visit};
+use renderer_page::{Faces, Happened, Pages, ReadsImage, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -414,6 +414,11 @@ impl<'s> Explorer<'s> {
             visit_at: 0.0,
             person: visit.is_plain.then(Person::default),
         }
+    }
+
+    /// See [`Pages::reads_images_with`].
+    pub fn reads_images_with(&mut self, reads: Box<ReadsImage>) {
+        self.pages.reads_images_with(reads);
     }
 
     /// Gives the pages what their texts are measured with.

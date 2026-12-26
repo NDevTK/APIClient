@@ -3,6 +3,7 @@
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
 use crate::gradient::{Color, Gradient, Made};
+use crate::image::{self, Album, Stretched};
 use crate::matrix::Matrix;
 use crate::path::{Area, Path, Rect, Rule};
 use crate::rect;
@@ -72,6 +73,8 @@ pub enum Paint {
     Text([u8; 4]),
     /// With an alpha for all of it.
     Gradient(Box<Gradient>, f32),
+    /// Over the rectangle that is the shape.
+    Image(Box<Stretched>),
 }
 
 /// The picture is drawn in squares of this size, so that every coordinate in one has the bits that Skia's numbers have.
@@ -82,6 +85,7 @@ const SQUARE: i32 = 1 << 14;
 pub struct Picture<L> {
     list: L,
     area: Area,
+    album: Arc<Album>,
     /// What each clip leaves of a square, by the square's origin.
     regions: Mutex<Regions>,
     /// The rectangle around each item, or none where all of the picture may be in it.
@@ -91,7 +95,12 @@ pub struct Picture<L> {
 type Regions = HashMap<([i32; 2], u32), Arc<Region>>;
 
 impl<L: Deref<Target = List>> Picture<L> {
+    /// One that names no picture.
     pub fn new(list: L, area: Area) -> Picture<L> {
+        Picture::with_images(list, area, Arc::new(Album::empty()))
+    }
+
+    pub fn with_images(list: L, area: Area, album: Arc<Album>) -> Picture<L> {
         let bounds = |item: &Item| {
             let bounds = match &item.shape {
                 Shape::Rect(of) => Some(*of),
@@ -104,6 +113,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             bounds: list.items.iter().map(bounds).collect(),
             list,
             area,
+            album,
             regions: Mutex::default(),
         }
     }
@@ -151,7 +161,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                 continue;
             }
             let matrix = shift.after(&self.list.matrix(item.transform));
-            let made;
+            let (made, shown);
             let ink = match &item.paint {
                 Paint::Color(color) => Ink::Flat(premultiplied(*color)),
                 Paint::Text(color) => Ink::Glyph(premultiplied(*color)),
@@ -162,6 +172,16 @@ impl<L: Deref<Target = List>> Picture<L> {
                         Made::Flat(color) => Ink::Flat(premultiplied(bytes(*color, *alpha))),
                         Made::Nothing => continue,
                     }
+                }
+                Paint::Image(of) => {
+                    let Shape::Rect(to) = item.shape else {
+                        unreachable!("a picture is stretched over a rectangle");
+                    };
+                    let Some(drawn) = image::Made::new(&self.album, of, to, &matrix) else {
+                        continue;
+                    };
+                    shown = drawn;
+                    Ink::Image(&shown)
                 }
             };
             let tile = layers.of(item.group);

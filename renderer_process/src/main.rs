@@ -3,6 +3,7 @@
 
 mod document;
 mod faces;
+mod images;
 mod raster;
 mod records;
 mod requests;
@@ -11,6 +12,7 @@ mod visit;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
+use images::Files;
 use raster::Told;
 use renderer_faces::Shared;
 use renderer_solver::Came;
@@ -19,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Work of one turn, behind which the messages that came are taken. It is as small as the solver's own tests use, since a turn
 /// costs little and a message waits for no more than one.
@@ -73,12 +75,12 @@ fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Told>>) {
     }
 }
 
-fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>) -> ! {
+fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>, files: &Arc<Files>) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
     let mut running: VecDeque<Number> = VecDeque::new();
-    let mut requests = Requests::default();
+    let mut requests = Requests::new(files.clone());
     // One for all documents: which font the machine has is the same for each path of each.
     let faces = Shared::default();
     loop {
@@ -112,7 +114,7 @@ fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>) -> ! {
             }) => {
                 let of = documents.get_mut(&document);
                 of.expect("it was committed")
-                    .body(&store, &faces, &bytes, last);
+                    .body(&store, (&faces, files), &bytes, last);
                 if last {
                     running.push_back(document);
                 }
@@ -229,12 +231,14 @@ fn main() {
     let memory = locked.region();
     let (to, from) = channel();
     let (up, is_up) = channel();
+    let files = Arc::new(Files::new(memory.is_some()));
     let mut draw = None;
     let mut threads: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
     if let Some(memory) = memory {
         let (tell, drawn) = channel();
         draw = Some(tell);
-        threads.push(Box::new(move || raster::run(&drawn, &memory, &say)));
+        let files = files.clone();
+        threads.push(Box::new(move || raster::run(&drawn, &memory, files, &say)));
     }
     let listens = draw.clone();
     threads.push(Box::new(move || listen(&to, listens.as_ref())));
@@ -248,5 +252,5 @@ fn main() {
         is_up.recv().expect("the thread starts");
     }
     locked.seal();
-    run(&from, draw.as_ref())
+    run(&from, draw.as_ref(), &files)
 }

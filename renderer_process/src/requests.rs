@@ -1,12 +1,13 @@
 //! What the documents of this renderer ask of the zone, and its answers as they come.
 
-use apiclient_images::{Decode, Goal, Step};
+use crate::images::Files;
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, Mode, Redirect, Request, Str,
     ToHost, ToRenderer, Way,
 };
 use renderer_solver::{Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A request that has no answer yet.
 struct Open {
@@ -18,15 +19,24 @@ struct Open {
     reply: Reply,
 }
 
-#[derive(Default)]
 pub struct Requests {
     last: u32,
     open: HashMap<Request, Open>,
     /// Which each request of a document's solver became, by its number there. They stay, since a later record may name one.
     numbers: HashMap<(Document, u32), Request>,
+    files: Arc<Files>,
 }
 
 impl Requests {
+    pub fn new(files: Arc<Files>) -> Requests {
+        Requests {
+            last: 0,
+            open: HashMap::new(),
+            numbers: HashMap::new(),
+            files,
+        }
+    }
+
     /// The messages that ask for it, or none where a message does not hold it, and then it does not leave.
     pub fn ask(&mut self, document: Document, ask: &Ask) -> Option<Vec<ToHost>> {
         let request = Request(self.last + 1);
@@ -95,10 +105,10 @@ impl Requests {
                 let answer = match end {
                     End::Unsent => return Some((open.document, open.number, Came::Unsent)),
                     End::Failed => Answer::Failed,
-                    End::Whole if open.is_image => size(open.reply.body)
-                        .map_or(Answer::Failed, |(width, height)| {
-                            Answer::Image(width, height)
-                        }),
+                    End::Whole if open.is_image => match self.files.read(open.reply.body) {
+                        Some((size, name)) => Answer::Image { size, name },
+                        None => Answer::Failed,
+                    },
                     End::Whole => Answer::Reply(open.reply),
                 };
                 let took = took.into();
@@ -211,19 +221,4 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
         messages.push(ToHost::AskBytes { request, bytes });
     }
     Some(messages)
-}
-
-/// The size of an image, or none for bytes that are none.
-///
-/// Residual: only PNG and JPEG are read. GIF, WebP, AVIF, BMP, ICO and SVG fire `error` until the decoders of host/images have them
-/// in Rust, which is under way there.
-fn size(bytes: Vec<u8>) -> Option<(u32, u32)> {
-    let mut decode = Decode::new(bytes.into(), Goal::Header);
-    while decode.step(&mut (1 << 20), &mut []) == Step::Rest {}
-    let image = decode.image()?;
-    Some(
-        image
-            .density_corrected
-            .unwrap_or((image.width, image.height)),
-    )
 }
