@@ -16,10 +16,10 @@ use crate::ssl::tls13_both::{
     SSL3_MT_CERTIFICATE, SSL3_MT_FINISHED, SSL3_MT_NEW_SESSION_TICKET, handshake_message,
 };
 use crate::test::ecdsa_sign;
-use crate::test::rsa_private::RsaPrivateKey;
 use crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
 use crypto::digest::EvpMd;
 use crypto::ec::EcPrivateKeyP256;
+use crypto::rsa::private::RsaPrivateKey;
 
 /// A DER TLV: `tag`, the definite length of `body`, and `body`.
 pub fn der(tag: u8, body: &[u8]) -> Vec<u8> {
@@ -84,7 +84,7 @@ pub fn p256_key() -> EcPrivateKeyP256 {
 
 /// What the server signs its ServerKeyExchange with: an RSA key (PKCS #1 v1.5) or a P-256 key (ECDSA).
 pub enum ServerKey {
-    Rsa(RsaPrivateKey),
+    Rsa(Box<RsaPrivateKey>),
     P256(EcPrivateKeyP256),
 }
 
@@ -182,7 +182,9 @@ impl Tls12Server {
         params.extend(public);
         let signed = [&self.client_random[..], &self.server_random, &params].concat();
         let mut signature = match key {
-            ServerKey::Rsa(rsa) => rsa.sign_pkcs1(EvpMd::Sha256, &EvpMd::Sha256.digest(&signed)),
+            ServerKey::Rsa(rsa) => rsa
+                .sign_pkcs1(EvpMd::Sha256, &EvpMd::Sha256.digest(&signed))
+                .expect("it fits"),
             ServerKey::P256(key) => ecdsa_sign(key, &EvpMd::Sha256.digest(&signed)),
         };
         if tamper {

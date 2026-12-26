@@ -633,9 +633,10 @@ mod tests {
     };
     use crate::ssl::tls13_enc::{Direction, tls13_rotate_traffic_key, tls13_set_traffic_key};
     use crate::ssl::{ParsedClientHello, test_vector};
-    use crate::test::rsa_private::RsaPrivateKey;
     use crypto::digest::EvpMd;
     use crypto::ec::{EcPrivateKeyP256, EcPublicKey};
+    use crypto::rsa::PssSaltLen;
+    use crypto::rsa::private::{RsaNumbers, RsaPrivateKey};
     use crypto::sha::sha256::sha256;
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
@@ -713,11 +714,13 @@ mod tests {
 
     /// RFC 8448 §2's server RSA key.
     fn server_key() -> RsaPrivateKey {
-        RsaPrivateKey::new(
-            &rfc("server_rsa_modulus"),
-            &rfc("server_rsa_public_exponent"),
-            &rfc("server_rsa_private_exponent"),
-        )
+        let numbers = RsaNumbers {
+            n: rfc("server_rsa_modulus"),
+            e: rfc("server_rsa_public_exponent"),
+            d: rfc("server_rsa_private_exponent"),
+            crt: None,
+        };
+        RsaPrivateKey::new(&numbers).expect("the standard's key")
     }
 
     fn seal(secret: &[u8], inner: &[u8]) -> Vec<u8> {
@@ -795,7 +798,9 @@ mod tests {
         t.update(ee);
         t.update(&certificate);
         let hashed = EvpMd::Sha256.digest(&server_cert_verify_signature_input(&t.get_hash()));
-        let mut signature = server_key().sign_pss(EvpMd::Sha256, &hashed);
+        let mut signature = server_key()
+            .sign_pss(EvpMd::Sha256, &hashed, PssSaltLen::Digest, rand_bytes)
+            .expect("it fits");
         if tamper == Tamper::Signature {
             signature[9] ^= 1;
         }

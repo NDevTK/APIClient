@@ -4,6 +4,7 @@
 //! Words are 64 bits, BoringSSL's BN_ULONG on every target the host builds for. Every number here is
 //! non-negative, since the public-key operations never form a negative one, so a BIGNUM's sign is not kept.
 
+pub mod consttime;
 pub mod div;
 pub mod exponentiation;
 pub mod generic;

@@ -4,8 +4,6 @@ pub mod cert_builder;
 pub mod cert_test_util;
 pub mod ct_test_util;
 mod mldsa_test;
-pub mod rsa_private;
-mod rsa_test;
 pub mod task_environment;
 pub mod tls12_server;
 

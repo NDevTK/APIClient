@@ -9,11 +9,13 @@
 //! both ways and its GCM with the key and the text, by the CPU's instructions as Valgrind has them and without them.
 //! `chacha` is ChaCha20-Poly1305 with the key and texts of a few lengths, one for each way that a length takes.
 //! `ec` is the public key of a private one, the ECDH with it and a signature, whose nonce is a secret too, on P-256, P-384 and P-521.
+//! `rsa` is the arithmetic of RSA's private numbers, with primes, exponents and an input of 512 bits.
 //! `control` branches on a marked byte, which Memcheck must report: the positive control that the marking is
 //! armed.
 
 use crypto::aes::AesKey;
 use crypto::aes::gcm::AesGcm;
+use crypto::bn::consttime::{ModExp, Mont, SmallDivisor, lcm, mul};
 use crypto::cipher::e_chacha20poly1305::ChaCha20Poly1305;
 use crypto::ec::{Curve, EcPrivateKey, P256, P384, P521};
 use crypto::ecdsa::ecdsa_sign_with_nonce;
@@ -129,6 +131,33 @@ fn ec<C: Curve<N>, const N: usize>() {
     println!("ec {}: {:02x?} {signature:02x?}", C::BITS, &shared[..8]);
 }
 
+/// The arithmetic that rsa/private.rs and rsa/keygen.rs put a key's numbers through. What they branch on besides is whether a key holds and
+/// whether a number is a prime, which is no secret.
+fn rsa() {
+    let [mut p, mut q, input] = [0x9e37_79b9u64, 0x85eb_ca77, 0xc2b2_ae3d].map(|seed| {
+        let word = |i: u64| (seed * (i + 1)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (0..8).map(word).collect::<Vec<u64>>()
+    });
+    for prime in [&mut p, &mut q] {
+        (prime[0], prime[7]) = (prime[0] | 3, prime[7] | 3 << 62);
+    }
+    let (mut p_less, mut q_less) = (p.clone(), q.clone());
+    (p_less[0], q_less[0]) = (p[0] - 1, q[0] - 1);
+    for number in [&p, &q, &p_less, &q_less, &input] {
+        secret(&number[..]);
+    }
+    let mont = Mont::new(&p);
+    let power = ModExp::run(&mont, &mont.reduce(&mul(&input, &q)), &q_less);
+    let power = mont.from_montgomery(&power);
+    let totient = lcm(&p_less, &q_less);
+    let e = SmallDivisor::new(65537);
+    let (rest, inverse) = (e.rem_of(&p_less), e.inverse_modulo(&totient));
+    declassify(&power[..]);
+    declassify(&rest);
+    declassify(&inverse[..]);
+    println!("rsa: {:x} {rest:x} {:x}", power[0], inverse[0]);
+}
+
 fn main() {
     let mode = std::env::args()
         .nth(1)
@@ -147,6 +176,7 @@ fn main() {
         }
         "aes" => aes(),
         "chacha" => chacha(),
+        "rsa" => rsa(),
         "ec" => {
             ec::<P256, 4>();
             ec::<P384, 6>();

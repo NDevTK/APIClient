@@ -927,11 +927,11 @@ mod tls12_tests {
         SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION,
     };
     use crate::ssl::{ParsedClientHello, test_vector};
-    use crate::test::rsa_private::RsaPrivateKey;
     use crate::test::tls12_server::{
         PRIME256V1, ServerKey, Tls12Server, certificate_der, der, ec_spki, p256_key, record, sealed,
     };
     use crypto::ec::EcPrivateKeyP521;
+    use crypto::rsa::private::{RsaNumbers, RsaPrivateKey};
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
 
@@ -942,11 +942,13 @@ mod tls12_tests {
     /// RFC 8448 §2's server RSA key.
     fn rsa_key() -> RsaPrivateKey {
         let n = |name| test_vector(MESSAGES, name);
-        RsaPrivateKey::new(
-            &n("server_rsa_modulus"),
-            &n("server_rsa_public_exponent"),
-            &n("server_rsa_private_exponent"),
-        )
+        let numbers = RsaNumbers {
+            n: n("server_rsa_modulus"),
+            e: n("server_rsa_public_exponent"),
+            d: n("server_rsa_private_exponent"),
+            crt: None,
+        };
+        RsaPrivateKey::new(&numbers).expect("the standard's key")
     }
 
     fn rsa_spki() -> Vec<u8> {
@@ -1040,7 +1042,7 @@ mod tls12_tests {
             [
                 self.server_hello(0xc02f, extensions),
                 self.certificate(&[&cert]),
-                self.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+                self.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
                 self.server_hello_done(),
             ]
             .concat()
@@ -1923,7 +1925,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0x009c, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
         ]
         .concat();
         assert_eq!(
@@ -1967,7 +1969,7 @@ mod tls12_tests {
             let flight = [
                 p.server_hello(0xc02f, &[]),
                 p.certificate(&[&cert]),
-                p.server_key_exchange(group, &ServerKey::Rsa(rsa_key()), sigalg, tamper),
+                p.server_key_exchange(group, &ServerKey::Rsa(Box::new(rsa_key())), sigalg, tamper),
             ]
             .concat();
             assert_eq!(
@@ -1993,8 +1995,11 @@ mod tls12_tests {
         assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
         let out = p.ssl.take_output();
         let cke = &out[5..5 + usize::from(u16::from_be_bytes([out[3], out[4]]))];
-        let pms = rsa_key().decrypt_pkcs1(&cke[6..]);
-        assert_eq!((pms.len(), &pms[..2]), (48, &[3u8, 3][..]));
+        // RFC 8017 §7.2.1's block, of which the premaster secret is the last 48 bytes.
+        let block = rsa_key().transform(&cke[6..]).expect("a number below n");
+        let (padding, pms) = block.split_last_chunk::<48>().expect("a longer key");
+        assert_eq!((&padding[..2], padding.last()), (&[0, 2][..], Some(&0)));
+        assert_eq!(pms[..2], [3, 3]);
 
         // KeyUsage { digitalSignature }: an RSA key that may not encipher.
         let ku = [
@@ -2030,7 +2035,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02f, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
             p.send(request.clone()),
             p.server_hello_done(),
         ]
@@ -2063,7 +2068,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02f, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(Box::new(rsa_key())), 0x0401, false),
             p.send(request),
             p.server_hello_done(),
         ]
