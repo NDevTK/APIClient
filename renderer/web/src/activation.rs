@@ -283,7 +283,7 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                 if !need!(focus::is_focusable(s, control)) {
                     return s.to(FOLLOWS);
                 }
-                let is_seen = focus::takes_text(States { store, mem: s.mem }, control);
+                let is_seen = focus::is_always_seen(States { store, mem: s.mem }, control);
                 let flags = Value::int(if is_seen { 0 } else { focus::UNSEEN });
                 s.run(
                     web(store).refocus,

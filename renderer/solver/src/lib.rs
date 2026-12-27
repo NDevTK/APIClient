@@ -35,8 +35,8 @@ pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
-    Act, Aim, Answer, Area, Around, Became, Browser, Client, Comes, Destination, Ends, Entry,
-    Filter, Framing, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply, Says,
-    Sent, Visit, Wants, Window, fragment_of, others,
+    Act, Aim, Answer, Area, Around, Asks, Became, Browser, Client, Comes, Destination, Ends, Entry,
+    Filter, Flags, Framing, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply,
+    Says, Sent, Visit, Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};

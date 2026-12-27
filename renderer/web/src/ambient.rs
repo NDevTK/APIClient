@@ -2,18 +2,17 @@
 //! namespace.
 
 use crate::frames;
-use crate::given::Given;
 use crate::member::{Built, does, steps};
 use crate::visit::Window;
 use crate::{platform, window};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{self, Call, Constant, Made, Native, Role, Run, Stop, Tables};
-use renderer_js::machine::{Machine, Next, Step, operands};
+use renderer_js::machine::{Next, Step};
 use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::{HIDDEN, Name, PLAIN};
+use renderer_js::store::{HIDDEN, PLAIN};
 
 /// What of a Navigator is one text in every Chrome, and what the visit says of it (`visit::Browser`).
 const TEXTS: [(&str, &str); 6] = [
@@ -196,18 +195,6 @@ pub const WINDOW: &[Built] = &[
     }),
     does("performance", |call| {
         platform::same(call, "performance", Home::Performance)
-    }),
-    // HTML §8.9.1 Simple dialogs. Who drives the page is told the text, and nobody waits for an answer.
-    //
-    // Residual: a `beforeunload` listener and a frame in a sandbox may not open one. The diff that has those tells the two apart; until then the
-    // program of an attack in such a frame is proven by a dialog that Chrome does not show.
-    does("alert", |call| {
-        let said = match call.given(0) {
-            Value::HOLE => Value::name(Name::EMPTY.0),
-            said => said,
-        };
-        let said = [Value::name(call.store().name("alert").0), said];
-        Err(Stop::Run(Machine::Host, operands(said)))
     }),
 ];
 

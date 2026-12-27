@@ -23,7 +23,7 @@ use crate::backdrop;
 use crate::compose::{Damage, Drawing, Stands, side};
 use crate::embeds::{Cover, Embeds, Onto};
 use crate::solving::{PageId, Root};
-use raster::list::{Item, List, Paint, Shape};
+use raster::list::{self, Item, List, Paint, Shape};
 use raster::mode::Mode;
 use raster::path::Rect;
 use raster::scroll_bar::{self, Colors, Range};
@@ -33,10 +33,12 @@ use std::collections::HashSet;
 #[derive(Clone)]
 pub struct Picture {
     pub of: Root,
-    /// The page of the tab that it is in.
-    pub top: PageId,
+    /// The document of the tab that it is in.
+    pub top: Root,
     /// Where that is in a frame: the page of its container, and the container's window by the number that this page has for it.
     pub within: Option<(PageId, Navigable)>,
+    /// It is that of the picker which is open: see `picker`.
+    pub is_picker: bool,
     pub memory: Arc<Region>,
     pub frame: Arc<Frame>,
 }
@@ -565,17 +567,14 @@ impl PageView {
             all.push((corner, colors.track));
         }
         let item = |(shape, color)| Item {
-            transform: None,
-            clip: None,
-            group: None,
             shape,
             paint: Paint::Color(color),
             mode: Mode::SrcOver,
         };
-        List {
-            items: all.into_iter().map(item).collect(),
-            ..List::default()
-        }
+        let mut bars = List::default();
+        let all = all.into_iter().map(item);
+        all.for_each(|item| bars.put(list::Place::default(), item));
+        bars
     }
 
     /// Draws them where they are in some of these parts of the window.
@@ -948,8 +947,9 @@ pub mod tests {
         };
         Picture {
             of: (PageId::for_test(7), Document(1)),
-            top: PageId::for_test(7),
+            top: (PageId::for_test(7), Document(1)),
             within: None,
+            is_picker: false,
             memory: Arc::new(memory),
             frame: Arc::new(Frame {
                 number,
@@ -1194,8 +1194,9 @@ pub mod tests {
             };
             let new = || Picture {
                 of: (PageId::for_test(7), Document(1)),
-                top: PageId::for_test(7),
+                top: (PageId::for_test(7), Document(1)),
                 within: None,
+                is_picker: false,
                 memory: memory.clone(),
                 frame: Arc::new(frame.clone()),
             };
@@ -1228,8 +1229,9 @@ pub mod tests {
         memory.write(11 * TILE_BYTES, &[[9; 4]; (TILE * TILE) as usize]);
         view.show(Some(Picture {
             of: (PageId::for_test(7), Document(1)),
-            top: PageId::for_test(7),
+            top: (PageId::for_test(7), Document(1)),
             within: None,
+            is_picker: false,
             memory,
             frame,
         }));

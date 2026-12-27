@@ -14,10 +14,11 @@ use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
 use crate::others::Posting;
+use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
-use crate::root::{self, Partition, Root};
+use crate::root::{self, Root};
 use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
@@ -111,8 +112,8 @@ record! {
         pub touched: u32,
         /// When that was last.
         pub touched_at: f64,
-        /// By `Root::is_cross_site`, once there is such a tree.
-        pub partitions: [Ref<Partition>; 2],
+        /// A `Partition` for each key that a tree of documents had: see `root::begin`.
+        pub partitions: List<Value>,
         /// See `custom_elements`.
         pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
@@ -143,6 +144,15 @@ record! {
         pub order: f64,
         /// How often something was drawn on a canvas.
         pub drawn: u32,
+        /// How many pickers were opened.
+        pub picked: u32,
+        /// How many dialogs were asked for: see `simple_dialog`.
+        pub dialogs: u32,
+        gap2: u32,
+        /// The picker that is open.
+        pub picker: Ref<Picker>,
+        /// How many cookies its scripts set: see `cookie::sets`.
+        pub baked: u32,
         gap3: u32,
     }
 }
@@ -194,10 +204,31 @@ pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(site(interpreter, mem)).touched != 0
 }
 
+/// §6.4.2 "consume user activation" of the transient one.
+pub fn is_used(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
+/// The document whose realm runs, which `begin` just gave its window, is the browser's own: the outermost of a tree of its own, and none of the
+/// policies of the page that it was made for is about it.
+pub fn is_own_document(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    root::begin(interpreter, mem, None, root::Flags::default());
+    let own = window(interpreter, mem);
+    let of = mem.edit(own);
+    (of.container, of.policy) = (Ref::NONE, 0);
+}
+
 /// §6.4.1 "transient activation", which Chrome 159 lets last for five seconds.
 pub fn is_active(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let site = mem.get(site(interpreter, mem));
     site.touched != 0 && tasks::now(interpreter, mem) - site.touched_at < 5000.0
+}
+
+/// §6.4.2 "consume user activation".
+pub fn spends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
 }
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
@@ -226,7 +257,7 @@ pub const MEMBERS: &[Built] = &[
     does("frames", global),
     does("top", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let top = frames::outermost(call.interpreter, call.mem);
@@ -234,7 +265,7 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("parent", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let above = frames::parent(call.mem, own);
@@ -257,7 +288,7 @@ pub const MEMBERS: &[Built] = &[
         does: Act::Steps(1, read::<0>),
         sets: Some(Act::Now(|call| {
             let window = window(call.interpreter, call.mem);
-            let (held, value) = (call.mem.get(window).held, call.given(0));
+            let (held, value) = (*call.mem.get(window).held, call.given(0));
             held.set(call.mem, SOURCES.len() as u32, value);
             others::is_named(call.interpreter, call.mem, value);
             Ok(Value::UNDEFINED)
@@ -274,7 +305,7 @@ fn global(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 /// Reads a source, the first time on a path by asking for it.
 pub fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
     let window = window(s.interpreter, s.mem);
-    let (held, place) = (s.mem.get(window).held, (SOURCES.len() + SOURCE) as u32);
+    let (held, place) = (*s.mem.get(window).held, (SOURCES.len() + SOURCE) as u32);
     if s.stage() == 0 {
         let read = held.get(s.mem, place).expect("a place for each source");
         if read != Value::HOLE {
@@ -292,7 +323,7 @@ pub fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
 pub fn href(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let window = window(s.interpreter, s.mem);
-    let (address, held) = (s.mem.get(window).address, s.mem.get(window).held);
+    let (address, held) = (s.mem.get(window).address, *s.mem.get(window).held);
     if let Some(address) = url_record::at(address) {
         return Next::Return(need!(url_record::href(s, address)));
     }
@@ -331,7 +362,7 @@ const PARTS: [(usize, Written); 3] = [
 
 /// What the read of a source is given: its name, and what it holds.
 fn source(s: &Step<'_, '_>, place: usize) -> [Value; 2] {
-    let held = s.mem.get(window(s.interpreter, s.mem)).held;
+    let held = *s.mem.get(window(s.interpreter, s.mem)).held;
     let text = held.get(s.mem, place as u32);
     let name = s.store().name(SOURCES[place].0);
     [Value::name(name.0), text.expect("a text for each source")]
@@ -345,7 +376,7 @@ pub fn address_with(s: &Step<'_, '_>, whole: Value) -> Option<Ref<Address>> {
 
 /// A part that the visit's address says on every path: its place in `SOURCES`.
 pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let held = call.mem.get(window(call.interpreter, call.mem)).held;
+    let held = *call.mem.get(window(call.interpreter, call.mem)).held;
     Ok(held
         .get(call.mem, SOURCE as u32)
         .expect("a text for each source"))
@@ -416,12 +447,13 @@ pub fn open(
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>) -> Ref<Node> {
     let document = loading::document(interpreter, mem, loading::HTML);
     let of = mem.get(old);
-    let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
+    let (held, past, site, extent) = (*of.held, of.past, of.site, of.extent);
     let root = of.root;
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
     let container = of.container;
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
+    let held = held.copied(mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(new);
@@ -690,7 +722,7 @@ pub fn takes_address(interpreter: &Interpreter<'_>, mem: &mut Mem, by: Ref<Realm
     let own = window(interpreter, mem);
     mem.edit(own).creator = mem.get(of_realm(mem, by)).creator;
     let parts = text::whole(interpreter.store, mem, address).to_string();
-    let held = mem.get(own).held;
+    let held = *mem.get(own).held;
     for (name, part) in address::parts(&parts) {
         let place = SOURCES
             .iter()
@@ -762,7 +794,7 @@ pub fn principal_part(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> S
 /// What the window has for one of `SOURCES`.
 pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);
-    let held = mem.get(window).held;
+    let held = *mem.get(window).held;
     let place = place.expect("one of the sources") as u32;
     held.get(mem, place).expect("a text for each source")
 }
@@ -804,7 +836,7 @@ pub fn referrer_by(
 pub fn set_referrer(interpreter: &Interpreter<'_>, mem: &mut Mem, referrer: Value) {
     let place = SOURCES.iter().position(|of| of.0 == "document.referrer");
     let place = place.expect("one of the sources");
-    let held = mem.get(window(interpreter, mem)).held;
+    let held = *mem.get(window(interpreter, mem)).held;
     for at in [place, SOURCES.len() + place] {
         held.set(mem, at as u32, referrer);
     }
@@ -812,7 +844,7 @@ pub fn set_referrer(interpreter: &Interpreter<'_>, mem: &mut Mem, referrer: Valu
 
 /// HTML §7.3.1 a navigable's "target name" as it is now, whoever gave it.
 pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
-    let held = mem.get(window(interpreter, mem)).held;
+    let held = *mem.get(window(interpreter, mem)).held;
     let given = held.get(mem, SOURCES.len() as u32);
     let given = given.and_then(|given| example(mem, given));
     match given.filter(|given| text::is_text(*given)) {
@@ -826,7 +858,7 @@ pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
 pub fn set_address(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) {
     let store: &Store = interpreter.store;
     let window = window(interpreter, mem);
-    let (document, held) = (mem.get(window).document, mem.get(window).held);
+    let (document, held) = (mem.get(window).document, *mem.get(window).held);
     node::set_address(mem, document, address);
     mem.edit(window).address = Value::HOLE;
     let whole = text::whole(store, mem, address).to_string();
@@ -940,7 +972,7 @@ pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
 /// The task of a window that has other sizes from now on, which stand in `A` as numbers. The styles and the boxes are made again where
 /// they go by it, and the next frame tells the page (`rendering::frame`).
 pub fn resizes(s: &mut Step<'_, '_>) -> Next {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
     let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
     let extent = s.mem.get(window(s.interpreter, s.mem)).extent;

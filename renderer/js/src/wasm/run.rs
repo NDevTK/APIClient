@@ -1,5 +1,7 @@
 //! WebAssembly §4.6 Instructions: the instructions of the functions of one instance, from one rest to the next.
 
+use super::aggregate;
+use super::constant::segment;
 use super::thrown::catch;
 use super::{
     Activation, Compiled, Exception, Function, Global, Instance, MOST_PAGES, Memory, PAGE, Table,
@@ -7,9 +9,9 @@ use super::{
 };
 use crate::store::Store;
 use renderer_base::Work;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_wasm::simd;
-use renderer_wasm::{Cell, Constant, Function as Code, Items, Trap, What};
+use renderer_wasm::{Cell, Function as Code, Trap, What};
 
 /// Registers that a frame has at most, so that no register's number is behind them.
 const SPAN: usize = 1 << 16;
@@ -64,18 +66,19 @@ struct Frames<'a> {
 }
 
 impl Frames<'_> {
-    fn new<'a>(mem: &Mem, window: &'a mut Vec<u64>, of: Ref<Activation>) -> Frames<'a> {
+    /// It has the rows of the activation, which `run` gives back where it rests.
+    fn new<'a>(mem: &mut Mem, window: &'a mut Vec<u64>, of: Ref<Activation>) -> Frames<'a> {
         if window.is_empty() {
             window.resize(WINDOW + SPAN, 0);
         }
-        let of = mem.get(of);
+        let of = mem.edit(of);
         Frames {
             window,
             low: 0,
             held: 0,
             waits: Vec::new(),
-            numbers: of.numbers,
-            calls: of.calls,
+            numbers: std::mem::take(&mut of.numbers),
+            calls: std::mem::take(&mut of.calls),
         }
     }
 
@@ -96,7 +99,7 @@ impl Frames<'_> {
     fn reach(&mut self, mem: &mut Mem, end: u32) {
         let more = end.saturating_sub(self.numbers.len());
         if more > 0 {
-            self.numbers = self.numbers.extend(mem, (0..more).map(|_| 0));
+            self.numbers = std::mem::take(&mut self.numbers).extend(mem, (0..more).map(|_| 0));
         }
     }
 
@@ -109,7 +112,7 @@ impl Frames<'_> {
         }
         let waits = self.waits.drain(..);
         let cells = waits.flat_map(|of| [of.function, of.next, of.base[0], of.base[1]]);
-        self.calls = self.calls.extend(mem, cells);
+        self.calls = std::mem::take(&mut self.calls).extend(mem, cells);
     }
 
     /// Has room for a frame from this register on. `end`: where those of the frame before it end.
@@ -146,25 +149,55 @@ impl Frames<'_> {
             next: cell(1),
             base: [cell(2), cell(3)],
         };
-        self.calls = self.calls.cut(mem, from);
+        self.calls = std::mem::take(&mut self.calls).cut(mem, from);
         Some(waits)
     }
 }
 
+/// What the instructions that make values read beside their operands.
+pub(super) struct Around<'a> {
+    pub store: &'a Store,
+    /// The number of the module in the store.
+    pub module: u32,
+    pub made: &'a Compiled,
+    pub instance: Ref<Instance>,
+    /// Those of the function that runs.
+    pub tables: &'a [Box<[u32]>],
+}
+
+impl Around<'_> {
+    /// The bytes of a data segment.
+    pub fn data(&self, index: u32) -> &[u8] {
+        let of = &self.made.module.data[index as usize].bytes;
+        &self.store.module_bytes(self.module)[of.clone()]
+    }
+
+    /// How many bytes a data segment has, or elements an element segment: none once it is dropped.
+    pub fn length(&self, mem: &Mem, is_data: bool, index: u32) -> u64 {
+        let elements = &self.made.module.elements;
+        let place = index + if is_data { elements.len() as u32 } else { 0 };
+        let dropped = &mem.get(self.instance).dropped;
+        match (dropped.get(mem, place) == Some(1), is_data) {
+            (true, _) => 0,
+            (_, true) => self.made.module.data[index as usize].bytes.len() as u64,
+            (_, false) => elements[index as usize].items.len() as u64,
+        }
+    }
+}
+
 /// The references of a frame, which few functions have, lie in the record all the time.
-#[derive(Clone, Copy)]
-struct References {
+pub(super) struct References {
     row: List<Value>,
     base: u32,
 }
 
 impl References {
-    fn get(self, mem: &Mem, register: u16) -> Value {
+    pub fn get(&self, mem: &Mem, register: u16) -> Value {
         let of = self.row.get(mem, self.base + u32::from(register));
         of.expect("a register of the frame")
     }
 
-    fn set(self, mem: &mut Mem, register: u16, v: Value) {
+    pub fn set(&self, mem: &mut Mem, register: u16, v: Value) {
         self.row.set(mem, self.base + u32::from(register), v);
     }
 
@@ -174,7 +207,8 @@ impl References {
         // One of them is the register that every frame has.
         if code.registers[1] > 1 {
             let more = (base + u32::from(code.registers[1])).saturating_sub(self.row.len());
-            self.row = self.row.extend(mem, (0..more).map(|_| Value::NULL));
+            let row = std::mem::take(&mut self.row);
+            self.row = row.extend(mem, (0..more).map(|_| Value::NULL));
             for i in code.params[1]..code.locals[1] {
                 self.set(mem, i, Value::NULL);
             }
@@ -185,15 +219,15 @@ impl References {
 /// §4.2.9 "Memory Instances", while instructions run: the bytes of the instance's memory.
 #[derive(Clone, Copy)]
 struct Bytes {
-    words: List<u64>,
+    words: Cells<u64>,
     length: u64,
 }
 
 impl Bytes {
-    fn of(mem: &Mem, memories: List<Value>) -> Bytes {
+    fn of(mem: &Mem, memories: Cells<Value>) -> Bytes {
         let Some(memory) = memories.get(mem, 0) else {
             return Bytes {
-                words: List::default(),
+                words: *List::default(),
                 length: 0,
             };
         };
@@ -241,7 +275,7 @@ fn within(
     function: &Code,
     r: &mut [u64; SPAN],
     bytes: Bytes,
-    globals: List<Value>,
+    globals: Cells<Value>,
     at: &mut At,
 ) -> Stop {
     let ops = &function.ops[..];
@@ -525,7 +559,7 @@ enum Unwound {
 #[inline(never)]
 fn unwound(
     mem: &mut Mem,
-    (made, tags): (&Compiled, List<Value>),
+    (made, tags): (&Compiled, Cells<Value>),
     frames: &mut Frames<'_>,
     references: &mut References,
     (running, base): &mut (u32, u32),
@@ -538,7 +572,7 @@ fn unwound(
         // A frame whose last act is the call is none any more.
         let is_over = matches!(
             function.ops[by as usize].what,
-            What::TailCall | What::TailCallIndirect
+            What::TailCall | What::TailCallIndirect | What::TailCallReference
         );
         let (caught, asked) = match is_over {
             true => (None, 0),
@@ -547,7 +581,7 @@ fn unwound(
         at.left -= 1 + i64::from(asked / 4);
         if let Some(caught) = caught {
             let of = mem.get(exception);
-            let (numbers, values) = (of.numbers, of.references);
+            let (numbers, values) = (*of.numbers, *of.references);
             let r = frames.of(*base);
             for (i, number) in (0..).zip(numbers.iter(mem)) {
                 r[usize::from(caught.at[0]) + i] = number;
@@ -591,11 +625,12 @@ pub fn run(
     let mut running = given.function;
     let pc = given.next as usize;
     let mut references = References {
-        row: given.references,
+        row: List::default(),
         base: given.base[1],
     };
     let spent = given.spent;
     let thrown = given.thrown;
+    references.row = std::mem::take(&mut mem.edit(activation).references);
     let mut kept = Value::HOLE;
     let Instance {
         module: id,
@@ -605,7 +640,9 @@ pub fn run(
         tags,
         dropped,
         ..
-    } = *mem.get(instance);
+    } = mem.get(instance);
+    let (id, dropped) = (*id, **dropped);
+    let [tables, memories, globals, tags] = [tables, memories, globals, tags].map(|of| **of);
     let made = store.compiled(id);
     let (module, imported) = (&made.module, made.imported);
     let segments = module.elements.len() as u32;
@@ -719,10 +756,22 @@ pub fn run(
                     enters!(k, base, references.base);
                 }};
             }
-            /// §4.6.2 "Control Instructions", call_indirect: the function's record, and its number where it is one of this instance.
+            /// §4.6.2 "Control Instructions", call_ref: the function's record, and its number where it is one of this instance.
+            macro_rules! referred {
+                () => {{
+                    let v = references.get(mem, op.b);
+                    if v == Value::NULL {
+                        break 'runs Rest::Trap(Trap::Null);
+                    }
+                    let found = Function::at(v);
+                    let of = mem.get(found);
+                    (found, (of.instance == instance).then_some(of.index))
+                }};
+            }
+            /// The same of call_indirect.
             macro_rules! found {
                 () => {{
-                    let items = mem.get(table(mem, op.high())).items;
+                    let items = *mem.get(table(mem, op.high())).items;
                     let Some(v) = items.get(mem, r[usize::from(op.b)] as u32) else {
                         break 'runs Rest::Trap(Trap::TableIndex);
                     };
@@ -731,7 +780,7 @@ pub fn run(
                     }
                     let found = Function::at(v);
                     let of = mem.get(found);
-                    if of.signature != made.signatures[op.low() as usize] {
+                    if !module.defined.is(of.signature, op.low()) {
                         break 'runs Rest::Trap(Trap::Signature);
                     }
                     (found, (of.instance == instance).then_some(of.index))
@@ -748,6 +797,17 @@ pub fn run(
             macro_rules! record {
                 ($k:expr) => {
                     Function::of(mem, instance, made, $k)
+                };
+            }
+            macro_rules! around {
+                () => {
+                    Around {
+                        store,
+                        module: id,
+                        made,
+                        instance,
+                        tables: &function.tables,
+                    }
                 };
             }
             /// Three operands of 32 bits.
@@ -796,6 +856,14 @@ pub fn run(
                     becomes!(k);
                 }
                 What::TailCallIndirect => match found!() {
+                    (_, Some(k)) => becomes!(k),
+                    (of, None) => leaves!(of),
+                },
+                What::CallReference => match referred!() {
+                    (_, Some(k)) => calls!(k),
+                    (of, None) => leaves!(of),
+                },
+                What::TailCallReference => match referred!() {
                     (_, Some(k)) => becomes!(k),
                     (of, None) => leaves!(of),
                 },
@@ -882,7 +950,11 @@ pub fn run(
                     goes_over!(now, all);
                 }
                 What::DataDrop => dropped.set(mem, segments + op.k as u32, 1),
-                What::ElementDrop => dropped.set(mem, op.k as u32, 1),
+                What::ElementDrop => {
+                    dropped.set(mem, op.k as u32, 1);
+                    let elements = *mem.get(instance).elements;
+                    elements.set(mem, op.k as u32, Value::HOLE);
+                }
                 What::Null => references.set(mem, op.a, Value::NULL),
                 What::MoveReference => {
                     let v = references.get(mem, op.b);
@@ -915,14 +987,14 @@ pub fn run(
                     r[usize::from(op.a)] = is.into();
                 }
                 What::TableGet => {
-                    let items = mem.get(table(mem, op.k as u32)).items;
+                    let items = *mem.get(table(mem, op.k as u32)).items;
                     let Some(v) = items.get(mem, r[usize::from(op.b)] as u32) else {
                         break 'runs Rest::Trap(Trap::TableIndex);
                     };
                     references.set(mem, op.a, v);
                 }
                 What::TableSet => {
-                    let items = mem.get(table(mem, op.k as u32)).items;
+                    let items = *mem.get(table(mem, op.k as u32)).items;
                     let place = r[usize::from(op.b)] as u32;
                     if place >= items.len() {
                         break 'runs Rest::Trap(Trap::TableIndex);
@@ -947,7 +1019,7 @@ pub fn run(
                     r[usize::from(op.a)] = (mem.get(of).items.len() - by).into();
                 }
                 What::TableFill => {
-                    let items = mem.get(table(mem, op.k as u32)).items;
+                    let items = *mem.get(table(mem, op.k as u32)).items;
                     let [to, count] = [op.a, op.c].map(|i| r[usize::from(i)] as u32);
                     if u64::from(to) + u64::from(count) > items.len().into() {
                         break 'runs Rest::Trap(Trap::TableIndex);
@@ -960,8 +1032,8 @@ pub fn run(
                     goes_over!(now, count);
                 }
                 What::TableCopy => {
-                    let into = mem.get(table(mem, op.low())).items;
-                    let of = mem.get(table(mem, op.high())).items;
+                    let into = *mem.get(table(mem, op.low())).items;
+                    let of = *mem.get(table(mem, op.high())).items;
                     let [to, from, count] = three!();
                     if from + count > of.len().into() || to + count > into.len().into() {
                         break 'runs Rest::Trap(Trap::TableIndex);
@@ -976,10 +1048,8 @@ pub fn run(
                     goes_over!(now, count);
                 }
                 What::TableInit => {
-                    let into = mem.get(table(mem, op.low())).items;
-                    let items = &module.elements[op.high() as usize].items;
-                    let is_dropped = dropped.get(mem, op.high()) == Some(1);
-                    let length = if is_dropped { 0 } else { items.len() as u64 };
+                    let into = *mem.get(table(mem, op.low())).items;
+                    let length = around!().length(mem, false, op.high());
                     let [to, from, count] = three!();
                     if to + count > into.len().into() {
                         break 'runs Rest::Trap(Trap::TableIndex);
@@ -990,19 +1060,19 @@ pub fn run(
                     let [to, from, count] = [to, from, count].map(|v| v as u32);
                     let now = (count - done).min(PIECE);
                     for i in done..done + now {
-                        let v = match items {
-                            Items::Functions(all) => {
-                                Function::value(record!(all[(from + i) as usize]))
-                            }
-                            Items::Inits(all) => {
-                                reference(mem, instance, made, &all[(from + i) as usize])
-                            }
-                        };
+                        let v = segment(mem, &around!(), op.high(), from + i);
                         into.set(mem, to + i, v);
                     }
                     goes_over!(now, count);
                 }
-                _ => unreachable!("`within` goes over {:?}", op.what),
+                _ => {
+                    let around = around!();
+                    let went = aggregate::goes(mem, &around, op, &mut r[..], &references, done);
+                    match went {
+                        Ok((now, all)) => goes_over!(now, all),
+                        Err(trap) => break 'runs Rest::Trap(trap),
+                    }
+                }
             }
         }
     };
@@ -1024,7 +1094,7 @@ pub fn run(
 
 /// Copies at most eight bytes.
 #[inline]
-fn copied(mem: &mut Mem, words: List<u64>, at: u64, to: u64, count: u64) {
+fn copied(mem: &mut Mem, words: Cells<u64>, at: u64, to: u64, count: u64) {
     if count == 8 {
         let bits = words.load::<8>(mem, at);
         return words.store::<8>(mem, to, bits);
@@ -1037,73 +1107,11 @@ fn copied(mem: &mut Mem, words: List<u64>, at: u64, to: u64, count: u64) {
 }
 
 #[inline]
-fn written(mem: &mut Mem, words: List<u64>, to: u64, count: u64, bits: u64) {
+pub(super) fn written(mem: &mut Mem, words: Cells<u64>, to: u64, count: u64, bits: u64) {
     if count == 8 {
         return words.store::<8>(mem, to, bits);
     }
     for i in 0..count {
         words.store::<1>(mem, to + i, bits >> (i * 8));
-    }
-}
-
-/// The value of a constant expression that is a number.
-pub fn number(mem: &Mem, globals: List<Value>, of: &[Constant]) -> u64 {
-    let mut stack: Vec<u64> = Vec::new();
-    for step in of {
-        let mut two = |then: fn(u64, u64) -> u64| {
-            let b = stack.pop().expect("validation counted it");
-            let a = stack.pop().expect("validation counted it");
-            then(a, b)
-        };
-        let new = match *step {
-            Constant::Number(v) => v,
-            Constant::Global(k) => {
-                let of = globals.get(mem, k).expect("validation saw it");
-                mem.get(Global::at(of)).number
-            }
-            Constant::Add32 => two(|a, b| (a as u32).wrapping_add(b as u32).into()),
-            Constant::Sub32 => two(|a, b| (a as u32).wrapping_sub(b as u32).into()),
-            Constant::Mul32 => two(|a, b| (a as u32).wrapping_mul(b as u32).into()),
-            Constant::Add64 => two(u64::wrapping_add),
-            Constant::Sub64 => two(u64::wrapping_sub),
-            Constant::Mul64 => two(u64::wrapping_mul),
-            Constant::Null | Constant::Function(_) | Constant::Vector(..) => {
-                unreachable!("no number")
-            }
-        };
-        stack.push(new);
-    }
-    stack.pop().expect("validation counted it")
-}
-
-/// The halves of the vector that a constant expression gives.
-pub fn vector(mem: &Mem, globals: List<Value>, of: &[Constant]) -> [u64; 2] {
-    match *of {
-        [Constant::Vector(low, high)] => [low, high],
-        [Constant::Global(k)] => {
-            let global = globals.get(mem, k).expect("validation saw it");
-            let global = mem.get(Global::at(global));
-            [global.number, global.high]
-        }
-        _ => unreachable!("no other expression makes a vector"),
-    }
-}
-
-/// The value of one that is a reference.
-pub fn reference(
-    mem: &mut Mem,
-    instance: Ref<Instance>,
-    made: &Compiled,
-    of: &[Constant],
-) -> Value {
-    match *of {
-        [Constant::Null] => Value::NULL,
-        [Constant::Function(k)] => Function::value(Function::of(mem, instance, made, k)),
-        [Constant::Global(k)] => {
-            let globals = mem.get(instance).globals;
-            let global = globals.get(mem, k).expect("validation saw it");
-            mem.get(Global::at(global)).reference
-        }
-        _ => unreachable!("no other expression makes a reference"),
     }
 }

@@ -125,6 +125,7 @@ rows! {
     WebkitFullScreen "-webkit-full-screen" ELEMENT,
     DialogInTopLayer "-internal-dialog-in-top-layer" ELEMENT,
     PopoverInTopLayer "-internal-popover-in-top-layer" ELEMENT,
+    ListBox "-internal-list-box" ELEMENT,
     AutofillPreviewed "-internal-autofill-previewed" ELEMENT,
     AutofillSelected "-internal-autofill-selected" ELEMENT,
     WebkitDrag "-webkit-drag" ELEMENT,
@@ -154,6 +155,8 @@ rows! {
     GrammarError "grammar-error" 0,
     Highlight "highlight" 0,
     Marker "marker" BOXED,
+    // The label of an `optgroup`. No text has its name either.
+    OptgroupLabel "" 0,
     Part "part" ELEMENT,
     PermissionIcon "permission-icon" ELEMENT | BOXED,
     Picker "picker" ELEMENT | BOXED,
@@ -213,10 +216,22 @@ impl State {
 impl Element {
     /// The pseudo-element of the name, the one with or the one without an argument.
     pub fn named(name: &str, function: bool) -> Option<Element> {
+        // As in Chrome 159 these are other names of two that the standards have.
+        match name {
+            "-webkit-file-upload-button" if !function => return Some(Element::FileSelectorButton),
+            "-webkit-input-placeholder" if !function => return Some(Element::Placeholder),
+            _ => {}
+        }
         let row = Element::all_named(name).find(|e| (e.argument() != Argument::None) == function);
         // Appendix B: any other name that begins so is a pseudo-element which matches nothing.
         let other = !function && name.starts_with("-webkit-");
         row.or(other.then_some(Element::Webkit))
+    }
+
+    /// With its argument, where that says which pseudo-element it is and not by which of its names it was written.
+    pub fn with(self, argument: u32) -> (Element, u32) {
+        let is_said = self == Element::Webkit || self.argument() != Argument::None;
+        (self, if is_said { argument } else { 0 })
     }
 
     pub fn argument(self) -> Argument {

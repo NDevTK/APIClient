@@ -198,6 +198,22 @@ fn solves(
                 of.joins(document, window.0, number);
                 beside.insert(document, page);
             }
+            Some(ToRenderer::Picker {
+                document,
+                page,
+                at,
+                picker,
+                size,
+            }) => {
+                let number = requests.joins(page, document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                let was = of.runs;
+                of.picks(document, (picker, number), at, &size);
+                beside.insert(document, page);
+                if of.runs && !was {
+                    running.push_back(page);
+                }
+            }
             Some(ToRenderer::Opens {
                 document,
                 bytes,
@@ -249,7 +265,19 @@ fn solves(
                     draw.send(Draws::Gone(document))
                         .expect("the drawing thread never ends first");
                 }
-                of.person(document, at, &input);
+                if let Given::Stands {
+                    document,
+                    window,
+                    sizes,
+                } = &input
+                {
+                    let number = requests.joins(page, *document);
+                    beside.insert(*document, page);
+                    let window = (window.0, visit::sizes(sizes));
+                    of.stands((*document, number), at, window);
+                } else {
+                    of.person(document, at, &input);
+                }
                 if of.runs && !was {
                     running.push_back(page);
                 }
@@ -265,6 +293,20 @@ fn solves(
                 of.content(at, &bytes, last);
                 if of.runs && !was {
                     running.push_back(document);
+                }
+            }
+            Some(ToRenderer::Stores {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                let was = of.runs;
+                of.stores((document, at), &bytes, last);
+                if of.runs && !was {
+                    running.push_back(page);
                 }
             }
             Some(ToRenderer::Posted {

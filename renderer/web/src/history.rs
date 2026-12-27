@@ -5,6 +5,7 @@
 //! goes on behind `location.href = ...`.
 
 use crate::address::{self, Resolved};
+use crate::auxiliary;
 use crate::boxes;
 use crate::clone;
 use crate::crypto::uuid;
@@ -209,7 +210,7 @@ pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[f64; 2]> {
     if of.is_manual != 0 || of.place == Value::NULL {
         return None;
     }
-    let cells = mem.get(Row::at(of.place)).cells;
+    let cells = *mem.get(Row::at(of.place)).cells;
     Some([0, 1].map(|axis| {
         let side = cells.get(mem, axis).and_then(Value::as_number);
         side.expect("a number for each axis")
@@ -220,6 +221,11 @@ pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[f64; 2]> {
 pub fn has_restored(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
     let r = past(interpreter, mem);
     std::mem::replace(&mut mem.edit(r).has_restored, 1) != 0
+}
+
+/// Whether the window has no session history entry but the active one.
+pub fn is_only(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(past(interpreter, mem)).count() == 1
 }
 
 impl Past {
@@ -332,14 +338,16 @@ pub const WINDOW: &[Built] = &[
         platform::same(call, "history", Home::History)
     }),
     steps("open", 1, open),
-    // Scripts close what scripts opened, and that this window is not.
-    does("close", |_| Ok(Value::UNDEFINED)),
+    steps("close", 0, |s| {
+        let (own, caller) = (frames::current(s.interpreter, s.mem), s.interpreter.caller);
+        frames::within(s.interpreter, s.mem, caller, |interpreter, mem| {
+            auxiliary::closes(interpreter, mem, own);
+        });
+        Next::Return(Value::UNDEFINED)
+    }),
 ];
 
 /// §7.2.2.1 "window open steps".
-///
-/// Residual: the window that opens is given to no script: null stands for it, as where a browser holds pop-ups back. The diff that
-/// builds the WindowProxy of another window gives it; until then a page that writes into its pop-up throws.
 pub fn open(s: &mut Step<'_, '_>) -> Next {
     let (given, target, features) = (s.given(0), s.given(1), s.given(2));
     let store: &Store = s.interpreter.store;
@@ -377,6 +385,9 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         }
         return Next::Return(frames::global(s.interpreter, s.mem, frame));
     }
+    if !frames::flags(s.interpreter, s.mem).may_open() {
+        return Next::Return(Value::NULL);
+    }
     let word = |word: &str| {
         let mut all = features.split([',', ' ']).map(str::trim);
         all.any(|part| {
@@ -385,17 +396,29 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
         })
     };
     let is_hidden = word("noreferrer");
+    let name = match &lowered[..] {
+        "" | "_blank" => "",
+        _ => &target,
+    };
+    let is_alone = is_hidden || word("noopener");
+    let opened = (!is_alone).then(|| auxiliary::opens(s.interpreter, s.mem, name));
     let aim = Aim {
-        window: match &lowered[..] {
-            "" | "_blank" => "_blank".to_owned(),
-            _ => target,
-        },
-        is_alone: is_hidden || word("noopener"),
+        window: if name.is_empty() { "_blank" } else { name }.to_owned(),
+        is_alone,
         policy: if is_hidden { "no-referrer" } else { "" }.to_owned(),
         ..Aim::default()
     };
-    navigate(s, to, aim);
-    Next::Return(Value::NULL)
+    let r = request(s.interpreter, s.mem, to, &aim);
+    let Some(frame) = opened.flatten() else {
+        // Nothing comes of one without an act of the person, but for what the page would ask for there.
+        request::ask(s.interpreter, s.mem, r);
+        return Next::Return(Value::NULL);
+    };
+    let is_blank = text::whole(store, s.mem, to).to_string();
+    if is_blank.split(['?', '#']).next() != Some("about:blank") {
+        frames::navigate(s.interpreter, s.mem, frame, r);
+    }
+    Next::Return(frames::global(s.interpreter, s.mem, frame))
 }
 
 /// Plans to go to the address in a task of its own.
@@ -745,7 +768,8 @@ fn follow_by(
     if aim.window.is_empty() {
         return leave_by(s, to, aim, by, source);
     }
-    navigate(s, to, aim);
+    let r = request(s.interpreter, s.mem, to, &aim);
+    send(s, r);
     Next::Return(Value::UNDEFINED)
 }
 
@@ -760,7 +784,7 @@ pub fn tell_host(s: &mut Step<'_, '_>, member: &str, text: Value, into: usize, t
 /// The address that a `Rest::Host` shows with this value, if it shows one.
 pub fn asked(mem: &Mem, value: Value) -> Option<Value> {
     let row = value.as_handle::<{ tag::STATE }, Row>()?;
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     cells.get(mem, 0).filter(|_| cells.len() == 1)
 }
 
@@ -820,12 +844,6 @@ pub fn request(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Value, aim: &Ai
     r
 }
 
-/// Asks who runs the page for another document.
-fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
-    let r = request(s.interpreter, s.mem, to, &aim);
-    send(s, r);
-}
-
 /// The request of a navigation goes to the frame that it is for, or to who runs the page where that is a new window or a file.
 pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
     let aim = Aim::of(s.interpreter.store, s.mem, r);
@@ -834,7 +852,23 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
         None => frames::chosen(s.interpreter, s.mem, &aim.window),
         Some(_) => None,
     };
-    let Some(frame) = frame else {
+    let is_apart = aim.download.is_some() || aim.is_alone || aim.is_behind;
+    let Some(frame) = frame.or_else(|| {
+        let name = match aim.window.eq_ignore_ascii_case("_blank") {
+            true => "",
+            false => &aim.window,
+        };
+        let opens = || auxiliary::opens(s.interpreter, s.mem, name);
+        (!is_apart).then(opens).flatten()
+    }) else {
+        let flags = frames::flags(s.interpreter, s.mem);
+        let may = match aim.download {
+            Some(_) => flags.may_download(),
+            None => aim.window.is_empty() || flags.may_open(),
+        };
+        if !may {
+            return;
+        }
         return request::ask(s.interpreter, s.mem, r);
     };
     // Chrome 159 says so on the console, and to no script.
@@ -854,7 +888,7 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
     let r = request::request(s.at(A));
     let aim = Aim::of(s.interpreter.store, s.mem, r);
     let to = s.mem.get(r).address;
-    let cells = s.mem.get(s.row(B)).cells;
+    let cells = *s.mem.get(s.row(B)).cells;
     let [source, form] = [0, 1].map(|i| cells.get(s.mem, i).expect("both"));
     let is_forms = source != Value::NULL && s.stage() == 0;
     if is_forms && security_policy::blocks_address(s.interpreter, s.mem, "form-action", to) {

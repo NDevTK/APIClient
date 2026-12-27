@@ -582,6 +582,21 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
     (left[2] > left[0] && left[3] > left[1]).then_some(left)
 }
 
+/// What is seen of an element, or of a part of what a container shows: its sides from the corner of the window.
+pub fn part_seen(s: &mut Step<'_, '_>, r: Ref<Node>, part: Option<Rect>) -> Early<Option<Rect>> {
+    let place = match part {
+        Some([left, top, right, bottom]) => {
+            let corner = content_corner(s, r)?;
+            corner.map(|[x, y]| [left + x, top + y, right - left, bottom - top])
+        }
+        None => rect_of(s, r)?,
+    };
+    let Some(place) = place else {
+        return Ok(None);
+    };
+    Ok(asked(s, r, |view| seen(view, r, place))?.flatten())
+}
+
 /// How far the window is scrolled.
 pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
     let document = window::document(s.interpreter, s.mem);
@@ -744,7 +759,7 @@ fn caret_part(call: &Call<'_, '_>, i: u32) -> Value {
 /// §5 caretPositionFromPoint ( x, y, options ), and what Chrome has beside it, which gives a range.
 pub const CARETS: &[Built] = &[
     steps("caretPositionFromPoint", 0, |s| {
-        let roots = s.mem.get(Row::at(s.given_field(2, 0))).cells;
+        let roots = *s.mem.get(Row::at(s.given_field(2, 0))).cells;
         let roots: Vec<Ref<Node>> = roots.iter(s.mem).map(dom::of_value).collect();
         let Some((r, offset)) = need!(caret_at(s, &roots)) else {
             return Next::Return(Value::NULL);

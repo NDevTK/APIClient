@@ -2,18 +2,18 @@
 //! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
 //! are Chrome 159's.
 //!
-//! Residual. Not covered: typing into what is `contenteditable`, the fields of dates, the arrows on a radio button and on a select, composition,
-//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document; the parts of a date; the list of a select
-//! as something that is drawn; and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and
-//! write nothing, and a select that the arrows leave as it is.
+//! Residual. Not covered: typing into what is `contenteditable`, the fields of dates, the arrows on a radio button, composition,
+//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document; the parts of a date;
+//! and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and write nothing.
 
 use crate::member::web;
 use crate::person;
+use crate::select_type::{self, Does, Fires};
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing;
 use crate::visit::{Key, Keys};
-use crate::{control, document, event, frames, page_focus, pointer, tasks, view, window};
+use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -41,8 +41,9 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let cells: Vec<Value> = texts.into_iter().chain(numbers).chain(is).collect();
     let cells = List::default().extend(mem, cells);
     let given = Row::value(Row::of(mem, cells));
-    // They go to the document that has the focus. Who runs the page knows which of its renderers has that.
-    let focused = page_focus::focused(interpreter, mem);
+    // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
+    let focused = picker::has_keys(interpreter, mem);
+    let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
@@ -63,7 +64,7 @@ struct Given {
 }
 
 fn given(s: &Step<'_, '_>) -> Given {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
     let text = |i| text::whole(s.interpreter.store, s.mem, cell(i)).to_string();
     let number = |i| cell(i).as_int().expect("a number");
@@ -181,13 +182,20 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     const CHANGED: i32 = 6;
     const UP: i32 = 7;
     const DONE: i32 = 8;
+    const CHOOSES: i32 = 9;
+    const LOOKS: i32 = 10;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let of = given(s);
     let at = target(s);
     let states = States { store, mem: s.mem };
     let by = person::key_of(states, at);
+    let is_choice = select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
+        0 if picker::is_own(s.interpreter, s.mem) => match of.is_down {
+            true => picker::types(s, (&of.key, &of.text), of.keys),
+            false => Next::Return(Value::UNDEFINED),
+        },
         0 => {
             // §6.4.2 "activation triggering input event".
             if of.is_down && of.key != "Escape" {
@@ -224,6 +232,31 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             s.run(machine, [], GOT, DONE)
         }
         DOWN if by == Some(person::Presses::Link) && of.key == "Enter" => clicks(s, at, GOT, DONE),
+        DOWN if is_choice => s.to(CHOOSES),
+        CHOOSES | LOOKS => {
+            let found = match s.stage() {
+                CHOOSES => need!(select_type::keydown(s, at, &of.key, of.keys)),
+                _ => need!(select_type::keypress(s, at, &of.text, of.keys)),
+            };
+            match found {
+                Some(Does::Submits) => s.to(CHANGED),
+                Some(Does::Opens) => s.run_last(web(store).picker_opens, [Value::object(at)]),
+                Some(Does::Fires(fires)) => {
+                    if fires == Fires::Nothing {
+                        return Next::Return(Value::UNDEFINED);
+                    }
+                    let given = [Value::object(at), Value::boolean(fires == Fires::Both)];
+                    s.run_last(web(store).choice_tells, given)
+                }
+                None if s.stage() == CHOOSES && of.types() => {
+                    let event = of.event(s, "keypress");
+                    let given = [event, Value::object(at), Value::int(OUTSIDE)];
+                    s.run(dispatch, given, GOT, PRESSED)
+                }
+                None => s.to(DOES),
+            }
+        }
+        PRESSED if is_choice => s.to(LOOKS),
         DOWN if of.types() => {
             let event = of.event(s, "keypress");
             s.run(

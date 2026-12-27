@@ -52,7 +52,7 @@ fn said(store: &Store, mem: &Mem, v: Value) -> String {
 }
 
 fn pairs(store: &Store, mem: &Mem, row: Ref<Row>) -> Pairs {
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     let at = |i| cells.get(mem, i).expect("both of a pair");
     let pair = |i| {
         let to = at(i + 1);
@@ -134,7 +134,7 @@ pub fn resolve(
         return Ok(result);
     };
     let normal = url.as_ref().map_or(given.clone(), href);
-    let (imports, scopes) = (mem.get(map).imports, mem.get(map).scopes);
+    let (imports, scopes) = (mem.get(map).imports, *mem.get(map).scopes);
     let mut found = None;
     for i in (0..scopes.len()).step_by(2) {
         let [prefix, rules] = [i, i + 1].map(|i| scopes.get(mem, i).expect("both of a pair"));
@@ -283,9 +283,9 @@ pub fn register(s: &mut Step<'_, '_>) -> Next {
             s.to(TURN)
         }
         TURN => {
-            let (left, done) = (s.mem.get(s.row(LEFT)).cells, s.number(DONE) as u32);
+            let (left, done) = (*s.mem.get(s.row(LEFT)).cells, s.number(DONE) as u32);
             let Some(object) = left.get(s.mem, done * 3 + 2) else {
-                let out = s.mem.get(s.row(OUT)).cells;
+                let out = *s.mem.get(s.row(OUT)).cells;
                 let out: Vec<Value> = (0..out.len()).filter_map(|i| out.get(s.mem, i)).collect();
                 merge(s.interpreter, s.mem, &out);
                 return Next::Return(Value::UNDEFINED);
@@ -294,11 +294,11 @@ pub fn register(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::Keys, [object, Value::int(which.into())], NOW, KEYS)
         }
         _ => {
-            let (left, done) = (s.mem.get(s.row(LEFT)).cells, s.number(DONE) as u32);
+            let (left, done) = (*s.mem.get(s.row(LEFT)).cells, s.number(DONE) as u32);
             let [kind, prefix, object] =
                 [0, 1, 2].map(|i| left.get(s.mem, done * 3 + i).expect("each of the three"));
             let object = object.as_object().expect("asked before");
-            let all = s.mem.get(s.row(NOW)).cells;
+            let all = *s.mem.get(s.row(NOW)).cells;
             for i in 0..all.len() {
                 let key = Key::from_kept(all.get(s.mem, i).expect("inside the list"));
                 let found = s
@@ -420,8 +420,7 @@ fn merge(interpreter: &mut Interpreter<'_>, mem: &mut Mem, read: &[Value]) {
         old
     };
     let of_map = mem.get(map);
-    let (old_imports, old_scopes, old_integrity) =
-        (of_map.imports, of_map.scopes, of_map.integrity);
+    let (old_imports, old_scopes) = (of_map.imports, *of_map.scopes);
     let mut all: Vec<(String, Pairs)> = (0..old_scopes.len())
         .step_by(2)
         .map(|i| {
@@ -444,10 +443,11 @@ fn merge(interpreter: &mut Interpreter<'_>, mem: &mut Mem, read: &[Value]) {
         let rules = Row::value(row(store, mem, rules));
         scopes = scopes.extend(mem, [Value::name(store.name(prefix).0), rules]);
     }
+    let old_integrity = std::mem::take(&mut mem.edit(map).integrity);
     let old_integrity = Row::of(mem, old_integrity);
     let integrity = joined(pairs(store, mem, old_integrity), integrity);
     let integrity = row(store, mem, &integrity);
-    let integrity = mem.get(integrity).cells;
+    let integrity = std::mem::take(&mut mem.edit(integrity).cells);
     let of_map = mem.edit(map);
     (of_map.imports, of_map.scopes, of_map.integrity) = (imports, scopes, integrity);
 }
@@ -464,7 +464,7 @@ pub fn integrity(interpreter: &Interpreter<'_>, mem: &Mem, address: Value) -> Va
     let Some(map) = mem.get(all).import_map.some() else {
         return empty;
     };
-    let list = mem.get(map).integrity;
+    let list = *mem.get(map).integrity;
     let address = said(store, mem, address);
     let mut places = (0..list.len()).step_by(2);
     let found = places.find(|i| {

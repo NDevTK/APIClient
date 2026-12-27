@@ -94,7 +94,7 @@ pub fn of(mem: &Mem, r: Ref<Object>) -> Ref<Worker> {
 
 /// The workers of the page that have a stack, in the order of its number.
 pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Worker>> {
-    let workers = mem.get(window::site(interpreter, mem)).workers;
+    let workers = *mem.get(window::site(interpreter, mem)).workers;
     let workers = workers.iter(mem).filter(|v| *v != Value::HOLE);
     workers.map(at).collect()
 }
@@ -206,13 +206,13 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     });
     let object = platform::make(interpreter, mem, Home::Worker, value(r));
     let site = window::site(interpreter, mem);
-    let workers = mem.get(site).workers;
+    let workers = *mem.get(site).workers;
     let free = workers.iter(mem).position(|v| v == Value::HOLE);
     let number = free.unwrap_or(workers.len() as usize) as u32 + 1;
     match free {
         Some(_) => workers.set(mem, number - 1, value(r)),
         None => {
-            let workers = workers.push(mem, value(r));
+            let workers = std::mem::take(&mut mem.edit(site).workers).push(mem, value(r));
             mem.edit(site).workers = workers;
         }
     }
@@ -339,7 +339,7 @@ pub fn hears(interpreter: &Interpreter<'_>, mem: &mut Mem, machine: Machine, giv
         return;
     }
     let held = tasks::hold(interpreter, mem, machine, given);
-    let held = mem.get(r).held.push(mem, held);
+    let held = std::mem::take(&mut mem.edit(r).held).push(mem, held);
     mem.edit(r).held = held;
 }
 
@@ -384,7 +384,7 @@ pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, owner: Ref<Real
 
 /// Its stack is empty and nobody asks for it: another worker may have the number.
 pub fn is_gone(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) {
-    let workers = mem.get(window::site(interpreter, mem)).workers;
+    let workers = *mem.get(window::site(interpreter, mem)).workers;
     workers.set(mem, mem.get(r).number - 1, Value::HOLE);
 }
 
@@ -443,7 +443,7 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
             let address = s.at(B);
             if throws && s.at(GOT).as_int().is_none() {
                 // Why the text is wrong is told as the member's own error.
-                let cells = s.mem.get(s.row(GOT)).cells;
+                let cells = *s.mem.get(s.row(GOT)).cells;
                 let why = s.show(cells.get(s.mem, 0).expect("what is wrong"));
                 let why =
                     format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': {why}");
@@ -571,7 +571,7 @@ fn imports(s: &mut Step<'_, '_>) -> Next {
             let why = web(store).refusal(context, why);
             return Next::Throw(s.interpreter.type_error(s.mem, &why));
         }
-        let given = s.mem.get(s.row(C)).cells;
+        let given = *s.mem.get(s.row(C)).cells;
         let document = window::document(s.interpreter, s.mem);
         let mut all = List::default();
         for given in Vec::from_iter(given.iter(s.mem)) {

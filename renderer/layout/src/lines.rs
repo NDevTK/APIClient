@@ -534,6 +534,7 @@ pub struct Breaker<'a> {
     pub boxes: &'a [Option<Boxed>],
     /// As in `BoxStyle`.
     pub ellipsis: Option<&'a Arc<[u16]>>,
+    pub cuts_middle: bool,
 }
 
 impl Breaker<'_> {

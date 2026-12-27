@@ -26,9 +26,10 @@ use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::others;
+use crate::picker;
 use crate::remote;
 use crate::rendering;
-use crate::request::{self, Aim, Request, Use};
+use crate::request::{self, Aim, How, Request, Use};
 use crate::root;
 use crate::scheme;
 use crate::script;
@@ -76,10 +77,15 @@ record! {
         /// The number of the document that it shows (`number`), and that of the one that comes with the next task.
         pub shown: u32,
         comes: u32,
+        /// Of a tab's own: `OPENED` where a script opened it, and `CLOSES` once one closed it.
+        tab: u32,
+        gap: u32,
         /// Its container, or none for the page's own.
         pub element: Ref<Node>,
         /// The navigable around one whose container is in another renderer, or none for the outermost.
         pub outer: Ref<Frame>,
+        /// §7.3.2.2 "opener browsing context", or none.
+        pub opener: Ref<Frame>,
         /// The name of such a one, or a hole.
         pub name: Value,
         /// That of its window, or none before something asked for it.
@@ -113,6 +119,9 @@ record! {
         pub origin: Value,
     }
 }
+
+const OPENED: u32 = 1;
+const CLOSES: u32 = 2;
 
 /// How many frames a page may have. One more is an element that shows nothing: Chrome 159, which counts those of all its renderers.
 const MOST: u32 = 1000;
@@ -252,6 +261,36 @@ pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) {
     mem.edit(frame).is_far |= GONE;
 }
 
+/// A window that is a tab's own has this opener, or none any more.
+pub fn has_opener(mem: &mut Mem, frame: Ref<Frame>, opener: Ref<Frame>) {
+    let of = mem.edit(frame);
+    of.opener = opener;
+    of.tab |= u32::from(!opener.is_none()) * OPENED;
+}
+
+pub fn is_opened_by_script(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).tab & OPENED != 0
+}
+
+/// A script closes the window of a tab: §7.2.2.1 "is closing".
+pub fn closes(mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).tab |= CLOSES;
+}
+
+/// §7.2.2.1 `closed`: so is one that a script closes, before it goes.
+pub fn is_closed(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).tab & CLOSES != 0 || is_gone(mem, frame)
+}
+
+/// Whether no window is around this document any more: that of a tab is there while its document goes from one renderer to another.
+pub fn is_gone(mem: &Mem, frame: Ref<Frame>) -> bool {
+    let of = mem.get(frame);
+    match of.element.is_none() && of.outer.is_none() {
+        true => of.is_far & GONE != 0,
+        false => !is_alive(mem, frame),
+    }
+}
+
 /// §7.3.1 "parent" of a navigable, or itself for the outermost, whichever renderer has it.
 pub fn parent(mem: &Mem, frame: Ref<Frame>) -> Ref<Frame> {
     let outer = || mem.get(frame).outer.some();
@@ -260,7 +299,11 @@ pub fn parent(mem: &Mem, frame: Ref<Frame>) -> Ref<Frame> {
 
 /// §7.3.1.2 "top-level traversable", whichever renderer has it.
 pub fn outermost(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
-    let mut at = top(interpreter, mem);
+    outermost_of(mem, top(interpreter, mem))
+}
+
+/// The same of this one.
+pub fn outermost_of(mem: &Mem, mut at: Ref<Frame>) -> Ref<Frame> {
     loop {
         match parent(mem, at) {
             next if next == at => return at,
@@ -326,7 +369,7 @@ pub fn is_alive(mem: &Mem, frame: Ref<Frame>) -> bool {
 
 /// All frames of the page, but for its own, in the order they were made.
 pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
-    let frames = mem.get(window::site(interpreter, mem)).frames;
+    let frames = *mem.get(window::site(interpreter, mem)).frames;
     frames.iter(mem).map(at).collect()
 }
 
@@ -355,7 +398,7 @@ pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> V
 
 /// The frame of a container that shows one.
 pub fn of_element(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
-    let frames = mem.get(window::site(interpreter, mem)).frames;
+    let frames = *mem.get(window::site(interpreter, mem)).frames;
     let found = frames.iter(mem).map(at);
     let mut found = found.filter(|frame| mem.get(*frame).element == r);
     found.next().filter(|frame| is_alive(mem, *frame))
@@ -486,22 +529,36 @@ fn realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) ->
     begin(interpreter, mem, frame, blank, loading::HTML);
     let realm = mem.get(frame).realm;
     within(interpreter, mem, realm, |interpreter, mem| {
-        let document = window::document(interpreter, mem);
-        let start = start(mem, document);
-        let parser = Parser::new(mem, start);
-        Parser::close(mem, parser);
-        // Nothing but the three elements that every document has.
-        let store = interpreter.store;
-        let html = markup::html(interpreter);
-        let rest = html.parse(store, mem, parser, &mut Work::new(1 << 10));
-        debug_assert_eq!(rest, renderer_html::Rest::Done, "it has no text");
-        Parser::take_made(mem, parser);
-        gives_body(interpreter, mem);
-        mem.edit(frame).parser = Ref::NONE;
-        let all = tasks::of(interpreter, mem);
-        mem.edit(all).ready = Ready::Complete as u16;
+        begin_blank(interpreter, mem, frame);
     });
     realm
+}
+
+/// The document whose realm runs, which was just made, is the "initial about:blank" of the frame: nothing but the three elements that every
+/// document has.
+pub fn begin_blank(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let document = window::document(interpreter, mem);
+    let start = start(mem, document);
+    let parser = Parser::new(mem, start);
+    Parser::close(mem, parser);
+    let store = interpreter.store;
+    let html = markup::html(interpreter);
+    let rest = html.parse(store, mem, parser, &mut Work::new(1 << 10));
+    debug_assert_eq!(rest, renderer_html::Rest::Done, "it has no text");
+    Parser::take_made(mem, parser);
+    gives_body(interpreter, mem);
+    mem.edit(frame).parser = Ref::NONE;
+    let all = tasks::of(interpreter, mem);
+    mem.edit(all).ready = Ready::Complete as u16;
+}
+
+/// The realm that runs is that of the window that the frame, which shows nothing yet, has from now on.
+pub fn shows_here(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let realm = interpreter.realm;
+    let proxy = mem.get(realm).global;
+    let of = mem.edit(frame);
+    (of.realm, of.proxy) = (realm, proxy);
+    (of.is_far, of.is_initial) = (0, 1);
 }
 
 fn start(mem: &Mem, document: Ref<Node>) -> Start {
@@ -554,17 +611,24 @@ fn begin(
     (of.realm, of.proxy) = (realm, proxy);
 }
 
-/// §7.1.5 "determining the creation sandboxing flags" of the document that the frame shows now: by its container, and by what is around that.
+/// The document that the frame shows now has what its container and that one's document give it.
 fn sandboxes(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let flags = given(interpreter, mem, frame);
+    keeps(interpreter, mem, flags);
+}
+
+/// §7.1.5 "determining the creation sandboxing flags" of a document of the frame: by its container, and by what is around that.
+pub fn given(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Flags {
     let element = mem.get(frame).element;
     let words = attribute_of(interpreter, mem, element, "sandbox");
     let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
     let around = around(mem, frame).map_or(0, |around| mem.get(mem.get(around).frame).flags);
-    keeps(
-        interpreter,
-        mem,
-        Flags::of(words.as_deref()).with(Flags::held(around)),
-    );
+    Flags::of(words.as_deref()).with(Flags::held(around))
+}
+
+/// What a sandbox forbids the document whose realm runs.
+pub fn flags(interpreter: &Interpreter<'_>, mem: &Mem) -> Flags {
+    Flags::held(mem.get(current(interpreter, mem)).flags)
 }
 
 /// The document whose realm runs has these.
@@ -601,7 +665,7 @@ pub fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<
 
 /// Nobody waits any more for what a realm asked for.
 pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
-    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let requests = *mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
         if mem.get(r).realm == realm {
@@ -700,8 +764,13 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
     (new.element, new.is_initial, new.shown) = (r, 1, shown);
-    let frames = mem.get(site).frames.push(mem, value(frame));
+    let frames = std::mem::take(&mut mem.edit(site).frames).push(mem, value(frame));
     mem.edit(site).frames = frames;
+    if given(interpreter, mem, frame).is_alone() {
+        // No script sees into the `about:blank` that it begins with.
+        let of = mem.edit(frame);
+        (of.is_far, of.shown) = (FAR, 0);
+    }
     others::enters(interpreter, mem, frame);
     match goal(interpreter, mem, r) {
         None => true,
@@ -811,7 +880,7 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
         Goal::Text(text) => {
             cancel(interpreter, mem, frame);
             let address = about_srcdoc(interpreter);
-            if is_apart(interpreter, mem, element) {
+            if given(interpreter, mem, frame).is_alone() {
                 let aim = aim_of(interpreter, mem, element);
                 let r = history::request(interpreter, mem, address, &aim);
                 let text = body::encoded(interpreter.store, mem, text);
@@ -1076,7 +1145,8 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
 
 /// §7.4.2.4 "allowed by sandboxing to navigate" and what Chrome 159 asks besides: whether the document whose realm runs may have this window go to
 /// the address. It may where the window or one around it is of its origin. The outermost window it may send to an address of that one's own
-/// site, or anywhere once the person did something in this document. In a sandbox the words decide for each window that is not in it.
+/// site, or anywhere once the person did something in this document. That of another tab it may where it opened that one, or a document of its origin
+/// or one within such did, or where that one opened it (LocalFrame::CanNavigate). In a sandbox the words decide for each window that is not in it.
 pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: Value) -> bool {
     let store: &Store = interpreter.store;
     let own = current(interpreter, mem);
@@ -1087,10 +1157,17 @@ pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: V
     if way.contains(&own) {
         return true;
     }
+    let opener = mem.get(frame).opener;
     let is_top = way.len() == 1;
-    let flags = Flags::held(mem.get(own).flags);
+    let is_own_top = is_top && frame == outermost(interpreter, mem);
+    let flags = flags(interpreter, mem);
     if !flags.may_go_outside() {
-        return is_top && flags.may_go_top(window::is_active(interpreter, mem));
+        if is_own_top {
+            return flags.may_go_top(window::is_active(interpreter, mem));
+        }
+        if !is_top || !flags.may_go_beside(opener == own) {
+            return false;
+        }
     }
     let text = |v| text::whole(store, mem, v).to_string();
     let origin = text(window::origin(interpreter, mem));
@@ -1100,8 +1177,15 @@ pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: V
         let is_same = || of.origin != Value::HOLE && text(of.origin) == origin;
         of.is_far & FAR == 0 || origin != "null" && is_same()
     };
+    let is_openers = || {
+        let above = std::iter::successors(opener.some(), |at| {
+            Some(parent(mem, *at)).filter(|above| above != at)
+        });
+        mem.get(own).opener == frame || above.into_iter().any(|at| is_own(&at))
+    };
     way.iter().any(is_own)
-        || is_top
+        || is_top && is_openers()
+        || is_own_top
             && (window::is_touched(interpreter, mem)
                 || root::is_of_site(interpreter, mem, &text(to)))
 }
@@ -1115,6 +1199,16 @@ pub fn navigate(
     r: Ref<Request>,
 ) {
     if mem.get(frame).element.is_none() {
+        let to = mem.get(r).address;
+        let realm = realm_here(mem, frame).filter(|_| javascript::is_one(interpreter, mem, to));
+        if let Some(realm) = realm {
+            if !security_policy::blocks_navigation(interpreter, mem, Ref::NONE, to) {
+                within(interpreter, mem, realm, |interpreter, mem| {
+                    javascript::queue(interpreter, mem, to);
+                });
+            }
+            return;
+        }
         let aim = Aim {
             window: String::new(),
             other: mem.get(frame).number,
@@ -1200,7 +1294,7 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     let how = request::How {
         mode: request::How::NAVIGATE,
         credentials: 2,
-        cache: 0,
+        cache: mem.get(r).how().cache,
         redirect: 0,
     };
     Request::set_how(mem, r, how);
@@ -1208,11 +1302,34 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     request::ask(interpreter, mem, r);
 }
 
-/// Those whose containers are in other renderers, or that have none, and whose documents are here.
+/// Those whose containers are in other renderers, or that have none, and whose documents are here: that of a picker last.
 pub fn roots(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     let mut all = others::all(interpreter, mem);
+    all.extend(picker::has_keys(interpreter, mem));
     all.retain(|frame| realm_here(mem, *frame).is_some() && is_alive(mem, *frame));
     all
+}
+
+/// The navigable of a document that no script finds, before it has one: see `picker`.
+pub fn apart(mem: &mut Mem) -> Ref<Frame> {
+    let (r, new) = mem.make::<Frame>(0);
+    (new.shown, new.number) = (u32::MAX, u32::MAX);
+    (new.name, new.kind) = (Value::name(Name::EMPTY.0), Value::HOLE);
+    (new.origin, new.referrer) = (Value::HOLE, Value::HOLE);
+    r
+}
+
+/// The realm that runs is that of such a one from now on.
+pub fn has_realm(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).realm = interpreter.realm;
+}
+
+/// Such a one is gone for good.
+pub fn goes_for_good(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let of = mem.edit(frame);
+    of.is_far |= GONE;
+    let realm = of.realm;
+    drop_requests(interpreter, mem, realm);
 }
 
 /// The realm for a document of this number that comes into the navigable, whose container is in another renderer. The object that stood for its
@@ -1257,16 +1374,19 @@ pub fn is_shown_elsewhere(interpreter: &mut Interpreter<'_>, mem: &mut Mem, fram
     }
 }
 
-/// Another renderer has the next document of the navigable in `A`, or nobody has: the one that is there hears that it goes. Its window is one
-/// that is closed until `is_shown_elsewhere`, and stays that where the container is gone.
+/// The document whose realm runs is none of the navigable in `A` any more, whose next one another renderer has, or nobody, or this one, which may
+/// have shown that by now: it hears that it goes. The window is one that is closed until `is_shown_elsewhere`, and stays that where the container
+/// is gone. The `about:blank` that a window began with goes without a word.
 pub fn retires(s: &mut Step<'_, '_>) -> Next {
-    let frame = at(s.at(A));
-    let Some(realm) = realm_here(s.mem, frame) else {
+    let (frame, realm) = (at(s.at(A)), s.interpreter.realm);
+    let is_there = realm_here(s.mem, frame) == Some(realm);
+    let is_blank = window::visited(s.interpreter, s.mem, "location.href") == "about:blank";
+    let is_initial = is_blank && (!is_there || s.mem.get(frame).is_initial != 0);
+    if s.stage() == 0 && !is_initial {
+        return s.run(web(s.interpreter.store).hide, [], OWN, 1);
+    }
+    if !is_there {
         return Next::Return(Value::UNDEFINED);
-    };
-    if s.stage() == 0 {
-        let hide = Value::int(web(s.interpreter.store).hide.number());
-        return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, 1);
     }
     s.mem.edit(frame).is_far |= RETIRED;
     drop_requests(s.interpreter, s.mem, realm);
@@ -1291,13 +1411,6 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
         drop_requests(interpreter, mem, old);
         worker::is_left(interpreter, mem, old);
     }
-}
-
-/// Whether the words of the container give what it shows an origin of its own.
-fn is_apart(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
-    let words = attribute_of(interpreter, mem, element, "sandbox");
-    let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
-    Flags::of(words.as_deref()).is_alone()
 }
 
 /// The frame is to show the document of this number, which another renderer has, or with 0 none at all.
@@ -1449,6 +1562,9 @@ fn comes_in(
         sandboxes(interpreter, mem, frame);
         if let Some(reply) = mem.get(frame).reply.some() {
             security_policy::of_reply(interpreter, mem, reply);
+            let stated = security_policy::sandbox(interpreter, mem);
+            let flags = flags(interpreter, mem).with(stated);
+            keeps(interpreter, mem, flags);
         }
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);
@@ -1469,6 +1585,12 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         return process(interpreter, mem, frame, Goal::Text(text));
     }
     let r = history::request(interpreter, mem, address, &Aim::default());
+    // §7.4.5 Populating a session history entry has Fetch's "reload-navigation flag" set, of which Chrome 159 makes this mode.
+    let how = How {
+        cache: How::NO_CACHE,
+        ..mem.get(r).how()
+    };
+    Request::set_how(mem, r, how);
     navigate(interpreter, mem, frame, r);
 }
 
@@ -1673,7 +1795,7 @@ pub const WINDOW: &[Built] = &[
     }),
     does("closed", |call| {
         let own = current(call.interpreter, call.mem);
-        Ok(Value::boolean(!is_alive(call.mem, own)))
+        Ok(Value::boolean(is_closed(call.mem, own)))
     }),
     does("frameElement", |call| {
         let own = current(call.interpreter, call.mem);

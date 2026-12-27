@@ -47,6 +47,7 @@ use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
+use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 
@@ -63,6 +64,8 @@ pub struct DocumentRecord {
     pub is_worker: bool,
     /// Whether it, or a document around it, is of another site than the page: RFC 6265bis-22 §5.2.1 has it no "site for cookies" then.
     pub is_cross_site: bool,
+    /// HTML §7.1.5 Sandboxing: its "active sandboxing flag set".
+    pub sandbox: Flags,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -1656,6 +1659,11 @@ impl ZoneFetch {
             .collect()
     }
 
+    /// See `Jar::taken`.
+    pub fn cookies_taken(&self) -> u64 {
+        self.jar.taken()
+    }
+
     /// The document sets a cookie by this set-cookie-string.
     pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
         let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
@@ -2776,6 +2784,7 @@ pub(crate) mod tests {
             record: p.f.doc,
             is_worker: false,
             is_cross_site: false,
+            sandbox: Flags::NONE,
         });
         p.f = Fetch::new(
             r,
@@ -2808,6 +2817,7 @@ pub(crate) mod tests {
                 record: f.doc,
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -2838,6 +2848,7 @@ pub(crate) mod tests {
             record: f.doc,
             is_worker: false,
             is_cross_site: false,
+            sandbox: Flags::NONE,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -3003,6 +3014,7 @@ pub(crate) mod tests {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

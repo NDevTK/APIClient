@@ -60,12 +60,14 @@ impl RecordStore {
         self.api_row(row);
     }
 
-    /// What was found on a page that is solved. A finding is told once: by what it is, and not by the text that proved it. One that no policy
-    /// stands before takes the place of one that a policy may block.
+    /// What was found on a page that is solved. A finding is told once: by what it is, and not by the text that proved it. One in the
+    /// site's own origin takes the place of one in a sandbox without it.
     pub fn found(&mut self, row: FindingRow) {
         let key = RowKey::Record(row.partition.clone(), row.identity);
         let is_worse = |known: &Row| match known {
-            Row::Finding(known) => !known.policies.is_empty() && row.policies.is_empty(),
+            Row::Finding(known) => {
+                (known.is_apart, known.is_silent) > (row.is_apart, row.is_silent)
+            }
             _ => unreachable!("the identity of a finding is that of no other row"),
         };
         if self.feed.get(&key).is_none_or(is_worse) {
@@ -155,6 +157,11 @@ impl RecordStore {
         let mut methods = methods.into_iter();
         here.method = methods.next().filter(|_| methods.next().is_none()).cloned();
         here
+    }
+
+    /// See `Groups::list_of`.
+    pub fn list_of(&self, key: &GroupKey, at: usize) -> Option<&GroupKey> {
+        self.groups.list_of(key, at)
     }
 
     /// The records of `key`'s template told what the page sent there.
@@ -361,6 +368,7 @@ mod tests {
             provenance: Provenance::Derived,
             made_up: vec![],
             uncalled: None,
+            asked: Default::default(),
             door: "fetch".to_owned(),
             attacker: None,
             credentials: Vec::new(),
@@ -562,6 +570,25 @@ mod tests {
         assert_eq!(groups(&s), two);
         s.solved(record(B, &["{f.arg0}", "/token"]), 0);
         assert_eq!(groups(&s), [("{f.arg0}".to_owned(), 2)]);
+    }
+
+    /// What stands behind a path that the page asks for is likely of its list, and what stands behind another is of none.
+    #[test]
+    fn a_part_of_a_path_has_the_list_before_it() {
+        let dir = Scratch::new("list-of");
+        let mut s = dir.open();
+        let item = ["https://a.test/u/", "{r.id}", "/notes/", "{r.note}"];
+        s.solved(record(A, &item), 0);
+        s.solved(record(B, &["https://a.test/u/"]), 0);
+        let groups = s.feed().rows().filter_map(|row| match row {
+            Row::Group(g) => Some(g.key.clone()),
+            _ => None,
+        });
+        let key = groups.into_iter().find(|key| key.template.len() == 4);
+        let key = key.expect("the item's endpoint");
+        let lists = (0..4).map(|at| s.list_of(&key, at).map(ToString::to_string));
+        let list = Some("GET https://a.test/u/".to_owned());
+        assert_eq!(lists.collect::<Vec<_>>(), [None, list, None, None]);
     }
 
     /// A record is told what the page sent to its address, whichever came first and by whatever method.

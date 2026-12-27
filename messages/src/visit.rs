@@ -4,7 +4,7 @@
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
 use crate::windows::{Change, Navigable, Post};
-use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
+use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
 /// (renderer/web/src/storage.rs), three bytes each.
@@ -47,6 +47,8 @@ record! {
         pub apart: bool,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
+        /// The other windows that it can reach, each as it is there, and who opened its own.
+        pub others: List<Change, WINDOWS>,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
@@ -57,6 +59,9 @@ record! {
 /// How many documents a frame may be in, one in the other.
 pub const DEEPEST: usize = 1000;
 
+/// How many changes tell a document of all windows that it can reach.
+pub const WINDOWS: usize = 1 << 16;
+
 record! {
     /// What a document in a frame knows of the documents around it, which are none of its renderer's.
     pub struct Within {
@@ -64,10 +69,8 @@ record! {
         pub around: List<Str<1024>, DEEPEST>,
         /// Their windows, in the same order.
         pub windows: List<Navigable, DEEPEST>,
-        /// The other windows of the page, each as it is there.
-        pub others: List<Change, DEEPEST>,
-        /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
-        pub sandbox: Option<Str<1024>>,
+        /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
+        pub sandbox: u32,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
         /// The site of the page, as a scheme and a host.
@@ -247,6 +250,12 @@ choice! {
         /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
         /// of turns and may cancel them. It may until this is said.
         Holds { window: Navigable, is_held: bool, } = 15,
+        /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
+        PickerRefused { picker: u32, } = 16,
+        /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
+        Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
+        Stands { document: Document, window: Navigable, sizes: Window, } = 40,
     }
 }
 
@@ -277,6 +286,8 @@ choice! {
         Release { button: u32, clicks: u32, } = 4,
         /// How far the wheel turns, to the right and down.
         Wheel { by: Place, } = 5,
+        /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
+        Over = 6,
     }
 }
 
@@ -331,6 +342,17 @@ impl Field for Place {
     }
 }
 
+/// Bytes of a text that a dialog shows, and of what a person writes there.
+pub const DIALOG: usize = 8000;
+
+choice! {
+    pub enum Dialog {
+        Alert = 1,
+        Confirm = 2,
+        Prompt = 3,
+    }
+}
+
 choice! {
     /// What the page did on the path that is the visit.
     pub enum Did {
@@ -371,6 +393,42 @@ choice! {
         /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
         /// is for that document: it comes there first, or leaves where `leaves`.
         Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
+        /// A field opens its picker, HTML §4.10.5.4 "show the picker, if applicable", which is a document of its own that the window shows above
+        /// all others. The answer is `ToRenderer::Picker` or `Input::PickerRefused`.
+        Picks { picker: Picks, } = 19,
+        /// The picker of this number is closed. Its document stands until `Input::Retires`.
+        PickerGone { picker: u32, } = 20,
+        /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
+        /// what is in the field of a prompt at first.
+        Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
+        /// The document that the last press of the pointer went to has all that it does until its last button is let go, wherever that is, or no more
+        /// than what is over it: Pointer Events §4 "pointer capture", and what Chrome does by itself for a press in a frame.
+        Captures { is_held: bool, } = 40,
+        /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
+        Closes { window: Navigable, } = 41,
+    }
+}
+
+record! {
+    pub struct Picks {
+        /// Greater than those before it.
+        pub number: u32,
+        /// What is seen of its field, in the pixels of the window of the document that says this.
+        pub field: Sides,
+        /// How large it is as a whole, and how much wider where the window has less room below and above the field than it is high.
+        pub size: Size,
+        pub bar: u32,
+        /// It begins at the field's right side.
+        pub is_rtl: bool,
+    }
+}
+
+record! {
+    pub struct Sides {
+        pub left: u32,
+        pub top: u32,
+        pub right: u32,
+        pub bottom: u32,
     }
 }
 
@@ -404,6 +462,29 @@ choice! {
     pub enum Area {
         Local = 1,
         Session = 2,
+    }
+}
+
+choice! {
+    /// What the stores of a document's origin have that it did not do itself.
+    pub enum Stores {
+        /// The cookies that a script of it may see, from now on: `Opens::cookies`. So many of the `Did::Cookie` that its page said are in it.
+        Cookies { all: List<Text, 4096>, written: u32, } = 1,
+        /// `Did::Stored` of the document at the address `by`, which another renderer has.
+        Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
+    }
+}
+
+impl Stores {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Stores, Wrong> {
+        Piece::whole(bytes)
     }
 }
 
@@ -479,6 +560,7 @@ impl Opens {
             charset: Str::new("")?,
             apart: false,
             within: None,
+            others: List::new(Vec::new())?,
             seed: 0,
             secret: [0; 4],
         })

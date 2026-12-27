@@ -18,7 +18,7 @@ use crate::given::Given;
 use crate::member::web;
 use crate::{exception, platform, root, target, window};
 use records::Records;
-use renderer_heap::{List, Mem, Record, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Record, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -347,7 +347,7 @@ fn sorted(store: &Store, mem: &mut Mem, names: Vec<Value>) -> Value {
 }
 
 /// The names of these stores.
-pub fn names_of_stores(store: &Store, mem: &mut Mem, stores: List<Value>) -> Value {
+pub fn names_of_stores(store: &Store, mem: &mut Mem, stores: Cells<Value>) -> Value {
     let name = |v| mem.get(of_value::<ObjectStore>(v)).name;
     let names = stores.iter(mem).map(name).collect();
     sorted(store, mem, names)
@@ -376,8 +376,7 @@ fn factory(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Factory> {
 /// HTML §8.1.7.3 "perform a microtask checkpoint", its step "cleanup Indexed Database transactions": those that a script made rest
 /// until one of their requests tells of its result.
 pub fn cleanup(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let all = mem.get(window::site(interpreter, mem)).partitions;
-    let all = all.into_iter().filter_map(Ref::some);
+    let all = root::partitions(mem, window::site(interpreter, mem)).into_iter();
     let all = all.filter_map(|of| mem.get(of).databases.some());
     for of in Vec::from_iter(all) {
         cleans(interpreter, mem, of);

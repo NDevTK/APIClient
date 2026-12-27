@@ -400,7 +400,7 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
             let pairs: Vec<Value> = Attributes::all(mem, old)
                 .flat_map(|(name, value)| [name.value(), value])
                 .collect();
-            let copy = Attributes::of(mem, &pairs, renderer_heap::List::default(), false);
+            let copy = Attributes::of(mem, &pairs, renderer_heap::Cells::default(), false);
             let written = node::written(store, mem, r);
             let copy = node::element(store, mem, document, written, copy, flags);
             if name != QName::html(Name::OPTION) {

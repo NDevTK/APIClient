@@ -2,8 +2,8 @@
 
 use crate::images::{Asked, Files};
 use crate::records::Texts;
-use crate::visit::{Found, Told, did, done, filled, posted};
-use apiclient_messages::visit::{Content, Input as Given, Opens};
+use crate::visit::{Found, Told, did, done, filled, posted, stored};
+use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
@@ -11,7 +11,9 @@ use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit};
+use renderer_solver::{
+    Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit, Window, picker,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -219,6 +221,25 @@ impl<'s> Document<'s> {
         assert!(was.is_none(), "{document:?} stands here already");
     }
 
+    /// The picker that it said by the number `picker` is shown as a document beside it: see `ToRenderer::Picker`.
+    pub fn picks(&mut self, document: Number, (picker, number): (u32, u32), at: u32, size: &Size) {
+        let window = picker::WINDOWS | document.0;
+        let beside = Beside {
+            window,
+            number,
+            coming: Coming::Whole,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let shown = Input::Picker {
+            number: picker,
+            window,
+            document: number,
+            size: [size.width, size.height],
+        };
+        self.does(at, shown);
+    }
+
     /// Takes the next bytes of what it finds, or what one beside it does.
     pub fn opens(&mut self, document: Number, bytes: &[u8], last: bool) {
         let beside = self.beside.get_mut(&document);
@@ -372,6 +393,17 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// The next bytes of what the stores of a document have by another, this one or one beside it.
+    pub fn stores(&mut self, (document, at): (Number, u32), bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let stores = Stores::of(&bytes).expect("the zone says what they have");
+            let window = self.beside.get(&document).map_or(0, |of| of.window);
+            self.does(at, stored(window, stores));
+        }
+    }
+
     /// The person does this now to the document, this one or one beside it. It goes on with it once it has work.
     pub fn person(&mut self, document: Number, at: u32, input: &Given) {
         let window = self.beside.get(&document).map_or(0, |of| of.window);
@@ -379,6 +411,29 @@ impl<'s> Document<'s> {
             self.beside.remove(&document);
         }
         self.does(at, done(window, input));
+    }
+
+    /// The `about:blank` in the window that one of the documents opened is one beside them from now on: see `Input::Stands` of the messages.
+    pub fn stands(
+        &mut self,
+        (document, number): (Number, u32),
+        at: u32,
+        (window, sizes): (u32, Window),
+    ) {
+        let coming = Coming::Whole;
+        let beside = Beside {
+            window,
+            number,
+            coming,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let input = Input::Stands {
+            window,
+            number,
+            sizes,
+        };
+        self.does(at, input);
     }
 
     fn does(&mut self, at: u32, input: Input) {

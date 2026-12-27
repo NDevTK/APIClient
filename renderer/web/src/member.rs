@@ -12,8 +12,8 @@ use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, platform, popover, reflect, rendering, resize, script, search_params, sheets, storage,
-    svg, tasks, toggling, url_record, window,
+    named, picker, platform, popover, reflect, rendering, resize, script, search_params, sheets,
+    storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -144,10 +144,10 @@ struct Bound {
     promises: bool,
 }
 
-/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, or it navigates.
+/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, navigates, closes or gives the focus.
 fn asks_caller(of: &Bound) -> bool {
     match (of.home, of.name) {
-        (Home::Window, "postMessage") => true,
+        (Home::Window, "postMessage" | "close" | "focus") => true,
         (Home::Window | Home::Document, "location") => of.side == Side::Set,
         (Home::Location, "assign" | "replace") => true,
         (Home::Location, _) => of.side == Side::Set,
@@ -204,6 +204,7 @@ pub struct Web {
     pub frame_shows: Machine,
     pub frame_loads: Machine,
     pub retires: Machine,
+    pub is_closing: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -229,6 +230,14 @@ pub struct Web {
     /// Those of `focus`, and what of `view` and `tree` goes with them.
     pub area: Machine,
     pub refocus: Machine,
+    pub choice_tells: Machine,
+    pub choice_shows: Machine,
+    /// See `picker`.
+    pub picker_opens: Machine,
+    pub picker_fits: Machine,
+    pub picker_shows: Machine,
+    pub picker_chosen: Machine,
+    pub picker_chose: Machine,
     pub attends: Machine,
     pub loses_focus: Machine,
     pub gets_focus: Machine,
@@ -400,6 +409,8 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
+    /// Whether a person has the page before them, who answers its dialogs.
+    pub has_person: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -420,6 +431,8 @@ pub struct Thread {
     pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
+    /// The key under which a select keeps what the person's acts on it left.
+    pub choice: Name,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
     /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
@@ -1006,7 +1019,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
     let visibility = machine(&mut tables, "visibility", 1, crate::visibility::changes);
-    let canvas_commits = machine(&mut tables, "canvas commits", 0, canvas::commits);
+    let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let comes_near = machine(
@@ -1086,7 +1099,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
-    let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
+    let hide = machine(&mut tables, "hide", 2, crate::unload::hide);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
@@ -1135,16 +1148,29 @@ pub fn tables(is_asked: bool) -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let choice_tells = machine(&mut tables, "choice_tells", 2, crate::select_type::tells);
+    let choice_shows = machine(
+        &mut tables,
+        "choice_shows",
+        1,
+        crate::select_type::shows_end,
+    );
+    let picker_opens = machine(&mut tables, "picker_opens", 0, picker::opens);
+    let picker_fits = machine(&mut tables, "picker_fits", 0, picker::fits);
+    let picker_shows = machine(&mut tables, "picker_shows", 1, picker::shows_chosen);
+    let picker_chosen = machine(&mut tables, "picker_chosen", 2, picker::brings_chosen);
+    let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
     let shows_focus = machine(&mut tables, "shows_focus", 1, crate::page_focus::shows);
-    let views_focus = machine(&mut tables, "views_focus", 1, crate::page_focus::views);
+    let views_focus = machine(&mut tables, "views_focus", 2, crate::page_focus::views);
     let tabs = machine(&mut tables, "tabs", 2, crate::page_focus::tabs);
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
+    let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1356,6 +1382,7 @@ pub fn tables(is_asked: bool) -> Tables {
         frame_shows,
         frame_loads,
         retires,
+        is_closing,
         frame_told,
         parse_address,
         encode,
@@ -1375,6 +1402,13 @@ pub fn tables(is_asked: bool) -> Tables {
         slots_change,
         area,
         refocus,
+        choice_tells,
+        choice_shows,
+        picker_opens,
+        picker_fits,
+        picker_shows,
+        picker_chosen,
+        picker_chose,
         attends,
         loses_focus,
         gets_focus,
@@ -1505,6 +1539,7 @@ pub fn tables(is_asked: bool) -> Tables {
             listens: Vec::new(),
             curves: HashMap::default(),
             notes: false,
+            has_person: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
@@ -1514,6 +1549,7 @@ pub fn tables(is_asked: bool) -> Tables {
             drawing: platform::own_name(store, "drawing"),
             player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
+            choice: platform::own_name(store, "choice"),
             canvas: platform::own_name(store, "canvas"),
             canvases: canvas::Canvases::default(),
             policies: RefCell::default(),

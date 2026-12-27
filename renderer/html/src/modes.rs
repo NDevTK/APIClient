@@ -340,7 +340,8 @@ impl Step<'_> {
         self.insert_marker();
         self.set(flag::FRAMESET_NOT_OK, true);
         self.mode = Mode::InTemplate;
-        self.template_modes = self.template_modes.push(self.mem, Mode::InTemplate as u8);
+        self.template_modes =
+            std::mem::take(&mut self.template_modes).push(self.mem, Mode::InTemplate as u8);
         if self.has(flag::SHADOW_ROOTS) && self.start_shadow_root() {
             return Next::Done;
         }
@@ -432,7 +433,7 @@ impl Step<'_> {
 
     fn pop_template_mode(&mut self) {
         let last = self.template_modes.len() - 1;
-        self.template_modes = self.template_modes.cut(self.mem, last);
+        self.template_modes = std::mem::take(&mut self.template_modes).cut(self.mem, last);
     }
 
     /// HTML §13.2.6.4.5 The "in head noscript" insertion mode
@@ -874,7 +875,7 @@ impl Step<'_> {
             _ => return self.in_body(token),
         };
         self.pop_template_mode();
-        self.template_modes = self.template_modes.push(self.mem, mode as u8);
+        self.template_modes = std::mem::take(&mut self.template_modes).push(self.mem, mode as u8);
         self.mode = mode;
         Next::Again
     }
@@ -1053,7 +1054,8 @@ impl Step<'_> {
         self.root = node::fragment(self.mem, document, html);
         self.push(self.root, html);
         if name == TEMPLATE {
-            self.template_modes = self.template_modes.push(self.mem, Mode::InTemplate as u8);
+            self.template_modes =
+                std::mem::take(&mut self.template_modes).push(self.mem, Mode::InTemplate as u8);
         }
         self.reset_mode();
         let mut form = self.context;
@@ -1095,12 +1097,13 @@ impl Step<'_> {
     }
 
     fn html_attributes(&mut self) -> Ref<renderer_dom::Attributes> {
-        renderer_dom::Attributes::of(self.mem, &self.attributes, self.more_attributes, false)
+        renderer_dom::Attributes::of(self.mem, &self.attributes, *self.more_attributes, false)
     }
 
     /// Inserts a marker at the end of the list of active formatting elements.
     pub fn insert_marker(&mut self) {
-        self.formatting = self.formatting.extend(self.mem, [Value::HOLE, Value::HOLE]);
+        self.formatting =
+            std::mem::take(&mut self.formatting).extend(self.mem, [Value::HOLE, Value::HOLE]);
     }
 
     /// HTML §13.2.4.3 "clear the list of active formatting elements up to the last marker"
@@ -1117,7 +1120,7 @@ impl Step<'_> {
         self.formatting = if length == 0 {
             List::default()
         } else {
-            self.formatting.cut(self.mem, length)
+            std::mem::take(&mut self.formatting).cut(self.mem, length)
         };
     }
 }

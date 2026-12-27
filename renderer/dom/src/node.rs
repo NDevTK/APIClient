@@ -16,7 +16,7 @@ use crate::ranges;
 use crate::shadow::{self, Root, Slot};
 use encoding::Encoding;
 use renderer_content::store::Name;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::map::Map;
 use renderer_js::object::{self, Class, ObjectValue, Row, tag};
@@ -513,12 +513,12 @@ pub fn is_outer_svg(mem: &Mem, r: Ref<Node>) -> bool {
 }
 
 /// The nodes that stand for attributes of an element.
-pub(crate) fn attribute_nodes(mem: &Mem, r: Ref<Node>) -> List<Value> {
-    extra(mem, r).map_or(List::default(), |extra| extra.nodes)
+pub(crate) fn attribute_nodes(mem: &Mem, r: Ref<Node>) -> Cells<Value> {
+    extra(mem, r).map_or(Cells::default(), |extra| *extra.nodes)
 }
 
-pub(crate) fn set_attribute_nodes(mem: &mut Mem, r: Ref<Node>, nodes: List<Value>) {
-    extra_mut(mem, r).nodes = nodes;
+pub(crate) fn attribute_nodes_mut(mem: &mut Mem, r: Ref<Node>) -> &mut List<Value> {
+    &mut extra_mut(mem, r).nodes
 }
 
 pub fn text(mem: &mut Mem, document: Ref<Node>, data: Value) -> Ref<Node> {
@@ -785,7 +785,7 @@ pub(crate) fn set_raised(mem: &mut Mem, r: Ref<Node>, raised: Ref<Raised>) {
 
 /// The element that a script gave for an attribute, as `popoverTargetElement` does.
 pub fn named(mem: &Mem, r: Ref<Node>, name: Name) -> Option<Ref<Node>> {
-    let all = extra(mem, r)?.named;
+    let all = *extra(mem, r)?.named;
     let place = (0..all.len())
         .step_by(2)
         .find(|i| all.get(mem, *i) == Some(Value::name(name.0)))?;
@@ -794,7 +794,7 @@ pub fn named(mem: &Mem, r: Ref<Node>, name: Name) -> Option<Ref<Node>> {
 
 /// Has it give the element, or none.
 pub fn set_named(mem: &mut Mem, r: Ref<Node>, name: Name, to: Ref<Node>) {
-    let all = extra(mem, r).map_or(List::default(), |extra| extra.named);
+    let all = extra(mem, r).map_or(Cells::default(), |extra| *extra.named);
     let cells: Vec<Value> = all.iter(mem).collect();
     let others = cells
         .chunks(2)
@@ -1075,7 +1075,7 @@ pub fn set_script_text(mem: &mut Mem, r: Ref<Node>, text: Value) {
 /// What a policy says of an attribute of the element, or under the empty name of what it holds, as long as that is this value: a hole for
 /// what no policy was asked about. None: it is allowed.
 pub fn refuse(mem: &mut Mem, r: Ref<Node>, name: Name, value: Option<Value>) {
-    let all = extra(mem, r).map_or(List::default(), |extra| extra.refused);
+    let all = extra(mem, r).map_or(Cells::default(), |extra| *extra.refused);
     if all.is_empty() && value.is_none() {
         return;
     }
@@ -1104,7 +1104,7 @@ pub fn is_refused(mem: &Mem, r: Ref<Node>, name: Name, value: Value) -> bool {
 
 /// A clone has what its attributes say, and no policy is asked again.
 pub fn copy_refused(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
-    let refused = extra(mem, from).map_or(List::default(), |extra| extra.refused);
+    let refused = extra(mem, from).map_or(Cells::default(), |extra| *extra.refused);
     if !refused.is_empty() {
         let cells: Vec<Value> = refused.iter(mem).collect();
         let copy = List::default().extend(mem, cells);
@@ -1458,7 +1458,7 @@ impl Changes {
         let changes = Changes::of(mem, mem.get(r).owner());
         let new = mem.edit(changes);
         new.count = new.count.wrapping_add(1);
-        let (count, log) = (new.count, new.log);
+        let (count, log) = (new.count, *new.log);
         let merged = match Changes::entry(mem, log, 0) {
             Some((last, number, false)) if last == r => {
                 log.set(mem, log.len() - 1, u64::from(count) << 1);
@@ -1476,39 +1476,43 @@ impl Changes {
     /// that attribute.
     pub fn is_of_style(mem: &mut Mem, r: Ref<Node>) {
         let changes = Changes::of(mem, mem.get(r).owner());
-        let &Changes {
-            count, merged, log, ..
-        } = mem.get(changes);
-        let last = Changes::entry(mem, log, 0);
+        let of = mem.edit(changes);
+        let (count, merged, log) = (of.count, of.merged, std::mem::take(&mut of.log));
+        let last = Changes::entry(mem, *log, 0);
         debug_assert_eq!(last, Some((r, count, false)), "it was the last");
         // It is taken back as it was noted.
         let log = match merged {
-            0 => log.cut(mem, log.len() - 2),
+            0 => {
+                let len = log.len() - 2;
+                log.cut(mem, len)
+            }
             merged => {
                 log.set(mem, log.len() - 1, u64::from(merged) << 1);
                 log
             }
         };
+        let all = *log;
         mem.edit(changes).log = log;
-        match Changes::entry(mem, log, 0) {
+        match Changes::entry(mem, all, 0) {
             Some((last, _, true)) if last == r => {
-                log.set(mem, log.len() - 1, u64::from(count) << 1 | 1);
+                all.set(mem, all.len() - 1, u64::from(count) << 1 | 1);
             }
             _ => Changes::put(mem, changes, (r, count, true)),
         }
     }
 
     /// The entry of the log that so many stand behind: its node, the number of the change, and whether that was of its own style alone.
-    fn entry(mem: &Mem, log: List<u64>, behind: u32) -> Option<(Ref<Node>, u32, bool)> {
+    fn entry(mem: &Mem, log: Cells<u64>, behind: u32) -> Option<(Ref<Node>, u32, bool)> {
         let at = log.len().checked_sub(2 * (behind + 1))?;
         let [node, number] = [at, at + 1].map(|at| log.get(mem, at).expect("inside the log"));
         Some((Ref::of_number(node), (number >> 1) as u32, number & 1 != 0))
     }
 
     fn put(mem: &mut Mem, changes: Ref<Changes>, (r, number, is_own): (Ref<Node>, u32, bool)) {
-        let &Changes { full, mut log, .. } = mem.get(changes);
+        let of = mem.edit(changes);
+        let (full, mut log) = (of.full, std::mem::take(&mut of.log));
         if log.len() >= full.max(LOG) {
-            log = Changes::last_ones(mem, log);
+            log = Changes::last_ones(mem, *log);
             mem.edit(changes).full = 2 * log.len();
         }
         let entry = [r.number(), u64::from(number) << 1 | u64::from(is_own)];
@@ -1517,7 +1521,7 @@ impl Changes {
     }
 
     /// The last entry of either sort for each node that there still is.
-    fn last_ones(mem: &mut Mem, log: List<u64>) -> List<u64> {
+    fn last_ones(mem: &mut Mem, log: Cells<u64>) -> List<u64> {
         let mut seen = HashSet::new();
         let entries = (0..log.len() / 2).filter_map(|behind| Changes::entry(mem, log, behind));
         let entries = entries.filter(|(r, _, is_own)| seen.insert((*r, *is_own)) && mem.stands(*r));
@@ -1556,7 +1560,7 @@ impl Changes {
         let changes = mem.get(Changes::of(mem, document));
         let behind = changes.count.wrapping_sub(seen);
         let is_new = |number: u32| changes.count.wrapping_sub(number) < behind;
-        let entries = (0..).map_while(|behind| Changes::entry(mem, changes.log, behind));
+        let entries = (0..).map_while(|behind| Changes::entry(mem, *changes.log, behind));
         let entries = entries.take_while(|(_, number, _)| is_new(*number));
         let mut all: Vec<(Ref<Node>, bool)> = Vec::new();
         let mut at: HashMap<Ref<Node>, usize> = HashMap::new();

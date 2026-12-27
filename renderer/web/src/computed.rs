@@ -60,7 +60,11 @@ fn pseudo(name: &str) -> Option<Option<Pseudo>> {
     let old = ["before", "after", "first-line", "first-letter"];
     let name = name.to_ascii_lowercase();
     match name.strip_prefix("::") {
-        Some(name) => Some(Pseudo::named(name, false)),
+        Some(name) => match Pseudo::named(name, false) {
+            // As in Chrome 159 a part of a control has no style that is said, but by its name in a standard: the element is meant.
+            Some(part) if part.name() != name => None,
+            other => Some(other),
+        },
         None => {
             let word = name.strip_prefix(':').unwrap_or(&name);
             match old.contains(&word) {
@@ -144,7 +148,7 @@ fn get(s: &mut Step<'_, '_>) -> Next {
 
 /// Whose style the object is, or none for that of a style attribute.
 pub fn subject(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Subject> {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     let given = cells.get(mem, 2).filter(|given| *given != Value::HOLE)?;
     let element = cells.get(mem, 0).and_then(ObjectValue::as_object);
     Some(Subject {

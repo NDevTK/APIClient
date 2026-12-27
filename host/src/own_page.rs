@@ -8,6 +8,7 @@ use apiclient_messages::visit::{Content, Input, Opens, Owner, Size, Window};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::sandbox::Flags;
 use url::Url;
 
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
@@ -67,7 +68,7 @@ impl OwnPage {
     /// Its process ends, since nothing is to be shown in it. Whether there was one.
     pub fn leaves(&mut self, solving: &mut Solving) -> bool {
         let page = self.page.take();
-        page.inspect(|page| solving.leave(*page, false)).is_some()
+        page.inspect(|page| solving.leaves_own(*page)).is_some()
     }
 
     /// The person asked for it anew.
@@ -87,7 +88,7 @@ impl OwnPage {
                 self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
             }
             Some(page) if self.size != size => {
-                solving.person(page, Input::Window { window });
+                solving.person((page, solving::DOCUMENT), Input::Window { window });
             }
             Some(_) => {}
         }
@@ -134,6 +135,7 @@ impl OwnPage {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
             },
             opens,
             from: None,

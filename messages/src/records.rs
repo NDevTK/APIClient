@@ -304,8 +304,8 @@ record! {
         pub request: Option<Left>,
         /// Whether one of them is an address that the server was not asked for, which may answer another document there.
         pub not_asked: bool,
-        /// The Content Security Policies that hold where it ran and of which not all was applied, as they were stated.
-        pub policies: List<Text, 1024>,
+        /// What a sandbox forbids the document that it ran in: the number of `csp::sandbox::Flags`.
+        pub sandbox: u32,
     }
 }
 
@@ -420,7 +420,7 @@ mod tests {
                 credentials: Credentials::Omit,
             }),
             not_asked: true,
-            policies: List::new(vec![text("script-src *")]).unwrap(),
+            sandbox: 9,
         };
         let long = Long::Finding { finding };
         assert_eq!(Long::of(&long.bytes().unwrap()), Ok(long));

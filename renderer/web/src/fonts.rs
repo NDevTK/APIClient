@@ -442,7 +442,7 @@ fn new_face(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 }
 
 fn text_at<const PLACE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let texts = call.mem.get(this_face(call)).texts;
+    let texts = *call.mem.get(this_face(call)).texts;
     Ok(texts
         .get(call.mem, PLACE as u32)
         .expect("a text for each descriptor"))
@@ -461,7 +461,7 @@ fn set_text<const PLACE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop> 
         };
         text::of_str(call.mem, &new)
     };
-    let texts = call.mem.get(r).texts;
+    let texts = *call.mem.get(r).texts;
     texts.set(call.mem, PLACE as u32, new);
     Ok(Value::UNDEFINED)
 }
@@ -659,7 +659,7 @@ pub fn follow(interpreter: &mut Interpreter<'_>, mem: &mut Mem, rules: &Rules) -
         faces.push(face_value(r));
     }
     faces.extend(scripts.into_iter().map(face_value));
-    let list = mem.get(set).faces.cut(mem, 0);
+    let list = std::mem::take(&mut mem.edit(set).faces).cut(mem, 0);
     let list = list.extend(mem, faces);
     mem.edit(set).faces = list;
     changes(interpreter, mem);
@@ -896,7 +896,7 @@ fn settles(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<FaceSet>) {
 
 /// A face of the set begins to load: §3.1 "switch the FontFaceSet to loading" for the first.
 fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, set: Ref<FaceSet>, r: Ref<Face>) {
-    let loading = mem.get(set).loading.push(mem, face_value(r));
+    let loading = std::mem::take(&mut mem.edit(set).loading).push(mem, face_value(r));
     mem.edit(set).loading = loading;
     if mem.get(set).is_loading != 0 {
         return;
@@ -927,18 +927,18 @@ fn ends(
     r: Ref<Face>,
     is_good: bool,
 ) {
-    let of = mem.get(set);
-    let (loading, loaded, failed) = (of.loading, of.loaded, of.failed);
+    let loading = std::mem::take(&mut mem.edit(set).loading);
     let loading = without(mem, loading, face_value(r));
+    let is_last = loading.is_empty();
     mem.edit(set).loading = loading;
     if is_good {
-        let loaded = loaded.push(mem, face_value(r));
+        let loaded = std::mem::take(&mut mem.edit(set).loaded).push(mem, face_value(r));
         mem.edit(set).loaded = loaded;
     } else {
-        let failed = failed.push(mem, face_value(r));
+        let failed = std::mem::take(&mut mem.edit(set).failed).push(mem, face_value(r));
         mem.edit(set).failed = failed;
     }
-    if loading.is_empty() {
+    if is_last {
         settles(interpreter, mem, set);
     }
 }
@@ -1030,16 +1030,22 @@ fn given_face(call: &Call<'_, '_>) -> Ref<Face> {
 /// Takes a face out of the set.
 fn take_out(interpreter: &Interpreter<'_>, mem: &mut Mem, set: Ref<FaceSet>, r: Ref<Face>) {
     let v = face_value(r);
-    let of = mem.get(set);
-    let (faces, loading, loaded, failed) = (of.faces, of.loading, of.loaded, of.failed);
-    let was_loading = loading.iter(mem).any(|of| of == v);
-    let [faces, loading, loaded, failed] =
-        [faces, loading, loaded, failed].map(|list| without(mem, list, v));
+    let was_loading = mem.get(set).loading.iter(mem).any(|of| of == v);
+    let of = mem.edit(set);
+    let lists = [
+        &mut of.faces,
+        &mut of.loading,
+        &mut of.loaded,
+        &mut of.failed,
+    ]
+    .map(std::mem::take);
+    let [faces, loading, loaded, failed] = lists.map(|list| without(mem, list, v));
+    let is_last = was_loading && loading.is_empty();
     let of = mem.edit(set);
     (of.faces, of.loading, of.loaded, of.failed) = (faces, loading, loaded, failed);
     mem.edit(r).is_in = 0;
     changes(interpreter, mem);
-    if was_loading && loading.is_empty() {
+    if is_last {
         settles(interpreter, mem, set);
     }
 }
@@ -1064,7 +1070,7 @@ pub const SET: &[Built] = &[
         let (set, r) = (this_set(call), given_face(call));
         if call.mem.get(r).is_in == 0 {
             call.mem.edit(r).is_in = 1;
-            let faces = call.mem.get(set).faces.push(call.mem, face_value(r));
+            let faces = std::mem::take(&mut call.mem.edit(set).faces).push(call.mem, face_value(r));
             call.mem.edit(set).faces = faces;
             changes(call.interpreter, call.mem);
             if call.mem.get(r).status == Status::Loading as u16 {
@@ -1126,7 +1132,7 @@ pub const SET: &[Built] = &[
             .chain(faces.into_iter().map(face_value));
         let row = List::default().extend(call.mem, row);
         let row = Row::value(Row::of(call.mem, row));
-        let waits = call.mem.get(set).waits.push(call.mem, row);
+        let waits = std::mem::take(&mut call.mem.edit(set).waits).push(call.mem, row);
         call.mem.edit(set).waits = waits;
         look_after(call.interpreter, call.mem, set);
         Ok(promise)
@@ -1161,7 +1167,7 @@ fn look_after(interpreter: &mut Interpreter<'_>, mem: &mut Mem, set: Ref<FaceSet
             [*promise, objects, Value::FALSE],
         );
     }
-    let waits = mem.get(set).waits.cut(mem, 0);
+    let waits = std::mem::take(&mut mem.edit(set).waits).cut(mem, 0);
     let waits = waits.extend(mem, left);
     mem.edit(set).waits = waits;
 }

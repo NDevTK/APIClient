@@ -1,6 +1,7 @@
 //! What who shows a page gives it when it opens, and what of it that one hears: Chromium's `CommitNavigationParams` and
 //! `LocalFrameHost`, as far as they are built.
 
+use crate::auxiliary;
 use crate::channel;
 use crate::cookie;
 use crate::frames::{self, Frame};
@@ -12,13 +13,16 @@ use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
 use crate::own_page;
 use crate::page_focus;
+use crate::picker;
 use crate::pointer;
 use crate::refresh;
 use crate::root::{self, Around};
 use crate::security_policy;
+use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
 use crate::window::{self, Site};
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
@@ -63,6 +67,8 @@ pub struct Visit<'a> {
     pub encoding: Encoding,
     /// What is around it, where a frame of another renderer shows it.
     pub within: Option<Around<'a>>,
+    /// The other windows that it can reach, each as it is there, and who opened its own.
+    pub others: &'a [Became],
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.
@@ -279,6 +285,13 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
+    /// A script stands still for the person's answer to a dialog with this text, and of a prompt with what is written there at first.
+    Asks {
+        number: u32,
+        kind: simple_dialog::Kind,
+        said: String,
+        first: String,
+    },
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
     Stored {
         kind: Kind,
@@ -299,6 +312,8 @@ pub enum Happened {
         window: u32,
         is_left: bool,
     },
+    /// A script closes this window, which is a tab's.
+    Closes(u32),
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
@@ -317,6 +332,18 @@ pub enum Happened {
     },
     /// What a script did with a port whose other end is in another renderer.
     Port(Does),
+    /// A field has a picker of this number, for what is seen of it: see `picker`.
+    Picks {
+        number: u32,
+        /// Its sides, in the window of the document.
+        field: [u32; 4],
+        size: [u32; 2],
+        /// How much wider it is where it has to be lower than that.
+        bar: u32,
+        is_rtl: bool,
+    },
+    /// The one of this number is there no more.
+    PickerGone(u32),
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -334,11 +361,17 @@ pub struct Noted {
 /// What changed outside of the page.
 #[derive(Clone, Copy, Debug)]
 pub enum Changed<'a> {
-    /// The cookies that a script may see are these from now on, as [`Visit::cookies`] has them, whatever the page wrote.
-    Cookies(&'a [&'a str]),
+    /// The cookies that a script of the document in this window may see are these from now on, as [`Visit::cookies`] has them. So many of the
+    /// `Happened::Cookie` of the page are in it.
+    Cookies {
+        window: u32,
+        all: &'a [String],
+        written: u32,
+    },
     /// An item has this value now, or is gone, or all are where there is no key. `by`: the address of the other document that did
     /// it, of which the page hears by the event `storage`, or none for a write of its own that the store changed or refused.
     Stored {
+        window: u32,
         kind: Kind,
         key: Option<&'a str>,
         value: Option<&'a str>,
@@ -394,6 +427,23 @@ pub enum Changed<'a> {
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
+    /// The picker of this number is seen in a window of this size, which has the number `window`, and the picker `document` as a document. Its
+    /// acts and its end are `Pointer`, `Key` and `Retires`.
+    Picker {
+        number: u32,
+        window: u32,
+        document: u32,
+        size: [u32; 2],
+    },
+    /// Nobody shows it.
+    PickerRefused(u32),
+    /// The window of this number, which one of the documents opened, is that of a tab with these sizes, and the `about:blank` in it is of this
+    /// number: see `frames::number`.
+    Stands {
+        window: u32,
+        number: u32,
+        sizes: Window,
+    },
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
@@ -406,13 +456,22 @@ pub enum Changed<'a> {
 /// Lets the page find what changed.
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<'_>) {
     match *what {
-        Changed::Cookies(found) => cookie::renew(interpreter, mem, found),
+        Changed::Cookies {
+            window,
+            all,
+            written,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            cookie::renew(interpreter, mem, all, written);
+        }),
         Changed::Stored {
+            window,
             kind,
             key,
             value,
             by,
-        } => storage::changed(interpreter, mem, kind, [key, value, by]),
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            storage::changed(interpreter, mem, kind, [key, value, by]);
+        }),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
         Changed::Moves {
@@ -441,6 +500,19 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
         }),
+        Changed::Picker {
+            number,
+            window,
+            document,
+            size,
+        } => picker::is_shown(interpreter, mem, number, (window, document), size),
+        Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
+        Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
+        Changed::Stands {
+            window,
+            number,
+            sizes,
+        } => auxiliary::stands(interpreter, mem, (window, number), sizes),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             let own = frames::value(frames::current(interpreter, mem));
             tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
@@ -449,22 +521,26 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
     }
 }
 
-/// Runs this in the document of the window of this number, whose container is in another renderer, if it is here still.
+/// Runs this in the document of the window of this number, whose container is in another renderer or which is that of a picker, if it is here
+/// still.
 fn at_root(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     window: u32,
     run: impl FnOnce(&mut Interpreter<'_>, &mut Mem),
 ) {
-    let frame = others::find(interpreter, mem, window);
+    let frame = match window {
+        picker::WINDOWS.. => picker::find(interpreter, mem, window),
+        _ => others::find(interpreter, mem, window),
+    };
     if let Some(realm) = frame.and_then(|frame| frames::realm_here(mem, frame)) {
         frames::within(interpreter, mem, realm, run);
     }
 }
 
-/// Notes it for who runs the page, if that one asks for it.
+/// Notes it for who runs the page, if that one asks for it. What a picker does in its own document is nothing of the page's.
 pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
-    if thread(interpreter).notes {
+    if thread(interpreter).notes && !picker::is_own(interpreter, mem) {
         let document = frames::number(interpreter, mem);
         let what = what();
         thread(interpreter).happened.push(Noted { document, what });
@@ -484,12 +560,12 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let document = finds(interpreter, mem, None, visit);
     let around = visit.within.unwrap_or_default();
     others::begin(interpreter, mem, around.windows);
-    if visit.within.is_some() {
+    if visit.within.is_some() || !visit.others.is_empty() {
         // Who runs the page says which window has the focus.
         let site = window::site(interpreter, mem);
         mem.edit(site).focus = Ref::NONE;
     }
-    for of in around.others {
+    for of in visit.others {
         others::changed(interpreter, mem, of);
     }
     document
@@ -531,13 +607,13 @@ fn finds(
         visit.window,
         kind,
     );
-    let is_new = root::begin(interpreter, mem, visit.within.as_ref());
+    let policies = visit.policies.iter();
+    let enforced = policies.filter(|(is_enforced, _)| *is_enforced);
+    let stated = Flags::stated(enforced.map(|(_, header)| *header));
+    root::begin(interpreter, mem, visit.within.as_ref(), stated);
     cookie::fill(interpreter, mem, visit.cookies);
-    // What the documents that are there have of it is what they wrote by now.
-    if is_new {
-        storage::fill(interpreter, mem, Kind::Local, visit.local);
-        storage::fill(interpreter, mem, Kind::Session, visit.session);
-    }
+    storage::fill(interpreter, mem, Kind::Local, visit.local);
+    storage::fill(interpreter, mem, Kind::Session, visit.session);
     let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);

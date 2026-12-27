@@ -6,6 +6,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
+use apiclient_messages::visit::Input;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -251,6 +252,11 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Stores {
+                document,
+                last: true,
+                ..
             } => {
                 let page = self.page(*document);
                 let state = self.documents.get(&page);
@@ -258,16 +264,28 @@ impl Conversation {
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
                 assert!(stands && is_visit, "{document:?} has no person before it");
                 *self.inputs.entry(page).or_default() += 1;
+                if let ToRenderer::Input {
+                    input: Input::Stands { document, .. },
+                    ..
+                } = message
+                {
+                    let was = self.pages.insert(*document, page);
+                    assert!(was.is_none(), "{document:?} is known");
+                }
                 return;
             }
-            ToRenderer::Joins { document, page, .. } => {
+            ToRenderer::Joins { document, page, .. }
+            | ToRenderer::Picker { document, page, .. } => {
                 let is_known =
                     self.documents.contains_key(document) || self.pages.contains_key(document);
                 assert!(!is_known, "{document:?} is known");
                 let is_visit = self.paths.get(page) == Some(&Paths::Visit);
                 assert!(is_visit, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
-                self.opening.insert(*document);
+                match message {
+                    ToRenderer::Picker { .. } => *self.inputs.entry(*page).or_default() += 1,
+                    _ => _ = self.opening.insert(*document),
+                }
                 return;
             }
             ToRenderer::Opens { document, last, .. } if self.opening.contains(document) => {
@@ -277,7 +295,9 @@ impl Conversation {
                 }
                 return;
             }
-            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
+            ToRenderer::Content { .. } | ToRenderer::Posted { .. } | ToRenderer::Stores { .. } => {
+                return;
+            }
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -656,7 +676,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Input, Owner, Size};
+    use apiclient_messages::visit::{Owner, Size};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
@@ -804,7 +824,7 @@ mod tests {
             frame: Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
-                sandbox: None,
+                sandbox: 0,
                 allow: Str::new("").unwrap(),
                 replaces: true,
                 goes: 0,

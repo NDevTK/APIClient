@@ -47,6 +47,9 @@ choice! {
         /// in another renderer: HTML §8.1.2 "agent clusters" has the two reach each other. What it finds and its bytes follow as behind `Commit`,
         /// and its paths, its work and its rest are those of `page`.
         Joins { document: Document, page: Document, window: Navigable, } = 20,
+        /// The picker of this number, which `page` said, is shown in a window of this size from now on, and has this number as a document. What the
+        /// person does in it comes as the inputs of that, and its pictures are said of it. It ends with `Input::Retires`.
+        Picker { document: Document, page: Document, at: u32, picker: u32, size: Size, } = 21,
         /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
         Opens {
             document: Document,
@@ -152,6 +155,13 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a `visit::Stores` for the document, and whether they are the last, as `Content` has them.
+        Stores {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 40,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,

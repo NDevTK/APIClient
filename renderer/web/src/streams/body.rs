@@ -35,8 +35,9 @@ pub fn is_stream(store: &Store, mem: &Mem, v: Value) -> bool {
 /// A stream of the bytes, or of a body that comes. `is_used`: somebody took them.
 pub fn of_bytes(s: &mut Step<'_, '_>, bytes: Value, is_used: bool) -> Value {
     let cells = [bytes, Value::int(0), Value::HOLE, Value::FALSE];
-    let cells = List::default().extend(s.mem, cells);
-    let row = Row::value(Row::of(s.mem, cells));
+    let list = List::default().extend(s.mem, cells);
+    let cells = *list;
+    let row = Row::value(Row::of(s.mem, list));
     let coming = coming::of(s.mem, bytes);
     let (pull, cancel) = match coming {
         Some(_) => (Algorithm::Comes.value(), Algorithm::LetsGo.value()),
@@ -111,7 +112,7 @@ pub fn take_whole(s: &mut Step<'_, '_>, stream: Value) -> Option<Value> {
 /// Takes the bytes, or the body that comes: the stream is locked and used from now on.
 pub fn take(s: &mut Step<'_, '_>, stream: Value) -> Option<Value> {
     let row = unread(s.mem, stream)?;
-    let cells = s.mem.get(Row::at(row)).cells;
+    let cells = *s.mem.get(Row::at(row)).cells;
     let bytes = cells.get(s.mem, BYTES).expect("each of its cells");
     if let Some(coming) = coming::of(s.mem, bytes) {
         coming::is_streamed_no_more(s.mem, coming, row);
@@ -175,7 +176,7 @@ pub fn source_of(mem: &Mem, row: Value) -> Value {
 
 /// Whether the stream of this `Row` waited for more to come, which it does no longer, or stands at the end.
 pub fn is_woken(mem: &mut Mem, row: Value, end: Option<u32>) -> bool {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     let waited = cells.get(mem, WAITS) == Some(Value::TRUE);
     cells.set(mem, WAITS, Value::FALSE);
     let at = cells.get(mem, AT).and_then(Value::as_int);
@@ -187,7 +188,7 @@ impl Cx<'_, '_, '_> {
     /// itself once there is more.
     pub fn comes(&mut self, row: Value) {
         let store: &Store = self.s.interpreter.store;
-        let cells = self.s.mem.get(Row::at(row)).cells;
+        let cells = *self.s.mem.get(Row::at(row)).cells;
         let cell = |mem: &Mem, i| cells.get(mem, i).expect("each of its cells");
         let (body, source) = (cell(self.s.mem, BYTES), cell(self.s.mem, SOURCE));
         let Some(r) = coming::of(self.s.mem, body) else {
@@ -226,7 +227,7 @@ impl Cx<'_, '_, '_> {
 
     /// The stream of this `Row` reads its body no more, which it gives where that was the last of its readers.
     fn lets_go(&mut self, row: Value) -> Option<Ref<coming::Coming>> {
-        let cells = self.s.mem.get(Row::at(row)).cells;
+        let cells = *self.s.mem.get(Row::at(row)).cells;
         let body = cells.get(self.s.mem, BYTES).expect("each of its cells");
         let r = coming::of(self.s.mem, body)?;
         cells.set(self.s.mem, BYTES, Value::HOLE);
@@ -245,7 +246,7 @@ impl Cx<'_, '_, '_> {
     /// The pull algorithm of `of_bytes`.
     pub fn body_pull(&mut self, row: Value) {
         let store: &Store = self.s.interpreter.store;
-        let cells = self.s.mem.get(Row::at(row)).cells;
+        let cells = *self.s.mem.get(Row::at(row)).cells;
         let cell = |mem: &Mem, i| cells.get(mem, i).expect("each of its cells");
         let (bytes, at, source) = (
             cell(self.s.mem, BYTES),
@@ -291,7 +292,7 @@ impl Cx<'_, '_, '_> {
         if !is_one {
             return self.body_failed(ctx);
         }
-        let cells = self.s.mem.get(Row::at(ctx)).cells;
+        let cells = *self.s.mem.get(Row::at(ctx)).cells;
         let new = crate::encoding::units_of(self.s.interpreter.store, self.s.mem, chunk);
         let count = text::len(self.s.interpreter.store, self.s.mem, new);
         self.s.work.charge(count.into());
@@ -306,7 +307,7 @@ impl Cx<'_, '_, '_> {
     }
 
     pub fn body_done(&mut self, ctx: Value) {
-        let cells = self.s.mem.get(Row::at(ctx)).cells;
+        let cells = *self.s.mem.get(Row::at(ctx)).cells;
         let cell = |i| cells.get(self.s.mem, i).expect("each of its cells");
         let (bytes, then, promise, with, kind) = (cell(1), cell(2), cell(3), cell(4), cell(5));
         if then == Value::int(Then::Asks as i32) {

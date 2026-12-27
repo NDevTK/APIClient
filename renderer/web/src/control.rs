@@ -9,6 +9,7 @@ use crate::element;
 use crate::moment;
 use crate::state::States;
 use renderer_content::store::Name;
+use renderer_css::resolver;
 use renderer_dom::control::{Control, flag};
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree};
@@ -332,13 +333,23 @@ impl States<'_> {
 
     /// "Display size" 1 and one choice: a box that has always one option selected, where there is one.
     fn drops_down(self, select: Ref<Node>) -> bool {
-        let size = self.text(select, "size").unwrap_or_default();
-        let size = size.trim_start().trim_start_matches('+');
-        let end = size.find(|c: char| !c.is_ascii_digit());
-        let size = size[..end.unwrap_or(size.len())]
-            .parse::<u32>()
-            .unwrap_or(0);
-        !self.has(select, "multiple") && size <= 1
+        !self.has(select, "multiple") && self.is_menu(select)
+    }
+
+    /// HTML §15.5.16 The select element: whether it is a drop-down box, and not a list box.
+    pub fn has_open_picker(self, select: Ref<Node>) -> bool {
+        let held = node::control(self.mem, select);
+        held.is_some_and(|held| held.has(flag::OPEN))
+    }
+
+    /// The place of the option that the select shows while a person goes over them by the keys: see `Control::start`.
+    pub fn looked_at(self, select: Ref<Node>) -> Option<usize> {
+        let held = node::control(self.mem, select)?;
+        (held.start as usize).checked_sub(1)
+    }
+
+    pub fn is_menu(self, select: Ref<Node>) -> bool {
+        resolver::rows(self.store, self.mem, select).is_none()
     }
 
     /// What the option itself says of its "selectedness".
@@ -624,7 +635,8 @@ pub fn select(store: &Store, mem: &mut Mem, select: Ref<Node>, chosen: &[Ref<Nod
     Changes::note(mem, select);
 }
 
-fn hold(mem: &mut Mem, option: Ref<Node>, is: bool, is_dirty: bool) {
+/// Has an option be selected or not, whatever the others of its select are.
+pub fn hold(mem: &mut Mem, option: Ref<Node>, is: bool, is_dirty: bool) {
     let held = node::control_mut(mem, option);
     held.set(flag::ON, is);
     held.set(flag::HELD, true);
@@ -720,8 +732,8 @@ pub fn changed(
         "name" | "form" if states.is_input(r, &["radio"]) && states.is_checked(r) => {
             check(store, mem, r, true, false);
         }
-        // The one that was the first stays the only one.
-        "multiple" | "size" => {
+        // The one that was the first stays the only one, where there may be one alone.
+        "multiple" | "size" if !states.has(r, "multiple") => {
             if let Some(chosen) = before.index {
                 select(store, mem, r, &[chosen]);
             }

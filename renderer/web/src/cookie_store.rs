@@ -1,7 +1,8 @@
 //! Cookie Store API §3 The CookieStore interface and §5 The CookieChangeEvent interface, over the cookies of `cookie`.
 //!
-//! Residual. Not covered: a change by a reply or by another document. The next diff builds: the message `Changed::Cookies` compared with
-//! what the document found before. Absence shows as: no event `change` but for what this document writes.
+//! Residual. Not covered: a change of nothing but when a cookie ends, by a reply or by another document, and the documents of one origin beside
+//! the one that hears of it. The next diff builds: the ends compared, once the store of the zone says them to the second as the scripts' own
+//! are, and `cookie::renew` for each window. Absence shows as: no event `change` for a cookie that lasts longer now, or in a frame.
 
 use crate::cookie::{self, Row as Cookie};
 use crate::given::Given;
@@ -273,9 +274,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, row: &Cookie, i
         return;
     };
     let item = row.item(interpreter, mem, is_there);
-    let mut lists = [List::default(); 2];
+    let mut lists = [List::default(), List::default()];
     let which = usize::from(!is_there);
-    lists[which] = lists[which].push(mem, item);
+    lists[which] = std::mem::take(&mut lists[which]).push(mem, item);
     let [there, gone] = lists.map(|list| Row::value(Row::of(mem, list)));
     let (home, given) = (
         Home::CookieChangeEvent,

@@ -10,7 +10,7 @@ use crate::performance;
 use crate::platform;
 use crate::tasks;
 use crate::window;
-use renderer_heap::{List, Mem, Value};
+use renderer_heap::{Cells, List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -44,9 +44,9 @@ enum Kind {
     Multiple,
 }
 
-fn cells(mem: &Mem, observer: Value) -> List<Value> {
+fn cells(mem: &Mem, observer: Value) -> Cells<Value> {
     let observer = observer.as_object().expect("an observer is an object");
-    mem.get(Row::at(platform::state(mem, observer))).cells
+    *mem.get(Row::at(platform::state(mem, observer))).cells
 }
 
 fn cell(mem: &Mem, observer: Value, i: u32) -> Value {
@@ -83,7 +83,7 @@ pub const OBSERVER: &[Built] = &[
     does("observe", observe),
     does("disconnect", |call| {
         let (window, this) = (window::window(call.interpreter, call.mem), call.this);
-        let mut left = all(call.mem, call.mem.get(window).timeline);
+        let mut left = all(call.mem, *call.mem.get(window).timeline);
         left.retain(|of| *of != this);
         let left = List::default().extend(call.mem, left);
         call.mem.edit(window).timeline = left;
@@ -114,7 +114,7 @@ pub const OBSERVER: &[Built] = &[
     }),
 ];
 
-fn all(mem: &Mem, list: List<Value>) -> Vec<Value> {
+fn all(mem: &Mem, list: Cells<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
@@ -171,7 +171,7 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     set(call.mem, this, KIND, Value::int(wanted as i32));
     set(call.mem, this, TELLS_DROPPED, Value::TRUE);
     let given = if has(many) {
-        let given = call.mem.get(Row::at(many)).cells;
+        let given = *call.mem.get(Row::at(many)).cells;
         all(call.mem, given)
     } else {
         vec![one]
@@ -190,13 +190,13 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if has(many) {
         let types = List::default().extend(call.mem, types.iter().copied());
         call.mem.edit(wants).cells = types;
-    } else if !all(call.mem, call.mem.get(wants).cells).contains(&types[0]) {
+    } else if !all(call.mem, *call.mem.get(wants).cells).contains(&types[0]) {
         Row::push(call.mem, wants, types[0]);
     }
     if cell(call.mem, this, IS_REGISTERED) == Value::FALSE {
         set(call.mem, this, IS_REGISTERED, Value::TRUE);
         let window = window::window(call.interpreter, call.mem);
-        let list = call.mem.get(window).timeline.push(call.mem, this);
+        let list = std::mem::take(&mut call.mem.edit(window).timeline).push(call.mem, this);
         call.mem.edit(window).timeline = list;
     }
     if has(one) && buffered == Value::TRUE {
@@ -214,8 +214,8 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 pub fn tell(interpreter: &Interpreter<'_>, mem: &mut Mem, entry: Value, kind: Value) {
     let window = window::window(interpreter, mem);
     let mut is_heard = false;
-    for observer in all(mem, mem.get(window).timeline) {
-        let wants = mem.get(Row::at(cell(mem, observer, WANTS))).cells;
+    for observer in all(mem, *mem.get(window).timeline) {
+        let wants = *mem.get(Row::at(cell(mem, observer, WANTS))).cells;
         if all(mem, wants).contains(&kind) {
             let buffer = Row::at(cell(mem, observer, BUFFER));
             Row::push(mem, buffer, entry);
@@ -249,7 +249,7 @@ pub fn notify(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let window = window::window(s.interpreter, s.mem);
             s.mem.edit(window).timeline_is_queued = 0;
-            let list = all(s.mem, s.mem.get(window).timeline);
+            let list = all(s.mem, *s.mem.get(window).timeline);
             let list = List::default().extend(s.mem, list);
             let list = row(s.mem, list);
             s.set(ALL, list);
@@ -257,7 +257,7 @@ pub fn notify(s: &mut Step<'_, '_>) -> Next {
             s.to(TURN)
         }
         TURN => {
-            let (list, done) = (s.mem.get(s.row(ALL)).cells, s.number(DONE));
+            let (list, done) = (*s.mem.get(s.row(ALL)).cells, s.number(DONE));
             let Some(observer) = list.get(s.mem, done as u32) else {
                 return Next::Return(Value::UNDEFINED);
             };

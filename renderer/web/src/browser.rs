@@ -1,15 +1,16 @@
-//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements and §8.9.1 Simple dialogs,
+//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements,
 //! User-Agent Client Hints §4, Device Memory, Network Information, Battery Status, Screen Orientation, Permissions, Storage §8, CSSOM View
 //! §11 VisualViewport, and Navigation Timing's PerformanceNavigation.
 //!
 //! What no part of this browser measures is what a machine at rest says: power at the wall, a fast connection, no permission given.
 //!
-//! Residual. Not covered: a dialog that a person answers, and a permission that a person gives. The next diff builds: the message for
-//! each, which the page waits for. Absence shows as: confirm() that is false whatever a page asks.
+//! Residual. Not covered: a permission that a person gives. The next diff builds: the message for it, as `simple_dialog` has one, and the question that
+//! the zone draws. Absence shows as: a page that asks where the person is and hears that it may not.
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
-use crate::{ambient, exception, media, platform, tasks, window};
+use crate::{ambient, auxiliary, exception, frames, media, platform, root, tasks, window};
+use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -18,7 +19,7 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::PLAIN;
+use renderer_js::store::{Name, PLAIN};
 use renderer_js::text;
 
 pub fn word(call: &Call<'_, '_>, word: &str) -> Value {
@@ -72,17 +73,21 @@ pub const BARS: &[Built] = bars![
 ];
 
 pub const WINDOW: &[Built] = &[
-    // §7.2.2.2: no page opened this one, as far as the visit says.
     attribute(
         "opener",
-        |_| Ok(Value::NULL),
+        |call| {
+            let own = frames::current(call.interpreter, call.mem);
+            Ok(auxiliary::opener(call.interpreter, call.mem, own))
+        },
+        // Chrome 159 defines the property for null too (dom_window.cc, setOpenerForBindings).
         |call| {
             let (this, given) = (call.this_node(), call.given(0));
-            if given != Value::NULL {
-                let key = Key::Name(call.interpreter.store.name("opener"));
-                call.interpreter
-                    .define_own(call.mem, this, key, given, PLAIN);
+            if given == Value::NULL {
+                auxiliary::disowns(call.interpreter, call.mem);
             }
+            let key = Key::Name(call.interpreter.store.name("opener"));
+            call.interpreter
+                .define_own(call.mem, this, key, given, PLAIN);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -124,10 +129,6 @@ pub const WINDOW: &[Built] = &[
     does("visualViewport", |call| {
         platform::same(call, "visualViewport", Home::VisualViewport)
     }),
-    // §8.9.1: what they are where nobody is asked.
-    does("alert", |_| Ok(Value::UNDEFINED)),
-    does("confirm", |_| Ok(Value::FALSE)),
-    does("prompt", |_| Ok(Value::NULL)),
 ];
 
 pub const EXTERNAL: &[Built] = &[
@@ -146,15 +147,19 @@ pub const DOCUMENT: &[Built] = &[
     attribute(
         "domain",
         |call| {
-            Ok(window::visited_value(
-                call.interpreter,
-                call.mem,
-                "location.hostname",
-            ))
+            let (interpreter, mem) = (&*call.interpreter, &*call.mem);
+            Ok(match root::has_origin(interpreter, mem) {
+                true => window::visited_value(interpreter, mem, "location.hostname"),
+                false => Value::name(Name::EMPTY.0),
+            })
         },
         |call| {
             if call.this_node() != window::document(call.interpreter, call.mem) {
                 let why = "A browsing context is required to set a domain.";
+                return Err(exception::throw(call, "SecurityError", why));
+            }
+            if frames::flags(call.interpreter, call.mem) != Flags::NONE {
+                let why = "Assignment is forbidden for sandboxed iframes.";
                 return Err(exception::throw(call, "SecurityError", why));
             }
             let host = window::visited(call.interpreter, call.mem, "location.hostname");
@@ -475,7 +480,7 @@ fn query(s: &mut Step<'_, '_>) -> Next {
 }
 
 fn part_of_state(call: &Call<'_, '_>, i: u32) -> Result<Value, Stop> {
-    let cells = call
+    let cells = *call
         .mem
         .get(Row::at(platform::state(call.mem, call.this_node())))
         .cells;
@@ -522,7 +527,7 @@ pub fn hints(interpreter: &Interpreter<'_>, mem: &mut Mem, of: &crate::visit::Hi
 
 fn hint(call: &Call<'_, '_>, i: u32) -> Value {
     let window = window::window(call.interpreter, call.mem);
-    let cells = call.mem.get(Row::at(call.mem.get(window).hints)).cells;
+    let cells = *call.mem.get(Row::at(call.mem.get(window).hints)).cells;
     cells.get(call.mem, i).expect("a hint of the visit")
 }
 
@@ -558,7 +563,7 @@ pub const HINTS: &[Built] = &[
         Ok(object(call.interpreter, call.mem, all))
     }),
     does("getHighEntropyValues", |call| {
-        let names = call.mem.get(Row::at(call.given(0))).cells;
+        let names = *call.mem.get(Row::at(call.given(0))).cells;
         let names = (0..names.len()).filter_map(|i| names.get(call.mem, i));
         let text = |v| text::whole(call.interpreter.store, call.mem, v).to_string();
         let names: Vec<String> = names.map(text).collect();

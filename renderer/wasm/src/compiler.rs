@@ -1,6 +1,10 @@
 //! WebAssembly §5.5 Modules: the sections of the binary format, each read and validated as it comes.
 
-use crate::body::{Around, Body, Exceptions, heap_type, value_type};
+use crate::body::{
+    Around, Body, Exceptions, MOST_FIXED, Scope, array_index, has_defaults, heap_type,
+    struct_index, value_type,
+};
+use crate::defined::{Composite, Field, Storage, SubType, Types, WITHIN};
 use crate::module::{Constant, Data, Element, Init, Items, Kind, Mode, Module};
 use crate::reader::{Invalid, Reader, wrong};
 use crate::types::{External, GlobalType, Heap, Limits, Signature, TableType, Type};
@@ -23,6 +27,8 @@ pub struct Compiler {
     at: usize,
     stage: Stage,
     module: Module,
+    /// The recursive group that is read: how many of its types are left, and those that were.
+    group: Option<(u32, Vec<SubType>)>,
     /// The place of the last section among those that have an order, and what the data count section said.
     last: usize,
     data: Option<u32>,
@@ -67,6 +73,7 @@ mod most {
     pub const BODY: usize = 7_654_321;
     pub const PARAMS: u32 = 1000;
     pub const RESULTS: u32 = 1000;
+    pub const FIELDS: u32 = 10_000;
 }
 
 /// The sections that have an order, by their numbers.
@@ -89,12 +96,16 @@ const NAMES: [&str; 14] = [
 ];
 
 impl Compiler {
-    pub fn new(bytes: Arc<[u8]>) -> Compiler {
+    pub fn new(bytes: Arc<[u8]>, defined: Arc<Types>) -> Compiler {
         Compiler {
             bytes,
             at: 0,
             stage: Stage::Head,
-            module: Module::default(),
+            module: Module {
+                defined,
+                ..Module::default()
+            },
+            group: None,
             last: 0,
             data: None,
             compiled: 0,
@@ -144,6 +155,9 @@ impl Compiler {
                     self.module.code.push(body.finish()?);
                     self.compiled += 1;
                     return Ok(());
+                }
+                if self.group.is_some() {
+                    return self.sub_type(&mut Reader::new(&bytes, self.at, end));
                 }
                 if left == 0 {
                     return self.ends(id, end);
@@ -310,17 +324,22 @@ impl Compiler {
         let at = reader.at;
         match id {
             1 => {
-                let form = reader.byte("type kind")?;
-                if form != 0x60 {
-                    return wrong(at, format!("unknown type form: {form}, expected 0x60"));
+                // A type that stands alone is a group of itself.
+                let mut count = 1;
+                if reader.bytes.get(at).filter(|_| at < reader.end) == Some(&0x4E) {
+                    reader.byte("type kind")?;
+                    count = reader.count("recursive group size", most::TYPES)?;
                 }
-                let mut row = |what, most| -> Result<Arc<[Type]>, Invalid> {
-                    let count = reader.count(what, most)?;
-                    (0..count).map(|_| value_type(reader)).collect()
-                };
-                let params = row("param count", most::PARAMS)?;
-                let results = row("return count", most::RESULTS)?;
-                self.module.types.push(Signature { params, results });
+                if self.module.types.len() + count as usize > most::TYPES as usize {
+                    return wrong(
+                        at,
+                        format!("type count exceeds the limit ({})", most::TYPES),
+                    );
+                }
+                self.group = Some((count, Vec::new()));
+                if count == 0 {
+                    self.group = None;
+                }
             }
             2 => self.import(reader)?,
             3 => {
@@ -334,10 +353,10 @@ impl Compiler {
                     of = reader.at;
                 }
                 debug_assert!(of == reader.at, "the type stands there");
-                let kind = table_type(reader)?;
+                let kind = table_type(reader, self.module.scope())?;
                 let init = has_init.then(|| self.init(reader, kind.of)).transpose()?;
                 if init.is_none() && !kind.of.has_default() {
-                    let name = kind.of.name();
+                    let name = self.module.name(kind.of);
                     return wrong(
                         at,
                         format!("table of non-defaultable type {name} needs initial value"),
@@ -351,7 +370,7 @@ impl Compiler {
                 self.has_one_memory(at)?;
             }
             6 => {
-                let kind = global_type(reader)?;
+                let kind = global_type(reader, self.module.scope())?;
                 let init = self.init(reader, kind.of)?;
                 self.module.globals.push(kind);
                 self.module.inits.push(init);
@@ -389,13 +408,158 @@ impl Compiler {
                 let index = self.module.imported(Kind::Func) + self.compiled;
                 let kind = self.module.signature(index as u32);
                 let code = (begins, reader.at);
-                let body = Body::new(reader.bytes, code, kind, self.exceptions);
+                let body = Body::new(reader.bytes, code, (kind, &self.module), self.exceptions);
                 self.body = Some(Box::new(body.map_err(|why| in_function(why, index))?));
             }
             11 => self.datum(reader)?,
             _ => unreachable!("the data count section has no entries"),
         }
         Ok(())
+    }
+
+    /// §5.3.8 "Recursive Types", the next of the group.
+    fn sub_type(&mut self, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        let (left, mut group) = self.group.take().expect("one is read");
+        let (first, place) = (self.module.types.len(), group.len());
+        let scope = Scope {
+            numbers: &self.module.types,
+            group: left + place as u32,
+        };
+        let begins = reader.at;
+        let mut form = reader.byte("type kind")?;
+        let (is_final, mut above) = (form != 0x50, None);
+        if form == 0x50 || form == 0x4F {
+            let count = reader.count("supertype count", 1)?;
+            if count == 1 {
+                let index = reader.number("supertype")?;
+                if index as usize >= first + place {
+                    let own = first + place;
+                    let why = format!("type {own}: invalid supertype {index}");
+                    return wrong(reader.at, why);
+                }
+                above = Some(index);
+            }
+            form = reader.byte("type kind")?;
+        }
+        let kind = match form {
+            0x60 => {
+                let mut row = |what, most| -> Result<Arc<[Type]>, Invalid> {
+                    let count = reader.count(what, most)?;
+                    (0..count).map(|_| value_type(reader, scope)).collect()
+                };
+                let params = row("param count", most::PARAMS)?;
+                let results = row("return count", most::RESULTS)?;
+                Composite::Func(Signature { params, results })
+            }
+            0x5F => {
+                let count = reader.count("field count", most::FIELDS)?;
+                let fields = (0..count).map(|_| field(reader, scope));
+                Composite::Struct(fields.collect::<Result<_, _>>()?)
+            }
+            0x5E => Composite::Array(field(reader, scope)?),
+            _ => {
+                let why = format!("unknown type form: {form}, expected 0x60, 0x5f, or 0x5e");
+                return wrong(begins, why);
+            }
+        };
+        group.push(SubType {
+            is_final,
+            above: above.map(|index| scope.number(index).expect("looked at above")),
+            kind,
+        });
+        self.at = reader.at;
+        if left > 1 {
+            self.group = Some((left - 1, group));
+            return Ok(());
+        }
+        let count = group.len();
+        let above: Vec<Option<u32>> = group.iter().map(|of| of.above).collect();
+        let number = self.module.defined.group(group);
+        self.module.types.extend(number..number + count as u32);
+        for (i, above) in above.into_iter().enumerate() {
+            let Some(above) = above else { continue };
+            let over = match above.checked_sub(WITHIN) {
+                Some(place) => first + place as usize,
+                None => {
+                    let mut all = self.module.types.iter();
+                    all.position(|of| *of == above).expect("a type of this one")
+                }
+            };
+            let is = self
+                .module
+                .defined
+                .is_valid(number + i as u32, (first + i, over));
+            is.or_else(|why| wrong(reader.at, why))?;
+        }
+        Ok(())
+    }
+
+    /// Of the constant instructions those that make structures, arrays and small integers.
+    fn aggregate(
+        &self,
+        reader: &mut Reader<'_>,
+        stack: &mut Vec<Type>,
+    ) -> Result<(Type, Constant), Invalid> {
+        let at = reader.at - 1;
+        let (module, types) = (&self.module, &self.module.defined);
+        let mut takes = |wants: &[Type]| {
+            let is = |want: &Type| stack.pop().is_some_and(|found| module.is(found, *want));
+            match wants.iter().rev().all(is) {
+                true => Ok(()),
+                false => wrong(at, "type error in constant expression"),
+            }
+        };
+        let of = |number| Type::Ref(Heap::Of(number), false);
+        let any = Type::Ref(Heap::Any, true);
+        Ok(match reader.number("prefixed opcode index")? {
+            0 => {
+                let (_, number) = struct_index(reader, module)?;
+                let fields = types.fields(number).map(|(field, _)| field.of.unpacked());
+                takes(&fields.collect::<Vec<_>>())?;
+                (of(number), Constant::Struct(number))
+            }
+            1 => {
+                let (index, number) = struct_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
+                (of(number), Constant::StructOfDefaults(number))
+            }
+            6 => {
+                let (_, number) = array_index(reader, module)?;
+                takes(&[types.element(number).of.unpacked(), Type::I32])?;
+                (of(number), Constant::Array(number))
+            }
+            7 => {
+                let (index, number) = array_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
+                takes(&[Type::I32])?;
+                (of(number), Constant::ArrayOfDefaults(number))
+            }
+            8 => {
+                let (_, number) = array_index(reader, module)?;
+                let count = reader.count("array.new_fixed length", MOST_FIXED)?;
+                takes(&vec![types.element(number).of.unpacked(); count as usize])?;
+                (of(number), Constant::ArrayOf(number, count))
+            }
+            28 => {
+                takes(&[Type::I32])?;
+                (Type::Ref(Heap::I31, false), Constant::Small)
+            }
+            back @ (26 | 27) => {
+                let found = stack.pop();
+                let (from, into) = match back {
+                    26 => (Type::EXTERN, Heap::Any),
+                    _ => (any, Heap::Extern),
+                };
+                let Some(Type::Ref(_, null)) = found.filter(|found| module.is(*found, from)) else {
+                    return wrong(at, "type error in constant expression");
+                };
+                (Type::Ref(into, null), Constant::Internal)
+            }
+            other => {
+                let why = format!("opcode 0xfb{other:02x} is not allowed in constant expressions");
+                return wrong(at, why);
+            }
+        })
     }
 
     /// Residual. Not covered: more memories than one. The next diff builds: the index of an access. Absence shows as: a CompileError of these
@@ -410,11 +574,13 @@ impl Compiler {
     fn signature(&self, reader: &mut Reader<'_>) -> Result<u32, Invalid> {
         let at = reader.at;
         let index = reader.number("signature index")?;
-        if index as usize >= self.module.types.len() {
-            let count = self.module.types.len();
-            return wrong(at, format!("no signature at index {index} ({count} types)"));
+        match self.module.defines(index) {
+            Some((_, Composite::Func(_))) => Ok(index),
+            _ => {
+                let count = self.module.types.len();
+                wrong(at, format!("no signature at index {index} ({count} types)"))
+            }
         }
-        Ok(index)
     }
 
     /// §5.5.16 "Tag Section": an exception's attribute and the type of its values.
@@ -426,7 +592,8 @@ impl Compiler {
         }
         let at = reader.at;
         let index = self.signature(reader)?;
-        if !self.module.types[index as usize].results.is_empty() {
+        let number = self.module.types[index as usize];
+        if !self.module.defined.signature(number).results.is_empty() {
             return wrong(at, format!("tag signature {index} has non-void return"));
         }
         Ok(index)
@@ -436,7 +603,6 @@ impl Compiler {
         let from = reader.name("module name")?;
         let name = reader.name("field name")?;
         let at = reader.at;
-        let module = &mut self.module;
         let of = match reader.byte("kind")? {
             0 => {
                 let index = self.signature(reader)?;
@@ -444,19 +610,19 @@ impl Compiler {
                 External::Func(index)
             }
             1 => {
-                let kind = table_type(reader)?;
-                module.tables.push((kind, None));
+                let kind = table_type(reader, self.module.scope())?;
+                self.module.tables.push((kind, None));
                 External::Table(kind)
             }
             2 => {
                 let limits = memory_type(reader)?;
-                module.memories.push(limits);
+                self.module.memories.push(limits);
                 self.has_one_memory(at)?;
                 External::Memory(limits)
             }
             3 => {
-                let kind = global_type(reader)?;
-                module.globals.push(kind);
+                let kind = global_type(reader, self.module.scope())?;
+                self.module.globals.push(kind);
                 External::Global(kind)
             }
             4 => {
@@ -557,7 +723,7 @@ impl Compiler {
         let of = match (says, has_inits) {
             (false, false) => Type::Ref(Heap::Func, false),
             (false, true) => Type::FUNC,
-            (true, true) => value_type(reader)?,
+            (true, true) => value_type(reader, self.module.scope())?,
             (true, false) => {
                 let at = reader.at;
                 match reader.byte("element kind")? {
@@ -568,7 +734,7 @@ impl Compiler {
                 }
             }
         };
-        if !of.is_reference() || into.is_some_and(|into| !of.is(into)) {
+        if !of.is_reference() || into.is_some_and(|into| !self.module.is(of, into)) {
             return wrong(at, "Element segment of a type that its table does not have");
         }
         let count = reader.count("number of elements", most::TABLE)?;
@@ -642,11 +808,16 @@ impl Compiler {
                     }
                     (global.of, Constant::Global(index))
                 }
-                0xD0 => (Type::Ref(heap_type(reader)?, true), Constant::Null),
-                0xD2 => {
-                    let of = Type::Ref(Heap::Func, false);
-                    (of, Constant::Function(self.function(reader)?))
+                0xD0 => {
+                    let heap = heap_type(reader, self.module.scope())?;
+                    (Type::Ref(heap, true), Constant::Null)
                 }
+                0xD2 => {
+                    let index = self.function(reader)?;
+                    let of = Type::Ref(Heap::Of(self.module.type_of(index)), false);
+                    (of, Constant::Function(index))
+                }
+                0xFB => self.aggregate(reader, &mut stack)?,
                 0x6A | 0x6B | 0x6C | 0x7C | 0x7D | 0x7E => {
                     let of = if byte < 0x70 { Type::I32 } else { Type::I64 };
                     let operands = [stack.pop(), stack.pop()];
@@ -674,13 +845,13 @@ impl Compiler {
             all.push(constant);
         }
         match stack[..] {
-            [found] if found.is(expected) => Ok(all.into()),
+            [found] if self.module.is(found, expected) => Ok(all.into()),
             [found] => wrong(
                 begins,
                 format!(
                     "type error in constant expression[0] (expected {}, got {})",
-                    expected.name(),
-                    found.name()
+                    self.module.name(expected),
+                    self.module.name(found)
                 ),
             ),
             _ => {
@@ -735,9 +906,9 @@ fn limits(reader: &mut Reader<'_>, what: &str, most: u32) -> Result<Limits, Inva
     })
 }
 
-fn table_type(reader: &mut Reader<'_>) -> Result<TableType, Invalid> {
+fn table_type(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<TableType, Invalid> {
     let at = reader.at;
-    let of = value_type(reader)?;
+    let of = value_type(reader, scope)?;
     if !of.is_reference() {
         return wrong(at, "Only reference types can be used as table types");
     }
@@ -760,14 +931,38 @@ fn memory_type(reader: &mut Reader<'_>) -> Result<Limits, Invalid> {
     Ok(limits)
 }
 
-fn global_type(reader: &mut Reader<'_>) -> Result<GlobalType, Invalid> {
-    let of = value_type(reader)?;
+/// §5.3.6 "Composite Types", a field of a structure or an array.
+fn field(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<Field, Invalid> {
+    let packed = match reader.bytes.get(reader.at).filter(|_| !reader.is_at_end()) {
+        Some(0x78) => Some(Storage::I8),
+        Some(0x77) => Some(Storage::I16),
+        _ => None,
+    };
+    let of = match packed {
+        Some(of) => {
+            reader.byte("value type")?;
+            of
+        }
+        None => Storage::Value(value_type(reader, scope)?),
+    };
+    Ok(Field {
+        of,
+        is_mutable: mutability(reader)?,
+    })
+}
+
+fn mutability(reader: &mut Reader<'_>) -> Result<bool, Invalid> {
     let at = reader.at;
     match reader.byte("mutability")? {
-        form @ (0 | 1) => Ok(GlobalType {
-            of,
-            is_mutable: form == 1,
-        }),
+        form @ (0 | 1) => Ok(form == 1),
         form => wrong(at, format!("invalid mutability bit bitmap: {form}")),
     }
+}
+
+fn global_type(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<GlobalType, Invalid> {
+    let of = value_type(reader, scope)?;
+    Ok(GlobalType {
+        of,
+        is_mutable: mutability(reader)?,
+    })
 }

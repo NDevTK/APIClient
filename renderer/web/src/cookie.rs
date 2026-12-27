@@ -19,7 +19,7 @@ use crate::visit::{self, Happened};
 use crate::window;
 use cookies::{Host, SameSite, Source, Uri, path_match};
 use renderer_base::Text;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step};
@@ -58,9 +58,11 @@ pub struct Row {
     expiry: f64,
     /// Which of `attribute` it has.
     attributes: u32,
+    /// The how manieth the scripts of the page set it was, or 0 for one that the visit found.
+    number: u32,
 }
 
-const EACH: u32 = 7;
+const EACH: u32 = 8;
 
 /// What a cookie is beside its name, its value and where it goes.
 mod attribute {
@@ -124,7 +126,13 @@ impl Row {
             number(self.order),
             Value::number(self.expiry),
             number(self.attributes),
+            number(self.number),
         ]
+    }
+
+    fn path_text(&self, store: &Store) -> String {
+        let path = self.path.as_name().expect("a path is a name");
+        store.text(Name(path)).to_string()
     }
 
     fn is_same(&self, other: &Row) -> bool {
@@ -135,7 +143,7 @@ impl Row {
         self.value != Value::HOLE && self.expiry >= now.floor()
     }
 
-    fn all(mem: &Mem, list: List) -> Vec<Row> {
+    fn all(mem: &Mem, list: Cells) -> Vec<Row> {
         let at = |i| list.get(mem, i).expect("a row is whole");
         let number = |i| at(i).as_number().expect("a number of a row");
         let rows = (0..list.len()).step_by(EACH as usize);
@@ -147,6 +155,7 @@ impl Row {
             order: number(i + 4) as u32,
             expiry: number(i + 5),
             attributes: number(i + 6) as u32,
+            number: number(i + 7) as u32,
         })
         .collect()
     }
@@ -231,7 +240,8 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
     for cookie in found {
         let cookie = text::of_str(mem, cookie);
         if let Some(row) = received(interpreter, mem, cookie, true) {
-            let Cookies { found, written, .. } = *mem.get(r);
+            let of = mem.edit(r);
+            let [found, written] = [&mut of.found, &mut of.written].map(std::mem::take);
             let [found, written] = [found, written].map(|list| without(mem, list, &row));
             let found = found.extend(mem, row.cells());
             let of = mem.edit(r);
@@ -244,7 +254,7 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
 
 /// The rows of the list but for those of this cookie.
 fn without(mem: &mut Mem, list: List, row: &Row) -> List {
-    let mut all = Row::all(mem, list);
+    let mut all = Row::all(mem, *list);
     let count = all.len();
     all.retain(|old| !old.is_same(row));
     match all.len() == count {
@@ -253,12 +263,62 @@ fn without(mem: &mut Mem, list: List, row: &Row) -> List {
     }
 }
 
-/// Has the document find these from now on, and nothing of what it found or wrote before.
-pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
+/// Has the document whose realm runs find these from now on, in which are so many of what the scripts of the page set. What they set since then
+/// stands as they did, and so does what this document does not see, for others that share it.
+pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, found: &[String], written: u32) {
+    let store = interpreter.store;
+    let Some(address) = Address::of(interpreter, mem) else {
+        return;
+    };
     let r = cookies(interpreter, mem);
+    let now = interpreter.now(mem) / 1000.0;
+    let sees = |row: &Row| path_match(address.path.as_bytes(), row.path_text(store).as_bytes());
+    let old = [*mem.get(r).found, *mem.get(r).written].map(|list| Row::all(mem, list));
+    let is_later = |row: &Row| row.number > written;
+    let later: Vec<Row> = old[1].iter().copied().filter(is_later).collect();
+    let is_over = |row: &Row| later.iter().any(|new| new.is_same(row));
+    let [mut stays, mut wrote] = old.clone();
+    stays.retain(|row| !sees(row));
+    wrote.retain(|row| !sees(row) || is_later(row));
+    let mut came = Vec::new();
+    for cookie in found {
+        let cookie = text::of_str(mem, cookie);
+        came.extend(received(interpreter, mem, cookie, true));
+    }
+    wrote.retain(|row| is_later(row) || !came.iter().any(|new| new.is_same(row)));
+    stays.extend(came.iter().copied());
+    for (list, rows) in [(0, stays), (1, wrote)] {
+        let list_of = List::default().extend(mem, rows.into_iter().flat_map(Row::cells));
+        let of = mem.edit(r);
+        *[&mut of.found, &mut of.written][list] = list_of;
+    }
     let of = mem.edit(r);
-    (of.found, of.written) = (List::default(), List::default());
-    fill(interpreter, mem, found);
+    (of.is_asked, of.outside) = (0, Value::HOLE);
+
+    // What was seen before, and what is seen now, but for what a script here set since.
+    let [found, wrote] = old;
+    let is_hidden = |row: &Row| wrote.iter().any(|new| new.is_same(row));
+    let mut before: Vec<Row> = found.into_iter().filter(|row| !is_hidden(row)).collect();
+    before.extend(&wrote);
+    let is_seen = |row: &Row| sees(row) && row.stands(now) && !is_over(row);
+    before.retain(is_seen);
+    came.retain(is_seen);
+    let units = |mem: &Mem, row: &Row| text::whole(store, mem, row.value);
+    let is_as = |mem: &Mem, a: &Row, b: &Row| {
+        a.is_same(b) && a.attributes == b.attributes && units(mem, a) == units(mem, b)
+    };
+    let gone = before
+        .iter()
+        .filter(|old| !came.iter().any(|new| new.is_same(old)));
+    let new = came
+        .iter()
+        .filter(|new| !before.iter().any(|old| is_as(mem, old, new)));
+    let all: Vec<(Row, bool)> = (gone.map(|row| (*row, false)))
+        .chain(new.map(|row| (*row, true)))
+        .collect();
+    for (row, is_there) in all {
+        cookie_store::changed(interpreter, mem, &row, is_there);
+    }
 }
 
 /// What the set-cookie-string sets from this document.
@@ -318,6 +378,7 @@ fn received(
         .iter()
         .map(|(is_set, attribute)| if *is_set { *attribute } else { 0 })
         .sum(),
+        number: 0,
     })
 }
 
@@ -354,12 +415,15 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> bool {
     let said = text::whole(interpreter.store, mem, given);
     visit::happened(interpreter, mem, || Happened::Cookie(said.to_string()));
+    let site = window::site(interpreter, mem);
+    mem.edit(site).baked += 1;
     let same_site = !root::is_cross_site(interpreter, mem);
     let Some(mut row) = received(interpreter, mem, given, same_site) else {
         return false;
     };
+    row.number = mem.get(site).baked;
     let r = cookies(interpreter, mem);
-    let (found, written) = (mem.get(r).found, mem.get(r).written);
+    let (found, written) = (*mem.get(r).found, *mem.get(r).written);
     let old = Row::all(mem, written)
         .into_iter()
         .position(|old| old.is_same(&row));
@@ -384,7 +448,7 @@ pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> b
             }
         }
         None => {
-            let written = written.extend(mem, row.cells());
+            let written = std::mem::take(&mut mem.edit(r).written).extend(mem, row.cells());
             mem.edit(r).written = written;
         }
     }
@@ -411,7 +475,7 @@ pub fn listed(
     whole: Value,
 ) -> Vec<Row> {
     let r = cookies(interpreter, mem);
-    let (found, written) = (mem.get(r).found, mem.get(r).written);
+    let (found, written) = (*mem.get(r).found, *mem.get(r).written);
     let mut known = Row::all(mem, written);
     known.retain(|row| row.value != Value::HOLE);
     known.extend(Row::all(mem, found));
@@ -430,7 +494,7 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
     let r = cookies(s.interpreter, s.mem);
     let store: &Store = s.interpreter.store;
     if s.stage() == 0 && s.mem.get(r).is_asked == 0 {
-        let found = Row::all(s.mem, s.mem.get(r).found);
+        let found = Row::all(s.mem, *s.mem.get(r).found);
         let now = s.interpreter.now(s.mem) / 1000.0;
         let whole =
             need!(said(store, s.mem, found, &address.path, now).map_err(|fault| s.fault(fault)));
@@ -442,14 +506,14 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
         let of = s.mem.edit(r);
         (of.is_asked, of.outside) = (1, outside);
     }
-    let (outside, written) = (s.mem.get(r).outside, s.mem.get(r).written);
+    let (outside, written) = (s.mem.get(r).outside, *s.mem.get(r).written);
     if written.is_empty() {
         return Next::Return(outside);
     }
     let Some(outside) = example(s.mem, outside).filter(|v| text::is_text(*v)) else {
         return Next::Gap("the cookies of a page that finds an unknown without an example");
     };
-    let known = Row::all(s.mem, s.mem.get(r).found);
+    let known = Row::all(s.mem, *s.mem.get(r).found);
     let mut rows = rows_of(store, s.mem, outside, known);
     let written = Row::all(s.mem, written);
     rows.retain(|row| !written.iter().any(|new| new.is_same(row)));
@@ -489,6 +553,7 @@ fn rows_of(store: &Store, mem: &mut Mem, whole: Value, mut known: Vec<Row>) -> V
             order: FOUND,
             expiry: f64::INFINITY,
             attributes: 0,
+            number: 0,
         });
         rows.push(Row { value, ..row });
     }
@@ -503,10 +568,7 @@ fn said(
     path: &str,
     now: f64,
 ) -> Result<Value, Fault> {
-    let path_of = |row: &Row| {
-        let path = row.path.as_name().expect("a path is a name");
-        store.text(Name(path)).to_string()
-    };
+    let path_of = |row: &Row| row.path_text(store);
     rows.retain(|row| row.stands(now) && path_match(path.as_bytes(), path_of(row).as_bytes()));
     rows.sort_by_key(|row| (std::cmp::Reverse(path_of(row).len()), row.order));
     let named = |text: &str| Value::name(store.name(text).0);

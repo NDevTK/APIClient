@@ -94,12 +94,12 @@ impl Key {
     }
 
     pub fn cell(self, mem: &Mem, i: u32) -> Value {
-        let cells = mem.get(self.0).cells;
+        let cells = *mem.get(self.0).cells;
         cells.get(mem, i).expect("each slot has its cell")
     }
 
     pub fn set(self, mem: &mut Mem, i: u32, to: Value) {
-        let cells = mem.get(self.0).cells;
+        let cells = *mem.get(self.0).cells;
         cells.set(mem, i, to);
     }
 
@@ -319,7 +319,7 @@ pub fn has_some(usages: i32) -> Result<(), Refused> {
 /// The usages that a list names.
 pub fn usages(s: &Step<'_, '_>, given: Value) -> i32 {
     let store = s.interpreter.store;
-    let all = s.mem.get(Row::at(given)).cells;
+    let all = *s.mem.get(Row::at(given)).cells;
     let bit = |name: Value| {
         let name = text::whole(store, s.mem, name).to_string();
         let bit = USAGES.iter().position(|of| *of == name);

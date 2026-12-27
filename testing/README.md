@@ -24,6 +24,9 @@ node testing/window_native.mjs --host out/apiclient-host
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
+`testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
+another tab, by closing its own, by a reload and by an address, each without an answer.
+
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
 
@@ -37,7 +40,7 @@ sheets that they import, faces and images, with what Chrome does. `testing/solvi
 on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
-Thirteen more read what a server is asked by a session without a window, each run as
+Fifteen more read what a server is asked by a session without a window, each run as
 `node testing/<name>.mjs --host <apiclient-host>`, all but the first two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
@@ -47,8 +50,9 @@ requests. `connections_native` compares over how many connections they go. `wire
 replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
 those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
-where the focus and the keys go among them, and `frame_pictures_native`, on Linux, the pixels of the window that shows them and what each hears of
-the pointer. `testing/ci/wire_beside_chrome.sh` runs these thirteen, as each night does in
+where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
+window without a screen, and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
+the pointer, and `pickers_native` the lists that selects drop down. `testing/ci/wire_beside_chrome.sh` runs these fifteen, as each night does in
 `.github/workflows/wpt.yml`.
 
 ## The host against who it cannot trust

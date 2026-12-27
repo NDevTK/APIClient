@@ -88,7 +88,11 @@ pub const SCOPE: &[Built] = &[does("activeElement", |call| {
 pub const WINDOW: &[Built] = &[
     steps("focus", 0, |s| {
         let own = frames::value(frames::current(s.interpreter, s.mem));
-        s.run_last(web(s.interpreter.store).views_focus, [own])
+        let caller = s.interpreter.caller;
+        let by = frames::within(s.interpreter, s.mem, caller, |interpreter, mem| {
+            frames::value(frames::current(interpreter, mem))
+        });
+        s.run_last(web(s.interpreter.store).views_focus, [own, by])
     }),
     does("blur", |_| Ok(Value::UNDEFINED)),
 ];
@@ -334,7 +338,7 @@ impl Search {
     }
 
     fn last(&self, mem: &Mem) -> Option<(u32, Ref<Node>, bool)> {
-        let cells = mem.get(self.0).cells;
+        let cells = *mem.get(self.0).cells;
         let place = cells.len().checked_sub(2)?;
         let of = |i| cells.get(mem, place + i).expect("two for each root");
         Some((place, node::of_value(of(0)), of(1) == Value::TRUE))
@@ -413,13 +417,13 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
             break;
         }
     }
-    let cells = s.mem.get(looked.0).cells;
+    let cells = *s.mem.get(looked.0).cells;
     let Some(next) = next else {
         if by_attribute && !(place == 0 && below == Some(BELOW_BY_ATTRIBUTE)) {
             cells.set(s.mem, place, Value::object(root));
             cells.set(s.mem, place + 1, Value::FALSE);
         } else {
-            let rest = cells.cut(s.mem, place);
+            let rest = std::mem::take(&mut s.mem.edit(looked.0).cells).cut(s.mem, place);
             s.mem.edit(looked.0).cells = rest;
         }
         return Next::More;
@@ -436,7 +440,12 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
     Next::More
 }
 
-/// Whether the person types into the element once it has the focus, so that this is to be seen however it came to that.
+/// HTMLElement::MayTriggerVirtualKeyboard: whether it is to be seen that the element has the focus, however it came to that.
+pub fn is_always_seen(states: States<'_>, r: Ref<Node>) -> bool {
+    takes_text(states, r) || states.is_one(r, &["select"])
+}
+
+/// Whether the person types into the element once it has the focus.
 pub fn takes_text(states: States<'_>, r: Ref<Node>) -> bool {
     const OTHERS: [&str; 10] = [
         "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset",
@@ -616,7 +625,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             let is_seen = flags & UNSEEN == 0
                 && (flags & SCRIPTED == 0
                     || !kept::is_pointed(s.mem, page)
-                    || takes_text(states, new));
+                    || is_always_seen(states, new));
             kept::set(s.mem, page, new, is_seen);
             navigation::focus_moves(s.interpreter, s.mem);
             kept::see(s.mem, page);

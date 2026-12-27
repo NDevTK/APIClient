@@ -7,8 +7,9 @@ use std::cell::RefCell;
 use raster::path::{Area, Rect};
 
 use crate::lettering::{Sheet, plain};
+use crate::page_dialog;
 use crate::page_view::Place;
-use crate::solving::PageId;
+use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
@@ -19,7 +20,7 @@ pub struct Shown {
     pub tabs: Vec<TabShown>,
     /// The one before the person, and its page.
     pub active: TabId,
-    pub front: Option<PageId>,
+    pub front: Option<Root>,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
     pub can_back: bool,
@@ -32,6 +33,8 @@ pub struct Shown {
     pub is_panel_open: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
+    /// What the page asks the person.
+    pub dialog: Option<page_dialog::Shown>,
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
@@ -90,6 +93,8 @@ pub enum Act {
     NewTab,
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
+    /// Answers the page's dialog, by OK or not.
+    Answers(bool),
 }
 
 pub const PAPER: u32 = 0x00ff_ffff;
@@ -189,6 +194,7 @@ pub struct Screen {
     /// The places of the toolbar.
     bar: toolbar::Places,
     sheet: Sheet,
+    dialog: Option<page_dialog::Layout>,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -201,9 +207,12 @@ impl Screen {
             parts,
             bar,
             sheet,
+            dialog: None,
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
+        let dialog = shown.dialog.as_ref();
+        screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
         let (title, said) = match &shown.page {
             Page::None | Page::Runs => ("", String::new()),
             Page::Crashed => (
@@ -258,12 +267,26 @@ impl Screen {
 
     /// What the person's act at this window pixel asks.
     pub fn at(&self, (x, y): (f64, f64)) -> Option<Act> {
+        if let Some(is_ok) = self.dialog.as_ref().and_then(|of| of.at((x, y))) {
+            return Some(Act::Answers(is_ok));
+        }
         let holds = |area: &Rect| {
             (f64::from(area.left)..f64::from(area.right)).contains(&x)
                 && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
         };
         let on = self.bar.iter().rfind(|(area, _)| holds(area));
         on.map(|(_, act)| *act)
+    }
+
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    /// Draws the page's dialog over what is there.
+    pub fn paint_dialog(&self, target: &mut [u32], page: Place) {
+        if let Some(dialog) = &self.dialog {
+            dialog.paint(target, self.parts.width, page);
+        }
     }
 
     /// Draws it over the pixels of the window that it was laid out for.
@@ -323,6 +346,7 @@ mod tests {
             refused: None,
             is_panel_open: true,
             is_panel_gone: false,
+            dialog: None,
             findings: 0,
             requests: 2,
             is_early: false,
@@ -376,11 +400,18 @@ mod tests {
                 editing: Some(TextEdit::of("https://b.test/")),
                 page: Page::Crashed,
                 is_panel_gone: true,
+                dialog: Some(page_dialog::Shown {
+                    title: "a.test says".to_owned(),
+                    said: "one\ntwo".to_owned(),
+                    is_alert: false,
+                    field: Some(TextEdit::of_all("three")),
+                }),
                 ..shown()
             };
             let screen = Screen::of(&shown, Parts::of(size, scale, None));
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
+            screen.paint_dialog(&mut target, screen.parts.page(true));
             assert!(!target.contains(&0), "{size:?}");
         }
     }

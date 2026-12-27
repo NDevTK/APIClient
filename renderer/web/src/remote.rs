@@ -2,10 +2,11 @@
 //! origin see them (§7.2.1.3 "cross-origin objects"). Each is a proxy whose traps are functions of this file, so what asks for a property
 //! in any way finds what is here or a SecurityError.
 //!
-//! Residual. Not covered: `focus`, `blur` and `close` do nothing. The next diff builds: the focus of a page that several renderers show, and
-//! windows that open. Absence shows as: a page that moves the focus into an embedded document, whose field does not have it.
+//! Residual. Not covered: `blur` does nothing. The next diff builds: the focus that goes to nothing of the page. Absence shows as: a window that
+//! a script has let go of the focus, and that says it has it.
 
 use crate::address::{self, Resolved};
+use crate::auxiliary;
 use crate::exception;
 use crate::frames::{self, Frame};
 use crate::given::Given;
@@ -130,7 +131,7 @@ pub fn functions(tables: &mut Tables) {
         add(name, *run);
     }
     add("cross-origin getter", |call| {
-        let cells = call.mem.get(Row::at(call.with)).cells;
+        let cells = *call.mem.get(Row::at(call.with)).cells;
         let [state, key] = [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"));
         call.with = state;
         read(call, key)
@@ -190,7 +191,7 @@ fn proxy(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
 }
 
 fn part(call: &Call<'_, '_>, part: u32) -> Value {
-    let cells = call.mem.get(Row::at(call.with)).cells;
+    let cells = *call.mem.get(Row::at(call.with)).cells;
     cells.get(call.mem, part).expect("each part of the state")
 }
 
@@ -215,7 +216,7 @@ pub fn frame_of(
     if mem.get(found).own_cell(function::CODE).as_int() != Some(trap as i32) {
         return None;
     }
-    let cells = mem
+    let cells = *mem
         .get(Row::at(mem.get(found).own_cell(function::ENVIRONMENT)))
         .cells;
     let is_window = cells.get(mem, IS_LOCATION) == Some(Value::FALSE);
@@ -316,18 +317,18 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
     Ok(match name {
         "window" | "self" | "frames" => part(call, OWN),
         "location" => part(call, OTHER),
-        "closed" => Value::boolean(!frames::is_alive(mem, frame)),
+        "closed" => Value::boolean(frames::is_closed(mem, frame)),
         "length" => Value::int(others::below(interpreter, mem, frame).len() as i32),
-        "top" | "parent" if !frames::is_alive(mem, frame) => Value::NULL,
+        "top" | "parent" if frames::is_gone(mem, frame) => Value::NULL,
         "top" => {
-            let top = frames::outermost(interpreter, mem);
+            let top = frames::outermost_of(mem, frame);
             frames::global(interpreter, mem, top)
         }
         "parent" => {
             let above = frames::parent(mem, frame);
             frames::global(interpreter, mem, above)
         }
-        "opener" => Value::NULL,
+        "opener" => auxiliary::opener(interpreter, mem, frame),
         "blur" | "close" | "focus" | "postMessage" | "replace" => {
             let at = METHOD.iter().position(|of| *of == name);
             let at = METHODS + at.expect("it is a method") as u32;
@@ -340,7 +341,7 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
             let made = call
                 .interpreter
                 .loose(call.mem, "cross-origin method", state);
-            let cells = call.mem.get(Row::at(call.with)).cells;
+            let cells = *call.mem.get(Row::at(call.with)).cells;
             cells.set(call.mem, at, made);
             made
         }
@@ -351,7 +352,7 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
 
 /// The methods: `replace` of a location and `postMessage` of a window. That is the function of the window that asks, called on what this is.
 fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let cells = call.mem.get(Row::at(call.with)).cells;
+    let cells = *call.mem.get(Row::at(call.with)).cells;
     let [state, key] = [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"));
     call.with = state;
     match name_of(call, key) {
@@ -359,9 +360,14 @@ fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             let to = call.given(0);
             goes(call, to, "execute 'replace' on 'Location'")?;
         }
+        Some("close") => {
+            let frame = frames::at(part(call, FRAME));
+            auxiliary::closes(call.interpreter, call.mem, frame);
+        }
         Some("focus") => {
             let views = web(call.interpreter.store).views_focus;
-            return Err(Stop::Run(views, operands([part(call, FRAME)])));
+            let by = frames::value(frames::current(call.interpreter, call.mem));
+            return Err(Stop::Run(views, operands([part(call, FRAME), by])));
         }
         Some("postMessage") => {
             let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);

@@ -9,7 +9,8 @@ use std::time::Instant;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::{Destination, Mode};
+use csp::sandbox::Flags;
+use fetch_metadata::{Destination, Mode, Origin};
 use url::Url;
 
 use crate::fetch::{
@@ -113,8 +114,7 @@ pub struct Document {
     pub status: u16,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
-    /// See `opener_policy::is_apart`.
-    pub is_apart: bool,
+    pub opener_policy: opener_policy::Policy,
     pub computed_type: String,
     /// What is there of its bytes, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
@@ -135,12 +135,20 @@ pub fn policies(headers: &[Header]) -> Vec<(bool, String)> {
     of.collect()
 }
 
+/// Content Security Policy §6.3.2 `sandbox`: what the policies that are enforced forbid by it.
+pub fn sandbox(policies: &[(bool, String)]) -> Flags {
+    let enforced = policies.iter().filter(|(is_enforced, _)| *is_enforced);
+    Flags::stated(enforced.map(|(_, header)| &header[..]))
+}
+
 /// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
 /// Populating a session history entry makes none of a 204 or a 205, nor of an attachment, which is to be downloaded.
 ///
 /// Residual. Not covered: the download, whose bytes are let go. The next diff keeps them as a file for the person. Absence shows as
 /// a link to a file after which nothing happens.
-pub fn document(address: &str, response: Response) -> Option<Document> {
+///
+/// `opaque`: the number of an origin that is no one else's, if this is to have one.
+pub fn document(address: &str, response: Response, opaque: u64) -> Option<Document> {
     let url = response.url_list.last();
     let url = url.expect("a response's URL list is never empty").clone();
     let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
@@ -153,16 +161,21 @@ pub fn document(address: &str, response: Response) -> Option<Document> {
         return None;
     }
     let refresh = get(&response.headers, "Refresh").unwrap_or_default();
+    let policies = policies(&response.headers);
+    let sandbox = sandbox(&policies);
     Some(Document {
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
         status: response.status,
-        policies: policies(&response.headers),
-        is_apart: opener_policy::is_apart(&response.headers, &origin),
+        policies,
+        opener_policy: opener_policy::stated(&response.headers, &origin),
         record: DocumentRecord {
             name: ROOT.to_owned(),
             url,
-            origin,
+            origin: match sandbox.is_alone() {
+                true => Origin::Opaque(opaque),
+                false => origin,
+            },
             referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
             record: DocRecord {
                 reach: Reach::Observed,
@@ -170,7 +183,8 @@ pub fn document(address: &str, response: Response) -> Option<Document> {
                 pinned: false,
             },
             is_worker: false,
-            is_cross_site: false,
+            is_cross_site: sandbox.is_alone(),
+            sandbox,
         },
         computed_type: response.computed_type,
         body: response.body,
@@ -188,5 +202,46 @@ pub fn response(address: &str, outcome: Outcome) -> Result<Response, String> {
         }
         Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A policy that is enforced gives the page an origin that is no one else's, whose requests are of no site; one that is not does nothing.
+    #[test]
+    fn a_policy_takes_a_page_its_origin() {
+        let of = |name: &str, value: &str| {
+            let address = "https://a.test/";
+            let response = Response {
+                status: 200,
+                status_text: b"OK".to_vec(),
+                computed_type: "text/html".to_owned(),
+                headers: vec![Header {
+                    name: name.as_bytes().to_vec(),
+                    value: value.as_bytes().to_vec(),
+                }],
+                url_list: vec![address.to_owned()],
+                body: Vec::new(),
+                stream: None,
+                tainting: "basic",
+                referrer: None,
+                violates: Box::default(),
+            };
+            let record = document(address, response, 7).expect("a page").record;
+            (record.origin, record.is_cross_site, record.sandbox)
+        };
+        let own = origin_of_url(&Url::parse("https://a.test/", None).expect("an address"));
+        let (policy, report) = (
+            "Content-Security-Policy",
+            "Content-Security-Policy-Report-Only",
+        );
+        assert_eq!(of(report, "sandbox"), (own.clone(), false, Flags::NONE));
+        let words = "allow-scripts allow-same-origin";
+        let flags = Flags::of(Some(words));
+        assert_eq!(of(policy, &format!("sandbox {words}")), (own, false, flags));
+        let alone = (Origin::Opaque(7), true, Flags::of(Some("")));
+        assert_eq!(of(policy, "img-src *, sandbox"), alone);
     }
 }

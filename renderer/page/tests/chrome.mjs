@@ -18,8 +18,10 @@ const [chrome, ...names] = process.argv.slice(2);
 const cases = fileURLToPath(new URL("cases/", import.meta.url));
 const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
 // What a document printed goes to the one that takes its place, which has the script print.js for it.
-const PRINT = milliseconds => `const kept = sessionStorage.getItem("printed"), lines = JSON.parse(kept || "[]"); sessionStorage.removeItem("printed");
-  let leaves = false; const keep = () => { if (leaves) { sessionStorage.setItem("printed", JSON.stringify(lines)); } };
+// One without an origin has no storage.
+const PRINT = milliseconds => `const store = origin === "null" ? { getItem() {}, removeItem() {}, setItem() {} } : sessionStorage;
+  const kept = store.getItem("printed"), lines = JSON.parse(kept || "[]"); store.removeItem("printed");
+  let leaves = false; const keep = () => { if (leaves) { store.setItem("printed", JSON.stringify(lines)); } };
   window.addEventListener("pagehide", () => { leaves = true; keep(); });
   window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
   window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), ${milliseconds}));`;
@@ -55,7 +57,7 @@ async function act(browser, acts) {
   let modifiers = 0;
   const BUTTONS = { left: 1, right: 2, middle: 4 }, MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
   const KEYS = { Tab: [9, "\t"], Enter: [13, "\r"], Space: [32, " "], Escape: [27], Backspace: [8], Delete: [46], ArrowLeft: [37], ArrowUp: [38],
-    ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
+    ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], F4: [115], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
   const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, ...pointer, modifiers, pointerType: "mouse", ...more }, sessionId);
   const key = (type, name) => {
     const [code, text] = KEYS[name] ?? [name.toUpperCase().charCodeAt(0), name];
@@ -69,6 +71,8 @@ async function act(browser, acts) {
       return send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId).then(() => wait(1000));
     },
     move: (x, y) => { Object.assign(pointer, { x: +x, y: +y }); return mouse("mouseMoved"); },
+    // As a real one, which says of each move that the left button is held: by that Blink knows it for a drag.
+    drag: (x, y) => { Object.assign(pointer, { x: +x, y: +y }); return mouse("mouseMoved", { button: "left" }); },
     press: (button = "left", clickCount = 1) => { pointer.buttons |= BUTTONS[button]; return mouse("mousePressed", { button, clickCount: +clickCount }); },
     release: (button = "left", clickCount = 1) => { pointer.buttons &= ~BUTTONS[button]; return mouse("mouseReleased", { button, clickCount: +clickCount }); },
     wheel: (deltaX, deltaY) => mouse("mouseWheel", { deltaX: +deltaX, deltaY: +deltaY }),

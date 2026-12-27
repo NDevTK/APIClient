@@ -415,7 +415,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let out = s.row(OUT);
             // Residual: each key is looked for among those before it. The diff that checks them by a map is due once a page
             // has a trap that gives many; until then n keys take n^2 steps that are charged.
-            let list = s.mem.get(out).cells;
+            let list = *s.mem.get(out).cells;
             s.work.charge(1 + u64::from(list.len()));
             if (0..list.len()).any(|i| list.get(s.mem, i) == Some(kept)) {
                 return s.type_error("'ownKeys' on proxy: trap returned duplicate entries");
@@ -433,7 +433,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         // Every key of the target that is not configurable has to be there, and with a target that takes no more keys every
         // key, and no other.
         8 => {
-            let keys = s.mem.get(s.row(NOW)).cells;
+            let keys = *s.mem.get(s.row(NOW)).cells;
             let at = s.number(AT) as u32;
             let Some(key) = keys.get(s.mem, at) else {
                 let given = s.mem.get(s.row(OUT)).cells.len();
@@ -455,7 +455,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let fixed =
                 own != Value::UNDEFINED && descriptor_of(s.mem, own).configurable == Some(false);
             if fixed || s.at(OPEN) == Value::FALSE {
-                let list = s.mem.get(s.row(OUT)).cells;
+                let list = *s.mem.get(s.row(OUT)).cells;
                 s.work.charge(1 + u64::from(list.len()));
                 if !(0..list.len()).any(|i| list.get(s.mem, i) == Some(key)) {
                     let key = Key::from_kept(key).value(s.mem);
@@ -616,7 +616,7 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
                 });
             };
             // The array is the page's to change, and the row may be another's.
-            let list = s.mem.get(s.row(D)).cells;
+            let list = *s.mem.get(s.row(D)).cells;
             let copy: Vec<_> = (0..list.len()).filter_map(|i| list.get(s.mem, i)).collect();
             let list = List::default().extend(s.mem, copy);
             let array = s.array(list);

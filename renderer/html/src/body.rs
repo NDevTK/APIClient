@@ -7,7 +7,7 @@ use crate::tree::{Next, Place, Token};
 use renderer_content::store::Name;
 use renderer_dom::custom::Walk;
 use renderer_dom::{Attributes, Node, QName, Tree as _, flag as node_flag, node, shadow};
-use renderer_heap::{List, Ref, Value};
+use renderer_heap::{Ref, Value};
 use renderer_js::object::tag;
 use renderer_js::text::{self, PIECE};
 
@@ -459,9 +459,8 @@ impl Step<'_> {
             }
         }
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
-        self.formatting = self
-            .formatting
-            .extend(self.mem, [node::value(node), attributes]);
+        self.formatting =
+            std::mem::take(&mut self.formatting).extend(self.mem, [node::value(node), attributes]);
     }
 
     fn are_same(&mut self, a: Ref<Attributes>, b: Ref<Attributes>) -> bool {
@@ -506,7 +505,7 @@ impl Step<'_> {
         }
         self.walked += u64::from(self.formatting.len() - at);
         let length = self.formatting.len() - 2;
-        self.formatting = self.formatting.cut(self.mem, length);
+        self.formatting = std::mem::take(&mut self.formatting).cut(self.mem, length);
     }
 
     #[inline(never)]
@@ -593,7 +592,8 @@ impl Step<'_> {
                 // What stood before the element in the list was open or a marker when it came, and is still.
                 let settled = self.settled;
                 self.pop();
-                self.formatting = self.formatting.cut(self.mem, self.formatting.len() - 2);
+                let length = self.formatting.len() - 2;
+                self.formatting = std::mem::take(&mut self.formatting).cut(self.mem, length);
                 self.settled = settled;
                 return;
             }
@@ -707,7 +707,8 @@ impl Step<'_> {
 
     fn insert_formatted(&mut self, at: u32, node: Ref<Node>, attributes: Ref<Attributes>) {
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
-        let list: List<Value> = self.formatting.extend(self.mem, [Value::HOLE, Value::HOLE]);
+        let list =
+            std::mem::take(&mut self.formatting).extend(self.mem, [Value::HOLE, Value::HOLE]);
         for i in (at..list.len() - 2).rev() {
             let later = list.get(self.mem, i).expect("inside the list");
             list.set(self.mem, i + 2, later);
@@ -719,7 +720,7 @@ impl Step<'_> {
     }
 
     fn insert_open(&mut self, at: u32, node: Ref<Node>, name: QName) {
-        let list = self.open.push(self.mem, Value::HOLE);
+        let list = std::mem::take(&mut self.open).push(self.mem, Value::HOLE);
         for i in (at..list.len() - 1).rev() {
             let below = list.get(self.mem, i).expect("inside the stack");
             list.set(self.mem, i + 1, below);

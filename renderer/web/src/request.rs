@@ -27,12 +27,12 @@ use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
-use csp::sandbox::{Flags, both};
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::{List, Mem, Record, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Record, Ref, Value, record};
 use renderer_html::encoding::Kind;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
@@ -338,6 +338,8 @@ impl How {
     pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
+    /// A cache mode, of a reload.
+    pub const NO_CACHE: u8 = 3;
     /// What `fetch()` begins with.
     pub const FETCH: How = How {
         mode: How::CORS,
@@ -486,7 +488,7 @@ impl Aim {
     }
 
     pub fn of(store: &Store, mem: &Mem, r: Ref<Request>) -> Aim {
-        let cells = mem.get(Row::at(mem.get(r).aim)).cells;
+        let cells = *mem.get(Row::at(mem.get(r).aim)).cells;
         let at = |i| cells.get(mem, i).expect("each part of an aim");
         let text = |v| text::whole(store, mem, v).to_string();
         let aim = Aim {
@@ -681,14 +683,14 @@ pub fn ask_ahead(
         true => send(interpreter, mem, r, false),
         false => ask(interpreter, mem, r),
     }
-    let ahead = mem.get(all).ahead.push(mem, value(r));
+    let ahead = std::mem::take(&mut mem.edit(all).ahead).push(mem, value(r));
     mem.edit(all).ahead = ahead;
     Some(r)
 }
 
 /// Where among those that were asked for ahead the one stands that asks for the same as this.
 fn place_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Option<u32> {
-    let ahead = mem.get(tasks::of(interpreter, mem)).ahead;
+    let ahead = *mem.get(tasks::of(interpreter, mem)).ahead;
     let of = mem.get(r);
     let is_plain = of.body == Value::NULL && Headers::pairs(mem, of.headers).next().is_none();
     if ahead.is_empty() || of.is_ahead != 0 || !is_plain {
@@ -710,7 +712,7 @@ fn place_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Opt
 fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Ref<Request>> {
     let place = place_ahead(interpreter, mem, r)?;
     let all = tasks::of(interpreter, mem);
-    let ahead = mem.get(all).ahead;
+    let ahead = *mem.get(all).ahead;
     let rest = (0..ahead.len()).filter(|i| *i != place);
     let rest: Vec<Value> = rest.filter_map(|i| ahead.get(mem, i)).collect();
     let rest = List::default().extend(mem, rest);
@@ -720,7 +722,7 @@ fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Optio
 
 /// Whether the answer that the request will have is there: that of one that was asked for ahead.
 pub fn is_known(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
-    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let requests = *mem.get(window::site(interpreter, mem)).requests;
     let out = requests.get(mem, mem.get(r).out - 1);
     let out = request(out.expect("each has its place by its number"));
     out != r && mem.get(out).answer != Value::HOLE
@@ -761,12 +763,9 @@ pub fn client(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Ref<
 /// `is_blocked`: it is not sent, and its answer is a network error.
 pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_blocked: bool) {
     let site = window::site(interpreter, mem);
-    let requests = mem.get(site).requests;
-
-    let id = requests.len() + 1;
+    let id = mem.get(site).requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
-    let requests = requests.push(mem, me);
     let is_image = is_image(mem.get(r).purpose());
     let out = (!is_blocked).then(|| joins(interpreter, mem, r)).flatten();
     let is_shared = is_image && !is_blocked;
@@ -777,7 +776,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let mut is_joined = false;
     mem.edit(r).out = out.map_or(id, |out| mem.get(out).out);
     if let Some(out) = out {
-        let followers = mem.get(out).followers.push(mem, me);
+        let followers = std::mem::take(&mut mem.edit(out).followers).push(mem, me);
         mem.edit(out).followers = followers;
         is_joined = mem.get(out).answer == Value::HOLE;
         mem.edit(r).is_here = if is_joined { JOINED } else { 1 };
@@ -803,6 +802,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
         // No task runs before its script goes on.
         let of = mem.edit(r);
         (of.is_here, of.answer) = (1, answer);
+        let requests = std::mem::take(&mut mem.edit(site).requests).push(mem, me);
         mem.edit(site).requests = requests;
         return;
     }
@@ -818,6 +818,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     }
     // Nothing of the page hears of what a navigation brings, and one that joined another is counted with that.
     let waits = u32::from(is_heard(mem, r) && !is_joined);
+    let requests = std::mem::take(&mut mem.edit(site).requests).push(mem, me);
     let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
 }
@@ -1036,7 +1037,7 @@ pub fn does(
 
 /// The request of the page with this number, or none for 0.
 pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<Request> {
-    let all = mem.get(window::site(interpreter, mem)).requests;
+    let all = *mem.get(window::site(interpreter, mem)).requests;
     let found = number.checked_sub(1).and_then(|at| all.get(mem, at));
     found.map_or(Ref::NONE, request)
 }
@@ -1067,7 +1068,7 @@ pub fn numbered(
     number: u32,
     referrer: Option<&str>,
 ) {
-    let all = mem.get(window::site(interpreter, mem)).requests;
+    let all = *mem.get(window::site(interpreter, mem)).requests;
     let me = all.get(mem, id - 1);
     let me = me.expect("an answer names a request that was made");
     let of = mem.edit(request(me));
@@ -1082,7 +1083,7 @@ pub fn numbered(
 /// The request of this number was answered: with the `Row` of an image (`image`), with a reply (`body::reply`), or with
 /// null. The document of a frame that is in another renderer: with true.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
-    let found = mem.get(window::site(interpreter, mem)).requests;
+    let found = *mem.get(window::site(interpreter, mem)).requests;
     let me = found.get(mem, id - 1);
     let me = me.expect("an answer names a request that was made");
     let (home, realm) = (interpreter.realm, mem.get(request(me)).realm);
@@ -1433,9 +1434,8 @@ pub struct FrameOf {
     pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
-    /// The words that its attribute `sandbox` and those of the containers around it allow, as far as these are of this renderer, or none where
-    /// none has one.
-    pub sandbox: Option<String>,
+    /// What its attribute `sandbox` forbids the document, and what stands around it in this renderer.
+    pub sandbox: Flags,
     /// The attribute `allow`.
     pub allow: String,
     pub replaces: bool,
@@ -1446,23 +1446,17 @@ pub struct FrameOf {
 impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
-        let of = |element, name| {
+        let attribute = |name| {
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
-        let attribute = |name| of(element, name);
         let aim = Aim::of(store, mem, r);
         let frame = frames::of_element(interpreter, mem, element);
-        let above = |frame: &Ref<frames::Frame>| frames::above(mem, *frame);
-        let way = std::iter::successors(frame.and_then(|frame| above(&frame)), above);
-        let around = way.filter_map(|frame| mem.get(frame).element.some());
-        let sandbox = around.fold(attribute("sandbox"), |own, element| {
-            both(of(element, "sandbox").as_deref(), own.as_deref())
-        });
+        let given = |frame| frames::given(interpreter, mem, frame);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
-            sandbox,
+            sandbox: frame.map_or(Flags::NONE, given),
             allow: attribute("allow").unwrap_or_default(),
             replaces: aim.replaces,
             goes: aim.other,
@@ -1501,13 +1495,13 @@ impl Sent {
     /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
     /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
     pub fn is_far(&self, page: &str) -> bool {
-        let sandbox = self.frame.as_ref().and_then(|of| of.sandbox.as_deref());
+        let sandbox = self.frame.as_ref().map_or(Flags::NONE, |of| of.sandbox);
         let origin = |address: &str| {
             let url = Url::parse(address, None)?;
             Some(url.origin().to_string()).filter(|origin| origin != "null")
         };
         let own = origin(&self.address);
-        Flags::of(sandbox).is_alone() || own.is_none() || own != origin(page)
+        sandbox.is_alone() || own.is_none() || own != origin(page)
     }
 
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
@@ -1672,7 +1666,7 @@ impl ImageFile {
     }
 
     /// Of the cells that [`image`] made.
-    pub fn read(mem: &Mem, cells: List<Value>) -> ImageFile {
+    pub fn read(mem: &Mem, cells: Cells<Value>) -> ImageFile {
         let number = |i| cells.get(mem, i).and_then(Value::as_number);
         let said = |i| number(i).map(|v| v as f32);
         ImageFile {

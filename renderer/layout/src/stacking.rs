@@ -11,6 +11,8 @@ pub mod fact {
     pub const PLAIN: u32 = 0;
     pub const DECORATED: u32 = 1;
     pub const RINGED: u32 = 2;
+    pub const BARE: u32 = 3;
+    pub const GROUND: u32 = 4;
 }
 
 /// CSS 2 §9.9.1 `z-index`: none for `auto`.

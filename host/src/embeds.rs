@@ -7,11 +7,13 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use apiclient_messages::picture::{Embed, Tile};
+use apiclient_messages::visit::Size;
 use apiclient_messages::windows::Navigable;
 use raster::path::Area;
 
 use crate::compose::{Damage, Drawing, side};
 use crate::page_view::{PageView, Picture, Place, Sees};
+use crate::picker::{Offer, Open};
 use crate::solving::{PageId, Root};
 
 /// A container's window, by the number that the container's page has for it.
@@ -225,12 +227,19 @@ impl Cover<'_> {
 pub struct TabView {
     pub page: PageView,
     embeds: Embeds,
+    pub picker: Option<Open>,
 }
 
 impl TabView {
-    /// Another picture, of the page or of a document in a frame.
+    /// Another picture, of the page, of a document in a frame or of the picker.
     pub fn show(&mut self, new: Picture) {
         match new.within {
+            _ if new.is_picker => {
+                if let Some(picker) = &mut self.picker {
+                    picker.show(new);
+                }
+                return;
+            }
             Some(key) => self.embeds.show(key, new),
             None => self.page.show(Some(new)),
         }
@@ -239,11 +248,27 @@ impl TabView {
 
     pub fn gone(&mut self, root: Root) {
         self.embeds.gone(root);
+        self.picker = self.picker.take().filter(|of| of.offer.of != root);
     }
 
     pub fn place(&mut self, place: Place) {
         self.page.place(place);
         self.embeds.settle(&self.page);
+    }
+
+    /// Where a part of a document's window is in this one, whether it is seen there or not. None where the document has no place now.
+    pub fn area_of(&self, root: Root, of: Area) -> Option<Area> {
+        let frames = self.embeds.all.values().filter(|of| of.is_placed);
+        let mut all = std::iter::once(&self.page).chain(frames.map(|of| &of.view));
+        let view = all.find(|view| view.root() == Some(root))?;
+        let (x, y) = view.corner();
+        Some(of.shifted(x as i32, y as i32))
+    }
+
+    /// Shows the picker that a page asks for in place of the one before, or none. How large it is, where it has a place.
+    pub fn pick(&mut self, offer: Option<Offer>) -> Option<Size> {
+        self.picker = offer.and_then(|offer| Open::new(offer, self));
+        self.picker.as_ref().map(Open::size)
     }
 
     /// See `PageView::turn`.
@@ -256,12 +281,23 @@ impl TabView {
     /// What the renderers are to be told: see `PageView::sees`.
     pub fn sees(&mut self) -> Vec<Sees> {
         let page = self.page.sees();
-        page.into_iter().chain(self.embeds.sees()).collect()
+        let picker = self.picker.as_mut().and_then(Open::sees);
+        let page = page.into_iter().chain(self.embeds.sees());
+        page.chain(picker).collect()
     }
 
+    /// See `PageView::paint`. A picker is above all of it, and is drawn again where something below it was.
     pub fn paint(&mut self, target: &mut [u32], width: u32, has_last: bool) -> Vec<Area> {
-        self.page
-            .paint_with(&mut self.embeds, target, width, has_last)
+        let mut parts = self
+            .page
+            .paint_with(&mut self.embeds, target, width, has_last);
+        if let Some(mut picker) = self.picker.take() {
+            picker.follows(self);
+            let is_whole = !parts.iter().any(|of| !of.meet(picker.place()).is_empty());
+            parts.extend(picker.view().paint(target, width, has_last && is_whole));
+            self.picker = Some(picker);
+        }
+        parts
     }
 }
 
@@ -357,7 +393,7 @@ mod tests {
         };
         Picture {
             of: (PageId::for_test(8), Document(1)),
-            top: PageId::for_test(7),
+            top: (PageId::for_test(7), Document(1)),
             within: Some((PageId::for_test(7), Navigable(4))),
             frame: Arc::new(frame),
             ..own

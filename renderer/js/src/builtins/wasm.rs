@@ -105,8 +105,8 @@ pub const NATIVES: &[Native] = &[
     accessor(WasmTablePrototype, "length", |call| {
         let r = this_of(call, Class::WasmTable, "Table.length()")?;
         let table = Table::at(call.mem.get(r).own_cell(0));
-        let Table { items, is_wide, .. } = *call.mem.get(table);
-        Ok(address_value(call.mem, items.len().into(), is_wide != 0))
+        let Table { items, is_wide, .. } = call.mem.get(table);
+        Ok(address_value(call.mem, items.len().into(), *is_wide != 0))
     }),
     method(WasmTablePrototype, "grow", 1, 1, grow_table),
     method(WasmTablePrototype, "set", 1, 0, set_element),
@@ -711,7 +711,7 @@ fn construct_table(s: &mut Step<'_, '_>) -> Next {
     let of = type_in(s, OF).expect("looked at before");
     if s.stage() == 4 + LIMITS {
         let v = match s.count() > 1 && s.at(B) != Value::UNDEFINED {
-            true => wasm::reference(s.mem, of, s.at(B)),
+            true => wasm::reference(s.mem, &s.interpreter.store.wasm.types, of, s.at(B)),
             false => Ok(default_of(of)),
         };
         let v = match v {
@@ -763,7 +763,7 @@ fn grow_table(s: &mut Step<'_, '_>) -> Next {
             let by = need!(enforce(s, A, NAME, "Argument 0"));
             let of = Type::of_number(s.mem.get(r).of);
             let v = match s.count() > 1 && s.at(B) != Value::UNDEFINED {
-                true => wasm::reference(s.mem, of, s.at(B)),
+                true => wasm::reference(s.mem, &s.interpreter.store.wasm.types, of, s.at(B)),
                 false => Ok(default_of(of)),
             };
             match v {
@@ -793,12 +793,12 @@ fn grow_table(s: &mut Step<'_, '_>) -> Next {
 /// The place that the first argument names, which is in the table.
 fn place(s: &mut Step<'_, '_>, r: Ref<Table>, name: &str) -> Early<u32> {
     let at = enforce(s, A, name, "Argument 0")?;
-    let Table { of, items, .. } = *s.mem.get(r);
-    let count = items.len();
+    let of = s.mem.get(r);
+    let (of, count) = (of.of, of.items.len());
     if at < count.into() {
         return Ok(at as u32);
     }
-    let of = Type::of_number(of).name();
+    let of = Type::of_number(of).name(&[]);
     let why = format!("invalid address {at} in {of} table of size {count}");
     Err(too_far(s, name, &why))
 }
@@ -815,7 +815,7 @@ fn element(s: &mut Step<'_, '_>) -> Next {
     let v = s.mem.get(r).items.get(s.mem, at).expect("a place in it");
     let of = Type::of_number(s.mem.get(r).of);
     if !of.is_open() {
-        return wrong(s, NAME, &format!("invalid type {}", of.name()));
+        return wrong(s, NAME, &format!("invalid type {}", of.name(&[])));
     }
     Next::Return(wasm::shown(s.interpreter, s.mem, of, 0, v))
 }
@@ -831,7 +831,7 @@ fn set_element(s: &mut Step<'_, '_>) -> Next {
     let at = need!(place(s, r, NAME));
     let of = Type::of_number(s.mem.get(r).of);
     let v = match s.count() > 1 {
-        true => wasm::reference(s.mem, of, s.at(B)),
+        true => wasm::reference(s.mem, &s.interpreter.store.wasm.types, of, s.at(B)),
         false => Ok(default_of(of)),
     };
     match v {
@@ -885,7 +885,7 @@ fn construct_global(s: &mut Step<'_, '_>) -> Next {
             s.set(MADE, made);
             if of.is_reference() {
                 let v = match s.count() > 1 {
-                    true => wasm::reference(s.mem, of, s.at(B)),
+                    true => wasm::reference(s.mem, &s.interpreter.store.wasm.types, of, s.at(B)),
                     false => Ok(default_of(of)),
                 };
                 return match v {
@@ -917,7 +917,7 @@ fn value(call: &mut Call<'_, '_>, r: Ref<Object>, name: &str) -> Result<Value, S
     if !of.is_open() {
         let why = match of {
             Type::V128 => "Can't get the value of s128 WebAssembly.Global".to_owned(),
-            _ => format!("invalid type {}", of.name()),
+            _ => format!("invalid type {}", of.name(&[])),
         };
         let get = if name.ends_with("value)") { "get " } else { "" };
         return Err(call.type_error(&format!("{get}WebAssembly.{name}: {why}")));
@@ -955,7 +955,7 @@ fn set_value(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(Value::UNDEFINED);
     }
     if of.is_reference() {
-        return match wasm::reference(s.mem, of, v) {
+        return match wasm::reference(s.mem, &s.interpreter.store.wasm.types, of, v) {
             Ok(v) => {
                 s.mem.edit(r).reference = v;
                 Next::Return(Value::UNDEFINED)

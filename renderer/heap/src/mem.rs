@@ -6,7 +6,7 @@
 //! `record::words_as`. It rests on two facts. Any bytes are a `T` once `sound` has seen that they end inside their block,
 //! because a `Field` is any bits. And a reference lives as long as a borrow of `Mem`, whose blocks nobody else writes.
 
-use crate::arena::{PLAIN, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
+use crate::arena::{CONTENT, PLAIN, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
 use crate::packed;
 use crate::record::{Head, Record, Ref};
 use crate::table::{ENTRIES, Entry, Table, entry, new_block, set_entry};
@@ -385,6 +385,18 @@ impl Mem {
         )
     }
 
+    /// The same of a handle that was made in another world, which may name any place of this one: whether a record of the type begins there.
+    pub fn begins<T: Record + ?Sized>(&self, r: Ref<T>) -> bool {
+        if !self.stands(r) {
+            return false;
+        }
+        let arena = &self.heap.arena;
+        let unit = self.table.find(arena, r.place() / PLACES);
+        let offset = (r.place() % PLACES) as usize;
+        let whole = packed::unpack(arena, unit);
+        arena.state(unit) & CONTENT == RECORDS && packed::heads(&whole).any(|head| head.0 == offset)
+    }
+
     /// The kind of the record `r` names, whatever `T` says; 0 for one that was reclaimed.
     #[inline(always)]
     pub fn kind_of<T: ?Sized>(&self, r: Ref<T>) -> u8 {
@@ -394,6 +406,11 @@ impl Mem {
     /// A new record, every field and the `tail` elements of its row zero.
     #[inline(always)]
     pub fn make<T: Record + ?Sized>(&mut self, tail: usize) -> (Ref<T>, &mut T) {
+        debug_assert!(
+            self.heap.kinds[T::KIND as usize].is_some(),
+            "{} is in no crate's KINDS of those that the heap was made with",
+            std::any::type_name::<T>()
+        );
         let places = T::places(tail);
         if places > self.left {
             self.open(places);

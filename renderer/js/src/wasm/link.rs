@@ -2,7 +2,8 @@
 //! Instantiation, in one machine.
 
 use super::call::{bits, reference as taken};
-use super::run::{number, reference, vector};
+use super::constant::{Made, evaluated, segment};
+use super::run::Around;
 use super::{
     Activation, Compiled, Exception, Function, Global, Instance, Memory, Table, Tag, exported,
     thrown,
@@ -14,8 +15,8 @@ use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{ENUMERABLE, Store};
-use renderer_heap::{List, Mem, Ref, Value};
-use renderer_wasm::{External, Items, Kind, Limits, Mode, Type};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
+use renderer_wasm::{External, Items, Kind, Limits, Mode, Trap, Type, Types};
 
 /// `Machine::Instantiate`: the number of the module in the store, the import object, the name of the member that asks, and the
 /// prototype of the instance's object. It gives that object.
@@ -32,11 +33,12 @@ const FROM: i32 = 2;
 const GOT: i32 = 3;
 const LINK: i32 = 4;
 const TABLES: i32 = 5;
-const EXPORT: i32 = 6;
-const ELEMENTS: i32 = 7;
-const DATA: i32 = 8;
-const START: i32 = 9;
-const STARTED: i32 = 10;
+const SEGMENTS: i32 = 6;
+const EXPORT: i32 = 7;
+const ELEMENTS: i32 = 8;
+const DATA: i32 = 9;
+const START: i32 = 10;
+const STARTED: i32 = 11;
 
 /// Elements or words of a segment between two looks at the work.
 const PIECE: u32 = 4096;
@@ -97,6 +99,7 @@ pub fn instantiate(s: &mut Step<'_, '_>) -> Next {
             Err((of, why)) => wrong(s, of, &why),
         },
         TABLES => tables(s, index),
+        SEGMENTS => segments(s, index),
         EXPORT => exports(s, index),
         ELEMENTS => elements(s, index),
         DATA => data(s, index),
@@ -142,8 +145,8 @@ type Refused = (Intrinsic, String);
 fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
     let (id, of) = made(s);
     let module = &of.module;
-    let given = s.mem.get(s.row(HAS)).cells;
-    let mut lists = [List::default(); 4];
+    let given = *s.mem.get(s.row(HAS)).cells;
+    let mut lists: [List; 4] = Default::default();
     let (mut table, mut functions) = (0, Vec::new());
     for (i, (from, name, wants)) in module.imports.iter().enumerate() {
         let v = given.get(s.mem, i as u32).expect("each was got");
@@ -153,7 +156,8 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
         };
         match wants {
             External::Func(kind) => {
-                let r = function(s, v, *kind, (id, of)).map_err(named)?;
+                let number = module.types[*kind as usize];
+                let r = function(s, v, number).map_err(named)?;
                 functions.push(Function::value(r));
             }
             External::Memory(limits) => {
@@ -161,7 +165,7 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
                 if s.mem.get(Memory::at(r)).is_wide != 0 {
                     return Err(narrow("memory"));
                 }
-                lists[1] = lists[1].push(s.mem, r);
+                lists[1] = std::mem::take(&mut lists[1]).push(s.mem, r);
             }
             External::Table(wants) => {
                 let r = held(s.mem, v, Class::WasmTable);
@@ -178,19 +182,20 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
                     (Intrinsic::WasmLinkErrorPrototype, why)
                 })?;
                 table += 1;
-                lists[0] = lists[0].push(s.mem, Table::value(r));
+                lists[0] = std::mem::take(&mut lists[0]).push(s.mem, Table::value(r));
             }
             External::Global(wants) => {
-                let r = global(s.mem, v, wants.of, wants.is_mutable).map_err(named)?;
-                lists[2] = lists[2].push(s.mem, Global::value(r));
+                let types = &module.defined;
+                let r = global(s.mem, types, v, (wants.of, wants.is_mutable)).map_err(named)?;
+                lists[2] = std::mem::take(&mut lists[2]).push(s.mem, Global::value(r));
             }
             External::Tag(kind) => {
                 let r = held(s.mem, v, Class::WasmTag);
                 let r = r.ok_or_else(|| named("tag import requires a WebAssembly.Tag"))?;
-                if s.mem.get(Tag::at(r)).signature != of.signatures[*kind as usize] {
+                if s.mem.get(Tag::at(r)).signature != module.types[*kind as usize] {
                     return Err(named("imported tag does not match the expected type"));
                 }
-                lists[3] = lists[3].push(s.mem, r);
+                lists[3] = std::mem::take(&mut lists[3]).push(s.mem, r);
             }
         }
     }
@@ -199,8 +204,10 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
     let own = module.functions.len() - functions.len();
     let functions = List::default().extend(s.mem, functions);
     let functions = functions.extend(s.mem, (0..own).map(|_| Value::HOLE));
-    let [mut tables, mut memories, mut globals, tags] = lists;
+    let [mut tables, mut memories, globals, tags] = lists;
     let tags = thrown::made(s.mem, of, tags);
+    let elements = module.elements.iter().map(|_| Value::HOLE);
+    let elements = List::default().extend(s.mem, elements);
     let dropped = List::of_defaults(s.mem, (module.elements.len() + module.data.len()) as u32);
     for limits in &module.memories[memories.len() as usize..] {
         let r = Memory::new(s.mem, *limits);
@@ -214,22 +221,26 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
     let (r, new) = s.mem.make::<Instance>(0);
     (new.module, new.realm) = (id, realm);
     (new.functions, new.memories, new.dropped) = (functions, memories, dropped);
-    (new.globals, new.tags) = (globals, tags);
     let imported = globals.len() as usize;
+    (new.globals, new.tags, new.elements) = (globals, tags, elements);
+    let around = around(s, r);
     for (kind, init) in module.globals[imported..].iter().zip(&module.inits) {
         let global = Global::new(s.mem, kind.of, kind.is_mutable);
+        let made = evaluated(s.mem, &around, init);
+        let made = made.map_err(|trap| {
+            (
+                Intrinsic::WasmRuntimeErrorPrototype,
+                trap.words().to_owned(),
+            )
+        })?;
+        let of = s.mem.edit(global);
         if kind.of.is_reference() {
-            let v = reference(s.mem, r, of, init);
-            s.mem.edit(global).reference = v;
-        } else if kind.of == Type::V128 {
-            let [low, high] = vector(s.mem, globals, init);
-            let of = s.mem.edit(global);
-            (of.number, of.high) = (low, high);
+            of.reference = made.reference();
         } else {
-            let v = number(s.mem, globals, init);
-            s.mem.edit(global).number = v;
+            [of.number, of.high] = made.halves();
         }
-        globals = globals.push(s.mem, Global::value(global));
+        let globals = std::mem::take(&mut s.mem.edit(r).globals);
+        let globals = globals.push(s.mem, Global::value(global));
         s.mem.edit(r).globals = globals;
         s.work.charge(1);
     }
@@ -255,19 +266,16 @@ pub fn held(mem: &Mem, v: Value, class: Class) -> Option<Value> {
     of.is(class).then(|| of.own_cell(0))
 }
 
-fn function(
-    s: &mut Step<'_, '_>,
-    v: Value,
-    kind: u32,
-    of: (u32, &Compiled),
-) -> Result<Ref<Function>, &'static str> {
+/// `number`: that of the type in the store.
+fn function(s: &mut Step<'_, '_>, v: Value, number: u32) -> Result<Ref<Function>, &'static str> {
     if !operate::is_callable(s.mem, v) {
         return Err("function import requires a callable");
     }
     let Some(r) = exported(s.mem, v) else {
-        return Ok(Function::of_callee(s.mem, v, of, kind));
+        return Ok(Function::of_callee(s.mem, v, number));
     };
-    if s.mem.get(r).signature != of.1.signatures[kind as usize] {
+    let types = &s.interpreter.store.wasm.types;
+    if !types.is(s.mem.get(r).signature, number) {
         return Err("imported function does not match the expected type");
     }
     Ok(r)
@@ -311,9 +319,9 @@ fn fits(mem: &Mem, r: Ref<Table>, wants: Limits) -> Result<(), String> {
 
 fn global(
     mem: &mut Mem,
+    types: &Types,
     v: Value,
-    of: Type,
-    is_mutable: bool,
+    (of, is_mutable): (Type, bool),
 ) -> Result<Ref<Global>, &'static str> {
     if let Some(r) = held(mem, v, Class::WasmGlobal) {
         let r = Global::at(r);
@@ -322,7 +330,7 @@ fn global(
             return Err("imported global does not match the expected mutability");
         }
         let found = Type::of_number(has.of);
-        if found != of && (is_mutable || !found.is(of)) {
+        if found != of && (is_mutable || !found.is(of, types)) {
             return Err("imported global does not match the expected type");
         }
         return Ok(r);
@@ -341,7 +349,7 @@ fn global(
             mem.edit(r).number = bits(mem, of, v);
         }
         Type::Ref(..) => {
-            let v = taken(mem, of, v)?;
+            let v = taken(mem, types, of, v)?;
             mem.edit(r).reference = v;
         }
         _ => {
@@ -359,13 +367,20 @@ fn tables(s: &mut Step<'_, '_>, index: usize) -> Next {
     let instance = instance(s);
     let imported = of.module.imported(Kind::Table);
     let Some((kind, init)) = of.module.tables.get(imported + index) else {
-        return go(s, EXPORT);
+        return go(s, SEGMENTS);
     };
-    let tables = s.mem.get(instance).tables;
+    let tables = *s.mem.get(instance).tables;
     let table = tables.get(s.mem, (imported + index) as u32);
     let table = Table::at(table.expect("made just now"));
     let with = match init {
-        Some(init) => reference(s.mem, instance, of, init),
+        // It is evaluated once, whatever is made then, and stands in the first element while the others are written.
+        Some(init) => match s.mem.get(table).items.get(s.mem, 0) {
+            Some(first) => first,
+            None => match evaluated(s.mem, &around(s, instance), init) {
+                Ok(made) => made.reference(),
+                Err(trap) => return wrong(s, Intrinsic::WasmRuntimeErrorPrototype, trap.words()),
+            },
+        },
         None => Value::NULL,
     };
     let now = (kind.limits.least - s.mem.get(table).items.len()).min(PIECE);
@@ -374,6 +389,57 @@ fn tables(s: &mut Step<'_, '_>, index: usize) -> Next {
     if now < PIECE {
         s.set(INDEX, Value::int(index as i32 + 1));
     }
+    Next::More
+}
+
+/// What a constant expression of the module is evaluated in.
+fn around<'s>(s: &Step<'_, 's>, instance: Ref<Instance>) -> Around<'s> {
+    let (module, made) = made(s);
+    Around {
+        store: s.interpreter.store,
+        module,
+        made,
+        instance,
+        tables: &[],
+    }
+}
+
+/// §4.7.2 "Instantiation", the elements of the segments that have expressions, each evaluated once.
+fn segments(s: &mut Step<'_, '_>, index: usize) -> Next {
+    let (_, of) = made(s);
+    let Some(segment) = of.module.elements.get(index) else {
+        return go(s, EXPORT);
+    };
+    let instance = instance(s);
+    if let Items::Inits(all) = &segment.items {
+        let elements = *s.mem.get(instance).elements;
+        let row = match elements.get(s.mem, index as u32) {
+            Some(Value::HOLE) | None => {
+                let row = Row::of(s.mem, List::default());
+                elements.set(s.mem, index as u32, Row::value(row));
+                row
+            }
+            Some(row) => Row::at(row),
+        };
+        let done = s.mem.get(row).cells.len() as usize;
+        let now = &all[done..(done + PIECE as usize).min(all.len())];
+        let around = around(s, instance);
+        let made = now
+            .iter()
+            .map(|init| evaluated(s.mem, &around, init).map(Made::reference));
+        let made: Result<Vec<Value>, Trap> = made.collect();
+        let made = match made {
+            Ok(made) => made,
+            Err(trap) => return wrong(s, Intrinsic::WasmRuntimeErrorPrototype, trap.words()),
+        };
+        let cells = std::mem::take(&mut s.mem.edit(row).cells).extend(s.mem, made);
+        s.mem.edit(row).cells = cells;
+        s.work.charge(1 + now.len() as u64 / 4);
+        if done + now.len() < all.len() {
+            return Next::More;
+        }
+    }
+    s.set(INDEX, Value::int(index as i32 + 1));
     Next::More
 }
 
@@ -402,8 +468,9 @@ fn exports(s: &mut Step<'_, '_>, index: usize) -> Next {
         globals,
         tags,
         ..
-    } = *s.mem.get(instance);
-    let of = |list: List, mem: &Mem| list.get(mem, *k).expect("validation saw it");
+    } = s.mem.get(instance);
+    let [tables, memories, globals, tags] = [tables, memories, globals, tags].map(|of| **of);
+    let of = |list: Cells, mem: &Mem| list.get(mem, *k).expect("validation saw it");
     let v = match kind {
         Kind::Func => {
             let (_, made) = made(s);
@@ -465,34 +532,29 @@ fn is_inside(from: u64, count: usize, length: u32) -> bool {
 /// §4.7.2 "Instantiation", the active element segments.
 fn elements(s: &mut Step<'_, '_>, index: usize) -> Next {
     let (_, of) = made(s);
-    let Some(segment) = of.module.elements.get(index) else {
+    let Some(has) = of.module.elements.get(index) else {
         return go(s, DATA);
     };
     let instance = instance(s);
     let Instance {
-        tables,
-        globals,
-        dropped,
-        ..
-    } = *s.mem.get(instance);
-    if let Mode::Active(table, from) = &segment.mode {
+        tables, dropped, ..
+    } = s.mem.get(instance);
+    let (tables, dropped) = (**tables, **dropped);
+    let around = around(s, instance);
+    if let Mode::Active(table, from) = &has.mode {
         let table = tables.get(s.mem, *table).expect("validation saw it");
-        let into = s.mem.get(Table::at(table)).items;
-        let from = number(s.mem, globals, from);
-        if !is_inside(from, segment.items.len(), into.len()) {
+        let into = *s.mem.get(Table::at(table)).items;
+        let from = evaluated(s.mem, &around, from);
+        let from = from.expect("numbers make no trap").number();
+        if !is_inside(from, has.items.len(), into.len()) {
             let why = "table index is out of bounds";
             return wrong(s, Intrinsic::WasmRuntimeErrorPrototype, why);
         }
         let done = s.at(DONE).as_int().expect("how far it is") as u32;
-        let count = segment.items.len() as u32;
+        let count = has.items.len() as u32;
         let now = (count - done).min(PIECE);
         for i in done..done + now {
-            let v = match &segment.items {
-                Items::Functions(all) => {
-                    Function::value(Function::of(s.mem, instance, of, all[i as usize]))
-                }
-                Items::Inits(all) => reference(s.mem, instance, of, &all[i as usize]),
-            };
+            let v = segment(s.mem, &around, index as u32, i);
             into.set(s.mem, from as u32 + i, v);
         }
         s.work.charge(1 + u64::from(now / 8));
@@ -501,8 +563,10 @@ fn elements(s: &mut Step<'_, '_>, index: usize) -> Next {
             return Next::More;
         }
     }
-    if segment.mode != Mode::Passive {
+    if has.mode != Mode::Passive {
         dropped.set(s.mem, index as u32, 1);
+        let elements = *s.mem.get(instance).elements;
+        elements.set(s.mem, index as u32, Value::HOLE);
     }
     s.set(DONE, Value::int(0));
     s.set(INDEX, Value::int(index as i32 + 1));
@@ -515,16 +579,16 @@ fn data(s: &mut Step<'_, '_>, index: usize) -> Next {
     let Some(segment) = of.module.data.get(index) else {
         return s.to(START);
     };
+    let instance = instance(s);
     let Instance {
-        memories,
-        globals,
-        dropped,
-        ..
-    } = *s.mem.get(instance(s));
+        memories, dropped, ..
+    } = s.mem.get(instance);
+    let (memories, dropped) = (**memories, **dropped);
     if let Mode::Active(memory, from) = &segment.mode {
         let memory = memories.get(s.mem, *memory).expect("validation saw it");
         let into = s.mem.get(Memory::at(memory)).bytes;
-        let from = number(s.mem, globals, from);
+        let from = evaluated(s.mem, &around(s, instance), from);
+        let from = from.expect("numbers make no trap").number();
         let (count, length) = (segment.bytes.len(), s.mem.get(into).length());
         if !is_inside(from, count, length) {
             let why = format!(

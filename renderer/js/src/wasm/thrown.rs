@@ -5,7 +5,7 @@ use crate::interpret::Interpreter;
 use crate::object::{Class, ObjectValue};
 use crate::realm::Intrinsic;
 use crate::store::{Name, Store};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_wasm::{Catch, Caught, Function, Signature, Type};
 
 record! {
@@ -41,7 +41,7 @@ impl Tag {
 
     /// WebAssembly JavaScript Interface §5.9.1 "get the JavaScript exception tag", the one of a realm.
     pub fn of_scripts(mem: &mut Mem, store: &Store, object: Value) -> Ref<Tag> {
-        let signature = store.wasm.signature(&Signature {
+        let signature = store.wasm.types.of_signature(&Signature {
             params: [Type::EXTERN].into(),
             results: [].into(),
         });
@@ -56,7 +56,7 @@ impl Tag {
     }
 
     pub fn params<'s>(mem: &Mem, store: &'s Store, r: Ref<Tag>) -> &'s [Type] {
-        &store.wasm.signature_of(mem.get(r).signature).params
+        &store.wasm.types.signature(mem.get(r).signature).params
     }
 }
 
@@ -124,7 +124,7 @@ impl Interpreter<'_> {
 pub fn catch<'c>(
     mem: &Mem,
     (code, by): (&'c Function, u32),
-    tags: List<Value>,
+    tags: Cells<Value>,
     exception: Ref<Exception>,
 ) -> (Option<&'c Catch>, u32) {
     let tag = mem.get(exception).tag;
@@ -156,7 +156,7 @@ pub fn catch<'c>(
 pub fn made(mem: &mut Mem, of: &Compiled, imported: List<Value>) -> List<Value> {
     let own = &of.module.tags[imported.len() as usize..];
     own.iter().fold(imported, |all, kind| {
-        let tag = Tag::new(mem, of.signatures[*kind as usize]);
+        let tag = Tag::new(mem, of.module.types[*kind as usize]);
         all.push(mem, Tag::value(tag))
     })
 }

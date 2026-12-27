@@ -1244,6 +1244,7 @@ impl<'s> Explorer<'s> {
         let thrown = loop {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
+            self.pages.has_person = is_visit && self.person.is_some();
             self.pages.frame = is_visit && self.shows_more(here.way.work);
             self.rests_between(&here);
             let start = self.pages.interpreter.start;

@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod animation;
 pub mod attr;
 pub mod audio;
+pub mod auxiliary;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -94,6 +95,7 @@ mod page_focus;
 pub mod parent;
 pub mod performance;
 pub mod person;
+pub mod picker;
 pub mod picture_document;
 pub mod platform;
 mod player;
@@ -118,11 +120,13 @@ pub mod script;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
+mod select_type;
 pub mod selection;
 mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
+pub mod simple_dialog;
 pub mod smil;
 pub mod source_set;
 pub mod speech;
@@ -217,12 +221,14 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<worker::Worker>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
+    Kind::of::<picker::Picker>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
     Kind::of::<security_policy::Container>(),
+    Kind::of::<simple_dialog::Dialog>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -685,6 +691,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,
+                simple_dialog::WINDOW,
         browser::WINDOW,
         frames::WINDOW,
                 browser::BARS,

@@ -425,7 +425,7 @@ pub fn extracted(
         return Ok((encoded(store, mem, v), Some(kind)));
     }
     if let Some(row) = v.as_handle::<{ tag::STATE }, Row>() {
-        let cells = mem.get(row).cells;
+        let cells = *mem.get(row).cells;
         let [text, kind] = [0, 1].map(|i| cells.get(mem, i).expect("a text and its type"));
         let kind = TYPES[kind.as_int().expect("a number of a type") as usize];
         return Ok((encoded(store, mem, text), Some(kind.to_owned())));
@@ -870,7 +870,7 @@ fn initialized(
     body: Option<(Value, Option<String>)>,
 ) -> Result<Ref<Response>, Stop> {
     let field = |call: &Call<'_, '_>, i| {
-        let fields = call.mem.get(Row::at(init)).cells;
+        let fields = *call.mem.get(Row::at(init)).cells;
         fields.get(call.mem, i).expect("a member of a ResponseInit")
     };
     let [given, status, status_text] = [0, 1, 2].map(|i| field(call, i));

@@ -6,13 +6,15 @@ use crate::collection::{self, Filter};
 use crate::control::{self, Mode, choose, mode, place, set_value, stepped, to_number};
 use crate::element;
 use crate::exception;
+use crate::frames;
 use crate::given::{Given, GivenText};
-use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error};
+use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error, web};
 use crate::moment;
 use crate::node::set_text_content;
 use crate::platform;
 use crate::state::States;
 use crate::tree::{self, Mode as Insert, or_null};
+use crate::view;
 use crate::window;
 use renderer_content::store::Name;
 use renderer_dom::control::flag;
@@ -22,6 +24,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
@@ -182,6 +185,11 @@ pub const INPUT: &[Built] = &[
                     let why = "This input element accepts a filename, which may only be programmatically set to the empty string.";
                     return Err(invalid(call, why));
                 }
+                blob::empty(
+                    call.mem,
+                    node::control(call.mem, this).map(|held| held.value),
+                );
+                Changes::note(call.mem, this);
             }
         }
         Ok(Value::UNDEFINED)
@@ -206,6 +214,7 @@ pub const INPUT: &[Built] = &[
             let (this, given) = (call.this_node(), call.given(0));
             if states(call).is_input(this, &["file"]) && given != Value::NULL {
                 node::control_mut(call.mem, this).value = given;
+                Changes::note(call.mem, this);
             }
             Ok(Value::UNDEFINED)
         },
@@ -828,6 +837,46 @@ fn remove(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 pub const OPTIONS: &[Built] = &[LENGTH, SELECTED_INDEX, ADD, does("remove", remove)];
 
+/// §4.10.5.4 `showPicker()` of a select, which lives in the browser's own window over the page.
+fn show_picker(s: &mut Step<'_, '_>) -> Next {
+    let select = s.object(B);
+    let own = frames::current(s.interpreter, s.mem);
+    let top = frames::ancestors(s.interpreter, s.mem, own).pop();
+    let is_own = top.is_none_or(|top| {
+        let own = window::origin(s.interpreter, s.mem);
+        let text = |of| text::whole(s.interpreter.store, s.mem, of).to_string();
+        text(own) == text(top) && text(own) != "null"
+    });
+    let states = States {
+        store: s.interpreter.store,
+        mem: s.mem,
+    };
+    let why = if !is_own {
+        Some((
+            "SecurityError",
+            "showPicker() called from cross-origin iframe.",
+        ))
+    } else if states.is_disabled(select) {
+        let why = "showPicker() cannot be used on immutable controls.";
+        Some(("InvalidStateError", why))
+    } else if !window::is_active(s.interpreter, s.mem) {
+        Some(("NotAllowedError", "showPicker() requires user activation."))
+    } else if need!(view::asked(s, select, |view| view.is_shown(select))) != Some(true) {
+        let why = "showPicker() requires the select is rendered.";
+        Some(("NotSupportedError", why))
+    } else {
+        None
+    };
+    if let Some((name, why)) = why {
+        return exception::next(s, name, why);
+    }
+    window::is_used(s.interpreter, s.mem);
+    s.run_last(
+        web(s.interpreter.store).picker_opens,
+        [Value::object(select)],
+    )
+}
+
 pub const SELECT: &[Built] = &[
     OWNER,
     LABELS,
@@ -835,6 +884,7 @@ pub const SELECT: &[Built] = &[
     SELECTED_INDEX,
     ADD,
     does("remove", remove),
+    steps("showPicker", 0, show_picker),
     does("type", |call| {
         let many = states(call).has(call.this_node(), "multiple");
         let kind = if many {

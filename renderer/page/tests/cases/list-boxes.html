@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; width: 700px; font: 16px Ahem; }
+  select { font-family: Ahem; }
+  b { font-weight: normal; }
+  .padded option { padding: 4px 10px; }
+  .big option { font-size: 20px; line-height: 40px; }
+  .flat { border: 0; padding: 5px; background: #eee; }
+</style>
+<body>
+<script>
+/*print*/
+  const three = '<option>one<option selected>second<option disabled>3', groups = '<optgroup label="first one"><option>a<option>b</optgroup><option>c<optgroup label=x><option label=label>text';
+  const all = [
+    `<select multiple>${three}</select>`, '<select multiple></select>', `<select size=2>${three}</select>`, `<select size=1 multiple>${three}</select>`,
+    `<select size=10>${three}</select>`, `<select size=3>${groups}</select>`, `<select multiple disabled>${three}</select>`,
+    `<select multiple style="width: 200px">${three}</select>`, `<select multiple style="height: 40px">${three}</select>`,
+    `<select multiple style="height: auto; width: 100%">${three}</select>`, `<select multiple class=padded>${three}</select>`,
+    `<select multiple class=big>${three}</select>`, `<select multiple class=flat>${three}</select>`,
+    `<select multiple style="appearance: none">${three}</select>`, `<select multiple style="font-size: 20px">${three}</select>`,
+    `<select multiple style="overflow: hidden">${three}</select>`, `<select multiple style="overflow: visible">${three}</select>`,
+    `<select multiple style="display: block">${three}</select>`, `<select multiple style="display: flex">${three}</select>`,
+    `<select multiple dir=rtl>${three}</select>`, `<select multiple><div>text</div>${three}<hr><option hidden>hidden<option style="display: none">none<option>last</select>`,
+    `<select multiple><option></option><option>   a   b  </option><option label="">x</select>`,
+    `<select multiple size=5 style="padding: 3px 7px; border: 2px solid">${three}</select>`,
+    `<select multiple style="max-width: 40px">${three}</select>`, `<select multiple style="line-height: 50px">${three}</select>`,
+    `<select multiple style="text-transform: uppercase; letter-spacing: 2px">${three}</select>`,
+    `<select multiple style="vertical-align: baseline">${three}</select>`,
+  ];
+  for (const text of all) {
+    const row = document.createElement('div');
+    row.innerHTML = text + '<b>x</b>';
+    document.body.append(row);
+    const [field, mark] = row.children;
+    const around = row.getBoundingClientRect(), own = field.getBoundingClientRect();
+    const of = (one, from) => { const at = one.getBoundingClientRect(); return [at.x - from.x, at.y - from.y, at.width, at.height].map(n => +n.toFixed(2)).join(); };
+    print(text, of(field, around), 'mark', of(mark, around), 'row', around.height, 'inside', field.clientWidth, field.clientHeight, field.scrollWidth, field.scrollHeight);
+    print('in it', ...[...field.querySelectorAll('option, optgroup, div, hr')].map(one => one.localName + ' ' + of(one, own)));
+  }
+  const [first] = document.querySelectorAll('select');
+  for (const one of [first, first.options[0], first.options[1], first.options[2], document.querySelector('select[disabled]').options[1], document.querySelector('optgroup')]) {
+    const style = getComputedStyle(one);
+    print(one.localName, ...['display', 'overflow-x', 'overflow-y', 'vertical-align', 'white-space', 'background-color', 'color', 'border', 'border-radius', 'padding', 'min-height', 'line-height', 'font-weight', 'appearance', 'box-sizing', 'cursor', 'align-items'].map(name => name + ' ' + style.getPropertyValue(name) + ';'));
+  }
+  const list = document.createElement('select');
+  list.innerHTML = three;
+  document.body.append(list);
+  const say = () => print(list.offsetWidth, list.offsetHeight, getComputedStyle(list).overflowY, getComputedStyle(list.options[1]).backgroundColor, list.selectedIndex);
+  say(); list.size = 3; say(); list.multiple = true; list.removeAttribute('size'); say(); list.size = 1; say(); list.options[0].selected = true; say();
+  list.options[1].label = 'a longer label'; list.size = 5; say();
+  for (const [type, look] of [['button', 'auto'], ['submit', 'auto'], ['submit', 'none'], ['reset', 'auto']]) {
+    const field = document.createElement('input');
+    [field.type, field.value, field.style.appearance, field.style.lineHeight, field.style.fontFamily] = [type, 'x', look, '60px', 'Ahem'];
+    document.body.append(field);
+    print(type, look, field.offsetHeight, getComputedStyle(field).lineHeight);
+    field.style.background = 'red';
+    print('with a ground', field.offsetHeight, getComputedStyle(field).lineHeight);
+  }
+  for (const look of ['auto', 'none']) {
+    [list.size, list.multiple, list.style.appearance, list.style.lineHeight] = [1, false, look, '60px'];
+    print(look, list.offsetHeight, getComputedStyle(list).lineHeight);
+    list.style.background = 'red';
+    print('with a ground', list.offsetHeight, getComputedStyle(list).lineHeight);
+  }
+  first.scrollTop = 1000; print(first.scrollTop);
+  document.querySelectorAll('select')[2].scrollTop = 1000; print(document.querySelectorAll('select')[2].scrollTop);
+</script>

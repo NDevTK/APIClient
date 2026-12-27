@@ -10,7 +10,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
 use crate::named;
 use crate::platform;
-use crate::root;
+use crate::root::{self, Root};
 use crate::tasks;
 use crate::visit::{self, Happened};
 use crate::window;
@@ -140,21 +140,77 @@ fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value
     made
 }
 
-/// The area that the window whose realm runs has with others.
+/// The area that the window whose realm runs has with others, once one was made.
+fn known_of_window(interpreter: &Interpreter<'_>, mem: &Mem, kind: Kind) -> Option<Ref<Area>> {
+    let root = root::own(interpreter, mem);
+    match kind {
+        Kind::Local => mem.get(mem.get(root).partition).local.some(),
+        Kind::Session => session_of(mem, root),
+    }
+}
+
+/// The `sessionStorage` that the documents of a tree have, whose tab may have other trees that have it too.
+fn session_of(mem: &Mem, root: Ref<Root>) -> Option<Ref<Area>> {
+    let of = mem.get(root);
+    let tab = frames::value(frames::outermost_of(mem, of.frame));
+    let all = *mem.get(of.partition).sessions;
+    let mut places = (0..all.len()).step_by(2);
+    let at = places.find(|at| all.get(mem, *at) == Some(tab))?;
+    let area = all.get(mem, at + 1)?.as_handle::<{ tag::STATE }, _>();
+    Some(area.expect("the area of a tab"))
+}
+
 fn of_window(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Ref<Area> {
-    let of = root::partition(interpreter, mem);
-    if let Some(kept) = mem.get(of).areas[kind as usize].some() {
-        return kept;
+    if let Some(known) = known_of_window(interpreter, mem, kind) {
+        return known;
     }
     let (items, absent) = (Map::new(mem), Map::new(mem));
     let (r, new) = mem.make::<Area>(0);
     (new.kind, new.items, new.absent) = (kind as u16, items, absent);
-    mem.edit(of).areas[kind as usize] = r;
+    let root = root::own(interpreter, mem);
+    let of = mem.get(root).partition;
+    match kind {
+        Kind::Local => mem.edit(of).local = r,
+        Kind::Session => {
+            let tab = frames::value(frames::outermost_of(mem, mem.get(root).frame));
+            let all = std::mem::take(&mut mem.edit(of).sessions);
+            let all = all.extend(mem, [tab, Value::handle::<{ tag::STATE }, _>(r)]);
+            mem.edit(of).sessions = all;
+        }
+    }
     r
 }
 
-/// Gives an area what the visit finds in it. Before any script runs.
+/// §12.2.2 the `sessionStorage` of a new tab, which the window whose realm runs is in, is a copy of that of the opener's.
+pub fn copies(interpreter: &Interpreter<'_>, mem: &mut Mem, opener: Ref<Root>) {
+    if mem.get(opener).partition != root::partition(interpreter, mem) {
+        return;
+    }
+    let Some(from) = session_of(mem, opener) else {
+        return;
+    };
+    let to = of_window(interpreter, mem, Kind::Session);
+    let Area {
+        size, is_cleared, ..
+    } = *mem.get(from);
+    let of = mem.edit(to);
+    (of.size, of.is_cleared) = (size, is_cleared);
+    let maps = |mem: &Mem, of: Ref<Area>| [mem.get(of).items, mem.get(of).absent];
+    let store = interpreter.store;
+    for (from, to) in maps(mem, from).into_iter().zip(maps(mem, to)) {
+        let all = (0..mem.get(from).end()).filter_map(|i| Map::entry(mem, from, i));
+        for entry in Vec::from_iter(all) {
+            Map::add(store, mem, to, entry.key, entry.value, entry.beside);
+        }
+    }
+}
+
+/// Gives an area what the visit finds in it, before any script of its document runs. What the documents have of it that are there is what they
+/// wrote by now.
 pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind, items: &[(&str, &str)]) {
+    if known_of_window(interpreter, mem, kind).is_some() {
+        return;
+    }
     let (of, store) = (of_window(interpreter, mem, kind), interpreter.store);
     for (key, value) in items {
         let (key, value) = (store.name(key), text::of_str(mem, value));
@@ -167,6 +223,10 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind, items: &[(
 
 /// HTML §12.2.1 "broadcast" as the other documents see it: the item is what another wrote, and the event `storage` says so. `by`:
 /// whose address the event has, or none where nobody is told.
+///
+/// Residual. Not covered: an item that a document here wrote while the news of another's was on its way, which the store has last. The next diff
+/// builds: how many of the page's own writes the news has in it, as `Changed::Cookies` says it. Absence shows as: two tabs that write one key at
+/// once and find each the other's value from then on.
 pub fn changed(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -191,6 +251,11 @@ pub fn changed(
         let changed = [name, old.unwrap_or(Value::NULL), new.unwrap_or(Value::NULL)];
         let by = text::of_str(mem, by);
         hears(interpreter, mem, kind, changed, by);
+        for realm in sharing(interpreter, mem, kind) {
+            frames::within(interpreter, mem, realm, |interpreter, mem| {
+                hears(interpreter, mem, kind, changed, by);
+            });
+        }
     }
 }
 
@@ -209,7 +274,7 @@ fn tells(
     };
     let own = match is_its(&interpreter.realm) {
         true => None,
-        false => sharing(interpreter, mem).into_iter().find(is_its),
+        false => sharing(interpreter, mem, kind).into_iter().find(is_its),
     };
     // One whose document is gone writes as who has it.
     let own = own.unwrap_or(interpreter.realm);
@@ -221,13 +286,15 @@ fn tells(
     });
 }
 
-/// The windows here but for the one that runs that have its areas.
-fn sharing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Realm>> {
-    let own = root::partition(interpreter, mem);
-    let of = |realm| {
-        mem.get(mem.get(window::of_realm(mem, realm)).root)
-            .partition
+/// The windows here but for the one that runs that have its area.
+fn sharing(interpreter: &Interpreter<'_>, mem: &Mem, kind: Kind) -> Vec<Ref<Realm>> {
+    let of = |root: Ref<Root>| {
+        let of = mem.get(root);
+        let tab = (kind == Kind::Session).then(|| frames::outermost_of(mem, of.frame));
+        (of.partition, tab)
     };
+    let own = of(root::own(interpreter, mem));
+    let of = |realm| of(mem.get(window::of_realm(mem, realm)).root);
     let mut all = frames::roots(interpreter, mem);
     all.extend(frames::all(interpreter, mem));
     all.retain(|frame| frames::is_alive(mem, *frame));
@@ -239,7 +306,7 @@ fn sharing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Realm>> {
 /// §12.2.1 "broadcast" to the documents here that have the area too: the item of the key had the first value and has the second, or all are
 /// gone where the key is null.
 fn broadcast(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind, changed: [Value; 3]) {
-    let others = sharing(interpreter, mem);
+    let others = sharing(interpreter, mem, kind);
     let by = window::visited_value(interpreter, mem, "location.href");
     for realm in others {
         frames::within(interpreter, mem, realm, |interpreter, mem| {

@@ -12,7 +12,7 @@ use apiclient_net::Header;
 use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
-use csp::sandbox::{Flags, both};
+use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use mime_sniff::Comes;
 use url::Url;
@@ -34,8 +34,8 @@ pub struct Around {
     pub window: Navigable,
     /// The origins of the documents around it, the innermost first.
     pub origins: Arc<[Origin]>,
-    /// The words that all sandboxes around it allow, or none where it is in none.
-    pub sandbox: Option<String>,
+    /// What all sandboxes around it forbid.
+    pub sandbox: Flags,
     /// §7.3.1 "target name".
     pub name: String,
     /// The origin that 'self' is in the policies that the document has from the one around it, or empty where it has its own.
@@ -111,6 +111,8 @@ pub struct Container<'a> {
     pub page: PageId,
     /// The document that asks, which is of the origin of the one that has the container.
     pub record: &'a DocumentRecord,
+    /// What a sandbox forbids the outermost document that this one is in. What is between that and the frame is in what the renderer says.
+    pub sandbox: Flags,
     /// What is around the outermost document of the page that this one is in, where a frame shows that.
     pub around: Option<&'a Around>,
     /// The origins of that document and of those around it, the innermost first.
@@ -164,13 +166,13 @@ impl Going {
 impl Container<'_> {
     /// What stands around the document that this request led to.
     fn holds(&self, request: Request, frame: &FrameOf) -> Around {
-        let sandbox = self.around.and_then(|of| of.sandbox.as_deref());
+        let own = Flags::held(frame.sandbox);
         Around {
             page: self.page,
             request,
             window: frame.window,
             origins: self.origins.clone(),
-            sandbox: both(sandbox, frame.sandbox.as_deref()),
+            sandbox: own.with(self.sandbox),
             name: frame.name.to_string(),
             own: String::new(),
         }
@@ -191,16 +193,8 @@ impl Container<'_> {
         let url = response.url_list.last().expect("it has one").clone();
         let url = Url::parse(&url, None).expect("the zone asked for it");
         let policies = visit::policies(&response.headers);
-        let is_enforced = |of: &&(bool, String)| of.0;
-        let enforced = policies.iter().filter(is_enforced);
-        let enforced = enforced.flat_map(|(_, header)| csp::split(header));
-        for own in enforced
-            .filter_map(csp::Policy::parse)
-            .filter_map(|of| of.sandbox())
-        {
-            around.sandbox = both(around.sandbox.as_deref(), Some(&own));
-        }
-        let is_alone = Flags::of(around.sandbox.as_deref()).is_alone();
+        around.sandbox = around.sandbox.with(visit::sandbox(&policies));
+        let is_alone = around.sandbox.is_alone();
         let own = origin_of_url(&url);
         if !is_alone && own == self.record.origin {
             return Came::Near(Outcome::Response(response));
@@ -260,7 +254,7 @@ impl Container<'_> {
             String::new()
         };
         // §7.3.2.1 "determine the origin": that of who sent the frame there.
-        let origin = match is_blank && !Flags::of(around.sandbox.as_deref()).is_alone() {
+        let origin = match is_blank && !around.sandbox.is_alone() {
             true => by.origin.clone(),
             false => Origin::Opaque(opaque),
         };
@@ -297,6 +291,7 @@ impl Container<'_> {
             true => stated_policy(&response.headers).unwrap_or_default(),
             false => self.record.referrer_policy,
         };
+        let sandbox = around.sandbox;
         let is_alone = matches!(origin, Origin::Opaque(_));
         let is_cross_site = self.is_cross_site || is_alone || site_of_origin(&origin) != top;
         // No response brought what the address itself has.
@@ -306,7 +301,7 @@ impl Container<'_> {
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
-            is_apart: false,
+            opener_policy: crate::opener_policy::Policy::UnsafeNone,
             record: DocumentRecord {
                 name: self.record.name.clone(),
                 url: response.url_list.last().expect("it has one").clone(),
@@ -318,6 +313,7 @@ impl Container<'_> {
                 },
                 is_worker: false,
                 is_cross_site,
+                sandbox,
             },
             computed_type: response.computed_type,
             body: response.body,
@@ -341,16 +337,11 @@ impl TryFrom<&Framed> for Within {
         let origins = of.around.origins.iter();
         let origins = origins.map(|origin| Str::new(shown(origin)));
         let around: Option<Vec<_>> = origins.collect();
-        let sandbox = of.around.sandbox.as_deref().map(Str::new);
         Ok(Within {
             around: List::new(around.ok_or(())?).ok_or(())?,
             // Whoever begins the document has them.
             windows: List::new(Vec::new()).ok_or(())?,
-            others: List::new(Vec::new()).ok_or(())?,
-            sandbox: match sandbox {
-                Some(words) => Some(words.ok_or(())?),
-                None => None,
-            },
+            sandbox: of.around.sandbox.into(),
             is_cross_site: of.document.record.is_cross_site,
             site: Str::new(&of.top_level_site[..]).ok_or(())?,
             base: Str::new(&of.base[..]).ok_or(())?,

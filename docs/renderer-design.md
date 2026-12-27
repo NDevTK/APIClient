@@ -376,6 +376,14 @@ another process:
 
 None of these is a synchronous read of the other side, so none is a suspend point. A `javascript:` address never crosses.
 
+**Windows that a page opens.** Such a window is that of a tab, and the tabs that one opened the other of are one group (HTML 7.3.2.3): their trees
+are in reach of each other by the same copies, names and messages, and all documents of one origin in the group are in one renderer. The one that
+opens a window has it at once, with an `about:blank` that is its own, by a number that it gives it. The zone makes a tab of it where the person
+just did something in that document, and else says that it is gone; the renderer goes by the same rule. The first document that a tab shows, and
+each that comes into it, leaves the group where its `Cross-Origin-Opener-Policy` says so, and is closed for the others. `opener`, its loss, and
+who may close a window and have it go are the zone's to judge as Chromium does (`LocalFrame::CanNavigate`, `DOMWindow::Close`). A tab has its own
+session storage, which begins as that of the opener's.
+
 A change of the tree goes to every renderer of the page, so the zone keeps for each of them what it has not sent by navigable and not by
 change: a later one takes the place of the one that waits. What waits is never more than the tree, however often a page changes it.
 
@@ -418,6 +426,13 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
   act beside these to the frame itself while the container is busy; and from a press to its release all to the document that had the press.
 - One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
   the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
+
+**What a control drops down.** The renderer of a field draws its list as a document of its own beside the page, as Blink does with its page
+popup, and asks the zone to show it (`Did::Picks`, with the field's sides in its document and the size). The zone does so only for a document in
+which the person did something in the last five seconds, one in a window, and lays it below the field or above it: within the part of the
+window that pages have, over the frames of other documents, and never over the browser's own bar. While it is there it takes the pointer, and a
+press beside it, a turn of the wheel, the focus going elsewhere or the end of its document closes it. The keys stay with the field. What the
+person chose reaches the page in the field's renderer alone, and is an input of the path as every act is.
 
 **Time.**
 
@@ -641,9 +656,17 @@ a point, is charged by the question.
 
 **The display list** is made in the order of CSS 2 Appendix E and css-position-4 §Painting Order: rectangles, rounded rectangles,
 paths, runs of glyphs, pictures and shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as
-Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. The list of a
-fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
-while the page runs on.
+Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. It names no record, so another
+thread reads it while the page runs on.
+
+The list is made of parts, each of the items of one place in the trees, as Blink's paint chunks are: a box itself, the lines of a box
+between two boxes in them, or a drawing. A part is found again by all that it was painted from: the box's style and its fragment, for
+lines and drawings the stamp of their element, which is another behind each change that reaches something in it (`Boxes::stamp`), and
+for a drawing the stamps of what it names besides. All boxes, or all lines, of a span of blocks in a row are one part as well, found
+by the span, which the walk over the boxes makes anew where the stamp of its box is another. So a hover paints the link's lines, and
+the others are put there as they are. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
+asserts paints each part anew all the same and ends where the two differ. Two lists are compared by their parts, and of a tile that
+was drawn only the rectangle is drawn again in which something differs.
 
 **The rasterizer**, `raster/` at the top of the repository, without dependencies, takes such a list and
 draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it

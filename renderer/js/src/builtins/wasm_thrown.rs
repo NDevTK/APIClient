@@ -71,10 +71,8 @@ pub fn construct_tag(s: &mut Step<'_, '_>) -> Next {
                 return wrong(s, NAME, &why);
             };
             let types = s.object(TYPES);
-            let list = s.interpreter.list_of(s.mem, types);
-            let list = list.push(s.mem, Value::int(of.number().into()));
-            let types = s.array(list);
-            s.set(TYPES, types);
+            let of = Value::int(of.number() as i32);
+            s.interpreter.push(s.mem, types, of);
             s.set_number(INDEX, index + 1.0);
             s.to(4)
         }
@@ -83,13 +81,13 @@ pub fn construct_tag(s: &mut Step<'_, '_>) -> Next {
             let types = s.interpreter.list_of(s.mem, s.object(TYPES));
             let types = types.iter(s.mem).map(|of| {
                 let of = of.as_int().expect("a type's number");
-                Type::of_number(of as u16)
+                Type::of_number(of as u32)
             });
             let signature = Signature {
                 params: types.collect(),
                 results: [].into(),
             };
-            let signature = s.interpreter.store.wasm.signature(&signature);
+            let signature = s.interpreter.store.wasm.types.of_signature(&signature);
             let r = Tag::new(s.mem, signature);
             Next::Return(wasm::object_under(s, Tag::value(r), Class::WasmTag, above))
         }
@@ -149,7 +147,7 @@ pub fn construct_exception(s: &mut Step<'_, '_>) -> Next {
             let v = s.at(NOW);
             let why = match of {
                 Type::V128 => Err("Invalid type v128"),
-                Type::Ref(..) => wasm::reference(s.mem, of, v).map(|_| ()),
+                Type::Ref(..) => wasm::reference(s.mem, &store.wasm.types, of, v).map(|_| ()),
                 _ => Ok(()),
             };
             if let Err(why) = why {
@@ -221,12 +219,8 @@ pub fn argument_of(s: &mut Step<'_, '_>) -> Next {
         return s.convert(Unary::Number, B, 1);
     }
     let index = need!(enforce(s, B, NAME, "Index"));
-    let Exception {
-        tag: of,
-        numbers,
-        references,
-        ..
-    } = *s.mem.get(r);
+    let of = s.mem.get(r);
+    let (numbers, references, of) = (*of.numbers, *of.references, of.tag);
     if !Tag::is(s.mem, of, Tag::at(tag)) {
         let why = "First argument does not match the exception tag";
         return wrong(s, NAME, why);
@@ -236,7 +230,7 @@ pub fn argument_of(s: &mut Step<'_, '_>) -> Next {
         return too_far(s, NAME, "Index out of range");
     };
     if !of.is_open() {
-        return wrong(s, NAME, &format!("Invalid type {}", of.name()));
+        return wrong(s, NAME, &format!("Invalid type {}", of.name(&[])));
     }
     let number = numbers.get(s.mem, at).unwrap_or(0);
     let reference = references.get(s.mem, at).unwrap_or(Value::NULL);

@@ -679,7 +679,7 @@ fn zip(s: &mut Step<'_, '_>, keyed: bool) -> Next {
         }
         // Each property of `zipKeyed`, in the order of the keys.
         10 => {
-            let keys = s.mem.get(s.row(KEYS)).cells;
+            let keys = *s.mem.get(s.row(KEYS)).cells;
             let at = s.number(AT) as u32;
             let Some(key) = keys.get(s.mem, at) else {
                 s.set(AT, Value::int(0));
@@ -696,7 +696,7 @@ fn zip(s: &mut Step<'_, '_>, keyed: bool) -> Next {
             if !shown {
                 return s.to(14);
             }
-            let keys = s.mem.get(s.row(KEYS)).cells;
+            let keys = *s.mem.get(s.row(KEYS)).cells;
             let key = keys.get(s.mem, s.number(AT) as u32).expect("a key");
             s.get(of, Key::from_kept(key), NOW, 12)
         }
@@ -714,7 +714,7 @@ fn zip(s: &mut Step<'_, '_>, keyed: bool) -> Next {
         14 => {
             // A key without an iterable is none of the result's.
             let row = s.row(KEYS);
-            let (cells, at) = (s.mem.get(row).cells, s.number(AT) as u32);
+            let (cells, at) = (*s.mem.get(row).cells, s.number(AT) as u32);
             let left: Vec<Value> = (0..cells.len())
                 .filter(|i| *i != at)
                 .filter_map(|i| cells.get(s.mem, i))
@@ -767,7 +767,7 @@ fn zip(s: &mut Step<'_, '_>, keyed: bool) -> Next {
             s.to(22)
         }
         25 => {
-            let keys = s.mem.get(s.row(KEYS)).cells;
+            let keys = *s.mem.get(s.row(KEYS)).cells;
             let Some(key) = keys.get(s.mem, s.number(AT) as u32) else {
                 return s.to(29);
             };
@@ -803,7 +803,7 @@ fn zip(s: &mut Step<'_, '_>, keyed: bool) -> Next {
 
 /// Adds an iterator that `flattenable` gave.
 fn add(s: &mut Step<'_, '_>, row: usize, from: usize) {
-    let cells = s.mem.get(s.row(from)).cells;
+    let cells = *s.mem.get(s.row(from)).cells;
     let (iterator, next) = (cells.get(s.mem, 0), cells.get(s.mem, 1));
     let row = s.row(row);
     for v in [iterator, next, Some(Value::UNDEFINED)] {
@@ -813,7 +813,7 @@ fn add(s: &mut Step<'_, '_>, row: usize, from: usize) {
 
 fn pad(s: &mut Step<'_, '_>, row: usize, at: usize, v: Value) {
     let i = s.number(at);
-    let cells = s.mem.get(s.row(row)).cells;
+    let cells = *s.mem.get(s.row(row)).cells;
     cells.set(s.mem, i as u32 * 3 + 2, v);
     s.set_number(at, i + 1.0);
 }
@@ -839,7 +839,7 @@ pub fn close_all(s: &mut Step<'_, '_>) -> Next {
                 };
             }
             s.set_number(C, at);
-            let cells = s.mem.get(s.row(A)).cells;
+            let cells = *s.mem.get(s.row(A)).cells;
             let iterator = cells.get(s.mem, at as u32 * 3).expect("three for each");
             if iterator == Value::HOLE {
                 return Next::More;
@@ -982,7 +982,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             }
         }
         21 => {
-            let cells = s.mem.get(s.row(ANSWER)).cells;
+            let cells = *s.mem.get(s.row(ANSWER)).cells;
             let parts = [0, 1].map(|i| cells.get(s.mem, i).expect("the iterator and its next"));
             let object = s.mem.edit(r);
             object.set_own_cell(INNER, parts[0]);
@@ -1005,7 +1005,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
         }
         // The next iterable of `concat`.
         30 => {
-            let items = s.mem.get(Row::at(inner[0])).cells;
+            let items = *s.mem.get(Row::at(inner[0])).cells;
             let at = count.as_number().expect("a count") as u32;
             let Some((v, method)) = items.get(s.mem, at).zip(items.get(s.mem, at + 1)) else {
                 return finish(s, Value::UNDEFINED, true);
@@ -1040,7 +1040,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             s.to(41)
         }
         41 => {
-            let of = s.mem.get(Row::at(inner[0])).cells;
+            let of = *s.mem.get(Row::at(inner[0])).cells;
             let at = s.number(AT) as u32 * 3;
             if at >= of.len() {
                 return s.to(45);
@@ -1057,7 +1057,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::StepIterator, [part[0], part[1]], VALUE, 42)
         }
         42 => {
-            let of = s.mem.get(Row::at(inner[0])).cells;
+            let of = *s.mem.get(Row::at(inner[0])).cells;
             let at = s.number(AT) as u32;
             let mode = count.as_int().expect("a mode");
             let v = s.at(VALUE);
@@ -1090,7 +1090,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
         }
         // The first of `strict` has ended: every other has to end now.
         43 => {
-            let of = s.mem.get(Row::at(inner[0])).cells;
+            let of = *s.mem.get(Row::at(inner[0])).cells;
             let at = s.number(AT) as u32 * 3;
             if at >= of.len() {
                 return finish(s, Value::UNDEFINED, true);
@@ -1103,18 +1103,22 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             if s.at(VALUE) != Value::HOLE {
                 return uneven(s, inner[0]);
             }
-            let of = s.mem.get(Row::at(inner[0])).cells;
+            let of = *s.mem.get(Row::at(inner[0])).cells;
             let at = s.number(AT);
             of.set(s.mem, at as u32 * 3, Value::HOLE);
             s.set_number(AT, at + 1.0);
             s.to(43)
         }
         45 => {
-            let values = s.mem.get(s.row(VALUES)).cells;
+            let row = s.row(VALUES);
+            let values = *s.mem.get(row).cells;
             let v = match part(s, FUNCTION) {
-                Value::HOLE => s.array(values),
+                Value::HOLE => {
+                    let values = std::mem::take(&mut s.mem.edit(row).cells);
+                    s.array(values)
+                }
                 keys => {
-                    let keys = s.mem.get(Row::at(keys)).cells;
+                    let keys = *s.mem.get(Row::at(keys)).cells;
                     let made = s.interpreter.new_object(s.mem, Ref::NONE);
                     for i in 0..keys.len() {
                         let key = Key::from_kept(keys.get(s.mem, i).expect("a key"));
@@ -1134,7 +1138,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             match stage {
                 91 => s.run(Machine::CloseIterator, [source[0], Value::TRUE], ANSWER, 95),
                 92 => {
-                    let of = s.mem.get(Row::at(inner[0])).cells;
+                    let of = *s.mem.get(Row::at(inner[0])).cells;
                     of.set(s.mem, s.number(AT) as u32 * 3, Value::HOLE);
                     s.run(Machine::CloseAll, [inner[0], Value::TRUE], ANSWER, 95)
                 }

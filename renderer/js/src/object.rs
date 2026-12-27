@@ -3,7 +3,7 @@
 use crate::map::Map;
 use crate::spot::Spot;
 use crate::store::{DICTIONARY, ShapeId, Store};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 
 record! {
     /// ECMAScript §10.1 Ordinary Object Internal Methods and Internal Slots: every object of script. The shape says which
@@ -198,6 +198,8 @@ classes! {
     WasmGlobal = 1,
     WasmTag = 1,
     WasmException = 1,
+    /// WebAssembly JavaScript Interface §5.10 "WebAssembly GC objects": the structure or the array.
+    WasmObject = 1,
     /// Temporal: what `temporal::state::Is` is made of.
     TemporalInstant = 2,
     TemporalDate = 2,
@@ -432,7 +434,7 @@ impl Object {
 
     /// What its cells hold, those of its properties and of its class.
     pub fn values<'m>(&'m self, mem: &'m Mem) -> impl Iterator<Item = Value> + 'm {
-        let more = self.more().map(|more| mem.get(more).cells);
+        let more = self.more().map(|more| *mem.get(more).cells);
         let more = more.into_iter();
         let more = more.flat_map(move |of| (0..of.len()).filter_map(move |i| of.get(mem, i)));
         (0..).map_while(|i| self.near(i)).chain(more)
@@ -443,7 +445,7 @@ impl Object {
         let Some(more) = self.more() else {
             return Value::HOLE;
         };
-        let cells = mem.get(more).cells;
+        let cells = *mem.get(more).cells;
         cells
             .get(mem, index - self.direct() as u32)
             .unwrap_or(Value::HOLE)
@@ -483,7 +485,7 @@ impl Object {
     #[cold]
     fn set_far(mem: &mut Mem, r: Ref<Object>, index: u32, value: Value) {
         let more = Self::make_more(mem, r);
-        let mut cells = mem.get(more).cells;
+        let mut cells = std::mem::take(&mut mem.edit(more).cells);
         let index = index - mem.get(r).direct() as u32;
         while cells.len() <= index {
             cells = cells.push(mem, Value::HOLE);
@@ -542,7 +544,7 @@ impl Row {
     }
 
     pub fn push(mem: &mut Mem, r: Ref<Row>, value: Value) {
-        let cells = mem.get(r).cells.push(mem, value);
+        let cells = std::mem::take(&mut mem.edit(r).cells).push(mem, value);
         mem.edit(r).cells = cells;
     }
 }
@@ -585,7 +587,7 @@ impl Environment {
         let outer = from.outer;
         cells[..count].copy_from_slice(&from.cells);
         if count > Self::NEAR {
-            let from = mem.get(Row::at(cells[Self::NEAR])).cells;
+            let from = *mem.get(Row::at(cells[Self::NEAR])).cells;
             let mut far = List::with_room(mem, from.len());
             for i in 0..from.len() {
                 let value = from.get(mem, i).unwrap_or_default();
@@ -622,8 +624,8 @@ impl Environment {
     }
 
     #[cold]
-    fn far(mem: &Mem, r: Ref<Environment>) -> (List, Ref<Row>) {
+    fn far(mem: &Mem, r: Ref<Environment>) -> (Cells, Ref<Row>) {
         let row = Row::at(mem.get(r).cells[Self::NEAR]);
-        (mem.get(row).cells, row)
+        (*mem.get(row).cells, row)
     }
 }
