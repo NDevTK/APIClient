@@ -246,7 +246,7 @@ impl Drawings {
         let mut painting = Painting::default();
         loop {
             let work = &mut Work::new(u32::MAX);
-            if let Poll::Ready(done) = pages.paint(world, &mut painting, &self.faces, work) {
+            if let Poll::Ready(done) = pages.paint(world, 0, &mut painting, &self.faces, work) {
                 return done.map(|picture| picture.painted.list);
             }
         }

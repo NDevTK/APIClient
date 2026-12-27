@@ -74,7 +74,7 @@ p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); docume
     let mut height = 0;
     loop {
         let waits = page.turn(10_000);
-        if let Some((_, Shown::Page(picture))) = page.paint(100) {
+        if let Some((_, _, Shown::Page(picture))) = page.paint(100) {
             height = picture.size[1];
         }
         let asks = faces.table().asks();

@@ -1,21 +1,21 @@
 //! What of a picture moves in the window together, from its own tiles, which the window puts together (docs/renderer-design.md §12). What is
 //! fixed in the window (css-position-3 §2.1), what is in a box that scrolls, and an element whose transform or opacity an animation changes
 //! have a layer of their own. What is painted behind something of another layer goes with its own below that, unless the two may lie over
-//! each other, as in Blink's PaintArtifactCompositor.
+//! each other, as in Blink's PaintArtifactCompositor. The box of a frame whose document another renderer has is a layer of its own as well.
 //!
 //! What takes more of the window than a frame may is drawn with fewer: without the animations, then without the boxes that scroll, and then as
 //! one picture with all that is below it, which stands still and is drawn again as the page is scrolled.
 //!
 //! Residual. Not covered: a group with an opacity that has some of two layers, which goes with what is first in it; a box that sticks, which the
-//! window does not move; and a box that scrolls in a transform, in such a group, or in a round box that cuts it off. The next diff builds:
-//! a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is scrolled whose scripts keep it from
-//! drawing.
+//! window does not move; a box that scrolls in a transform, in such a group, or in a round box that cuts it off; and a frame of another renderer
+//! in such a group. The next diff builds: a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is
+//! scrolled whose scripts keep it from drawing.
 
 use apiclient_messages::picture::{
     Area, COVERED, FILTERED, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
 };
 use raster::filter::Filter;
-use raster::list::{Item, List, Node, Shape};
+use raster::list::{Item, List, Node, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_solver::ScrollArea;
@@ -30,6 +30,8 @@ pub struct Layer {
     pub backdrop: Option<u32>,
     /// The group whose opacity is the layer's, which the list has at 1.
     pub fades: Option<u32>,
+    /// The number of the picture that it shows, where that is another renderer's: it has one item, `Paint::Place`.
+    pub shows: Option<u32>,
 }
 
 /// A box that scrolls with layers of its own.
@@ -57,6 +59,9 @@ pub struct Layers {
 /// How many animations have a layer at most, each of which may be anywhere in the window. A placeholder, measured on no real site: what is
 /// beyond them is drawn with what is below it.
 const ANIMATED: usize = 4;
+
+/// How many frames show pictures of other renderers at most. A placeholder as `ANIMATED` is: those beyond them are empty.
+const EMBEDS: usize = 20;
 
 /// What a picture says of what moves in it. The numbers are those of transforms and groups.
 #[derive(Clone, Copy)]
@@ -92,6 +97,8 @@ struct Run {
     root: Node,
     /// Where it may be on the page, or none for anywhere.
     around: Option<Rect>,
+    /// See `Layer`.
+    shows: Option<u32>,
 }
 
 struct Making {
@@ -122,7 +129,10 @@ impl Making {
     }
 
     /// How many pixels it covers in a window at most.
-    fn covers(&self, scrollers: &[Scroller], window: [u32; 2]) -> u64 {
+    fn covers(&self, list: &List, scrollers: &[Scroller], window: [u32; 2]) -> u64 {
+        if self.layer.shows.is_some() {
+            return covers_as(&list.items[self.layer.items.start], window);
+        }
         let all = self.around.as_ref().map(|all| {
             let one = all.iter().copied().reduce(|one, more| one.with(more));
             let one = one.unwrap_or_default();
@@ -143,6 +153,16 @@ impl Making {
             _ => true,
         }
     }
+}
+
+/// How many pixels the picture in the box of a frame covers in a window at most.
+fn covers_as(item: &Item, window: [u32; 2]) -> u64 {
+    let Shape::Rect(of) = &item.shape else {
+        return u64::MAX;
+    };
+    let sides = [of.right - of.left, of.bottom - of.top];
+    let sides = [0, 1].map(|axis: usize| u64::from(window[axis]).min(sides[axis].max(0.0) as u64));
+    sides[0] * sides[1]
 }
 
 /// A rectangle as the window has it.
@@ -341,6 +361,14 @@ pub fn layers(
     for group in made.all.iter().filter_map(|layer| layer.fades) {
         list.groups[group as usize].opacity = 1.0;
     }
+    for layer in made.all.iter().filter(|layer| layer.shows.is_none()) {
+        // Nothing is seen of a picture that has no layer.
+        for at in layer.items.clone() {
+            if let Paint::Place(_) = list.items[at].paint {
+                list.items[at].paint = Paint::Color([0; 4]);
+            }
+        }
+    }
     made
 }
 
@@ -381,6 +409,7 @@ fn layered(
             // All of a group goes with what is first in it.
             Some(last) if root.is_some() && last.root == root => {
                 last.items.end = number + 1;
+                last.shows = None;
                 last.around = last.around.zip(around).map(|(a, b)| a.with(b));
             }
             _ => runs.push(Run {
@@ -388,6 +417,10 @@ fn layered(
                 kind,
                 root,
                 around,
+                shows: match item.paint {
+                    Paint::Place(of) => Some(of),
+                    _ => None,
+                },
             }),
         }
     }
@@ -400,23 +433,37 @@ fn layered(
         })
     };
     // Its opacity is the window's where nothing but that makes a group of it.
-    let fades = |run: &Run| {
-        let at = run.kind.1?;
-        let [_, group] = of.moving[at];
-        let own = &list.groups[group.filter(|_| group == run.root)? as usize];
-        let is_plain = own.filters.is_none()
+    let is_plain = |group: &u32| {
+        let own = &list.groups[*group as usize];
+        own.filters.is_none()
             && own.backdrop.is_none()
             && !own.is_light
             && !own.begins_below
-            && own.mode == raster::mode::Mode::SrcOver;
-        group.filter(|_| is_plain)
+            && own.mode == raster::mode::Mode::SrcOver
     };
+    let fades = |run: &Run| {
+        let [_, group] = of.moving[run.kind.1?];
+        group.filter(|_| group == run.root).filter(is_plain)
+    };
+    // The picture of another renderer is in no group, or alone in one that the window fades.
+    let mut left = EMBEDS;
+    for run in runs.iter_mut().filter(|run| run.shows.is_some()) {
+        let is_alone = run
+            .root
+            .is_none_or(|root| is_plain(&root) && list.items[run.items.start].group == Some(root));
+        if !is_alone || left == 0 {
+            run.shows = None;
+            continue;
+        }
+        left -= 1;
+    }
     let making = |kind: &Kind, backdrop: Option<u32>, fades: Option<u32>| Making {
         layer: Layer {
             on: kind.0.clone(),
             items: 0..0,
             backdrop,
             fades,
+            shows: None,
         },
         kind: kind.clone(),
         runs: Vec::new(),
@@ -424,7 +471,8 @@ fn layered(
     };
     let window = u64::from(of.window[0]) * u64::from(of.window[1]);
     let covered = |all: &[Making]| {
-        let own = all.iter().map(|layer| layer.covers(&scrollers, of.window));
+        let own = all.iter();
+        let own = own.map(|layer| layer.covers(list, &scrollers, of.window));
         own.sum::<u64>()
     };
     let (mut is_flat, mut spent) = (false, 0);
@@ -433,11 +481,12 @@ fn layered(
         // What is below it is in the same picture where there is one layer that moves with it.
         let is_apart = all.len() > 1 || run.kind != all[0].kind;
         let backdrop = run.root.filter(|group| is_apart && has_backdrop(group));
-        if backdrop.is_none() {
+        if backdrop.is_none() && run.shows.is_none() {
             // The last one that it may lie over is below it, and one of its own kind above that has it.
             let mut place = None;
             for (at, of) in all.iter().enumerate().rev() {
-                if of.kind == run.kind && of.layer.backdrop.is_none() {
+                let is_open = of.layer.backdrop.is_none() && of.layer.shows.is_none();
+                if of.kind == run.kind && is_open {
                     place = Some(at);
                     break;
                 }
@@ -455,8 +504,13 @@ fn layered(
         let more = backdrop.map_or(0, |group| cost(list, group));
         let mut new = making(&run.kind, backdrop, fades(run));
         new.has(number, run);
+        if run.shows.is_some() {
+            new.layer.shows = run.shows;
+            new.layer.items = run.items.clone();
+            new.layer.fades = run.root;
+        }
         // Those that are there may each cover the window by what comes to them, but the first, which is the page.
-        let more_covered = covered(&all) + new.covers(&scrollers, of.window);
+        let more_covered = covered(&all) + new.covers(list, &scrollers, of.window);
         if all.len() == LAYERS as usize
             || more_covered > window * COVERED
             || backdrop.is_some_and(|of| !fits(of) || spent + more > FILTERED)
@@ -587,6 +641,7 @@ mod tests {
             items,
             backdrop: None,
             fades: None,
+            shows: None,
         };
         let on = |at| Ground::Scroller { at };
         assert_eq!(
@@ -698,6 +753,68 @@ mod tests {
         list.items[0].transform = None;
         let all = still(&list, 1);
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
+    }
+
+    /// The box of a frame of another renderer has a layer, alone in a group too, and else nothing is seen of it.
+    #[test]
+    fn a_frame_of_another_renderer_is_a_layer_of_its_own() {
+        let group = |filters| Group {
+            parent: None,
+            opacity: 0.5,
+            begins_below: false,
+            is_light: false,
+            filters,
+            backdrop: None,
+            mode: Mode::SrcOver,
+            clip: None,
+        };
+        let blurred = Filters {
+            transform: None,
+            steps: vec![Filter::Blur(1.0)],
+        };
+        let frame = |number, group| Item {
+            paint: Paint::Place(number),
+            ..item(None, group)
+        };
+        let mut list = List {
+            groups: vec![group(None), group(None), group(Some(Box::new(blurred)))],
+            items: vec![
+                item(None, None),
+                frame(5, None),
+                item(None, None),
+                frame(6, Some(0)),
+                frame(7, Some(1)),
+                item(None, Some(1)),
+                frame(8, Some(2)),
+            ]
+            .into(),
+            ..List::default()
+        };
+        let of = Moving {
+            window: [1000, 1000],
+            still: None,
+            areas: &[],
+            moving: &[],
+            stuck: &[],
+        };
+        let bounds = vec![None; list.items.len()];
+        let all = layers(&mut list, of, &bounds, |_, _| 0);
+        let seen = all
+            .all
+            .iter()
+            .map(|of| (of.items.clone(), of.shows, of.fades));
+        let wanted = [
+            (0..1, None, None),
+            (1..2, Some(5), None),
+            (2..3, None, None),
+            (3..4, Some(6), Some(0)),
+            (4..7, None, None),
+        ];
+        assert_eq!(seen.collect::<Vec<_>>(), wanted);
+        assert_eq!(list.groups[0].opacity, 1.0);
+        for at in [4, 6] {
+            assert_eq!(list.items[at].paint, Paint::Color([0; 4]));
+        }
     }
 
     /// Where the window would filter too much, what is below is one picture with it.

@@ -198,16 +198,39 @@ impl Hole {
     }
 }
 
+/// What is laid into a hole.
+pub enum Filled {
+    /// What a document shows, and what its window shows of that: the port is from the corner of the hole.
+    Here(Box<Painted>, Seen),
+    /// The picture of another renderer, which this number names: see `Paint::Place`.
+    Elsewhere(u32),
+}
+
 impl Painted {
-    /// Lays what other documents show into the holes that they are of, in the order of those, each with what its window shows of it: the
-    /// port is from the corner of the hole.
-    pub fn fill(&mut self, filled: Vec<(Hole, Painted, Seen)>) {
+    /// Lays what other documents show into the holes that they are of.
+    pub fn fill(&mut self, mut filled: Vec<(Hole, Filled)>) {
+        filled.sort_by_key(|(hole, _)| hole.before);
         let list = &mut self.list;
         let mut own = std::mem::take(&mut list.items).into_iter();
         let mut done = 0;
-        for (hole, mut inner, mut seen) in filled {
+        for (hole, filled) in filled {
             list.items.extend(own.by_ref().take(hole.before - done));
             done = hole.before;
+            let (mut inner, mut seen) = match filled {
+                Filled::Here(inner, seen) => (*inner, seen),
+                Filled::Elsewhere(number) => {
+                    let (space, clip) = hole.place;
+                    list.items.push(Item {
+                        transform: space.transform,
+                        clip,
+                        group: space.group,
+                        shape: Shape::Rect(hole.area),
+                        paint: Paint::Place(number),
+                        mode: Mode::SrcOver,
+                    });
+                    continue;
+                }
+            };
             self.gaps.extend(inner.gaps);
             let Hole { place, area, .. } = hole;
             let (space, clip) = place;

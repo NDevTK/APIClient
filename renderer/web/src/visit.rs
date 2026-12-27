@@ -136,6 +136,26 @@ pub struct Window {
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
+    pub owner: Framing,
+}
+
+/// What a document in a frame has of its container: Blink's FrameOwnerProperties.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Framing {
+    /// It is of the dark scheme.
+    pub is_dark: bool,
+    /// See `frames::has_bars` and `frames::margins`.
+    pub has_bars: bool,
+    pub margins: [Option<u32>; 2],
+}
+
+impl Framing {
+    /// That of a page.
+    pub const NONE: Framing = Framing {
+        is_dark: false,
+        has_bars: true,
+        margins: [None; 2],
+    };
 }
 
 impl Default for Window {
@@ -145,6 +165,7 @@ impl Default for Window {
             outer: [1280, 807],
             screen: [1920, 1080],
             prefers_dark: false,
+            owner: Framing::NONE,
         }
     }
 }
@@ -152,6 +173,8 @@ impl Default for Window {
 /// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pointer {
+    /// Who runs the page knows it by this: see `Happened::Passes`.
+    pub number: u32,
     pub act: Act,
     pub at: [f64; 2],
     pub screen: [f64; 2],
@@ -261,8 +284,9 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
-    /// The frame that shows it has a content box of this size from now on: first as it begins to.
-    FrameSized(u32, [u32; 2]),
+    /// The frame that shows it has a content box of this size from now on, and gives what it shows this, with whether the dark scheme is asked
+    /// for: first as it begins to.
+    FrameSized(u32, [u32; 2], (Framing, bool)),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.
@@ -274,6 +298,15 @@ pub enum Happened {
     },
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
+    /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
+    /// `enters`: it was not over it before. `leaves`: it is over it no more.
+    Passes {
+        act: u32,
+        window: u32,
+        at: [f64; 2],
+        enters: bool,
+        leaves: bool,
+    },
     /// Tab goes on into this window of another renderer, or behind one whose container is there, or before them where it goes back.
     Tabs {
         window: u32,
@@ -338,6 +371,11 @@ pub enum Changed<'a> {
         window: u32,
         is_on: bool,
     },
+    /// Whether the document of this window, which another renderer has, may have a use for the wheel.
+    Holds {
+        window: u32,
+        is_held: bool,
+    },
     /// The wheel was turned over this window, whose document has no use for it.
     Turns {
         window: u32,
@@ -348,7 +386,8 @@ pub enum Changed<'a> {
     /// Nothing is at the other end of the port of this number any more.
     PortCloses(u32),
     /// The person did something with the pointer, or with a key.
-    Pointer(Pointer),
+    /// In the window of this number, whose container is in another renderer, or in the first document with 0.
+    Pointer(u32, Pointer),
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
@@ -388,10 +427,13 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             page_focus::is_moved(interpreter, mem, window, is_left);
         }
         Changed::Tabs { window, is_on } => page_focus::tabbed(interpreter, mem, window, is_on),
+        Changed::Holds { window, is_held } => frames::holds(interpreter, mem, window, is_held),
         Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
         Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
-        Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
+        Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
+            pointer::queue(interpreter, mem, &what);
+        }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
