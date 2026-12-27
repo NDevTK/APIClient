@@ -37,6 +37,26 @@ pub enum Act {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look([usize; 4], Vec<u32>);
 
+/// The window's pixels, which stay from one paint to the next as they do in a window that a system shows.
+#[derive(Default)]
+struct Pixels {
+    size: (u32, u32),
+    all: Vec<u32>,
+}
+
+impl Pixels {
+    fn painted<S: Shell>(&mut self, shell: &mut S, (width, height): (f64, f64)) -> &[u32] {
+        let size = (width as u32, height as u32);
+        let has_last = self.size == size;
+        if !has_last {
+            self.size = size;
+            self.all = vec![0; size.0 as usize * size.1 as usize];
+        }
+        shell.paint(&mut self.all, size.0, size.1, has_last);
+        &self.all
+    }
+}
+
 /// The acts of `script`, or the line that is none.
 fn parse(script: &str) -> Result<Vec<Act>, String> {
     let mut acts = Vec::new();
@@ -187,9 +207,10 @@ pub fn run_scripted<S: Shell>(
     });
     let mut size = OPENED;
     let mut look = Look::default();
+    let mut pixels = Pixels::default();
     let mut down = Modifiers::default();
     shell.opened(display(size.0, size.1));
-    paint(&mut shell, size, &mut look);
+    paint((&mut shell, &mut pixels), size, &mut look);
     let mut acts = VecDeque::new();
     let mut until = None;
     let mut pointer = Cursor::Named(CursorIcon::Default);
@@ -218,7 +239,7 @@ pub fn run_scripted<S: Shell>(
                         true
                     }
                     Act::Picture(file) => {
-                        keep(&painted(&mut shell, size), size, &file);
+                        keep(pixels.painted(&mut shell, size), size, &file);
                         false
                     }
                     Act::Close => {
@@ -227,7 +248,7 @@ pub fn run_scripted<S: Shell>(
                     }
                 };
                 if repaint {
-                    paint(&mut shell, size, &mut look);
+                    paint((&mut shell, &mut pixels), size, &mut look);
                 }
                 continue;
             }
@@ -243,7 +264,7 @@ pub fn run_scripted<S: Shell>(
             }
             Ok(Told::Wake(Wake::Shell)) => {
                 if shell.woken() {
-                    paint(&mut shell, size, &mut look);
+                    paint((&mut shell, &mut pixels), size, &mut look);
                 }
             }
             Ok(Told::Wake(Wake::Raise)) | Err(RecvTimeoutError::Timeout) => {}
@@ -260,13 +281,6 @@ fn described(cursor: &Cursor) -> String {
     }
 }
 
-/// The shell's pixels, painted as for a redraw.
-fn painted<S: Shell>(shell: &mut S, (width, height): (f64, f64)) -> Vec<u32> {
-    let mut all = vec![0; width as usize * height as usize];
-    shell.paint(&mut all, width as u32, height as u32);
-    all
-}
-
 /// A picture as a file of the PPM format that is not text.
 fn keep(pixels: &[u32], (width, height): (f64, f64), file: &str) {
     let mut bytes = format!("P6 {width} {height} 255\n").into_bytes();
@@ -279,9 +293,13 @@ fn keep(pixels: &[u32], (width, height): (f64, f64), file: &str) {
 }
 
 /// The shell painted, its pixels shown to nobody, and what changed where the script looks.
-fn paint<S: Shell>(shell: &mut S, size: (f64, f64), Look(at, held): &mut Look) {
+fn paint<S: Shell>(
+    (shell, pixels): (&mut S, &mut Pixels),
+    size: (f64, f64),
+    Look(at, held): &mut Look,
+) {
     let (w, h) = (size.0 as usize, size.1 as usize);
-    let all = painted(shell, size);
+    let all = pixels.painted(shell, size);
     let [x, y, over, down] = *at;
     let rows = (y..(y + down).min(h)).map(|row| row * w);
     let seen: Vec<u32> = rows
@@ -299,6 +317,7 @@ fn paint<S: Shell>(shell: &mut S, size: (f64, f64), Look(at, held): &mut Look) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Part;
 
     #[derive(Default)]
     struct Seen(Vec<String>, Option<Waker>);
@@ -327,8 +346,9 @@ mod tests {
             self.0
                 .push(format!("resized {}x{}", d.inner.width, d.inner.height));
         }
-        fn paint(&mut self, target: &mut [u32], width: u32, height: u32) {
+        fn paint(&mut self, target: &mut [u32], width: u32, height: u32, _: bool) -> Vec<Part> {
             assert_eq!(target.len(), (width * height) as usize);
+            Vec::new()
         }
         fn cursor(&self) -> Cursor {
             Cursor::Named(crate::CursorIcon::Default)

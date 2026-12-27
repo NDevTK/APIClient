@@ -438,6 +438,11 @@ impl Boxes {
         }
     }
 
+    /// The same, or none where the element has no such box in these.
+    pub fn find(&self, id: ShownId) -> Option<&Shown> {
+        self.rows.get(id.of)?.shown.get(id.part as usize)
+    }
+
     pub fn shown(&self, id: ShownId) -> &Shown {
         let row = self.rows.get(id.of).expect("it was made");
         &row.shown[id.part as usize]
