@@ -17,12 +17,12 @@ use crate::tasks;
 use crate::url_record;
 use crate::window;
 use crate::worker;
-use renderer_dom::node::Node;
+use renderer_dom::node::{self, Node};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::builtins::promise::Reaction;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step, operands};
+use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::{Name, Store};
@@ -226,7 +226,7 @@ fn map_of(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Map> {
 /// The script of an address in the module map, which asks for it if nobody did. `integrity`: what an element says of it; else the
 /// import map does.
 fn load(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     address: Value,
     kind: Kind,
@@ -271,7 +271,7 @@ fn load(
 
 /// HTML §8.1.4.2 "fetch a modulepreload module script graph", of the script alone, for a link element.
 pub fn preload(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     address: Value,
     wanted: links::Wanted,
@@ -413,11 +413,16 @@ pub fn load_text(
     let root = make(mem, base, options);
     begin(mem, root, request::value(to));
     let arrived = web(interpreter.store).arrived;
+    let element = mem.get(to).element;
+    let shown = match node::text_place(mem, element) {
+        Some(_) => script::shown(interpreter, mem, element),
+        None => Value::HOLE,
+    };
     tasks::queue(
         interpreter,
         mem,
         arrived,
-        [value(root), source, Value::int(Kind::Script as i32)],
+        [value(root), source, Value::int(Kind::Script as i32), shown],
     );
 }
 
@@ -581,6 +586,9 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
                 Ok(code) => {
                     let address = s.mem.get(me).address;
                     let module = s.interpreter.new_module(s.mem, code, address, value(me));
+                    if s.at(D) != Value::HOLE {
+                        s.interpreter.show_module(s.mem, module, s.at(D));
+                    }
                     s.mem.edit(me).module = module;
                     if let Err(why) = imports(s.interpreter, s.mem, me) {
                         let error = s.interpreter.type_error(s.mem, &why);

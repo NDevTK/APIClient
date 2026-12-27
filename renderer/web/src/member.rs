@@ -951,6 +951,7 @@ pub fn tables() -> Tables {
     let judged = machine(&mut tables, "judged", 2, trusted_types::judged);
     let may_compile = machine(&mut tables, "may_compile", 1, security_policy::may_compile);
     tables.may_compile = Some(may_compile);
+    tables.code_of = trusted_types::code_of;
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
     let compile = machine(&mut tables, "compile", 2, handler::compile);

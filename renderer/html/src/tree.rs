@@ -887,6 +887,9 @@ impl Step<'_> {
         if origin != Value::HOLE {
             node::set_origin(self.mem, node, origin);
         }
+        if self.has(flag::TWICE) && matches!(name, SCRIPT | SVG_SCRIPT) {
+            node::set_has_twice(self.mem, node);
+        }
         if kinds::is_annotation(name) && self.takes_html() {
             self.mem.edit(node).set_flag(node_flag::HTML_INSIDE, true);
         }

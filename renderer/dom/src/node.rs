@@ -33,7 +33,8 @@ record! {
     /// What few elements have, one word for each feature, which names that feature's own record. A feature keeps nothing else
     /// here, and only this crate declares a word.
     pub struct Extra = 18 {
-        gap: u16,
+        /// See [`has_twice`].
+        has_twice: u16,
         /// DOM §4.9 Interface Element, the namespace prefix that the element's name does not say, or `Name::EMPTY`: see [`written`].
         prefix: u32,
         attributes: Ref<Attributes>,
@@ -59,8 +60,9 @@ record! {
         /// Content Security Policy §4.2.3: by turns the name of an attribute and the value of it that a policy refused, or a hole for one of
         /// which no policy was asked yet. The empty name stands for what the element holds. See [`refuse`].
         refused: List<Value>,
-        /// See [`script_text`].
+        /// See [`script_text`] and [`text_place`].
         script_text: Value,
+        text_place: [u32; 2],
     }
 }
 
@@ -1026,6 +1028,25 @@ pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
 /// script whose text a sink or a parser gave it and that did not run yet.
 pub fn script_text(mem: &Mem, r: Ref<Node>) -> Value {
     extra(mem, r).map_or(Value::HOLE, |extra| extra.script_text)
+}
+
+/// Whether the start tag of a script had an attribute twice: Content Security Policy §6.7.3.1 "Is element nonceable?"
+pub fn has_twice(mem: &Mem, r: Ref<Node>) -> bool {
+    extra(mem, r).is_some_and(|extra| extra.has_twice != 0)
+}
+
+pub fn set_has_twice(mem: &mut Mem, r: Ref<Node>) {
+    extra_mut(mem, r).has_twice = 1;
+}
+
+/// The line and the column of the document's text that the text of a script or a style begins at, none for one that no parser made.
+pub fn text_place(mem: &Mem, r: Ref<Node>) -> Option<[u32; 2]> {
+    let place = extra(mem, r)?.text_place;
+    (place[0] != 0).then_some(place)
+}
+
+pub fn set_text_place(mem: &mut Mem, r: Ref<Node>, place: [u32; 2]) {
+    extra_mut(mem, r).text_place = place;
 }
 
 pub fn set_script_text(mem: &mut Mem, r: Ref<Node>, text: Value) {
