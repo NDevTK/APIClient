@@ -703,10 +703,10 @@ impl Session {
         for said in heard.said {
             self.keep(document.clone(), said);
         }
-        if let Some(slices) = heard.done {
+        if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "slices": slices)
+                json_object!("url": &document.url, "units": units)
             );
         }
     }
