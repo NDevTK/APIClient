@@ -404,7 +404,7 @@ impl Styles {
         style
     }
 
-    /// What each of the longhands has once all is put in. One that is invalid then is as one without a declaration.
+    /// What each of the longhands has once all is put in.
     fn given(
         &mut self,
         store: &Store,
@@ -429,12 +429,12 @@ impl Styles {
                 let one = self.put_in(store, on, given, text, variables);
                 // What it comes to may be that it is reverted.
                 match &one {
-                    Some(Given::Parsed(parsed, value, _))
+                    Given::Parsed(parsed, value, _)
                         if let Some(reverted) = of.reverted(parsed.0.get(*value)) =>
                     {
                         winner = cascade.below(all, *longhand, won, reverted);
                     }
-                    _ => break one,
+                    _ => break Some(one),
                 }
             };
             given.extend(one.map(|one| (*longhand, one)));
@@ -580,7 +580,8 @@ impl Styles {
         cut
     }
 
-    /// What a longhand has of the text that the property was given, once all is put in.
+    /// What a longhand has of the text that the property was given, once all is put in: `unset` where that is nothing of the property's, which
+    /// is css-variables-1 §3.1 Invalid Variables.
     fn put_in(
         &mut self,
         store: &Store,
@@ -588,28 +589,35 @@ impl Styles {
         (property, longhand, of): (u16, u16, u16),
         text: &Text,
         (variables, alone): (&Variables, &Variables),
-    ) -> Option<Given> {
-        let cut = self.cut(store, text)?;
-        let from = Sources {
-            variable: &|name| self.variable(variables, alone, name),
-            attribute: on.attribute,
-        };
-        let text = cut.substituted(store, &from)?;
+    ) -> Given {
+        let text = self.cut(store, text).and_then(|cut| {
+            let from = Sources {
+                variable: &|name| self.variable(variables, alone, name),
+                attribute: on.attribute,
+            };
+            cut.substituted(store, &from)
+        });
+        let parsed = text.and_then(|text| self.parsed(store, property, text));
+        let parsed = parsed.or_else(|| self.parsed(store, property, Text::from("unset")));
+        let parsed = parsed.expect("each property has the CSS-wide keywords");
+        let own = parsed.1.iter().find(|(own, _)| *own == longhand);
+        let value = own.expect("what a property has for a longhand is said").1;
+        Given::Parsed(parsed, value, of)
+    }
+
+    /// What a text is as the value of a property, if it is one.
+    fn parsed(&mut self, store: &Store, property: u16, text: Text) -> Parsed {
         let key = (property, text);
-        let parsed = match self.parsed.get(&key) {
-            Some(parsed) => parsed.clone(),
-            None => {
-                let quirks = self.environment.quirks;
-                let parsed = match &key.1 {
-                    Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
-                    Text::Units(units) => read(store, Property(property), &units[..], quirks),
-                };
-                self.parsed.insert(key, parsed.clone());
-                parsed
-            }
-        }?;
-        let value = parsed.1.iter().find(|(own, _)| *own == longhand)?.1;
-        Some(Given::Parsed(parsed, value, of))
+        if let Some(parsed) = self.parsed.get(&key) {
+            return parsed.clone();
+        }
+        let quirks = self.environment.quirks;
+        let parsed = match &key.1 {
+            Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
+            Text::Units(units) => read(store, Property(property), &units[..], quirks),
+        };
+        self.parsed.insert(key, parsed.clone());
+        parsed
     }
 }
 

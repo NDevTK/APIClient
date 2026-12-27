@@ -194,3 +194,51 @@ cursor: pointer
 visibility: hidden
 = <!doctype html><html id=e><style>html{display:contents}</style>
 display: block
+= <!doctype html><style>p{margin-left:5px;margin-inline-start:var(--no)}</style><div style='font-size:20px;line-height:2;color:blue'><p id=e>
+margin-left: 0px
+margin-right: 0px
+font-size: 20px
+line-height: 40px
+color: rgb(0, 0, 255)
+border-top-width: 0px
+display: block
+= <!doctype html><style>p{margin-inline-start:5px;margin-left:var(--no)}</style><div style='font-size:20px;line-height:2;color:blue'><p id=e>
+margin-left: 0px
+margin-right: 0px
+font-size: 20px
+line-height: 40px
+color: rgb(0, 0, 255)
+border-top-width: 0px
+display: block
+= <!doctype html><style>p{font-size:40px;font-size:var(--no);line-height:3;line-height:var(--no)}</style><div style='font-size:20px;line-height:2;color:blue'><p id=e>
+margin-left: 0px
+margin-right: 0px
+font-size: 20px
+line-height: 40px
+color: rgb(0, 0, 255)
+border-top-width: 0px
+display: block
+= <!doctype html><style>p{color:red;color:var(--no);border:3px solid;border:var(--no) solid}</style><div style='font-size:20px;line-height:2;color:blue'><p id=e>
+margin-left: 0px
+margin-right: 0px
+font-size: 20px
+line-height: 40px
+color: rgb(0, 0, 255)
+border-top-width: 0px
+display: block
+= <!doctype html><style>p{--no:revert;display:var(--no)}</style><div style='font-size:20px;line-height:2;color:blue'><p id=e>
+margin-left: 0px
+margin-right: 0px
+font-size: 20px
+line-height: 40px
+color: rgb(0, 0, 255)
+border-top-width: 0px
+display: inline
+= <!doctype html><style>p{font:var(--no)}</style><div style='font-size:20px;line-height:2;color:blue'><p id=e>
+margin-left: 0px
+margin-right: 0px
+font-size: 20px
+line-height: 40px
+color: rgb(0, 0, 255)
+border-top-width: 0px
+display: block
