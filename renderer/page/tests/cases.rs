@@ -232,8 +232,8 @@ struct Files(Mutex<Vec<Vec<u8>>>);
 impl Images for Files {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
         let Some(fragment) = drawn else {
-            // As any image that comes over the network.
-            return Some(ImageFile::of([3, 4], 1));
+            // As any image that comes over the network, but for what the pages have as none.
+            return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
         let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
         let mut files = self.0.lock().expect("no one panicked");
@@ -944,6 +944,12 @@ fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
 #[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
+}
+
+#[test]
+fn a_missing_image_is_its_text_or_a_frame() {
+    check("broken-images");
+    check("broken-images-quirks");
 }
 
 #[test]

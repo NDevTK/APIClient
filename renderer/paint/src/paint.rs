@@ -842,6 +842,7 @@ impl Drawing {
             (Some(None), _) => return,
             (Some(Some(own)), _) => Source::Own(own.clone()),
             (None, Pictured::Image(image)) => Source::Named(image),
+            (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
                 self.painted.gaps.insert("what a replaced element shows");
                 return;
