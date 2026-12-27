@@ -253,7 +253,7 @@ impl Layouter {
         let height = (to - from).max(over);
         let mut part = Fragment::of_kids([source.size[0], height], Vec::new());
         part.padding = source.padding;
-        part.bars = source.bars;
+        (part.bars, part.is_bar_left) = (source.bars, source.is_bar_left);
         part.is_asked = source.is_asked;
         part.grown = source.grown;
         part.baselines = source

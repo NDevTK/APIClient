@@ -296,7 +296,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 ### How the edge is tested
 
 `testing/native/renderer_process.rs` starts the program in the sandbox, sends the pages of `testing/findings` and compares the findings
-with `rows.json`, on Linux, Windows and macOS; stand-ins in its place send wrong lengths, numbers, orders and kinds. A fuzz target
+with `rows.json`, on Linux, Windows and macOS; stand-ins in its place send wrong lengths, numbers, orders and kinds. `testing/native/lying_renderer.rs` puts one behind
+the whole host, where a lie ends that renderer and nothing else, and what crossed an answer changes nothing; `changed_words.rs` changes by
+chance what our own renderer says there, and `every_answer.rs` crosses requests with a server's answers. A fuzz target
 (`host/renderer/fuzz`) reads any bytes.
 
 ## 13. Style

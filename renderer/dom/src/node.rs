@@ -34,7 +34,8 @@ record! {
     /// here, and only this crate declares a word.
     pub struct Extra = 18 {
         gap: u16,
-        gap2: u32,
+        /// DOM §4.9 Interface Element, the namespace prefix that the element's name does not say, or `Name::EMPTY`: see [`written`].
+        prefix: u32,
         attributes: Ref<Attributes>,
         /// HTML §4.12.3 The template element: its template contents.
         contents: Ref<Node>,
@@ -425,6 +426,7 @@ pub fn element(
     attributes: Ref<Attributes>,
     flags: u8,
 ) -> Ref<Node> {
+    let (name, prefix) = name.apart(store);
     let interface = element_interface(store, name);
     let class = match interface {
         Home::HTMLFormElement | Home::HTMLSelectElement => Class::NamedElement,
@@ -437,6 +439,7 @@ pub fn element(
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         new.set_own_cell(cell::ATTRIBUTES, attributes);
     }
+    set_prefix(mem, r, prefix);
     note_names(store, mem, document, attributes);
     if name == QName::html(Name::BASE) {
         note_base(mem, document);
@@ -927,9 +930,23 @@ pub fn attributes(mem: &Mem, r: Ref<Node>) -> Ref<Attributes> {
     }
 }
 
-/// Gives an element that nothing knows yet another prefix.
-pub fn set_name(mem: &mut Mem, r: Ref<Node>, name: QName) {
-    mem.edit(r).set_own_cell(cell::NAME, name.value());
+/// DOM §4.9 Interface Element: the name of an element with its prefix, which `Node::name` leaves out for one of HTML, SVG or MathML.
+pub fn written(store: &Store, mem: &Mem, r: Ref<Node>) -> QName {
+    let name = mem.get(r).name();
+    match extra(mem, r).map(|extra| Name(extra.prefix)) {
+        None | Some(Name::EMPTY) => name,
+        Some(prefix) => {
+            let (uri, local) = (name.uri(store), store.text(name.local()));
+            QName::written(store, uri.as_ref(), Some(store.text(prefix)), local)
+        }
+    }
+}
+
+/// Gives an element that nothing knows yet the prefix.
+pub fn set_prefix(mem: &mut Mem, r: Ref<Node>, prefix: Name) {
+    if prefix != Name::EMPTY || extra(mem, r).is_some_and(|extra| extra.prefix != 0) {
+        extra_mut(mem, r).prefix = prefix.0;
+    }
 }
 
 pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) {

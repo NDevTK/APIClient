@@ -159,6 +159,7 @@ pub fn laid_out<R>(
         style: &style,
         style_in: &style_in,
         scrolled: &|_| Default::default(),
+        base: Default::default(),
         is_resting: false,
     };
     let elements = page.elements();
@@ -195,6 +196,7 @@ impl Styled<'_> {
         let window = Window {
             size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
             overflow: boxes.window,
+            is_rtl: boxes.is_rtl,
             ..Window::default()
         };
         let mut run = Run::new(boxes.root.expect("the root has a box"), window);

@@ -679,7 +679,7 @@ impl Layouter {
                     let fragment = fragment.expect("it is laid out");
                     let own = self.get(fragment);
                     let place = [
-                        left_of(style, own.size[0], own_width),
+                        left_of(style, own.size[0], own_width, is_rtl),
                         *top + own.before.sum(),
                     ];
                     *top = place[1] + own.size[1] + own.behind.sum();
@@ -713,7 +713,7 @@ impl Layouter {
         }
         for (at, id) in &kids {
             let fragment = self.get(id.expect("each part has a fragment"));
-            state.reach = state.reach.with(*at, fragment.extent());
+            state.reaches(*at, fragment.extent());
         }
         self.leave_parts(contents, state, table, &kids, is_rtl);
         state.kids = kids;

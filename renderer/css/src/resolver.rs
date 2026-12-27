@@ -11,12 +11,13 @@ use crate::hints::hints;
 use crate::keyframes::Frame;
 use crate::matching::Matching;
 use crate::motion;
+use crate::numeric::Unit;
 use crate::pseudo::Element;
 use crate::recalc::{self, Round};
 use crate::rules::{Found, Rules, context};
 use crate::scopes::{self, Gather, Memos, Scopes};
 use crate::style::Style;
-use crate::styles::{Kind as ElementKind, On, Styles};
+use crate::styles::{Kind as ElementKind, Near, On, Styles};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node, shadow};
@@ -403,6 +404,22 @@ impl Resolver {
             containers: &|| self.sizes(of, element, false),
         };
         maker.made(&subject).0
+    }
+
+    /// css-values-4 §6: the pixels that one of a unit is on an element, once it has its own style.
+    pub fn length(
+        &self,
+        maker: &Maker,
+        of: Matching<'_>,
+        element: Ref<Node>,
+        unit: Unit,
+    ) -> Option<f64> {
+        let near = Near {
+            style: &self.entries.get(element)?.style,
+            root: self.root_style(of.mem, element),
+            sizes: self.sizes(of, element, false),
+        };
+        maker.styles.length(&near, 1.0, unit)
     }
 
     /// css-scoping-1 §3.5 Name-Defining Constructs: the keyframes of the name that an element's `animation-name` says, in the tree whose

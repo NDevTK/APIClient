@@ -214,9 +214,9 @@ pub fn name_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Name {
 /// DOM §4.9 "HTML-uppercased qualified name".
 pub fn tag_name(store: &Store, mem: &Mem, r: Ref<Node>) -> Name {
     let node = mem.get(r);
-    let name = node.name().qualified(store);
+    let name = node::written(store, mem, r).qualified(store);
     let is_html = node::is_html_document(mem, node.owner());
-    if !is_html || !node.name().is_in_html(store) {
+    if !is_html || !node.name().is_html() {
         return name;
     }
     let lower = |unit: &u16| (0x61..=0x7A).contains(unit);
@@ -383,7 +383,8 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
                 .flat_map(|(name, value)| [name.value(), value])
                 .collect();
             let copy = Attributes::of(mem, &pairs, renderer_heap::List::default(), false);
-            let copy = node::element(store, mem, document, name, copy, flags);
+            let written = node::written(store, mem, r);
+            let copy = node::element(store, mem, document, written, copy, flags);
             if name != QName::html(Name::OPTION) {
                 node::copy_control(mem, r, copy);
             }
@@ -515,6 +516,9 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
 /// `clone_one`, and what the new element does for its attributes.
 pub fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
     let new = clone_one(s.interpreter.store, s.mem, of, document);
+    if s.mem.get(new).is_a(Kind::Document) {
+        crate::platform::unforgeable(s.interpreter, s.mem, new, crate::Home::Document);
+    }
     element::made(s.interpreter, s.mem, new);
     if s.mem.get(of).is_a(Kind::Element) {
         html_element::clone_nonce(s.interpreter, s.mem, of, new);
@@ -541,8 +545,10 @@ fn are_alike(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> bool {
     }
     match x.kind() {
         Kind::Element => {
+            let is_named_alike = node::written(store, mem, a) == node::written(store, mem, b);
             let (a, b) = (node::attributes(mem, a), node::attributes(mem, b));
-            Attributes::len(mem, a) == Attributes::len(mem, b)
+            is_named_alike
+                && Attributes::len(mem, a) == Attributes::len(mem, b)
                 && Attributes::all(mem, a).all(|(name, value)| {
                     Attributes::find(mem, b, name).is_some_and(|other| same(value, other))
                 })
@@ -734,7 +740,7 @@ fn namespace_for(
     }
     let mut at = element;
     while let Some(r) = at.some() {
-        let name = mem.get(r).name();
+        let name = node::written(store, mem, r);
         let uri = name.uri(store);
         if uri.is_some() && name.prefix(store).as_ref() == prefix {
             return uri;
@@ -761,7 +767,7 @@ fn namespace_for(
 fn prefix_for(store: &Store, mem: &Mem, element: Ref<Node>, uri: &Text) -> Option<Text> {
     let mut at = element;
     while let Some(r) = at.some() {
-        let name = mem.get(r).name();
+        let name = node::written(store, mem, r);
         if let Some(prefix) = name.prefix(store)
             && name.uri(store).as_ref() == Some(uri)
         {

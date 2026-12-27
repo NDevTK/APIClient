@@ -34,6 +34,21 @@ It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor o
 
 **A request that did not leave, and one that was refused, have another side.** Only the visit's requests leave, so a forced path that waits for its own would end there, and a page that is seen logged out would show its login alone. Where a script reads the reply, another path goes on with one that is made up: JSON with nothing in it, whose text is sought by what the page asks of it as that of any source is. A reply that came with a status of 400 and above is such a one on the paths that go on as if it had succeeded; one that succeeded is what the server sent on every path. The fork stands where the page asks (its status, a member of its text) and not at the request, so a reply that is only passed on costs one path. Such a path is forced, and its lane has half the share of what stands on replies that came, half again for each further one. It comes 100 ms after the request by the path's clock, which is a placeholder: no site has shown an order of replies and timers that a forced path needs.
 
+**A function that no path called is called by us.** (`renderer/solver/src/uncalled.rs`.) Once a page stands, the functions that its world can reach and that nobody called are looked for, the first closure of each, and again where a path ran code that was new, as soon as others did twice the work that the last look took. Each is called in the world where it was found, by a path of its own, with arguments of which nothing is known: a JSON text with nothing in it, sought by what the function asks of it as a reply is. `this` is the object that holds the function, or one that inherits it from that. Such paths have lanes beside those of the page, each with the share that its acts and made up replies give it, the call counted as an act.
+
+Of a function nothing is known before its first call, so the order of first calls goes by its text: those come before all else in the lane that have `fetch(`, `import(` or another word for a request in them with at most one function around it, and the others when their turn comes by age. The first turn of a call is not cut short at a question that is asked again. Where such a function asked for nothing yet, its path goes on before the others for 256 turns; the 256 is a placeholder, more than the hundred that the loaders of Open WebUI's pages take.
+
+Evidence: Open WebUI 0.14.3, whose server refuses all but its files (`testing/apps.mjs`, one run each, 2026-12-27), by the 452 endpoints that its scripts spell. Without the calls 4 are named after 20M units of work, and of the others none stood in a function that a path had called. With them:
+
+| | 10M | 20M | 40M |
+|---|---|---|---|
+| calls by age alone, the first turn cut short | 49 | 294 | 361 |
+| the first turn whole | 85 | 398 | |
+| those with a word for a request before all else | 403 | 404 | 405 |
+| the same, the app's further files not given to forced paths | 404 | 404 | |
+
+The app is loaded after 6.8M. Four other orders of the paths without the calls named none more at 30M (work counted for turns, turns counted since an arm brought something new, the least work since something new, a visit's share that falls faster): a path that comes to a view by itself does the 6M of the start again behind a dozen answers, where a call takes some thousands.
+
 **What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
 1. whether the arm never had a turn, or the path came in its last turn to a function that no path had called or made a request that none had made,
@@ -95,10 +110,10 @@ Acts of others come to a page whose worker computes as to one that waits for an 
 | compiling: a goal of the parser; the units of the source; a list | 1; 1 for 64; 1 for 16 |
 | a node of the HTML parser, a token of a style sheet | 1 |
 | an element that is styled | 8 |
-| laying out: a box; its text; a change behind which a place is asked for | 1; 1 for 16 units; 64 |
+| laying out: a box; its text as it is taken, measured and cut into lines; a change behind which a place is asked for | 1; 1 for 16, for 4 and for 16 units; 64 |
 | a byte of a body that is read | 1 |
 
-None of these was measured against another on this engine: what each takes of the processor for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
+One was measured against the others: on the saved react.dev, styling and laying out the page took 1.5 microseconds for each of 45,000 units, three times what a unit of linear.app's scripts takes (`explore` built with its checks, 2026-12-27). So its boxes rest behind 1,024 units, a third of the visit's turn (`PIECE`, web/src/boxes.rs). What the rest take for a unit is unknown, and the first of them that is far off shows as a page whose turns last long at little work.
 
 Three things that take time are charged to nobody: a fork, the collector, and the compiling of a function at its first call, which the solver has done in one go. They depend on which path came first, so they are no part of a path's work (CLAUDE.md, "Scheduler"). Against the host's budget and a lane's share a turn costs 400 units beside what it did: 0.2 ms went for a turn of a page that does 70 units in each, half a microsecond for a unit of linear.app, whose turns do thousands (`explore` built with its checks, 2026-12-26).
 

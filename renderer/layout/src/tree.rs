@@ -308,6 +308,8 @@ pub struct Boxes {
     pub lines: Vec<BoxId>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
+    /// css-writing-modes-4 §8 "principal writing mode", which the body says, or the root without one: whether its text goes from the right.
+    pub is_rtl: bool,
     /// What was laid out as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
     pub wants: Wants,
@@ -384,6 +386,7 @@ impl Boxes {
             named: Arc::default(),
             lines: Vec::new(),
             window: [Overflow::Visible; 2],
+            is_rtl: false,
             gaps: BTreeSet::new(),
             wants: Wants::default(),
         }
@@ -1180,6 +1183,9 @@ impl Builder {
         let is_page = self.inside.is_none();
         let is_root = is_page && self.stack.is_empty();
         let is_body = is_page && self.stack.len() == 1 && self.is_body(source, r);
+        if is_root || is_body {
+            self.boxes.is_rtl = styled.text.is_rtl;
+        }
         if (is_root || is_body) && self.boxes.window[0] == Overflow::Visible {
             self.boxes.window = styled.own.overflow;
             contents.styles.without_overflow(&mut styled);

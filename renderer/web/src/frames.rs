@@ -137,6 +137,19 @@ pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
     r
 }
 
+/// HTML §15.3.2 "The page", the attribute `scrolling`: whether the window of the realm that runs may have bars.
+pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let element = mem.get(current(interpreter, mem)).element;
+    let said = element
+        .some()
+        .and_then(|element| attribute_of(interpreter, mem, element, "scrolling"));
+    said.is_none_or(|said| {
+        let said = text::whole(interpreter.store, mem, said).to_string();
+        let words = ["no", "off", "noscroll"];
+        !words.iter().any(|word| said.eq_ignore_ascii_case(word))
+    })
+}
+
 /// The window around a frame.
 fn around(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Window>> {
     let element = mem.get(frame).element.some()?;
@@ -569,6 +582,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
     process(interpreter, mem, frame, goal);
 }
 
+/// HTML §7.3.2.1 "an iframe srcdoc document": whether the document of the realm that runs is one.
+pub fn is_srcdoc(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let address = window::visited_value(interpreter, mem, "location.href");
+    text::whole(interpreter.store, mem, address).to_string() == "about:srcdoc"
+}
+
 fn about_srcdoc(interpreter: &Interpreter<'_>) -> Value {
     Value::name(interpreter.store.name("about:srcdoc").0)
 }
@@ -970,8 +989,7 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let frame = current(interpreter, mem);
     let element = mem.get(frame).element;
     let address = window::visited_value(interpreter, mem, "location.href");
-    let whole = text::whole(interpreter.store, mem, address).to_string();
-    if whole == "about:srcdoc"
+    if is_srcdoc(interpreter, mem)
         && let Some(text) = attribute_of(interpreter, mem, element, "srcdoc")
     {
         return process(interpreter, mem, frame, Goal::Text(text));

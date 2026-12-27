@@ -1,0 +1,91 @@
+//! What the functions of a page ask for that nothing in it calls.
+
+use renderer_solver::{Came, Explorer, Visit, Waits};
+
+const ADDRESS: &str = "https://a.test/p/";
+
+/// The records of a page whose requests do not leave, each as the function that was called, the method and the address, with an unknown as `{}`,
+/// sorted, each once.
+fn records(script: &str) -> Vec<String> {
+    within(1 << 33, script)
+}
+
+fn within(ceiling: usize, script: &str) -> Vec<String> {
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
+    for _ in 0..20_000 {
+        let waits = explorer.turn(1000);
+        let asks = explorer.asks();
+        if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+        for ask in asks {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
+    let mut all: Vec<String> = explorer
+        .records
+        .iter()
+        .map(|record| {
+            let text = |runs: &renderer_solver::record::Runs| -> String {
+                let known = |run: &renderer_solver::record::Run| run.text.clone();
+                let runs = runs.iter();
+                let runs = runs.map(|run| known(run).filter(|_| run.from.is_empty()));
+                runs.map(|text| text.unwrap_or("{}".to_owned())).collect()
+            };
+            let called = record.uncalled.as_deref().unwrap_or("nobody");
+            let called = called.split(" at ").next().expect("its name");
+            let address = text(&record.address).replace(ADDRESS, "");
+            format!("{called}: {} {address}", text(&record.method))
+        })
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Each is called with arguments that may be anything, and what it asks of them leads on as with a reply.
+#[test]
+fn a_function_that_nothing_calls_says_what_it_asks_for() {
+    let script = "const getUser = async (token, id) => {
+            const r = await fetch(`users/${id}`, { headers: { Authorization: token } });
+            const of = await r.json(); if (of.team) return fetch('teams/' + of.team); };
+        function search(q, options) { let u = 'search?q=' + encodeURIComponent(q); if (options.kind === 'team') u += '&kind=team'; return fetch(u); }
+        class Api { constructor(base) { this.base = base; } list() { return fetch(this.base + '/list'); } }
+        const api = new Api('v2');
+        const seen = () => fetch('seen'); seen();";
+    assert_eq!(
+        records(script),
+        [
+            "getUser: GET teams/{}",
+            "getUser: GET users/{}",
+            "list: GET v2/list",
+            "nobody: GET seen",
+            "search: GET search?q={}",
+            "search: GET search?q={}&kind=team",
+        ]
+    );
+}
+
+/// What it is given is nobody's, so that nothing it does with that is an attack.
+#[test]
+fn an_argument_is_no_attacker_s() {
+    let script = "function show(markup) { document.body.innerHTML = markup; fetch('shown'); }";
+    assert_eq!(records(script), ["show: GET shown"]);
+}
+
+/// The function is there again in a world that was let go and made again.
+#[test]
+fn a_world_that_is_made_again_has_the_function() {
+    let script = "var kept = []; for (var i = 0; i < 40000; i++) kept.push({ i: i });
+        const all = ['a', 'b', 'c'].map(name => id => { for (var i = 0; i < 40000; i++) kept.push({ i: i });
+            return fetch(name + '/' + id).then(r => r.json()).then(of => { if (of.next) fetch(name + '/next'); }); });
+        const one = async of => { for (var i = 0; i < 60000; i++) kept.push({ i: i }); await fetch('one'); if (of.more) fetch('one/' + of.more); };
+        const two = async of => { for (var i = 0; i < 60000; i++) kept.push({ i: i }); await fetch('two'); if (of.more) fetch('two/' + of.more); };";
+    let all = records(script);
+    assert!(all.contains(&"one: GET one/{}".to_owned()), "{all:?}");
+    assert_eq!(all, within(1 << 27, script));
+}

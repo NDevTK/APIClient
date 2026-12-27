@@ -27,6 +27,7 @@ renderer-page.workspace = true
 renderer-solver.workspace = true
 
 [dev-dependencies]
+apiclient-net-stack.workspace = true
 apiclient-renderer.workspace = true
 serde_json.workspace = true
 
@@ -34,6 +35,12 @@ serde_json.workspace = true
 [[test]]
 name = "renderer_process"
 path = "../testing/native/renderer_process.rs"
+harness = false
+
+# This crate's own renderer with its words changed, behind the host's own programs.
+[[test]]
+name = "changed_words"
+path = "../testing/native/changed_words.rs"
 harness = false
 
 # What solves nothing, for testing/solving_sends_native.mjs.

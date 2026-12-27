@@ -153,6 +153,10 @@ pub const DOCUMENT: &[Built] = &[
             ))
         },
         |call| {
+            if call.this_node() != window::document(call.interpreter, call.mem) {
+                let why = "A browsing context is required to set a domain.";
+                return Err(exception::throw(call, "SecurityError", why));
+            }
             let host = window::visited(call.interpreter, call.mem, "location.hostname");
             let given = call.text_of(0).expect("a DOMString").to_string();
             let is_part = host

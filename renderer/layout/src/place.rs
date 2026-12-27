@@ -4,7 +4,7 @@
 //! Absence shows as: a `span` with `position: sticky` that scrolls out of sight.
 
 use crate::flow::{Layouter, Run};
-use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
+use crate::fragment::{Away, Extent, Fragment, Parts, Piece, Point, Shows};
 use crate::lines::Units;
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
@@ -46,6 +46,8 @@ pub struct Laid<'a> {
     pub style_in: &'a StyleIn<'a>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
     pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
+    /// How much further right and down all of it stands than on the page: the left end of a page that goes to the left is the picture's.
+    pub base: Point,
     /// Places are asked for as if nothing were scrolled, but for how far a box that sticks was moved by it.
     pub is_resting: bool,
 }
@@ -79,12 +81,17 @@ impl Within {
     pub fn child(self, style: &BoxStyle, own: &Fragment, origin: Point, by: Point) -> Within {
         let ([start, size], scrolls) = (inner(style, own), style.scrolls());
         // css-position-3 §2.1: of a box that scrolls it is all that it scrolls.
-        let end = [RIGHT, BOTTOM].map(|side| own.padding[side]);
-        let area = |axis: usize| own.inside[axis] - end[axis] - start[axis];
-        let whole = [0, 1].map(|axis: usize| match scrolls {
-            true => size[axis].max(area(axis)),
-            false => size[axis],
-        });
+        let whole = match scrolls {
+            true => {
+                let area = own.area(style);
+                let [from, to] =
+                    [[LEFT, TOP], [RIGHT, BOTTOM]].map(|sides| sides.map(|side| own.padding[side]));
+                let first = [0, 1].map(|axis: usize| start[axis].min(area.from[axis] + from[axis]));
+                let last = |axis: usize| (start[axis] + size[axis]).max(area.to[axis] - to[axis]);
+                [first, [0, 1].map(|axis: usize| last(axis) - first[axis])]
+            }
+            false => [start, size],
+        };
         Within {
             port: if scrolls {
                 [moved(moved(origin, by), start), size]
@@ -94,7 +101,7 @@ impl Within {
             block: if style.is_anonymous {
                 self.block
             } else {
-                [moved(origin, start), whole]
+                [moved(origin, whole[0]), whole[1]]
             },
         }
     }
@@ -132,12 +139,33 @@ impl Within {
     }
 }
 
+/// cssom-view-1 §3 "scrolling area": how far what is in a box goes at the least and at the most, in whole pixels, by its padding box without
+/// its bars. It is less than nothing where the content goes to the left or upwards.
+pub fn scrolls_to(area: Extent, start: Point, size: Point) -> [Point; 2] {
+    let over = |axis: usize| {
+        let whole = area.to[axis] - area.from[axis];
+        (whole.round() - size[axis].round()).or_zero()
+    };
+    let zero = LayoutUnit::ZERO;
+    let is_turned = |axis: usize| area.from[axis] < start[axis];
+    [
+        [0, 1].map(|axis: usize| {
+            if is_turned(axis) {
+                zero - over(axis)
+            } else {
+                zero
+            }
+        }),
+        [0, 1].map(|axis: usize| if is_turned(axis) { zero } else { over(axis) }),
+    ]
+}
+
 /// The content box of a box, from the corner of its border.
 fn inner(style: &BoxStyle, own: &Fragment) -> Area {
-    let start = [LEFT, TOP].map(|side| style.border[side] + own.padding[side]);
-    let end = [RIGHT, BOTTOM].map(|side| style.border[side] + own.padding[side]);
-    let size = |axis: usize| own.size[axis] - start[axis] - end[axis] - own.bars[axis];
-    [start, [size(0), size(1)].map(LayoutUnit::or_zero)]
+    let [corner, port] = own.port(style);
+    let [start, end] = [[LEFT, TOP], [RIGHT, BOTTOM]].map(|of| of.map(|side| own.padding[side]));
+    let size = |axis: usize| (port[axis] - start[axis] - end[axis]).or_zero();
+    [moved(corner, start), [size(0), size(1)]]
 }
 
 /// The transform of a box on the way from the page to one in it.
@@ -649,12 +677,12 @@ impl<'a> Laid<'a> {
         let mut way = self.boxes.way(r)?;
         way.pop();
         let root = self.layouter.get(self.run.fragment());
-        let corner = self.run.corner(self.contents, root);
+        let corner = moved(self.base, self.run.corner(self.contents, root));
         let mut stand = Stand {
             id: self.boxes.root?,
             fragment: root,
             at: corner,
-            around: [Point::default(), self.run.room()],
+            around: self.run.port(),
             by: corner,
             within: self.outside(self.mem.get(r).owner()),
             depth: 0,
@@ -739,20 +767,16 @@ impl<'a> Laid<'a> {
     /// How far what is in a box that scrolls is moved: no further than there is anything, whatever a script or a person left it at.
     pub fn gone(self, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> Point {
         let at = (self.scrolled)(of);
-        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(start, end)| {
-            let axis = usize::from(start == TOP);
-            let borders = style.border[start] + style.border[end];
-            let size = fragment.size[axis] - borders - fragment.bars[axis];
-            let area = (fragment.inside[axis] - style.border[start]).max(size.or_zero());
-            at[axis].min((area.round() - size.or_zero().round()).or_zero())
-        })
+        let ([_, size], area) = (fragment.port(style), fragment.area(style));
+        let [first, last] = scrolls_to(area, fragment.port(style)[0], size);
+        [0, 1].map(|axis: usize| at[axis].max(first[axis]).min(last[axis]))
     }
 
     /// From where one that the window holds stands on the page: css-position-3 §2.1, what is fixed goes with the window.
     pub fn window(self, away: &Away, document: Ref<Node>) -> Point {
         match away.is_fixed && !self.is_resting {
-            true => (self.scrolled)(document),
-            false => Point::default(),
+            true => self.window_at(document),
+            false => self.base,
         }
     }
 
@@ -789,9 +813,15 @@ impl<'a> Laid<'a> {
         })
     }
 
+    /// Where the window's corner is.
+    fn window_at(self, document: Ref<Node>) -> Point {
+        moved(self.base, (self.scrolled)(document))
+    }
+
     /// For a box that is in no other.
     pub fn outside(self, document: Ref<Node>) -> Within {
-        let window = [(self.scrolled)(document), self.run.room()];
+        let [start, room] = self.run.port();
+        let window = [moved(self.window_at(document), start), room];
         Within {
             port: window,
             block: window,

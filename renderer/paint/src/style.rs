@@ -53,10 +53,14 @@ pub fn unpainted(style: &Style, gaps: &mut std::collections::BTreeSet<&'static s
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Line {
     None,
+    Inset,
+    Groove,
+    Outset,
+    Ridge,
+    Dotted,
+    Dashed,
     Solid,
     Double,
-    /// One of the others, which is drawn as a solid line until it is built.
-    Other,
 }
 
 pub fn line(style: &Style, name: &str) -> Line {
@@ -64,9 +68,14 @@ pub fn line(style: &Style, name: &str) -> Line {
     let is = |word: &str| is(of, word);
     match () {
         () if is("none") || is("hidden") => Line::None,
-        () if is("solid") => Line::Solid,
+        () if is("inset") => Line::Inset,
+        () if is("groove") => Line::Groove,
+        () if is("outset") => Line::Outset,
+        () if is("ridge") => Line::Ridge,
+        () if is("dotted") => Line::Dotted,
+        () if is("dashed") => Line::Dashed,
         () if is("double") => Line::Double,
-        () => Line::Other,
+        () => Line::Solid,
     }
 }
 

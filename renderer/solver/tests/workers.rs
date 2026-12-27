@@ -52,6 +52,7 @@ document.querySelector('button').onclick = () => fetch('click');
 fn a_worker_that_never_ends_stops_nothing_of_its_page_on_a_path() {
     let store = renderer_page::store();
     let mut explorer = Explorer::new(&store, BESIDE, &visit(false));
+    explorer.calls_uncalled = false;
     explorer.measures_with(Box::new(Shared::default()));
     let mut asked = Vec::new();
     for _ in 0..4000 {
@@ -121,6 +122,7 @@ fn a_message_keeps_the_source_of_what_it_holds() {
         </script>";
     let worker = "onmessage = e => { if (e.data.name === 'a') postMessage('its name'); else postMessage('another'); }";
     let mut explorer = Explorer::new(&store, page, &visit(false));
+    explorer.calls_uncalled = false;
     for turn in 0.. {
         assert!(turn < 10_000, "it does not end");
         let waits = explorer.turn(5000);

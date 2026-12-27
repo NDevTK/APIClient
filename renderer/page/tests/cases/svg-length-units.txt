@@ -1,0 +1,46 @@
+# Google Chrome for Testing 159.0.8154.112
+a: 0 0 300 150
+b: 0 0 300 150
+i: 300 50
+n: 200 80
+z: 200 80
+r.width: % 60 5%, em 100 3em, rem 200 1.5rem, lh 200 1.5lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+r.height: % 10 30%, em 100 3em, rem 200 1.5rem, lh 200 1.5lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+p.width: % 30 10%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+p.height: % 15 20%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+o.width: % 0 0%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+o.height: % 0 0%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+q.width: % 20 15%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+q.height: % 8 37.5%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+u.width: % 10 30%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+u.height: % 2 150%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+v.width: % 20 15%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+v.height: % 8 37.5%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+w.width: % 2 150%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+w.height: % 8 37.5%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+k.width: % 20 15%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+k.height: % 8 37.5%, em 200 1.5em, rem 200 1.5rem, lh 230 1.30435lh, vh 72 4.16667vh, vi 128 2.34375vi, cqh 72 30, q 9.449 31.75q
+alone.width: NotSupportedError: Failed to read the 'value' property from 'SVGLength': Could not resolve relative length., again, again, again, again, again, again, q 9.449 31.75q
+alone.height: again, again, again, again, again, again, again, q 9.449 31.75q
+r.x: 30 30, 5% 30, 3em 30, 30px 30, 0.79375cm 30, 1.875pc 30
+r.y: 30 30, 30% 30, 3em 30, 30px 30, 0.79375cm 30, 1.875pc 30
+c.cx: 30 30, 10% 30, 3em 30, 30px 30, 0.79375cm 30, 1.875pc 30
+c.cy: 30 30, 60% 30, 3em 30, 30px 30, 0.79375cm 30, 1.875pc 30
+c.r: 30 30, 13.9497% 30, 3em 30, 30px 30, 0.79375cm 30, 1.875pc 30
+alone.x: 30 30, NotSupportedError: Failed to execute 'convertToSpecifiedUnits' on 'SVGLength': Could not resolve relative length., again, 30px 30, 0.79375cm 30, 1.875pc 30
+alone.y: 30 30, again, again, 30px 30, 0.79375cm 30, 1.875pc 30
+free: again, again, again, again, again, again
+held: again, again, again, again, again, again
+cx: 0px 10 1px
+y: 0px 10 1px
+r: 0px 10 1px
+rx: 0px 10 1px
+stroke-width: 0 10 1px
+stroke-dashoffset: 0 10 1px
+60
+150
+50
+100
+50
+0%
+0%

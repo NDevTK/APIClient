@@ -203,7 +203,8 @@ impl Layouter {
             match own {
                 Err(fragment) => {
                     let (style, own) = (&contents.get(kids[number]).style, self.get(fragment));
-                    let place = [corner[0] + left_of(style, own.size[0], whole), place[1]];
+                    let left = left_of(style, own.size[0], whole, is_rtl);
+                    let place = [corner[0] + left, place[1]];
                     made.push((place, fragment));
                 }
                 Ok(strip) => {
@@ -257,7 +258,7 @@ impl Layouter {
                 state.kids.push((at, Some(id)));
                 state.numbers.push(number as u32);
                 let own = self.get(id);
-                state.reach = state.reach.with(at, own.extent());
+                state.reaches(at, own.extent());
                 let [first, last] = own.baselines.map(|of| of.map(|baseline| at[1] + baseline));
                 state.baselines = [state.baselines[0].or(first), last.or(state.baselines[1])];
             }

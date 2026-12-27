@@ -26,6 +26,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::date;
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
@@ -34,10 +35,16 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
 
+/// A document that no window shows, of the interface.
+pub fn unshown(interpreter: &mut Interpreter<'_>, mem: &mut Mem, home: Home) -> Ref<Node> {
+    let r = node::document(mem, home, interpreter.realm);
+    platform::unforgeable(interpreter, mem, r, Home::Document);
+    r
+}
+
 pub const MEMBERS: &[Built] = &[
     does(NEW, |call| {
-        let realm = call.interpreter.realm;
-        let r = node::document(call.mem, Home::Document, realm);
+        let r = unshown(call.interpreter, call.mem, Home::Document);
         platform::made(call, r)
     }),
     does("implementation", |call| {
@@ -315,7 +322,6 @@ pub const IMPLEMENTATION: &[Built] = &[
         )))
     }),
     does("createDocument", |call| {
-        let realm = call.interpreter.realm;
         let store = call.interpreter.store;
         let is_empty = text::len(store, call.mem, call.given(1)) == 0;
         let name = if is_empty {
@@ -324,7 +330,7 @@ pub const IMPLEMENTATION: &[Built] = &[
             let (uri, prefix, local) = extract(call, 0, 1, false)?;
             Some(QName::written(store, uri.as_ref(), prefix.as_ref(), &local))
         };
-        let document = node::document(call.mem, Home::XMLDocument, realm);
+        let document = unshown(call.interpreter, call.mem, Home::XMLDocument);
         if let Some(doctype) = call.given_node(2).some() {
             if !call.mem.get(doctype).parent().is_none() {
                 tree::remove(call.interpreter.store, call.mem, doctype);
@@ -335,7 +341,7 @@ pub const IMPLEMENTATION: &[Built] = &[
         if let Some(name) = name {
             let element = node::element(store, call.mem, document, name, Ref::NONE, 0);
             node::append(call.mem, document, element);
-            let kind = match name.space() {
+            let kind = match call.mem.get(element).name().space() {
                 Space::Svg => Some("image/svg+xml"),
                 Space::Html => Some("application/xhtml+xml"),
                 _ => None,
@@ -348,10 +354,10 @@ pub const IMPLEMENTATION: &[Built] = &[
         Ok(Value::object(document))
     }),
     does("createHTMLDocument", |call| {
-        let (realm, store) = (call.interpreter.realm, call.interpreter.store);
+        let store = call.interpreter.store;
         let (title, empty) = (call.given(0), Value::name(Name::EMPTY.0));
+        let document = unshown(call.interpreter, call.mem, Home::HTMLDocument);
         let mem = &mut *call.mem;
-        let document = node::document(mem, Home::HTMLDocument, realm);
         let element = |mem: &mut Mem, name: Name, parent: Ref<Node>| {
             let r = node::element(store, mem, document, QName::html(name), Ref::NONE, 0);
             node::append(mem, parent, r);

@@ -325,7 +325,11 @@ impl Layouter {
 
         // Those of the container's own box, along each axis.
         let around = [0, 1].map(|axis: usize| {
-            state.edges[STARTS[axis]] + state.edges[ENDS[axis]] + state.bars[axis]
+            // Along the first the bar may be among the edges.
+            match axis {
+                0 => state.width - state.inner.width,
+                _ => state.edges[TOP] + state.edges[BOTTOM] + state.bars[1],
+            }
         });
         let room = inner[main].or_else(|| {
             let most = said(&own, &own.most[main], main, space, &state.edges)?;
@@ -534,13 +538,14 @@ impl Layouter {
                     at[axis] += state.edges[STARTS[axis]];
                 }
                 // The end that scrolls comes behind the margins.
-                state.across = state
-                    .across
-                    .max(at[0] + fragment.size[0] + item.margin[RIGHT].unwrap_or_default());
+                let [left, right] = [LEFT, RIGHT].map(|side| item.margin[side].unwrap_or_default());
+                state.goes([at[0] - left, at[0] + fragment.size[0] + right]);
+                let start = at[1] - item.margin[TOP].unwrap_or_default();
+                state.start = Some(state.start.map_or(start, |old| old.min(start)));
                 let end = at[1] + fragment.size[1] + item.margin[BOTTOM].unwrap_or_default();
                 state.end = Some(state.end.map_or(end, |old| old.max(end)));
                 let at = shifted(item.style, at, state.inner);
-                state.reach = state.reach.with(at, fragment.extent());
+                state.reaches(at, fragment.extent());
                 places[item.at] = (at, Some(*id));
             }
             down += *size + gaps[cross];
@@ -665,6 +670,7 @@ impl Layouter {
                 fits: false,
                 is_first: false,
                 is_quirky: false,
+                is_rtl: node.text.is_rtl,
                 beside: BesideId::NONE,
                 taken: LayoutUnit::ZERO,
                 above: LayoutUnit::ZERO,

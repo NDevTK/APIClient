@@ -137,6 +137,7 @@ impl Now {
             bars,
             wheels,
             holds,
+            ..
         } = *page;
         let area = |[left, top, right, bottom]: [u32; 4]| Area {
             left,

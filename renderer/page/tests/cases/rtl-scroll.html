@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<style>
+* { font: 10px Ahem; }
+.box { width: 100px; height: 60px; border: solid; border-width: 1px 2px 3px 4px; padding: 5px 6px 7px 8px; overflow: auto; position: relative; margin: 0 0 10px 20px; }
+.wide { width: 250px; height: 20px; }
+.high { height: 200px; }
+</style>
+<body><script>/*print*/
+const boxes = {
+  "wide": `<div class=box dir=rtl><div class=wide id=i></div></div>`,
+  "wide ltr": `<div class=box><div class=wide id=i></div></div>`,
+  "high": `<div class=box dir=rtl><div class=high id=i></div></div>`,
+  "both": `<div class=box dir=rtl><div class="wide high" id=i></div></div>`,
+  "scroll": `<div class=box dir=rtl style="overflow: scroll"><div id=i>x</div></div>`,
+  "hidden": `<div class=box dir=rtl style="overflow: hidden"><div class="wide high" id=i></div></div>`,
+  "clip": `<div class=box dir=rtl style="overflow: clip"><div class="wide high" id=i></div></div>`,
+  "to the right": `<div class=box dir=rtl><div class=wide id=i style="position: absolute; left: 0; top: 0"></div></div>`,
+  "to the left": `<div class=box dir=rtl><div class=wide id=i style="position: absolute; right: 0; top: 0"></div></div>`,
+  "far left": `<div class=box dir=rtl><div id=i style="position: absolute; right: 200px; top: 0; width: 10px; height: 10px"></div></div>`,
+  "far left ltr": `<div class=box><div id=i style="position: absolute; right: 200px; top: 0; width: 10px; height: 10px"></div></div>`,
+  "words": `<div class=box dir=rtl style="white-space: nowrap"><span id=i>aaaaaaaaaaaaaaaaaaaaaa</span></div>`,
+  "flex": `<div class=box dir=rtl style="display: flex"><div class=wide id=i style="flex: none"></div></div>`,
+  "flex reverse ltr": `<div class=box style="display: flex; flex-direction: row-reverse"><div class=wide id=i style="flex: none"></div></div>`,
+  "flex reverse rtl": `<div class=box dir=rtl style="display: flex; flex-direction: row-reverse"><div class=wide id=i style="flex: none"></div></div>`,
+  "column reverse": `<div class=box style="display: flex; flex-direction: column-reverse"><div class=high id=i style="flex: none"></div></div>`,
+  "flex end": `<div class=box style="display: flex; justify-content: flex-end"><div class=wide id=i style="flex: none"></div></div>`,
+  "flex center": `<div class=box dir=rtl style="display: flex; justify-content: center"><div class=wide id=i style="flex: none"></div></div>`,
+  "grid": `<div class=box dir=rtl style="display: grid; grid-template-columns: 250px"><div class=high id=i></div></div>`,
+  "in the middle": `<div class=box dir=rtl style="overflow: auto"><div class=box style="width: 200px"><div class=wide id=i></div></div></div>`,
+  "sticky": `<div class=box dir=rtl><div style="width: 250px; height: 20px"><div id=i style="position: sticky; right: 3px; width: 20px; height: 10px"></div></div></div>`,
+  "sticky left": `<div class=box dir=rtl><div style="width: 250px; height: 20px"><div id=i style="position: sticky; left: 3px; width: 20px; height: 10px"></div></div></div>`,
+  "vertical words": `<div class=box dir=rtl><div class=high><div id=i style="width: 50%; height: 10px"></div></div></div>`,
+};
+const holder = document.createElement("div");
+document.body.append(holder);
+const place = (r) => [r.left, r.top, r.width, r.height].map((n) => +n.toFixed(2)).join();
+for (const [name, markup] of Object.entries(boxes)) {
+  holder.innerHTML = markup;
+  const box = holder.firstChild, i = document.getElementById("i");
+  const state = () => `${box.scrollLeft},${box.scrollTop} ${place(i.getBoundingClientRect())}`;
+  print(name, "client", box.clientLeft, box.clientTop, box.clientWidth, box.clientHeight, "scroll", box.scrollWidth, box.scrollHeight, "offset", i.offsetLeft, i.offsetTop, state());
+  box.scrollTo(-30, -20); print("   ", state());
+  box.scrollTo(30, 20); print("   ", state());
+  box.scrollTo(-1000, 1000); print("   ", state());
+  box.scrollLeft = 7; print("   ", state());
+  i.scrollIntoView({ block: "end", inline: "end" }); print("   ", state());
+  i.scrollIntoView({ block: "start", inline: "start" }); print("   ", state());
+  scrollTo(0, 0);
+}
+holder.remove();
+const pages = {
+  "page": `<html dir=rtl><body><div id=i style="width: 500px; height: 20px">`,
+  "high page": `<html dir=rtl><body><div id=i style="width: 500px; height: 2000px">`,
+  "body alone": `<html><body dir=rtl><div id=i style="width: 500px; height: 2000px">`,
+  "right": `<html dir=rtl><body><div id=i style="position: absolute; left: 100px; width: 500px; height: 20px">`,
+  "right ltr": `<html><body><div id=i style="position: absolute; right: 100px; width: 500px; height: 20px">`,
+  "narrow": `<html dir=rtl><body style="margin: 3px"><div id=i style="width: 50px; height: 2000px">`,
+};
+(async () => {
+  for (const [name, markup] of Object.entries(pages)) {
+    const frame = document.createElement("iframe");
+    frame.width = 200; frame.height = 100; frame.srcdoc = "<!DOCTYPE html><style>* { font: 10px Ahem }</style>" + markup;
+    await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame); });
+    const w = frame.contentWindow, d = w.document, i = d.getElementById("i"), root = d.documentElement;
+    const state = () => `${w.scrollX},${w.scrollY} ${place(i.getBoundingClientRect())} ${place(root.getBoundingClientRect())} ${place(d.body.getBoundingClientRect())}`;
+    print(name, "client", root.clientLeft, root.clientTop, root.clientWidth, root.clientHeight, "scroll", root.scrollWidth, root.scrollHeight, "inner", w.innerWidth, w.innerHeight, state());
+    w.scrollTo(-30, -20); print("   ", state());
+    w.scrollTo(30, 20); print("   ", state());
+    w.scrollTo(-1000, 1000); print("   ", state());
+    const hit = d.elementFromPoint(20, 10); print("   ", hit && hit.localName);
+    root.scrollLeft = -5; print("   ", state(), w.pageXOffset, w.visualViewport.pageLeft);
+    frame.remove();
+  }
+})();
+</script>

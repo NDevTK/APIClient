@@ -13,7 +13,9 @@ use crate::fragment::{
     Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
 };
 use crate::grid::{self, Drawn};
-use crate::lines::{Boxed, Breaker, Breaking, Faces, Measured, aligned, intrinsic, line_height};
+use crate::lines::{
+    Boxed, Breaker, Breaking, Faces, Measured, Measuring, aligned, intrinsic, line_height,
+};
 use crate::lists;
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
@@ -57,6 +59,8 @@ pub struct Space {
     pub is_first: bool,
     /// Quirks Mode §3.5 "The percentage height calculation quirk": boxes in one whose height is not said go by the height around it.
     pub is_quirky: bool,
+    /// The text of the box around goes from the right.
+    pub is_rtl: bool,
     /// It is an item of a flex or grid container, which decides its size across and down.
     pub is_item: bool,
     pub sets: [Set; 2],
@@ -86,6 +90,7 @@ impl Space {
             fits: true,
             is_first: false,
             is_quirky: false,
+            is_rtl: false,
             is_item: false,
             sets: [Set::Own; 2],
             beside: BesideId::NONE,
@@ -106,6 +111,8 @@ pub struct Layouter {
     widths: HashMap<BoxId, Point, Seeded>,
     /// The texts of boxes that have lines, which have the same widths in any space.
     measured: HashMap<BoxId, Arc<Measured>, Seeded>,
+    /// The one whose texts were being measured last.
+    measuring: Option<(BoxId, Measuring)>,
     /// What spaces name.
     beside: Vec<Arc<Beside>>,
     beside_numbers: HashMap<Arc<Beside>, BesideId, Seeded>,
@@ -148,6 +155,10 @@ pub struct Window {
     pub bar: LayoutUnit,
     /// The document is in quirks mode.
     pub is_quirky: bool,
+    /// Its text goes from the right.
+    pub is_rtl: bool,
+    /// The bar down is at its left then: in Chrome 159 that of a frame, and not of the page's window.
+    pub is_bar_left: bool,
 }
 
 impl Default for Window {
@@ -157,6 +168,8 @@ impl Default for Window {
             overflow: [Overflow::Visible; 2],
             bar: LayoutUnit::whole(15),
             is_quirky: false,
+            is_rtl: false,
+            is_bar_left: false,
         }
     }
 }
@@ -244,14 +257,18 @@ pub(crate) struct State {
     held: Vec<Waits>,
     /// How far right and down they go.
     pub(crate) reach: Extent,
+    /// Where the first of them begins.
+    first: Point,
     /// Those of items of lines.
     boxes: Vec<Option<Boxed>>,
     pub(crate) baselines: [Option<LayoutUnit>; 2],
     /// As in its fragment.
     pub(crate) bars: Point,
-    /// How far right the margins of what is in its flow go, and how far down where that is not where its content ends.
-    pub(crate) across: LayoutUnit,
+    /// From where to where the margins of what is in its flow go to the sides, and how far down where that is not where its content ends.
+    pub(crate) across: [LayoutUnit; 2],
     pub(crate) end: Option<LayoutUnit>,
+    /// How far up they go in a container whose items go upwards.
+    pub(crate) start: Option<LayoutUnit>,
     /// As in the fragment of a table.
     pub(crate) frame: Option<Area>,
     pub(crate) slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
@@ -442,6 +459,15 @@ impl Run {
         [0, 1].map(|axis: usize| self.window.size[axis] - bars[axis])
     }
 
+    /// The same with its place in the window.
+    pub fn port(&self) -> Area {
+        let left = match self.window.is_bar_left {
+            true => self.bars()[0],
+            false => LayoutUnit::ZERO,
+        };
+        [[left, LayoutUnit::ZERO], self.room()]
+    }
+
     /// The root's fragment, once it is laid out.
     pub fn fragment(&self) -> FragmentId {
         self.laid.expect("it ran to its end")
@@ -450,18 +476,28 @@ impl Run {
     /// Where the corner of the root's border box is: its margins keep it off the window's edge.
     pub fn corner(&self, contents: &Contents, root: &Fragment) -> Point {
         let style = &contents.get(self.root).style;
-        let left = left_of(style, root.size[0], self.room()[0]);
-        [left, root.before.sum()]
+        let [start, room] = self.port();
+        let left = left_of(style, root.size[0], room[0], self.window.is_rtl);
+        [start[0] + left, root.before.sum()]
     }
 
-    /// cssom-view-1 §2 "scrolling area" of the window.
-    pub fn area(&self, contents: &Contents, root: &Fragment) -> Point {
-        let (corner, room) = (self.corner(contents, root), self.room());
+    /// cssom-view-1 §2 "scrolling area" of the window, which goes to the left where the text goes from the right.
+    pub fn area(&self, contents: &Contents, root: &Fragment) -> Extent {
+        let (corner, [start, room]) = (self.corner(contents, root), self.port());
         let own = [LayoutUnit::ZERO, root.behind.sum()];
-        [0, 1].map(|axis: usize| {
-            let end = corner[axis] + (root.size[axis] + own[axis]).max(root.reach.to[axis]);
-            end.max(room[axis]).max(self.reach.to[axis])
-        })
+        let end = [0, 1].map(|axis: usize| start[axis] + room[axis]);
+        let mut area = Extent {
+            from: start,
+            to: [0, 1].map(|axis: usize| {
+                let own = corner[axis] + (root.size[axis] + own[axis]).max(root.reach.to[axis]);
+                own.max(end[axis]).max(self.reach.to[axis])
+            }),
+        };
+        if self.window.is_rtl {
+            let left = (corner[0] + root.reach.from[0]).min(self.reach.from[0]);
+            (area.from[0], area.to[0]) = (left.min(start[0]), end[0]);
+        }
+        area
     }
 
     fn space(&self) -> Space {
@@ -471,6 +507,7 @@ impl Run {
             fits: false,
             is_first: true,
             is_quirky: self.window.is_quirky,
+            is_rtl: self.window.is_rtl,
             is_item: false,
             sets: [Set::Own; 2],
             beside: BesideId::NONE,
@@ -507,8 +544,9 @@ impl Layouter {
                 }
                 let (area, room) = (run.area(contents, self.get(id)), run.room());
                 let bars = run.bars();
-                run.is_over =
-                    [0, 1].map(|axis: usize| run.is_over[axis] || area[axis] > room[axis]);
+                run.is_over = [0, 1].map(|axis: usize| {
+                    run.is_over[axis] || area.to[axis] - area.from[axis] > room[axis]
+                });
                 if bars == run.bars() {
                     return Poll::Ready(id);
                 }
@@ -522,8 +560,8 @@ impl Layouter {
             debug_assert!(run.asked.is_none(), "what it asked for is made first");
             work.charge(1);
             match frame {
-                Frame::Layout(layout) => self.layout(run, contents, layout, faces),
-                Frame::Measure(measure) => self.measure(run, contents, measure, faces),
+                Frame::Layout(layout) => self.layout(run, contents, layout, (faces, work)),
+                Frame::Measure(measure) => self.measure(run, contents, measure, (faces, work)),
                 Frame::Place(placing) => self.place(run, contents, placing),
             }
             if run.asked.is_some() {
@@ -536,7 +574,7 @@ impl Layouter {
     fn place_in_window(&self, run: &mut Run, contents: &Contents, id: FragmentId) {
         let root = self.get(id);
         let corner = run.corner(contents, root);
-        let around = [Point::default(), run.room()];
+        let around = run.port();
         let is_rtl = contents.get(run.root).text.is_rtl;
         let waits = root.loose.iter().map(|loose| Waits {
             loose: loose.moved(corner).in_window(around[1], is_rtl),
@@ -552,7 +590,7 @@ impl Layouter {
         // Chrome 159 does not let the window scroll to what is in the top layer.
         let flowing = placed.away.iter();
         let flowing = flowing.filter(|away| !away.is_fixed && !away.is_top);
-        run.reach = flowing.fold(Extent::default(), |was, away| {
+        run.reach = flowing.fold(Extent::NONE, |was, away| {
             let fragment = self.get(away.fragment);
             was.with(away.at, fragment.extent())
         });
@@ -639,10 +677,20 @@ impl Layouter {
         inline: &Inline,
         style: &TextStyle,
         faces: &mut dyn Faces,
-    ) -> Arc<Measured> {
-        let measured = self.measured.entry(id);
-        let measured = measured.or_insert_with(|| Arc::new(Measured::new(inline, style, faces)));
-        measured.clone()
+        work: &mut Work,
+    ) -> Poll<Arc<Measured>> {
+        if let Some(measured) = self.measured.get(&id) {
+            return Poll::Ready(measured.clone());
+        }
+        let own = self.measuring.take().filter(|(of, _)| *of == id);
+        let mut own = own.map_or_else(|| Measuring::new(inline, style), |(_, own)| own);
+        let Poll::Ready(measured) = own.step(inline, faces, work) else {
+            self.measuring = Some((id, own));
+            return Poll::Pending;
+        };
+        let measured = Arc::new(measured);
+        self.measured.insert(id, measured.clone());
+        Poll::Ready(measured)
     }
 
     /// The widths of what is in the box, or none and a frame that finds them.
@@ -664,7 +712,7 @@ impl Layouter {
         run: &mut Run,
         contents: &Contents,
         mut layout: Box<Layout>,
-        faces: &mut dyn Faces,
+        (faces, work): (&mut dyn Faces, &mut Work),
     ) {
         let node = contents.get(layout.id);
         if let Some(mut fragment) = layout.fragment.take() {
@@ -673,9 +721,8 @@ impl Layouter {
                 let kid = self.get(away.fragment);
                 fragment.reach = fragment.reach.with(away.at, kid.extent());
                 if let Some(extent) = kid.extent() {
-                    let end = [0, 1].map(|axis: usize| away.at[axis] + extent.to[axis]);
-                    fragment.inside =
-                        [0, 1].map(|axis: usize| fragment.inside[axis].max(end[axis]));
+                    let inside = fragment.inside.unwrap_or(Extent::NONE);
+                    fragment.inside = Some(inside.with(away.at, Some(extent)));
                 }
             }
             fragment.loose.extend(placed.loose);
@@ -887,7 +934,12 @@ impl Layouter {
                     self.lay(run, *kid, space);
                     return;
                 }
-                let measured = self.measured(layout.id, inline, &node.text, faces);
+                let Poll::Ready(measured) =
+                    self.measured(layout.id, inline, &node.text, faces, work)
+                else {
+                    run.stack.push(Frame::Layout(layout));
+                    return;
+                };
                 let corner = [state.edges[LEFT], state.edges[TOP]];
                 loop {
                     let breaker = Breaker {
@@ -898,9 +950,14 @@ impl Layouter {
                         corner,
                         boxes: &state.boxes,
                     };
-                    let Some(item) = breaker.step(faces, &mut state.floats, &mut state.lines)
-                    else {
-                        break;
+                    let (floats, lines) = (&mut state.floats, &mut state.lines);
+                    let item = match breaker.step(faces, floats, lines, work) {
+                        Poll::Ready(Some(item)) => item,
+                        Poll::Ready(None) => break,
+                        Poll::Pending => {
+                            run.stack.push(Frame::Layout(layout));
+                            return;
+                        }
                     };
                     let Boxed {
                         style, fragment, ..
@@ -969,11 +1026,11 @@ impl Layouter {
                         let shown = shown.map_or(ends, |[start, end]| {
                             ends.map(|side| side.min(end).max(start))
                         });
-                        state.across = state.across.max(shown[1]);
+                        let before = in_line.map_or(LayoutUnit::ZERO, |kid| {
+                            margin(&kid.style, LEFT, state.inner.width)
+                        });
+                        let goes = [shown[0] - before, shown[1]];
                         if !kid.is_some_and(|kid| kid.style.is_floating() || kid.style.is_marker) {
-                            let before = in_line.map_or(LayoutUnit::ZERO, |kid| {
-                                margin(&kid.style, LEFT, state.inner.width)
-                            });
                             let own = [piece.at[0] - before, piece.at[0] + size[0]];
                             let with =
                                 |was: [LayoutUnit; 2]| [was[0].min(own[0]), was[1].max(own[1])];
@@ -990,8 +1047,9 @@ impl Layouter {
                         let own = kid.and_then(|kid| kid.fragment.extent());
                         let is_moved = kid.is_some_and(|kid| kid.fragment.moved.is_some());
                         for extent in [own, whole.filter(|_| !is_moved)] {
-                            state.reach = state.reach.with(piece.at, extent);
+                            state.reaches(piece.at, extent);
                         }
+                        state.goes(goes);
                     }
                     line.span = span.unwrap_or_default();
                 }
@@ -1030,11 +1088,7 @@ impl Layouter {
             true => fragment.asks_height |= is_asked,
             false => fragment.is_asked = is_asked,
         }
-        let start = [LEFT, TOP].map(|side| style.border[side]);
-        let end = [RIGHT, BOTTOM].map(|side| style.border[side]);
-        let room =
-            |axis: usize| fragment.size[axis] - start[axis] - end[axis] - fragment.bars[axis];
-        let around = [start, [room(0), room(1)].map(LayoutUnit::or_zero)];
+        let around = fragment.port(&style);
         let is_rtl = node.text.is_rtl;
         let mut waits = std::mem::take(&mut state.held);
         let content = {
@@ -1080,12 +1134,22 @@ impl Layouter {
     fn finish(&mut self, run: &mut Run, mut layout: Box<Layout>, mut fragment: Fragment) {
         let state = layout.state.as_ref().expect("it was laid out");
         let style = state.style.clone();
+        // css-overflow-3 §2.3 "unreachable scrollable overflow region": what is in front of where its content begins.
+        let turned = turned(&style, state.is_rtl);
+        let [start, size] = fragment.port(&style);
+        if let Some(inside) = &mut fragment.inside {
+            for axis in 0..2 {
+                match turned[axis] {
+                    true => inside.to[axis] = start[axis] + size[axis],
+                    false => inside.from[axis] = start[axis],
+                }
+            }
+        }
         if style.scrolls() {
-            let borders = [style.border[RIGHT], style.border[BOTTOM]];
-            let end =
-                [0, 1].map(|axis: usize| fragment.size[axis] - borders[axis] - fragment.bars[axis]);
+            let ([start, size], area) = (fragment.port(&style), fragment.area(&style));
             let is_over = [0, 1].map(|axis: usize| {
-                let is_new = fragment.inside[axis] > end[axis];
+                let is_new =
+                    area.from[axis] < start[axis] || area.to[axis] > start[axis] + size[axis];
                 layout.is_over[axis] || style.overflow[axis] == Overflow::Auto && is_new
             });
             if is_over != layout.is_over {
@@ -1101,7 +1165,7 @@ impl Layouter {
             }
         }
         if style.skips {
-            fragment.inside = [LayoutUnit::ZERO; 2];
+            fragment.inside = None;
         }
         fragment.grown = layout.grown;
         let moves = style.moves.as_ref();
@@ -1195,7 +1259,7 @@ impl Layouter {
         let floats = match space.beside {
             BesideId::NONE => Floats::default(),
             BesideId(id) => {
-                let left = left_of(style, width, space.width);
+                let left = left_of(style, width, space.width, space.is_rtl);
                 Floats::new(&self.beside[id as usize - 1], [-left, LayoutUnit::ZERO])
             }
         };
@@ -1218,6 +1282,7 @@ impl Layouter {
                 fits: false,
                 is_first: false,
                 is_quirky: space.is_quirky,
+                is_rtl: node.text.is_rtl,
                 is_item: false,
                 sets: [Set::Own; 2],
                 beside: BesideId::NONE,
@@ -1242,11 +1307,13 @@ impl Layouter {
             loose: Vec::new(),
             held: Vec::new(),
             reach: Extent::default(),
+            first: Extent::NONE.from,
             boxes: Vec::new(),
             baselines: [None; 2],
             bars,
-            across: LayoutUnit::ZERO,
+            across: [LayoutUnit::MAX, LayoutUnit::ZERO],
             end: None,
+            start: None,
             frame: None,
             slots: None,
             settled: None,
@@ -1256,6 +1323,10 @@ impl Layouter {
         };
         state.edges[TOP] += space.above;
         state.down += space.above;
+        if state.is_rtl {
+            // The bar is between the border and what is in the box.
+            state.edges[LEFT] += bars[0];
+        }
         Some(state)
     }
 
@@ -1265,7 +1336,7 @@ impl Layouter {
         run: &mut Run,
         contents: &Contents,
         mut measure: Measure,
-        faces: &mut dyn Faces,
+        (faces, work): (&mut dyn Faces, &mut Work),
     ) {
         let node = contents.get(measure.id);
         if let Some(width) = node.style.contained[0] {
@@ -1374,7 +1445,12 @@ impl Layouter {
                     measure.boxes.push(widths);
                     measure.at += 1;
                 }
-                let measured = self.measured(measure.id, inline, &node.text, faces);
+                let Poll::Ready(measured) =
+                    self.measured(measure.id, inline, &node.text, faces, work)
+                else {
+                    run.stack.push(Frame::Measure(measure));
+                    return;
+                };
                 let clear = |item: usize| match &inline.items[item] {
                     Item::Aside(kid) => contents.get(*kid).style.clear,
                     _ => [false; 2],
@@ -1581,9 +1657,10 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         size,
         parts: Parts::Blocks(Vec::new()),
         bars: [LayoutUnit::ZERO; 2],
+        is_bar_left: false,
         reach: Extent::default(),
         moved: None,
-        inside: [LayoutUnit::ZERO; 2],
+        inside: None,
         padding: padding(style, space.whole()),
         ends: [LayoutUnit::ZERO; 2],
         asks_height: false,
@@ -1615,9 +1692,28 @@ pub(crate) fn bars(overflow: [Overflow; 2], width: LayoutUnit, is_over: [bool; 2
     })
 }
 
-/// CSS 2 §10.3.3: how far a block stands from the left, where margins that are `auto` share what is left over.
-pub fn left_of(style: &BoxStyle, width: LayoutUnit, whole: LayoutUnit) -> LayoutUnit {
+/// Which axes of a box end where they begin for others, at the left and the top: css-flexbox-1 §5.1 has the main one of a container go by
+/// its direction.
+fn turned(style: &BoxStyle, is_rtl: bool) -> [bool; 2] {
+    match &style.flex {
+        Some(flex) if flex.is_column => [is_rtl, flex.is_reversed],
+        Some(flex) => [is_rtl != flex.is_reversed, false],
+        None => [is_rtl, false],
+    }
+}
+
+/// CSS 2 §10.3.3: how far a block stands from the left, where margins that are `auto` share what is left over, and the margin at the end
+/// gives way where the sum is another.
+pub fn left_of(style: &BoxStyle, width: LayoutUnit, whole: LayoutUnit, is_rtl: bool) -> LayoutUnit {
     let rest = (whole - width).or_zero();
+    if is_rtl {
+        let margins = [LEFT, RIGHT].map(|side| style.margin[side].as_ref().map(|of| of.get(whole)));
+        return match margins {
+            [None, None] if !rest.is_zero() => rest.half(),
+            [Some(left), None] if left <= rest => left,
+            [_, right] => whole - width - right.unwrap_or_default(),
+        };
+    }
     match (&style.margin[LEFT], &style.margin[RIGHT]) {
         (None, None) => rest.half(),
         (None, Some(right)) => (rest - right.get(whole)).or_zero(),
@@ -1682,7 +1778,7 @@ impl State {
         tried: Option<Tried>,
     ) -> Stands {
         let whole = self.inner.width;
-        let left = self.edges[LEFT] + left_of(style, kid.size[0], whole);
+        let left = self.edges[LEFT] + left_of(style, kid.size[0], whole, self.is_rtl);
         if style.is_floating() {
             return Stands::There([left, self.below(Strut::default())]);
         }
@@ -1745,6 +1841,7 @@ impl State {
             let left = match (&style.margin[LEFT], &style.margin[RIGHT]) {
                 (None, None) => room[0] + rest.half(),
                 (None, Some(_)) => room[0] + rest,
+                (Some(_), Some(_)) if self.is_rtl => room[0] + rest,
                 _ => room[0],
             };
             return Stands::There([left, now.top]);
@@ -1802,13 +1899,13 @@ impl State {
             self.floats = before;
             at = self.floats.put(is_right, size, top - margins[TOP], within);
         }
-        self.across = self.across.max(at[0] + size[0]);
+        self.goes([at[0], at[0] + size[0]]);
         let at = [at[0] + margins[LEFT], at[1] + margins[TOP]];
         let at = shifted(style, at, self.inner);
         let step = self.kids.len() as u32;
         let loose = kid.loose.iter();
         self.loose.extend(loose.map(|loose| loose.within(step, at)));
-        self.reach = self.reach.with(at, kid.extent());
+        self.reaches(at, kid.extent());
         self.kids.push((at, Some(id)));
         None
     }
@@ -1858,7 +1955,7 @@ impl State {
         self.is_cleared &= kid.is_through;
         self.floats.take(&kid.floats, [left, top]);
         let end = left + kid.size[0] + margin(style, RIGHT, whole);
-        self.across = self.across.max(end);
+        self.goes([left - margin(style, LEFT, whole), end]);
         let at = shifted(style, [left, top], self.inner);
         let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
         // CSS 2 §10.8.1 has an inline-block go by its last line box, which Chrome 159 seeks in no table, and has at the lower margin edge of
@@ -1871,7 +1968,7 @@ impl State {
             _ => last,
         };
         self.baselines = [self.baselines[0].or(first), last.or(self.baselines[1])];
-        self.reach = self.reach.with(at, kid.extent());
+        self.reaches(at, kid.extent());
         let step = self.kids.len() as u32;
         self.loose.extend(loose.map(|loose| loose.within(step, at)));
         self.kids.push((at, Some(id)));
@@ -2088,13 +2185,37 @@ impl State {
         ]
     }
 
+    /// Something in it stands there and goes so far.
+    pub(crate) fn reaches(&mut self, at: Point, extent: Option<Extent>) {
+        self.reach = self.reach.with(at, extent);
+        let was = Extent {
+            from: self.first,
+            ..Extent::NONE
+        };
+        self.first = was.with(at, extent).from;
+    }
+
+    /// The margins of something in the flow go from here to there.
+    pub(crate) fn goes(&mut self, [from, to]: [LayoutUnit; 2]) {
+        self.across = [self.across[0].min(from), self.across[1].max(to)];
+    }
+
+    /// Its borders and paddings alone.
+    fn bare_edges(&self) -> Sides<LayoutUnit> {
+        let mut edges = self.edges;
+        if self.is_rtl {
+            edges[LEFT] -= self.bars[0];
+        }
+        edges
+    }
+
     /// How high the border box is that so high a content with its edges would make.
     pub(crate) fn outer_height(&self, space: Space, content: LayoutUnit) -> LayoutUnit {
         let style: &BoxStyle = &self.style;
         let said = height_of(style, space, &self.edges);
         let of = |size: &Size| said_height(style, size, space, &self.edges);
         let by_ratio = || {
-            let own = form::by_ratio(style, &self.edges, 1, self.width)?;
+            let own = form::by_ratio(style, &self.bare_edges(), 1, self.width)?;
             Some(match form::holds_content(style, 1) {
                 true => own.max(content),
                 false => own,
@@ -2177,23 +2298,35 @@ impl State {
         };
         // css-overflow-3 §2.2: the padding stands behind the content that a box scrolls.
         let padding = padding(style, space.whole());
-        let flow = match style.scrolls() {
-            true => {
-                let end = self.end.unwrap_or(end);
-                [self.across + padding[RIGHT], end + padding[BOTTOM]]
+        let flow = style.scrolls().then(|| {
+            let ends = [self.across[1], self.end.unwrap_or(end)];
+            let starts = [Some(self.across[0]), self.start];
+            Extent {
+                from: [LEFT, TOP].map(|side| {
+                    let start = starts[usize::from(side == TOP)];
+                    let start = start.filter(|start| *start != LayoutUnit::MAX);
+                    start.map_or(LayoutUnit::MAX, |start| start - padding[side])
+                }),
+                to: [ends[0] + padding[RIGHT], ends[1] + padding[BOTTOM]],
             }
-            false => [LayoutUnit::ZERO; 2],
-        };
+        });
         Fragment {
             size: [self.width, height],
             reach: self.reach,
             moved: None,
-            inside: [0, 1].map(|axis: usize| self.reach.to[axis].max(flow[axis])),
+            inside: Some({
+                let own = Extent {
+                    from: self.first,
+                    to: self.reach.to,
+                };
+                own.with([LayoutUnit::ZERO; 2], flow)
+            }),
             padding,
-            ends: [self.across, self.end.unwrap_or(end)],
+            ends: [self.across[1], self.end.unwrap_or(end)],
             asks_height: false,
             is_asked: false,
             bars: self.bars,
+            is_bar_left: self.is_rtl,
             parts,
             before,
             behind,

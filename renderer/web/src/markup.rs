@@ -202,13 +202,15 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
 /// HTML §8.5.1 The DOMParser interface.
 pub const PARSES: &[Built] = &[
     does(NEW, |call| {
-        let r = platform::make(call.interpreter, call.mem, Home::DOMParser, Value::HOLE);
+        // The window that it is of, whose address its documents have.
+        let document = Value::object(window::document(call.interpreter, call.mem));
+        let r = platform::make(call.interpreter, call.mem, Home::DOMParser, document);
         platform::made(call, r)
     }),
     steps("parseFromString", 0, |s| {
         let store: &Store = s.interpreter.store;
         let html = Value::name(store.name("text/html").0);
-        let document = window::document(s.interpreter, s.mem);
+        let document = node::of_value(platform::state(s.mem, s.this_node()));
         let (text, address) = (s.given(0), node::address(s.mem, document));
         if s.given(1) != html {
             let given = [text, address, s.given(1), Value::FALSE];
@@ -225,7 +227,7 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     const DOCUMENT: usize = OWN + 1;
     let store: &Store = s.interpreter.store;
     if s.stage() == 0 {
-        let document = node::document(s.mem, Home::HTMLDocument, s.interpreter.realm);
+        let document = crate::document::unshown(s.interpreter, s.mem, Home::HTMLDocument);
         node::set_address(s.mem, document, s.at(B));
         custom_elements::join(s.interpreter, s.mem, document);
         let start = Start {
@@ -265,7 +267,7 @@ pub fn parse_xml(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
     let store: &Store = s.interpreter.store;
     if s.stage() == 0 {
-        let document = node::document(s.mem, Home::XMLDocument, s.interpreter.realm);
+        let document = crate::document::unshown(s.interpreter, s.mem, Home::XMLDocument);
         node::set_address(s.mem, document, s.at(B));
         let kind = platform::own_name(store, "type");
         platform::keep(s.interpreter, s.mem, document, kind, s.at(C));
@@ -683,7 +685,7 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
                     Kind::Element => {
                         say(&mut out, "<");
                         // The standard writes the local name of an HTML, SVG or MathML element; Chrome 159 the qualified one.
-                        name(&mut out, node.name().qualified(store));
+                        name(&mut out, node::written(store, s.mem, at).qualified(store));
                         s.set_number(INDEX, 0.0);
                         stage = ATTRIBUTES;
                         if let Some(is) = is_value(store, s.mem, at) {
@@ -790,7 +792,7 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
             }
             LEAVE => {
                 say(&mut out, "</");
-                name(&mut out, node.name().qualified(store));
+                name(&mut out, node::written(store, s.mem, at).qualified(store));
                 say(&mut out, ">");
                 stage = BEHIND;
             }

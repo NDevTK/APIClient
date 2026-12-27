@@ -1,8 +1,8 @@
 //! What Chrome 159 draws for a scroll bar on Linux and Windows, NativeThemeFluent, for who draws a page and for who draws the window.
 //!
-//! Residual. Not covered: `scrollbar-color`, a narrow bar, a dark scheme, the look under the pointer, and the arrows of a bar shorter than 26
-//! pixels, which are smaller. The next diff builds: the colours and the state as arguments. Absence shows as: a grey bar where the page asks
-//! for another, and a tiny one without arrows.
+//! Residual. Not covered: `scrollbar-color`, a narrow bar, a dark scheme, the look under the pointer, and a bar shorter than 53
+//! pixels, whose arrows and thumb are smaller in Chrome. The next diff builds: the colours and the state as arguments, and the sizes of a short
+//! bar. Absence shows as: a grey bar where the page asks for another, and a tiny one without a thumb.
 //!
 //! The round ends of a thumb that goes across are off by up to 5 of 255.
 

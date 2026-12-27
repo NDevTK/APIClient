@@ -19,6 +19,7 @@ use crate::{image, platform, rendering, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
+use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
@@ -36,7 +37,7 @@ use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
 use renderer_layout::fields::{self, Drawn, Look};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
-use renderer_layout::fragment::Point;
+use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::{At, Places};
 use renderer_layout::lines::{Faces, There};
 use renderer_layout::order;
@@ -128,8 +129,9 @@ type Listed = (Weak<()>, Arc<Places>);
 /// How many of them stand: for the path that runs, and those that part from it.
 const RECENT: usize = 4;
 
-/// The work of one step, which the question paid for: see `Work::rest`.
-const PIECE: u32 = 1 << 15;
+/// The work of one step, which the question paid for: see `Work::rest`. It takes as long as a turn of the visit's does, by what
+/// docs/scheduler-policy.md says of a unit.
+const PIECE: u32 = 1 << 10;
 const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
@@ -232,8 +234,13 @@ impl Making {
                     }
                     let window = Window {
                         size: source.view.map(|side| LayoutUnit::whole(side as i32)),
-                        overflow: boxes.window,
+                        overflow: match source.has_bars {
+                            true => boxes.window,
+                            false => [Overflow::Hidden; 2],
+                        },
                         is_quirky: mem.get(document).has(flag::QUIRKS),
+                        is_rtl: boxes.is_rtl,
+                        is_bar_left: boxes.is_rtl && !source.is_top,
                         ..Window::default()
                     };
                     match boxes.root {
@@ -291,6 +298,7 @@ impl Making {
                         style: &|_| unreachable!("no transform is asked for at rest"),
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
+                        base: Point::default(),
                         is_resting: true,
                     };
                     let own = place::container(laid, r);
@@ -385,8 +393,11 @@ struct Sized<'a> {
     document: Ref<Node>,
     /// `Thread::image`.
     image: Name,
-    /// The size of the page's window.
+    /// The size of the document's window, and whether that is the page's own.
     view: [u32; 2],
+    is_top: bool,
+    /// See `frames::has_bars`.
+    has_bars: bool,
 }
 
 impl Source for Sized<'_> {
@@ -620,6 +631,8 @@ fn go_on(
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
     let view = window::sizes(interpreter, mem).view;
+    let is_top = frames::is_top(interpreter, mem);
+    let has_bars = frames::has_bars(interpreter, mem);
     let of = thread(interpreter);
     let image = of.image;
     let mut faces = of.faces.take();
@@ -630,6 +643,8 @@ fn go_on(
         document,
         image,
         view,
+        is_top,
+        has_bars,
     };
     let step = styled.boxes.step(
         &mut source,
@@ -706,7 +721,7 @@ fn used_of(own: &Own<'_>) -> Used {
     }
     // CSS 2 §10.3.3: the margins of a block that are `auto` have what is left over.
     if style.outer == Outer::Block && !style.is_floating() && !style.is_out_of_flow() {
-        margin[LEFT] = left_of(style, whole[0], room[0]);
+        margin[LEFT] = left_of(style, whole[0], room[0], false);
         if style.margin[RIGHT].is_none() {
             margin[RIGHT] = (room[0] - whole[0] - margin[LEFT]).or_zero();
         }
@@ -790,6 +805,7 @@ pub struct View<'a> {
     document: Ref<Node>,
     scrolled: Name,
     making: &'a Making,
+    length: &'a dyn Fn(Ref<Node>, Unit) -> Option<f64>,
 }
 
 /// Asks the boxes of a document, once `ready` has them: `ask` gets none where it has none.
@@ -826,12 +842,14 @@ pub fn view<R>(
             style: &style,
             style_in: &style_in,
             scrolled: &kept,
+            base: Point::default(),
             is_resting: false,
         },
         store,
         document,
         scrolled,
         making: &styled.boxes,
+        length: &|r, unit| styled.length(&answers, r, unit),
     };
     ask(Some(view))
 }
@@ -942,25 +960,45 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
 /// The box of an element that a scroll moves, or the window's.
 #[derive(Clone, Copy)]
 pub struct Port {
-    /// How large what is in it is, and the part of that that is seen.
-    pub area: Point,
+    /// From where to where what is in it goes, and the part of that that is seen as it is not scrolled: its corner and its size.
+    pub area: Extent,
+    pub start: Point,
     pub size: Point,
-    /// How far it is scrolled, and how far it was before what is in it became smaller.
+    /// How far it is scrolled, and how far it was before what is in it became smaller. To the left and upwards it is less than nothing.
     pub at: Point,
     pub was: Point,
 }
 
 impl Port {
-    pub fn most(&self) -> Point {
-        [0, 1].map(|axis: usize| (self.area[axis].round() - self.size[axis].round()).or_zero())
+    /// How far it goes at the least and at the most.
+    pub fn ends(&self) -> [Point; 2] {
+        place::scrolls_to(self.area, self.start, self.size)
+    }
+
+    /// Whether a point of the window is in what it shows, for the window's own.
+    pub fn sees(&self, point: [f64; 2]) -> bool {
+        (0..2).all(|axis| {
+            let (from, size) = (self.start[axis].pixels(), self.size[axis].pixels());
+            (from..from + size).contains(&point[axis])
+        })
+    }
+
+    /// Along which axes it goes anywhere.
+    pub fn goes(&self) -> [bool; 2] {
+        let [first, last] = self.ends();
+        [0, 1].map(|axis: usize| first[axis] != last[axis])
+    }
+
+    pub fn whole(&self) -> Point {
+        [0, 1].map(|axis: usize| self.area.to[axis] - self.area.from[axis])
     }
 
     /// Whole pixels between the first and the last place that it goes to.
     pub fn within(&self, to: [f64; 2]) -> Point {
-        let most = self.most();
+        let [first, last] = self.ends();
         [0, 1].map(|axis: usize| {
-            let to = LayoutUnit::of(to[axis].clamp(-1e6, 1e8) as f32).round();
-            to.min(most[axis]).or_zero()
+            let to = LayoutUnit::of(to[axis].clamp(-1e8, 1e8) as f32).round();
+            to.min(last[axis]).max(first[axis])
         })
     }
 }
@@ -994,6 +1032,11 @@ impl<'a> View<'a> {
 
     pub fn style(&self, r: Ref<Node>) -> Arc<Style> {
         (self.laid.style)(r)
+    }
+
+    /// The pixels that one of a unit is on an element.
+    pub fn length(&self, r: Ref<Node>, unit: Unit) -> Option<f64> {
+        (self.length)(r, unit)
     }
 
     /// css-position-3 §2.1: whether the containing block of boxes that are positioned in it is this element's.
@@ -1097,32 +1140,34 @@ impl<'a> View<'a> {
     pub fn window(&self) -> Port {
         let (run, laid) = (self.laid.run, &self.laid);
         let root = laid.layouter.get(run.fragment());
-        self.port(self.document, run.area(laid.contents, root), run.room())
+        self.port(self.document, run.area(laid.contents, root), run.port())
     }
 
     /// The box of an element that scrolls.
     pub fn scroller(&self, r: Ref<Node>) -> Option<Port> {
         let own = self.own(r)?;
-        let (mut area, size) = (scroll_size(&own), client_size(&own));
+        let (mut area, seen) = (own.fragment.area(own.style), own.fragment.port(own.style));
+        let [start, size] = seen;
         for axis in 0..2 {
             // There is nothing to scroll along an axis that cuts off.
             if own.style.overflow[axis] == Overflow::Clip {
-                area[axis] = size[axis];
+                (area.from[axis], area.to[axis]) = (start[axis], start[axis] + size[axis]);
             }
         }
-        own.style.scrolls().then(|| self.port(r, area, size))
+        own.style.scrolls().then(|| self.port(r, area, seen))
     }
 
-    fn port(&self, r: Ref<Node>, area: Point, size: Point) -> Port {
+    fn port(&self, r: Ref<Node>, area: Extent, [start, size]: [Point; 2]) -> Port {
         let at = kept(self.store, self.laid.mem, self.scrolled, r);
         let mut port = Port {
             area,
+            start,
             size,
             at,
             was: at,
         };
-        let most = port.most();
-        port.at = [0, 1].map(|axis: usize| at[axis].min(most[axis]));
+        let [first, last] = port.ends();
+        port.at = [0, 1].map(|axis: usize| at[axis].min(last[axis]).max(first[axis]));
         port
     }
 }
@@ -1162,23 +1207,18 @@ pub fn content_size(own: &Own<'_>) -> Point {
 
 /// The padding box without its scroll bars.
 pub fn client_size(own: &Own<'_>) -> Point {
-    let [top, right, bottom, left] = own.style.border;
-    let (size, bars) = (own.fragment.size, own.fragment.bars);
-    [
-        (size[0] - left - right - bars[0]).or_zero(),
-        (size[1] - top - bottom - bars[1]).or_zero(),
-    ]
+    own.fragment.port(own.style)[1]
 }
 
-/// cssom-view-1 §2 "scrolling area" of an element.
-///
-/// Residual. Not covered: a box whose text goes from the right, whose area goes from its right edge to the left, with negative offsets
-/// and the bar at its left side. The next diff builds: how far a fragment goes over its left edge. Absence shows as: a wide table on an
-/// Arabic page of which the left part cannot be reached.
+/// The size of cssom-view-1 §2 "scrolling area" of an element.
 pub fn scroll_size(own: &Own<'_>) -> Point {
-    let (size, inside) = (client_size(own), own.fragment.inside);
-    let corner = corner(own.style);
-    [0, 1].map(|axis: usize| size[axis].max(inside[axis] - corner[axis]))
+    let area = own.fragment.area(own.style);
+    [0, 1].map(|axis: usize| area.to[axis] - area.from[axis])
+}
+
+/// The corner of what `client_size` is of, from that of the border box.
+pub fn client_corner(own: &Own<'_>) -> Point {
+    own.fragment.port(own.style)[0]
 }
 
 /// The corner of the padding box from that of the border box.
