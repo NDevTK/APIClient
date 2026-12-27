@@ -8,6 +8,18 @@ real-site evidence for it.
 
 `renderer/solver/src/queue.rs`, `explorer.rs` and `act.rs`. A turn is one quantum of work, given to a path or to a search for the text that leads one. Each rule is an order: nothing is dropped, and a path waits longer the less it can still show.
 
+**The turn** is 1000 units for a solver and 3000 for the person's visit, which runs in a process of its own and is one path. Between two turns the messages that came are taken, so a click waits for one turn. Measured on 2026-12-27 as a visit (3 runs of each, the least; the machine was loaded):
+
+| units a turn | a loop of 40M units | react.dev: 99 % of turns, and those over 1 ms | vuejs.org | developer.mozilla.org |
+|---|---|---|---|---|
+| 1000 | 305 ms | 0.32 ms, 44 | 2.0 ms, 23 | 0.46 ms, 13 |
+| 2000 | | 0.63 ms, 38 | 1.4 ms, 14 | 0.98 ms, 12 |
+| 3000 | 212 ms | 1.02 ms, 46 | 2.4 ms, 15 | 1.8 ms, 20 |
+| 5000 | | 1.7 ms, 53 | 3.1 ms, 22 | 2.4 ms, 26 |
+| 10000 | 196 ms | 4.9 ms, 77 | 5.2 ms, 21 | 4.8 ms, 53 |
+
+At 3000 as many turns take more than a millisecond as at 1000: those are single steps, up to 50 ms long, that no quantum parts. A turn costs about 2.6 microseconds beside its work, so a loop gains 30 % and a page as a whole nothing that shows. Nothing that a solver has of a visit says where the visit's turns ended: an input is taken between two tasks by the page's own clock, and a reply comes with its own time.
+
 **The visit's own path has every second turn** while it can go on, and fifteen of sixteen until its page stands, which is when somebody first does something to the loaded page (below). It is a share and no rank (docs/spec/scheduler.md). A half is the split that names neither side. Once the path brings nothing new, it has fewer: one for two of the others' where it did as much since as before, one for three after twice as much, and so on. On a saved copy of tldraw.com it had half of 86M units until its own clock stood at 45 hours, and nothing came of all but the first 2M. The fifteen are a placeholder: all turns were as good on the pages below and leave nothing to the others where a script before the load never ends. Addresses without queries that a run had come to, by its work (`explore.rs`, one run each, 2026-12-27, with the share until the load alone):
 
 | page | loaded after, of its own work | with half, at 5M, 10M, 40M | with fifteen of sixteen | with all until the load |
@@ -63,6 +75,15 @@ By age alone a request that needs two parameters at once was not made within 8M 
 **All solvers together have half of the machine's memory**, or what the machine has left for them where that is less, each as much as the others (`share` in host/src/solving/mod.rs). The zone states it with each slice of work, so one more page takes from the others at their next slice, and `Explorer::within` shares it out. The half is a placeholder: solving is work behind the page that the person sees, and the half leaves as much to all else. What settles it is how much the person's pages and other programs take on real machines beside solvers of real sites, seen as the count of @SOLVERPAUSED and the time that the system pages.
 
 A new function and a new request count for one turn alone, and a finding for nothing beyond its place. A request is new where none went to its address by its method, or where a parameter, a header or a member of its body has a name that none had there, or it names another operation of its server; another value makes a record and nothing new. Before that each of 45 envelopes that error reports of forced paths sent to one address on the saved tldraw.com brought its path a turn before all others. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
+
+## The agents of one path
+
+`renderer/page/src/workers.rs`. The rules are in docs/renderer-design.md section 3. Two numbers are placeholders:
+
+- **A slice of 50,000 units** for an agent that computes while another can go on. It is short beside a task that a person would notice, and long beside the change of stacks. What settles it is how pages that compute in workers divide their work, by a count of the changes on real sites.
+- **100,000 units for a millisecond** of the clock that another agent's may pass by beside one that computes. On the solver's paths alone: the visit has real time. A page that gives its worker up after some seconds should do so where Chrome's would, so what settles it is the units that such tasks take here beside their time in Chrome.
+
+Acts of others come to a page whose worker computes as to one that waits for an answer: by the work of its path.
 
 ## What a unit of work costs
 

@@ -127,13 +127,7 @@ impl Cx<'_, '_, '_> {
             }
         };
         self.s.work.charge(given.len() as u64);
-        let units = encoding::go_on(
-            self.s.interpreter.store,
-            self.s.mem,
-            state,
-            given,
-            chunk != Value::HOLE,
-        );
+        let units = encoding::go_on(self.s.mem, state, &given, chunk != Value::HOLE);
         match units {
             Some(units) if units.is_empty() => {}
             Some(units) => {

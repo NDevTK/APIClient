@@ -6,6 +6,7 @@
 members = [
     "cookies",
     "crypto",
+    "encoding",
     "fonts",
     "host",
     "host/check",
@@ -56,6 +57,7 @@ apiclient-zone = { path = "host/zone" }
 cookie_jar = { path = "host/modules/cookie_jar" }
 cookies = { path = "cookies" }
 crypto = { path = "crypto" }
+encoding = { path = "encoding" }
 fetch_metadata = { path = "host/modules/fetch_metadata" }
 fonts = { path = "fonts" }
 http_cache = { path = "host/modules/http_cache" }
@@ -109,14 +111,7 @@ lto = "fat"
 # which was two thirds of each program; CARGO_PROFILE_DEV_DEBUG=line-tables-only gives a backtrace its lines.
 [profile.dev]
 debug = false
-opt-level = 3
-debug-assertions = false
-overflow-checks = false
-
-[profile.dev.package.raster]
-opt-level = 3
-debug-assertions = false
-overflow-checks = false
+opt-level = 1
 
 # For a corpus (renderer/js/examples/test262.rs): fast, with every assert, and a panic ends one test and not the run.
 [profile.corpus]

@@ -300,6 +300,7 @@ impl Resolver {
                 Element::Backdrop => ElementKind::Backdrop,
                 _ => ElementKind::Plain,
             },
+            is_past: false,
         };
         let style = Arc::new(maker.styles.make(of.store, &on, &declared));
         if !asked.get() {
@@ -344,7 +345,7 @@ impl Resolver {
             containers: &|| self.sizes(of, element, false),
         };
         let over = [(maker.over_all(of.store, &text), Origin::Transition)];
-        Some(maker.made_over(&subject, &over, false).0)
+        Some(maker.made_over(&subject, &over, How::Once).0)
     }
 
     /// The style that a child of an element would have by these declarations alone, once the element has its own; or what they are to an
@@ -419,6 +420,16 @@ impl Resolver {
     }
 }
 
+/// What the declarations over all others are to the style that is made with them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum How {
+    /// They come again, so the style is kept.
+    Kept,
+    Once,
+    /// They are what the element had, and nothing that is around it now changes them.
+    Past,
+}
+
 impl Maker {
     pub fn new(store: &Store, rules: &Rules, environment: Environment) -> Maker {
         Maker {
@@ -467,7 +478,7 @@ impl Maker {
 
     /// The style of an element by its rules, and whether it asked for its place among its siblings.
     pub(crate) fn made(&mut self, subject: &Subject<'_>) -> (Arc<Style>, bool) {
-        self.made_over(subject, &[], true)
+        self.made_over(subject, &[], How::Kept)
     }
 
     /// The style by declarations alone, of what is no element.
@@ -488,6 +499,7 @@ impl Maker {
             place: &|| (1, 1),
             containers: &|| [None; 2],
             kind: ElementKind::Plain,
+            is_past: false,
         };
         Arc::new(self.styles.make(store, &on, &declared))
     }
@@ -533,12 +545,12 @@ impl Maker {
         }
     }
 
-    /// The same with some declarations over all others. `keeps`: they come again.
+    /// The same with some declarations over all others.
     pub(crate) fn made_over(
         &mut self,
         subject: &Subject<'_>,
         over: &[(Arc<Block>, Origin)],
-        keeps: bool,
+        how: How,
     ) -> (Arc<Style>, bool) {
         let Subject {
             rules,
@@ -597,7 +609,8 @@ impl Maker {
             kind,
             pseudo: None,
         };
-        if let Some(shared) = self.shared.get(&key) {
+        let shared = self.shared.get(&key).filter(|_| how != How::Past);
+        if let Some(shared) = shared {
             return (shared.style.clone(), false);
         }
         let base = self.styles.environment().base.clone();
@@ -633,10 +646,11 @@ impl Maker {
                 containers()
             },
             kind,
+            is_past: how == How::Past,
         };
         let style = Arc::new(self.styles.make(store, &on, &declared));
         self.made += 1;
-        if keeps && !asked.get() && !placed.get() {
+        if how == How::Kept && !asked.get() && !placed.get() {
             let blocks = over.iter().map(|(block, _)| block.clone());
             let blocks = blocks.chain([hints, own].into_iter().flatten());
             self.keep(key, &style, around, blocks.collect(), held(rules, found));

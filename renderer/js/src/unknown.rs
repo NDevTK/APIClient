@@ -116,6 +116,8 @@ record! {
         pub thrown: Value,
         pub thrown_in: Value,
         pub thrown_at: Value,
+        /// The patterns that it asked for, by their numbers in the store, or none: see `Interpreter::pays_for`.
+        pub patterns: Ref<crate::map::Map>,
     }
 }
 

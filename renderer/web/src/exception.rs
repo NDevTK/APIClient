@@ -2,12 +2,14 @@
 
 use crate::member::{Built, NEW, does, web};
 use crate::platform;
+use renderer_dom::node::prototype_home;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Next, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row};
+use renderer_js::realm::Realm;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -55,6 +57,29 @@ pub fn object(
     // One that a page makes has no `stack`: Chrome 159.
     interpreter.give_trace(mem, r, Value::HOLE);
     r
+}
+
+/// What a machine threw that ran in the realm of who gets a message: a DOMException of the clone's is one of the realm that sends it.
+pub fn brought(s: &mut Step<'_, '_>, thrown: Value) -> Value {
+    let store = s.interpreter.store;
+    let Some(r) = thrown.as_object() else {
+        return thrown;
+    };
+    if platform::interface_of(store, s.mem, r) != Some(Home::DOMException) {
+        return thrown;
+    }
+    let above = Realm::home(
+        s.mem,
+        s.interpreter.realm,
+        prototype_home(Home::DOMException),
+    );
+    let state = platform::state(s.mem, r);
+    if s.mem.get(r).prototype == above {
+        return thrown;
+    }
+    let r = platform::make(s.interpreter, s.mem, Home::DOMException, state);
+    s.interpreter.give_trace(s.mem, r, Value::HOLE);
+    Value::object(r)
 }
 
 /// The throw of a new DOMException of this name, by the member that runs.

@@ -1,13 +1,13 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
-use crate::requests::{Asked, Asking};
+use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::{
-    Destination, Document, End, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
+    Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -102,11 +102,30 @@ pub struct Conversation {
     inputs: HashMap<Document, u32>,
 }
 
-/// A request without its answer: who asked, and whether for the document of a frame, with the number that this has once it is there.
+/// A request without its answer: who asked, and what for, with the number of the document that it brings once this is there.
 struct Open {
     document: Document,
-    is_frames: bool,
+    brings: Brings,
     comes: Option<Document>,
+}
+
+/// Whether the reply to a request is a document to the zone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Brings {
+    Nothing,
+    /// The document of a frame, which may be in another renderer.
+    Frame,
+    Worker,
+}
+
+impl Brings {
+    fn of(destination: &Destination, mode: &Mode) -> Brings {
+        match destination {
+            Destination::Frame => Brings::Frame,
+            _ if is_first_of_worker(destination, mode) => Brings::Worker,
+            _ => Brings::Nothing,
+        }
+    }
 }
 
 /// What a renderer did with a font file that it knows.
@@ -125,7 +144,8 @@ impl Conversation {
             | ToRenderer::AnswerHeader { request, .. }
             | ToRenderer::AnswerBytes { request, .. } => {
                 let open = self.open.get(request).expect("it has its answer");
-                assert_eq!(open.is_frames, open.comes.is_some(), "of a frame alone");
+                let is_one = open.brings != Brings::Nothing;
+                assert_eq!(is_one, open.comes.is_some(), "{message:?}");
                 return;
             }
             ToRenderer::FrameIs { request, document } => {
@@ -135,7 +155,8 @@ impl Conversation {
                     "{document:?}"
                 );
                 let open = self.open.get_mut(request).expect("it has its answer");
-                assert!(open.is_frames && open.comes.is_none(), "{message:?}");
+                let is_one = open.brings != Brings::Nothing;
+                assert!(is_one && open.comes.is_none(), "{message:?}");
                 open.comes = Some(*document);
                 return;
             }
@@ -150,7 +171,8 @@ impl Conversation {
                         self.pages.insert(document, page);
                     }
                     (End::Elsewhere, comes) => {
-                        assert!(open.is_frames && comes.is_none(), "{message:?}");
+                        let is_frames = open.brings == Brings::Frame;
+                        assert!(is_frames && comes.is_none(), "{message:?}");
                         self.far.insert(*request, open.document);
                     }
                     _ => {}
@@ -313,14 +335,16 @@ impl Conversation {
                     request,
                     way: Way { forced, pinned },
                     ref destination,
+                    ref mode,
                     ..
                 } => {
-                    let is_frames = *destination == Destination::Frame;
+                    let brings = Brings::of(destination, mode);
                     self.judge(document, &message)?;
                     if forced || pinned {
                         self.judge_paths(document, Paths::All)?;
                     }
-                    if request <= self.last {
+                    // In their order, so each up to the last was made.
+                    if self.last.0.checked_add(1) != Some(request.0) {
                         return Err(Broken::Request(request));
                     }
                     self.last = request;
@@ -329,7 +353,7 @@ impl Conversation {
                     }
                     let open = Open {
                         document,
-                        is_frames,
+                        brings,
                         comes: None,
                     };
                     self.open.insert(request, open);
@@ -520,8 +544,8 @@ mod tests {
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::{
-        Bytes, Cache, Credentials, Destination, End, FrameOf, List, Mode, On, Redirect, Str, Waits,
-        Way,
+        Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
+        Redirect, Str, Waits, Way,
     };
 
     /// Document 1 has its bytes and is visited, and document 2 waits for more and is solved.
@@ -555,6 +579,7 @@ mod tests {
     fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
         ToHost::Ask {
             document: Document(document),
+            client: Client::Itself,
             request: Request(request),
             way: Way {
                 forced: false,
@@ -568,7 +593,8 @@ mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
-            sheet: None,
+            by: None,
+            policy: Policy::Unstated,
             is_prefetch: false,
             frame: None,
             integrity: Str::new("").unwrap(),
@@ -581,6 +607,7 @@ mod tests {
     fn frame_goes(document: u32, request: u32) -> ToHost {
         let ToHost::Ask {
             document,
+            client,
             request,
             way,
             at,
@@ -602,6 +629,7 @@ mod tests {
         let empty = Str::new("").unwrap();
         ToHost::Ask {
             document,
+            client,
             request,
             way,
             at,
@@ -612,7 +640,8 @@ mod tests {
             cache,
             redirect,
             destination: Destination::Frame,
-            sheet: None,
+            by: None,
+            policy: Policy::Unstated,
             is_prefetch,
             frame: Some(FrameOf {
                 name: Str::new("").unwrap(),
@@ -724,13 +753,13 @@ mod tests {
     fn a_request_is_heard_whole() {
         let messages = [
             gap(1),
-            ask(1, 4, 2, Some(5)),
-            header(4, 1),
-            header(4, 0),
-            bytes(4, b"abc"),
-            bytes(4, b"de"),
-            ask(2, 5, 0, None),
-            ask(2, 9, 0, Some(0)),
+            ask(1, 1, 2, Some(5)),
+            header(1, 1),
+            header(1, 0),
+            bytes(1, b"abc"),
+            bytes(1, b"de"),
+            ask(2, 2, 0, None),
+            ask(2, 3, 0, Some(0)),
             gap(2),
         ];
         let (heard, result) = hear(&messages);
@@ -743,7 +772,7 @@ mod tests {
             heard => panic!("{heard:?}"),
         };
         let (first, second, third) = (asked(first), asked(second), asked(third));
-        assert_eq!((first.document, first.request), (Document(1), Request(4)));
+        assert_eq!((first.document, first.request), (Document(1), Request(1)));
         assert_eq!(first.body, Some(b"abcde".to_vec()));
         let one = |value: &[u8]| ("x-a".to_owned(), value.to_vec());
         assert_eq!(first.headers, [one(b"a"), one(b"")]);
@@ -836,6 +865,7 @@ mod tests {
         let opens = |document| match ask(document, document, 0, None) {
             ToHost::Ask {
                 document,
+                client,
                 request,
                 way,
                 at,
@@ -844,7 +874,8 @@ mod tests {
                 credentials,
                 cache,
                 redirect,
-                sheet,
+                by,
+                policy,
                 is_prefetch,
                 frame,
                 integrity,
@@ -854,6 +885,7 @@ mod tests {
                 ..
             } => ToHost::Ask {
                 document,
+                client,
                 request,
                 way,
                 at,
@@ -864,7 +896,8 @@ mod tests {
                 cache,
                 redirect,
                 destination: Destination::Socket,
-                sheet,
+                by,
+                policy,
                 is_prefetch,
                 frame,
                 integrity,
@@ -961,8 +994,9 @@ mod tests {
             ),
             // No number is given twice, and none is 0.
             (vec![ask(1, 0, 0, None)], request(0)),
-            (vec![ask(1, 2, 0, None), ask(1, 2, 0, None)], request(2)),
-            (vec![ask(1, 2, 0, None), ask(2, 1, 0, None)], request(1)),
+            (vec![ask(1, 2, 0, None)], request(2)),
+            (vec![ask(1, 1, 0, None), ask(1, 1, 0, None)], request(1)),
+            (vec![ask(1, 1, 0, None), ask(2, 3, 0, None)], request(3)),
             // Nothing comes between the parts of one, and each in its order.
             (vec![ask(1, 1, 1, None), gap(1)], request(1)),
             (vec![ask(1, 1, 1, None), ask(1, 2, 0, None)], request(1)),
@@ -1041,6 +1075,34 @@ mod tests {
         conversation.say(&ended(1));
         let again = std::panic::AssertUnwindSafe(|| conversation.say(&ended(1)));
         assert!(std::panic::catch_unwind(again).is_err());
+    }
+
+    /// The script that a worker begins with is a document to the zone, and what a module among these imports is none.
+    #[test]
+    fn a_worker_is_a_document_of_its_page() {
+        let is = |request| ToRenderer::FrameIs {
+            request: Request(request),
+            document: Document(3),
+        };
+        let asks = |request, is| {
+            let mut message = ask(1, request, 0, None);
+            if let ToHost::Ask {
+                destination, mode, ..
+            } = &mut message
+            {
+                (*destination, *mode) = (Destination::Worker, is);
+            }
+            frame(&message)
+        };
+        let mut conversation = conversation();
+        assert_eq!(conversation.hear(&asks(1, Mode::Cors)).1, Ok(()));
+        conversation.say(&ended(1));
+        assert_eq!(conversation.hear(&asks(2, Mode::SameOrigin)).1, Ok(()));
+        conversation.say(&is(2));
+        conversation.say(&ended(2));
+        let mut hear = |message| conversation.hear(&frame(&message)).1;
+        assert_eq!(hear(gap(3)), Ok(()));
+        assert_eq!(hear(ask(3, 3, 0, None)), Ok(()));
     }
 
     /// The document of a frame is spoken of once all of it came, by the paths and the state of its page.

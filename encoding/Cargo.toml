@@ -1,0 +1,10 @@
+# The Encoding Standard: the labels, a decoder for each encoding, which takes its bytes in pieces, and the encoders for forms and addresses.
+# It has no dependency.
+[package]
+name = "encoding"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -40,7 +40,7 @@ use crate::font_service;
 use crate::page_view::{Picture, Sees};
 
 use replay::{Came, Has, Replay};
-use requests::Sheet;
+use requests::Namer;
 use rows::{AskedFor, Solved};
 use sockets::{Socket, Sockets};
 use streams::Streams;
@@ -160,7 +160,7 @@ pub struct Gone {
 struct Worker {
     renderer: Renderer,
     state: State,
-    /// The zone's records of the documents that its frames have here.
+    /// The zone's records of the documents that its frames have here, and of its workers.
     frames: HashMap<Document, DocumentRecord>,
     /// How much work it did until it rested last, and how many inputs of the person it had.
     done: u64,
@@ -199,8 +199,8 @@ struct Visited {
     frames: VecDeque<Frame>,
     /// What each request that the solver made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
-    /// The style sheets that each of the renderers was given, by whether it is the visit's and by the number of its request.
-    sheets: BTreeMap<(bool, u32), Sheet>,
+    /// The style sheets and scripts that each of the renderers was given, by whether it is the visit's and by the number of its request.
+    namers: BTreeMap<(bool, u32), Namer>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
     /// Whether the solver ended for want of memory.
@@ -386,14 +386,17 @@ impl Worker {
         if self.state == State::Ends {
             return;
         }
-        let address = match &answer {
-            Answer::Reply(reply) => reply.address.clone(),
-            _ => String::new(),
+        // HTML §7.1.6 Policy containers: one of its own, from its response.
+        let (address, policy) = match &answer {
+            Answer::Reply(reply) => (reply.address.clone(), requests::policy_of(reply)),
+            _ => Default::default(),
         };
         let is_far = answer == Answer::Elsewhere;
         if let Some(document) = self.renderer.answer(asked, answer, took) {
             let record = DocumentRecord {
                 url: address,
+                referrer_policy: policy,
+                is_worker: asked.destination == Destination::Worker,
                 ..self.record(asked.document, page).clone()
             };
             self.frames.insert(document, record);
@@ -586,7 +589,7 @@ impl Solving {
             acts_size: 0,
             frames: VecDeque::new(),
             asked: BTreeMap::new(),
-            sheets: BTreeMap::new(),
+            namers: BTreeMap::new(),
             is_told: false,
             is_full: false,
             is_own: false,
@@ -728,7 +731,9 @@ impl Solving {
         // What a visit says that the person has left did not come to be.
         let is_left = who.is_visits && worker.state == State::Ends;
         for event in worker.renderer.hear(event) {
-            if !is_left || matches!(event, Event::Ended(_)) {
+            // Behind what broke it, nothing that it says is done.
+            let is_heard = !is_left && heard.gone.is_none();
+            if is_heard || matches!(event, Event::Ended(_)) {
                 let why = page.takes(who, event, zone, &mut heard);
                 heard.gone = heard.gone.or(why.map(|why| Gone {
                     is_visits: who.is_visits,
@@ -770,9 +775,9 @@ impl Solving {
             };
             for (asked, has) in page.replay.known() {
                 match has {
-                    Has::Answer(answer, took, sheet) => {
+                    Has::Answer(answer, took, namer) => {
                         let place = (false, asked.request.0);
-                        page.sheets.extend(sheet.map(|sheet| (place, sheet)));
+                        page.namers.extend(namer.map(|namer| (place, namer)));
                         if let Some(solver) = &mut page.solver {
                             solver.answer(&asked, answer, took, &page.document);
                         }
@@ -813,17 +818,19 @@ impl Solving {
         if owed.asked.wants != Wants::Whole {
             return page.begins(owed, outcome, zone);
         }
-        let sheet = Sheet::of(&owed.asked, &outcome);
+        let by = page.namer_of(owed.who, &owed.asked);
+        let by = by.expect("it was looked at as it was asked for");
+        let namer = Namer::of(&owed.asked, &outcome, by);
         let place = (owed.who.is_visits, owed.asked.request.0);
-        page.sheets
-            .extend(sheet.clone().map(|sheet| (place, sheet)));
+        page.namers
+            .extend(namer.clone().map(|namer| (place, namer)));
         let answer = requests::answer(&owed.asked, outcome);
         let took = took(owed.since);
         if let Some(place) = owed.place {
             if page.sockets.asked.remove(&owed.asked.request).is_some() {
                 page.sockets.is_shaken(false);
             }
-            page.replay.answered(place, answer.clone(), took, sheet);
+            page.replay.answered(place, answer.clone(), took, namer);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
     }
@@ -1347,20 +1354,21 @@ impl Visited {
             return self.fetches(who, asked, None, zone);
         }
         if !requests::is_far(&asked, &self.document) {
-            let from = (&self.document, self.sheet_of(who, &asked)?);
+            let from = (&self.document, self.namer_of(who, &asked)?);
             requests::request(&asked, from, false, self.began)?;
         }
         self.replay.asks(asked);
         Ok(None)
     }
 
-    /// The style sheet that a request says it is named by.
-    fn sheet_of(&self, who: Who, asked: &Asked) -> Result<Option<&Sheet>, String> {
-        let Some(sheet) = asked.sheet else {
+    /// The style sheet or the script that a request says it is named by.
+    fn namer_of(&self, who: Who, asked: &Asked) -> Result<Option<&Namer>, String> {
+        let Some(by) = asked.by else {
             return Ok(None);
         };
-        let found = self.sheets.get(&(who.is_visits, sheet.0));
-        let found = found.ok_or_else(|| format!("a style sheet by request {}", sheet.0))?;
+        let found = self.namers.get(&(who.is_visits, by.0));
+        let found =
+            found.ok_or_else(|| format!("a style sheet or a script by request {}", by.0))?;
         Ok(Some(found))
     }
 
@@ -1387,7 +1395,7 @@ impl Visited {
         };
         let worker = worker.expect("a renderer that asks");
         let record = worker.record(asked.document, &self.document);
-        let from = (record, self.sheet_of(who, &asked)?);
+        let from = (record, self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since)?;
         let mut request = request;
         if let (Destination::Socket, Some(place)) = (&asked.destination, place) {

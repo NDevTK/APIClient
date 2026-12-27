@@ -38,6 +38,8 @@ static MEMORY: Counting = Counting;
 /// Work of one turn, behind which the messages that came are taken. It is as small as the solver's own tests use, since a turn
 /// costs little and a message waits for no more than one.
 const QUANTUM: u32 = 1000;
+/// The same of the person's visit, which is one path: docs/scheduler-policy.md, "The turn".
+const VISITS: u32 = 3000;
 
 /// How many pixels a thread that draws keeps memory for: those of a window of 1920 by 1080 pixels, four times.
 const KEPT: usize = 1 << 23;
@@ -237,7 +239,8 @@ fn run(
                     continue;
                 };
                 let of = documents.get_mut(&document).expect("it was committed");
-                let waits = of.turn(QUANTUM, &mut |said| say(&said.of(document)));
+                let quantum = if of.is_visits() { VISITS } else { QUANTUM };
+                let waits = of.turn(quantum, &mut |said| say(&said.of(document)));
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
                 let asks = of.asks();
                 let mut did = of.did().into_iter();

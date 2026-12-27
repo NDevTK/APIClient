@@ -1,9 +1,9 @@
 //! HTML §8.5.5 The innerHTML property, §8.5.6 The outerHTML property and §8.5.7 The insertAdjacentHTML() method: the parser and
 //! the serializer as machines that script waits for.
 //!
-//! Residual: the host is not asked of what script gives the parser of an XML document (`tell_host`), so what of such markup is an
-//! unknown's is read as the text that it held. The diff in which `renderer_xml::Parser` cuts its texts from the source asks it. Absence
-//! shows as no finding for an attacker's text in `innerHTML` of an XHTML document.
+//! Residual: what of the markup that script gives the parser of an XML document is an unknown's is known no more once it is read. The diff in
+//! which `renderer_xml::Parser` cuts its texts from the source keeps it. Absence shows as an attribute that a path made of an attacker's
+//! text by such markup and that no question is asked of.
 
 use crate::convert::given_back;
 use crate::custom_elements;
@@ -115,22 +115,21 @@ impl Gives {
     ];
 
     /// The one that a cell names by its number.
-    fn of(value: Value) -> Gives {
+    pub fn of(value: Value) -> Gives {
         Gives::ALL[value.as_int().expect("one of them") as usize]
     }
 }
 
 /// The member, the parser that markup from script goes to, and the text, where the host is asked before one reads: `Rest::Host` has this
 /// value, and none for anything else that a host is asked.
-pub fn asked(mem: &Mem, value: Value) -> Option<(Gives, Ref<Parser>, Value)> {
+pub fn asked(mem: &Mem, value: Value) -> Option<(Gives, Reads, Value)> {
     let row = value.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(row).cells;
-    if cells.len() != 3 {
+    if cells.len() != 4 {
         return None;
     }
-    let of = |at| cells.get(mem, at).expect("three values");
-    let parser = of(0).as_handle::<{ tag::STATE }, Parser>();
-    Some((Gives::of(of(2)), parser.expect("a parser"), of(1)))
+    let of = |at| cells.get(mem, at).expect("four values");
+    Some((Gives::of(of(2)), Reads::of_value([of(0), of(3)]), of(1)))
 }
 
 /// The host sees the parser before it reads the text that the member gives it, and the step goes on at the stage `then`, with nothing in the
@@ -138,13 +137,14 @@ pub fn asked(mem: &Mem, value: Value) -> Option<(Gives, Ref<Parser>, Value)> {
 pub fn tell_host(
     s: &mut Step<'_, '_>,
     by: Gives,
-    parser: Ref<Parser>,
+    parser: Reads,
     text: Value,
     into: usize,
     then: i32,
 ) -> Next {
-    let parser = Value::handle::<{ tag::STATE }, _>(parser);
-    let given = List::default().extend(s.mem, [parser, text, Value::int(by as i32)]);
+    let [parser, is_xml] = parser.value();
+    let given = [parser, text, Value::int(by as i32), is_xml];
+    let given = List::default().extend(s.mem, given);
     let given = Value::handle::<{ tag::STATE }, _>(Row::of(s.mem, given));
     let member = Value::name(s.interpreter.store.name("markup").0);
     s.run(Machine::Host, [member, given], into, then)
@@ -168,7 +168,7 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         let parser = html(s.interpreter).fragment(store, s.mem, context, start);
         s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
         let (by, text) = (Gives::of(s.at(D)), s.at(C));
-        return tell_host(s, by, parser, text, D, 1);
+        return tell_host(s, by, Reads::Html(parser), text, D, 1);
     }
     let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
     let parser = parser.expect("made in the first stage");
@@ -314,6 +314,7 @@ fn fragment(
             Value::object(target),
             s.given(given),
             Value::int(member),
+            Value::int(by as i32),
         ];
         return s.run(web(store).parse_xml_fragment, given, into, 1);
     }

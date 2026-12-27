@@ -12,6 +12,7 @@ use crate::convert::Unary;
 use crate::date::Person;
 use crate::iterate::Taken;
 use crate::machine::{self, Machine, Next, Operands, Step, operands};
+use crate::map::Map;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
@@ -212,7 +213,7 @@ impl<'s> Interpreter<'s> {
 
     /// A path that has run nothing, in a new realm.
     pub fn path(&mut self, mem: &mut Mem) -> Ref<Path> {
-        let realm = self.make_realm(mem, false);
+        let realm = self.make_realm(mem, false, 1);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
@@ -222,14 +223,43 @@ impl<'s> Interpreter<'s> {
         path
     }
 
+    /// Another agent of the path that runs, whose realm this is, and which has jobs and modules of its own. Its clock shows what the
+    /// path's does.
+    ///
+    /// ECMAScript §9.6 Agents. What is drawn at random in it follows from what the path draws next.
+    pub fn another_agent(&mut self, mem: &mut Mem, realm: Ref<Realm>) -> Ref<Path> {
+        let secret = [(); 4].map(|()| self.draw_secret(mem));
+        let of = mem.get(self.path);
+        let (time, is_plain) = (of.time, of.is_plain);
+        let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
+        let (path, new) = mem.make::<Path>(0);
+        (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
+        (new.time, new.is_plain) = (time, is_plain);
+        (new.draws, new.secret) = (secret[0], secret);
+        path
+    }
+
     /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
     pub fn renew(&mut self, mem: &mut Mem) {
-        let realm = self.make_realm(mem, false);
+        let realm = self.make_realm(mem, false, 1);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let path = mem.edit(self.path);
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
         (path.modules, path.imports) = (Ref::NONE, Ref::NONE);
         (path.rejected, path.handled_late) = (Ref::NONE, Ref::NONE);
+    }
+
+    /// Charges the path for the making of a pattern the first time that it asks for it, whoever made it: a literal in a function that is
+    /// called often is compiled once.
+    pub fn pays_for(&self, mem: &mut Mem, id: u32, made: u64, work: &mut Work) {
+        let known = mem.get(self.path).patterns.some();
+        let patterns = known.unwrap_or_else(|| Map::new(mem));
+        mem.edit(self.path).patterns = patterns;
+        let id = Value::int(id as i32);
+        if Map::find(self.store, mem, patterns, id).is_none() {
+            Map::add(self.store, mem, patterns, id, Value::HOLE, Value::HOLE);
+            work.charge(made);
+        }
     }
 
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
@@ -1579,7 +1609,7 @@ impl<'s> Interpreter<'s> {
                     let Some(made) = store.pattern(id).made() else {
                         break Err(Before::Pattern(id));
                     };
-                    work.charge(made.work);
+                    self.pays_for(mem, id, made.work, work);
                     let above = self.intrinsic(mem, Intrinsic::RegexpPrototype);
                     let pattern = Value::int(id as i32);
                     at!(to) = Value::object(self.regexp_under(mem, above, pattern));
