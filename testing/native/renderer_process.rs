@@ -1029,6 +1029,7 @@ fn stand_in(mode: &str) -> ! {
                 steps: List::new(Vec::new()).expect("short"),
                 request: None,
                 not_asked: false,
+                policies: List::new(Vec::new()).expect("short"),
             },
         }),
         mode => panic!("no stand-in is {mode}"),
@@ -1294,7 +1295,7 @@ fn a_crash_is_stated() {
         panic!("no crash was stated: {crashed:?}");
     };
     assert!(
-        what.contains("main.rs") && what.contains("it was committed"),
+        what.contains("lib.rs") && what.contains("it was committed"),
         "{what:?}"
     );
     assert_eq!(exit, abort_exit());

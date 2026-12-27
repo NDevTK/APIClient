@@ -160,6 +160,9 @@ pub struct Web {
     pub frame: Machine,
     /// `window::resizes`.
     pub resizes: Machine,
+    /// Those of `canvas::offscreen`.
+    pub canvas_commits: Machine,
+    pub placeholder: Machine,
     /// What a frame does, and the task that `intersection` queues.
     pub callbacks: Machine,
     pub resized: Machine,
@@ -897,6 +900,8 @@ pub fn tables() -> Tables {
     let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
+    let canvas_commits = machine(&mut tables, "canvas commits", 0, canvas::commits);
+    let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let comes_near = machine(
         &mut tables,
@@ -1213,6 +1218,8 @@ pub fn tables() -> Tables {
         keyframe,
         keyframes,
         resizes,
+        canvas_commits,
+        placeholder,
         comes_near,
         tells,
         fire,

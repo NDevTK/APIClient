@@ -270,6 +270,18 @@ impl Source for Styled<'_> {
         Some(style)
     }
 
+    fn has_letter(&mut self, element: Ref<Node>) -> bool {
+        self.resolver.has_pseudo(element, Pseudo::FirstLetter)
+    }
+
+    fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        let name = (Pseudo::FirstLetter, 0);
+        self.resolver
+            .pseudo_in(&mut self.maker, self.rules, of, (element, around), name)
+    }
+
     fn faces(&self) -> &Arc<PageFaces> {
         &self.faces
     }
