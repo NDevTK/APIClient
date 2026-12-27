@@ -1,0 +1,14 @@
+<!doctype html>
+<style>
+body { margin: 4px; font: 10px/12px Ahem; color: #357; width: 192px }
+div { float: left; width: 26px; height: 20px; margin: 0 6px 6px 0; background: #fc6 }
+.b { border: 3px solid #393; padding: 2px; width: 16px; height: 10px; border-radius: 8px }
+svg { position: absolute }
+</style>
+<svg width=0 height=0><clipPath id=a clipPathUnits=objectBoundingBox><path d="M.5 0L1 .5 .5 1 0 .5z"/></clipPath><clipPath id=b><circle cx=10 cy=10 r=8 /></clipPath><clipPath id=c></clipPath></svg>
+<div style="clip-path: inset(3px 5px)">x</div><div style="clip-path: inset(10% 20% 30% 5px round 6px)"></div><div style="clip-path: inset(2px round 1px 4px 6px 9px / 10%)"></div><div style="clip-path: inset(60% 20%)"></div><div style="clip-path: rect(2px 20px 90% auto)"></div><div style="clip-path: xywh(3px 4px 50% 50% round 3px)"></div>
+<div style="clip-path: circle()">x</div><div style="clip-path: circle(8px at 10px 40%)"></div><div style="clip-path: circle(farthest-side at 5px 5px)"></div><div style="clip-path: circle(40%)"></div><div style="clip-path: ellipse()"></div><div style="clip-path: ellipse(farthest-side 30% at right 4px bottom)"></div>
+<div style="clip-path: polygon(50% 0, 100% 100%, 0 80%)">x</div><div style="clip-path: polygon(evenodd, 0 0, 26px 0, 26px 20px, 0 20px, 0 0, 5px 5px, 5px 15px, 20px 15px, 20px 5px, 5px 5px)"></div><div style="clip-path: path('M4 2h15v10a5 5 0 0 1-9 3z')"></div><div style="clip-path: shape(from 2px 2px, hline to 80%, curve by -2px 90% with 10px 20%, line to 30% 100%, smooth to 0 50% with 0 90%, arc to 2px 2px of 8px cw, close)"></div><div style="clip-path: url(#a)">x</div><div style="clip-path: url(#b)"></div>
+<div class=b style="clip-path: border-box"></div><div class=b style="clip-path: padding-box"></div><div class=b style="clip-path: content-box"></div><div class=b style="clip-path: circle() padding-box"></div><div class=b style="clip-path: inset(0) content-box; box-shadow: 0 0 0 9px #f00"></div><div style="clip-path: margin-box; box-shadow: 0 0 0 20px #f00"></div>
+<div style="clip-path: circle(9px); opacity: .5">x</div><div style="clip-path: circle(9px); filter: drop-shadow(4px 4px #000)"><p style="margin: 3px; background: #06c; width: 40px; height: 5px"></p></div><div style="transform: rotate(20deg); clip-path: inset(2px)"></div><div style="clip-path: url(#c)"></div><div style="clip-path: url(#none)"></div><div style="overflow: hidden"><p style="margin: 8px; width: 40px; height: 20px; background: #06c; clip-path: circle(50%); position: relative"></p></div>
+<svg width=80 height=40 style="top: 140px; left: 4px"><rect x=4 y=4 width=20 height=20 style="clip-path: circle(40%)" /><g style="clip-path: polygon(0 0, 100% 0, 50% 100%)"><rect x=30 y=4 width=10 height=20 fill="#c30"/><rect x=44 y=4 width=10 height=20 /></g><circle cx=70 cy=14 r=9 clip-path="inset(3px 0)"/></svg>

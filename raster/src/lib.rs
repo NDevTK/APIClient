@@ -9,6 +9,7 @@ mod cut;
 mod dash;
 mod edge;
 mod fill;
+pub mod filter;
 mod fixed;
 pub mod gradient;
 mod hair;

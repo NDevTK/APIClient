@@ -726,8 +726,8 @@ enum Task {
     /// Of a group the box with lines, the line and the piece.
     Lines(Rc<Context>, u32, [usize; 3]),
     Positioned(Rc<Context>, Range<usize>),
-    /// One of the top layer.
-    Top(Unit),
+    /// The root, or one of the top layer.
+    Context(Unit),
 }
 
 /// Goes through a page's boxes in the order in which they are painted, and rests between any two.
@@ -778,7 +778,7 @@ impl Order {
                 boxes.sort_by_key(|(of, _)| of.part);
                 for (shown, of) in boxes {
                     let placed = found.away[shown];
-                    tasks.push(Task::Top(Unit {
+                    tasks.push(Task::Context(Unit {
                         of: *of,
                         fragment: placed.fragment,
                         shown: *shown,
@@ -794,7 +794,7 @@ impl Order {
                     }));
                 }
             }
-            tasks.push(Task::Walk(Box::new(Walk::new(root))));
+            tasks.push(Task::Context(root));
         }
         Order { found, tasks }
     }
@@ -826,8 +826,9 @@ impl Order {
                     Block::Rules(unit) => eye.rules(laid, unit),
                 }
             }
-            Task::Top(unit) => {
+            Task::Context(unit) => {
                 if let Some(unit) = self.enter(laid, unit, eye) {
+                    self.tasks.push(Task::Leave(Box::new(unit)));
                     self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
                 }
             }

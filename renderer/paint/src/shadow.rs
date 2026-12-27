@@ -17,15 +17,15 @@ use renderer_css::value::{Item, Values};
 use renderer_css::value_text::behind;
 
 /// §6.1.1 Layering, Layout, and Other Details: a shadow of the list.
-struct Cast {
-    at: [f32; 2],
-    blur: f32,
+pub(crate) struct Cast {
+    pub at: [f32; 2],
+    pub blur: f32,
     spread: f32,
-    color: Color,
+    pub color: Color,
     is_inside: bool,
 }
 
-fn cast(items: &[Item], values: &Values, current: Color) -> Option<Cast> {
+pub(crate) fn cast(items: &[Item], values: &Values, current: Color) -> Option<Cast> {
     let is_color = |item: &Item| match item {
         Item::Function(of, _) => is_of_colors(*of),
         item => matches!(item, Item::Color(_)),
