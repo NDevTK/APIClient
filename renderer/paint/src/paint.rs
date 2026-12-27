@@ -1827,7 +1827,16 @@ impl Drawing {
                 false,
             ));
             all.extend(over.iter().cloned().map(black));
-            self.has_text |= self.through.takes(&grounds, own.unit.space.transform, &all);
+            // As in Chrome 159 it is there as if nothing between it and the box were scrolled.
+            let mut within = own.unit.space.transform;
+            while let Some(scrolled) = found
+                .scrolled
+                .iter()
+                .find(|of| Some(of.transform) == within)
+            {
+                within = scrolled.of.space.transform;
+            }
+            self.has_text |= self.through.takes(&grounds, within, &all);
         }
         for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
             self.put_with(place_in, shape, paint);
