@@ -14,6 +14,7 @@ use crate::pointed::Pointed;
 use crate::raised::{Layers, Raised};
 use crate::ranges;
 use crate::shadow::{self, Root, Slot};
+use encoding::Encoding;
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -87,6 +88,9 @@ record! {
         /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
         has_slots: u32,
                         has_shadows: u32,
+        /// §4.5 "encoding", by its number, which is 0 for UTF-8.
+        encoding: u32,
+        gap3: u32,
         /// HTML §6.8.2: whether its `designMode` is on.
         is_designed: u32,
         /// HTML §6.6: see `focus`.
@@ -625,6 +629,17 @@ pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
     mem.get(of).address
 }
 
+/// §4.5 "encoding" of a document: that of its bytes.
+pub fn encoding(mem: &Mem, document: Ref<Node>) -> Encoding {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    Encoding::of_number(mem.get(of).encoding as u8)
+}
+
+pub fn set_encoding(mem: &mut Mem, document: Ref<Node>, encoding: Encoding) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).encoding = encoding.number().into();
+}
+
 pub fn set_address(mem: &mut Mem, document: Ref<Node>, address: Value) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).address = address;
@@ -849,6 +864,7 @@ pub fn document_like(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     let (interface, realm) = (document_interface(mem, r), mem.get(of).realm);
     let new = document(mem, interface, realm);
     set_address(mem, new, address(mem, r));
+    set_encoding(mem, new, encoding(mem, r));
     for flag in [flag::QUIRKS, flag::LIMITED_QUIRKS] {
         let is_set = mem.get(r).has(flag);
         mem.edit(new).set_flag(flag, is_set);

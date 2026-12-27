@@ -6,6 +6,7 @@ use apiclient_messages::visit::{
     Window as Sizes,
 };
 use apiclient_messages::{Bytes, List, Str};
+use encoding::Encoding;
 use renderer_solver::{
     Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
     Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
@@ -47,8 +48,8 @@ impl<'a> Found<'a> {
         }
     }
 
-    /// `is_plain`: nothing of it is unknown.
-    pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
+    /// `is_plain`: nothing of it is unknown. `encoding`: what the document's bytes were in.
+    pub fn visit(&'a self, is_plain: bool, encoding: Encoding) -> Visit<'a> {
         Visit {
             sources: &self.sources,
             cookies: &self.cookies,
@@ -84,6 +85,7 @@ impl<'a> Found<'a> {
             secret: Some(self.of.secret),
             is_plain,
             is_apart: self.of.apart,
+            encoding,
         }
     }
 }

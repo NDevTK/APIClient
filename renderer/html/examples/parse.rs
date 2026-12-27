@@ -1,9 +1,10 @@
 //! Parses each page given and writes the processor time a parse took and what it holds.
 
-use renderer_base::Work;
+use renderer_base::{Text, Work};
 use renderer_dom::node;
 use renderer_heap::{Heap, Ref, Value, World};
-use renderer_html::{Decoder, Html, Parser, Rest, Start};
+use renderer_html::encoding::{self, Kind};
+use renderer_html::{Html, Parser, Rest, Start};
 use renderer_js::store::Store;
 use std::sync::Arc;
 
@@ -27,10 +28,9 @@ fn parse(html: &mut Html, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> (Wor
     };
     let parser = Parser::new(&mut world.mem, start);
     world.set_anchor(parser);
-    for text in Decoder::default().decode(bytes, true) {
-        let text = Value::name(store.intern(text).0);
-        Parser::feed(&mut world.mem, parser, text);
-    }
+    let (units, _) = encoding::text(bytes, Kind::Html, None, None);
+    let text = Value::name(store.intern(Text::from_units(&units)).0);
+    Parser::feed(&mut world.mem, parser, text);
     Parser::close(&mut world.mem, parser);
     let mut charged = 0;
     loop {

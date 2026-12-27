@@ -1,6 +1,7 @@
 //! URL §5 application/x-www-form-urlencoded.
 
 use crate::percent::{self, FORM};
+use encoding::{Encoder, Encoding};
 
 /// §5.1 application/x-www-form-urlencoded parsing: the names and values of a text that was UTF-8 encoded.
 pub fn parsed(input: &str) -> impl Iterator<Item = (String, String)> + '_ {
@@ -26,6 +27,18 @@ pub fn write(name: &str, value: &str, out: &mut String) {
 pub fn encoded(text: &str) -> String {
     let mut out = String::new();
     put(text, &mut out);
+    out
+}
+
+/// The same in this encoding, for a form.
+pub fn encoded_in(text: &str, encoding: Encoding) -> String {
+    let (mut out, mut encoder) = (String::new(), Encoder::new(encoding.output()));
+    for (i, part) in text.split(' ').enumerate() {
+        if i > 0 {
+            out.push('+');
+        }
+        percent::encode_in(&mut encoder, part, FORM, &mut out);
+    }
     out
 }
 

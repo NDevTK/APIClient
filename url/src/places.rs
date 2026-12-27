@@ -3,6 +3,7 @@
 use crate::Url;
 use crate::parser::{cleaned, dots};
 use crate::percent::{self, C0_CONTROL, EncodeSet, FRAGMENT, PATH, SPECIAL_QUERY};
+use encoding::Encoding;
 use std::ops::Range;
 
 /// A stretch of an address and the units of the text that it was made of, in UTF-16.
@@ -98,7 +99,9 @@ impl Places<'_> {
 ///
 /// Residual: segments of a path that stand before a `.` or a `..` of the text are not said. They come with a parser that keeps the
 /// place of each; until then such an address says of a part from outside before `..` that it is the page's own.
-pub fn places(text: &str, url: &Url) -> Vec<Placed> {
+///
+/// `encoding`: of the document that asks, as `Url::parse_in` had it. The bytes of a query in another than UTF-8 are said as one stretch.
+pub fn places(text: &str, url: &Url, encoding: Encoding) -> Vec<Placed> {
     let mut places = Places {
         url,
         all: Vec::new(),
@@ -149,7 +152,13 @@ pub fn places(text: &str, url: &Url) -> Vec<Placed> {
         places.segments(&before[path..], is_slash);
     }
     if let [_, query @ ..] = query {
-        places.escaped(query, SPECIAL_QUERY, url.query + 1);
+        let is_ascii = query.iter().all(|(_, c)| c.is_ascii() && !c.is_control());
+        if is_ascii || encoding.output() == Encoding::UTF_8 || url.has_opaque_path() {
+            places.escaped(query, SPECIAL_QUERY, url.query + 1);
+        } else if let (Some(first), Some(last)) = (query.first(), query.last()) {
+            let all = first.0..last.0 + last.1.len_utf16() as u32;
+            places.add(url.query + 1..url.fragment, all, false);
+        }
     }
     if let [_, fragment @ ..] = fragment {
         places.escaped(fragment, FRAGMENT, url.fragment + 1);
@@ -161,6 +170,7 @@ pub fn places(text: &str, url: &Url) -> Vec<Placed> {
 mod tests {
     use super::places;
     use crate::Url;
+    use encoding::Encoding;
 
     /// The address with what was made of the text in braces, where it is not these units behind a `!`.
     fn told(text: &str, base: Option<&str>) -> String {
@@ -168,7 +178,7 @@ mod tests {
         let url = Url::parse(text, base.as_ref()).expect("an address");
         let units: Vec<u16> = text.encode_utf16().collect();
         let (mut out, mut at) = (String::new(), 0);
-        for of in places(text, &url) {
+        for of in places(text, &url, Encoding::UTF_8) {
             assert!(at <= of.at.start as usize, "in order: {text}");
             out += &url.as_str()[at..of.at.start as usize];
             at = of.at.end as usize;

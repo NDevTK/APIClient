@@ -117,6 +117,7 @@ impl OwnPage {
         let opens = Opens {
             window,
             time: solving::now(),
+            charset: Str::new("utf-8").expect("it is short"),
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
