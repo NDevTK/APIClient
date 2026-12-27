@@ -5,7 +5,7 @@ use crate::module::{Constant, Data, Element, Init, Items, Kind, Mode, Module};
 use crate::reader::{Invalid, Reader, wrong};
 use crate::types::{External, GlobalType, Heap, Limits, Signature, TableType, Type};
 use renderer_base::Work;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::mem::take;
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ pub struct Compiler {
     /// The functions of the module's own that have code already.
     compiled: usize,
     referred: Vec<bool>,
-    exported: HashSet<String>,
+    exported: HashMap<String, (Kind, u32)>,
     body: Option<Box<Body>>,
 }
 
@@ -95,7 +95,7 @@ impl Compiler {
             data: None,
             compiled: 0,
             referred: Vec::new(),
-            exported: HashSet::new(),
+            exported: HashMap::new(),
             body: None,
         }
     }
@@ -464,11 +464,12 @@ impl Compiler {
         if kind == Kind::Func {
             self.refers(index);
         }
-        if !self.exported.insert(name.clone()) {
-            return wrong(
-                begins,
-                format!("Duplicate export name '{name}' for {} {index}", kind.name()),
-            );
+        if let Some((other, at)) = self.exported.insert(name.clone(), (kind, index)) {
+            // V8 names the place behind the length of the name.
+            let digits = (name.len().max(1).ilog2() / 7 + 1) as usize;
+            let (other, kind) = (other.name(), kind.name());
+            let why = format!("Duplicate export name '{name}' for {other} {at} and {kind} {index}");
+            return wrong(begins + digits, why);
         }
         self.module.exports.push((name, kind, index));
         Ok(())
@@ -595,6 +596,9 @@ impl Compiler {
                 0x42 => (Type::I64, Constant::Number(reader.i64()? as u64)),
                 0x43 => (Type::F32, Constant::Number(reader.f32()?.into())),
                 0x44 => (Type::F64, Constant::Number(reader.f64()?)),
+                0xFD if reader.number("prefixed opcode index")? == 12 => {
+                    (Type::V128, Constant::Vector(reader.f64()?, reader.f64()?))
+                }
                 0x23 => {
                     let index = reader.number("global index")?;
                     let Some(global) = self.module.globals.get(index as usize) else {

@@ -206,6 +206,32 @@ impl Table {
         }
     }
 
+    /// The blocks from one number to another, without it, that are there below nodes of this world's alone. A run names far more blocks
+    /// than it has.
+    pub fn those_there(&self, arena: &Arena, from: u64, to: u64) -> Vec<u64> {
+        let mut found = Vec::new();
+        let mut left = Vec::new();
+        if self.height > 0 && self.top != ZERO {
+            left.push((self.top, self.height - 1, 0));
+        }
+        while let Some((node, level, first)) = left.pop() {
+            if !arena.alone(node) {
+                continue;
+            }
+            for (index, unit) in below(arena, node) {
+                let block = first + ((index as u64) << (BITS * level));
+                if block >= to || block + (1 << (BITS * level)) <= from {
+                    continue;
+                }
+                match level {
+                    0 => found.push(block),
+                    _ => left.push((unit, level - 1, block)),
+                }
+            }
+        }
+        found
+    }
+
     /// The entry of `block`, if there are nodes down to it and all are this world's alone. It makes and parts none: an
     /// empty node that a fork shares would be one the next trace can neither take out nor leave.
     fn mine(&self, arena: &Arena, block: u64) -> Option<Entry> {

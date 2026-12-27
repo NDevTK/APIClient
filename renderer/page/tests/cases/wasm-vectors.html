@@ -1,0 +1,83 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+// WebAssembly §5.4.8 "Vector Instructions": each of them on many vectors, and what all results come to. The relaxed ones are those of
+// a machine with AVX2 and FMA.
+const leb = n => { const out = []; do { out.push(n & 127 | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return out; };
+const section = (id, ...all) => { const body = [...leb(all.length), ...all.flat()]; return [id, ...leb(body.length), ...body]; };
+const I32 = 0x7F, I64 = 0x7E, F32 = 0x7D, F64 = 0x7C, V = 0x7B;
+const func = (body, locals = []) => { const code = [...locals, ...body, 0x0B]; return [...leb(code.length), ...code]; };
+const module = (types, kinds, bodies, more = []) => new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, ...section(1, ...types), ...section(3, ...kinds.map(leb)),
+  ...section(5, [0, 1]), ...more, ...section(7, [2, 109, 101, 2, 0], ...bodies.map((_, i) => [1, 97 + i, 0, ...leb(i)])), ...section(10, ...bodies.map(([body, locals = [0]]) => func(body, locals)))]);
+const load = at => [0x41, 0, 0xFD, 0, 4, at], store = [0xFD, 11, 4, 48];
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const NUMBER = { [I32]: [0x28, 2, 0x36, 2], [I64]: [0x29, 3, 0x37, 3], [F32]: [0x2A, 2, 0x38, 2], [F64]: [0x2B, 3, 0x39, 3] };
+const number = (of, at) => [0x41, 0, NUMBER[of][0], NUMBER[of][1], at], keep = of => [NUMBER[of][2], NUMBER[of][3], 48];
+// How each is used, by its number: what stands behind it, what it takes and what it gives.
+const two = [14, ...range(35, 76), ...range(78, 81), 101, 102, ...range(110, 115), ...range(118, 121), 123, 130, 133, 134, ...range(142, 147), ...range(149, 153), ...range(155, 159), 174, 177,
+  ...range(181, 186), ...range(188, 191), 206, 209, ...range(213, 223), ...range(228, 235), ...range(240, 247), 256, ...range(269, 274)];
+const one = [77, 94, 95, 96, 97, 98, ...range(103, 106), 116, 117, 122, ...range(124, 129), ...range(135, 138), 148, 160, 161, ...range(167, 170), 192, 193, ...range(199, 202), 224, 225, 227, 236, 237, 239,
+  ...range(248, 255), ...range(257, 260)];
+const uses = {};
+const says = (n, code, gives = store) => (uses[n] ??= []).push([[0x41, 0, ...code, ...gives]]);
+const op = (n, ...more) => [0xFD, ...leb(n), ...more];
+for (const n of two) says(n, [...load(0), ...load(16), ...op(n)]);
+for (const n of one) says(n, [...load(0), ...op(n)]);
+for (const n of [82, ...range(261, 268), 275]) says(n, [...load(0), ...load(16), ...load(32), ...op(n)]);
+for (const n of [83, 99, 100, 131, 132, 163, 164, 195, 196]) says(n, [...load(0), ...op(n)], keep(I32));
+for (const n of [107, 108, 109, 139, 140, 141, 171, 172, 173, 203, 204, 205]) says(n, [...load(0), ...number(I32, 16), ...op(n)]);
+[[15, I32], [16, I32], [17, I32], [18, I64], [19, F32], [20, F64]].forEach(([n, of]) => says(n, [...number(of, 0), ...op(n)]));
+for (const [n, count, of] of [[21, 16, I32], [22, 16, I32], [24, 8, I32], [25, 8, I32], [27, 4, I32], [29, 2, I64], [31, 4, F32], [33, 2, F64]])
+  for (let i = 0; i < count; i++) says(n, [...load(0), ...op(n, i)], keep(of));
+for (const [n, count, of] of [[23, 16, I32], [26, 8, I32], [28, 4, I32], [30, 2, I64], [32, 4, F32], [34, 2, F64]])
+  for (let i = 0; i < count; i++) says(n, [...load(0), ...number(of, 16), ...op(n, i)]);
+for (const n of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 92, 93]) for (const at of [0, 5, 31]) says(n, [0x41, 1, ...op(n, 0, at)]);
+for (const [n, size] of [[84, 1], [85, 2], [86, 4], [87, 8]]) for (let i = 0; i < 16 / size; i++) {
+  says(n, [0x41, 3, ...load(0), ...op(n, 0, 14, i)]);
+  (uses[n + 4] ??= []).push([[0x41, 2, ...load(16), ...op(n + 4, 0, 49, i)]]);
+}
+for (const lanes of [range(0, 15), range(16, 31), [31, 0, 30, 1, 5, 5, 5, 5, 17, 18, 19, 3, 2, 1, 0, 16]]) says(13, [...load(0), ...load(16), ...op(13, ...lanes)]);
+says(12, op(12, ...range(100, 115)));
+
+// Bytes with every edge: the least and the greatest of each size, small ones, numbers with a point, infinities and what is no number.
+const edges = new DataView(new ArrayBuffer(16 * 40));
+[0, 0x7F80FF01, 0x80007FFF, 0xFFFFFFFF, 0x80000000, 0x7FFFFFFF, 0x01020304, 0xFEFDFCFB].forEach((v, i) => { for (let j = 0; j < 4; j++) edges.setUint32(i * 16 + j * 4, v ^ j * 0x01010101 * (i > 3), true); });
+[0, -0, 1.5, -2.5, 3e9, -3e9, 5e9, 1e-40, Infinity, -Infinity, NaN, 0.1, -0.5, 2147483647, 300.7, -1e38].forEach((v, i) => { edges.setFloat32(128 + i * 4, v, true); edges.setFloat32(192 + i * 4, [NaN, 7, -0, 0, 2, -1][i % 6], true); });
+[0, -0, 1.5, -2.5, 3e9, -3e9, 1e300, 5e-324, Infinity, -Infinity, NaN, 0.1, -0.5, 4294967295.9, 1e-300, -1e10].forEach((v, i) => { edges.setFloat64(256 + i * 8, v, true); edges.setFloat64(384 + i * 8, [NaN, 7, -0, 0, 2, -1][i % 6], true); });
+let seed = 1;
+for (let at = 512; at < 640; at++) { seed = Math.imul(seed, 1103515245) + 12345; edges.setUint8(at, seed >>> 16); }
+const all = new Uint8Array(edges.buffer);
+for (const n of Object.keys(uses).map(Number)) {
+  let hash = 0x811C9DC5, exports;
+  try { ({ exports } = new WebAssembly.Instance(new WebAssembly.Module(module([[0x60, 0, 0]], uses[n].map(() => 0), uses[n])))); } catch (e) { print(n, e.message); continue; }
+  const memory = new Uint8Array(exports.me.buffer), words = new Uint32Array(exports.me.buffer);
+  for (let i = 0; i < uses[n].length; i++)
+    for (let a = 0; a < 40; a++) for (let b = a % 7; b < 40; b += 7) {
+      memory.set(all.subarray(a * 16, a * 16 + 16), 0);
+      memory.set(all.subarray(b * 16, b * 16 + 16), 16);
+      memory.set(all.subarray((a + b) % 40 * 16, (a + b) % 40 * 16 + 16), 32);
+      memory.fill(0, 48, 80);
+      exports[String.fromCharCode(97 + i)]();
+      for (let at = 12; at < 20; at++) hash = Math.imul(hash ^ words[at], 0x01000193) ^ hash >>> 15;
+    }
+  print(n, uses[n].length, (hash >>> 0).toString(16));
+}
+
+// Vectors in locals, through blocks, calls, a choice and a global.
+const t = f => { try { return f(); } catch (e) { return `${e.name}: ${e.message}`; } };
+const global = section(6, [V, 1, ...op(12, ...range(1, 16)), 0x0B]);
+const types = [[0x60, 0, 0], [0x60, 3, V, I32, V, 2, V, V], [0x60, 1, I32, 1, V], [0x60, 1, I32, 0], [0x60, 2, V, V, 2, V, V]];
+const { a, me: m } = new WebAssembly.Instance(new WebAssembly.Module(module(types, [3, 1, 2], [
+  [[0x41, 0, ...load(0), 0x20, 0, ...load(16), 0x10, 1, ...op(81), 0x23, 0, ...op(110), 0x22, 1, 0x21, 2, 0x20, 2, 0x24, 0, 0x20, 1, 0x20, 0, 0x10, 2, 0x20, 0, 0x1B, ...store], [1, 2, V]],
+  [[0x20, 2, 0x20, 0, 0x20, 1, 0x04, 4, ...op(80), 0x20, 0, 0x05, 0x0B], [0]],
+  [[0x02, V, ...load(32), 0x20, 0, 0x0D, 0, 0x1A, 0x23, 0, 0x0B], [0]],
+], global))).exports;
+const view = new Uint8Array(m.buffer);
+view.set(all.subarray(512, 560));
+for (const i of [0, 1, 0, 7]) { a(i); print("through", i, view.slice(48, 64)); }
+
+for (const [name, kind, body] of [["takes one", [0x60, 1, V, 0], []], ["gives one", [0x60, 0, 1, V], op(12, ...range(1, 16))], ["lane", [0x60, 0, 0], [...load(0), ...op(21, 16), 0x1A]], ["shuffle", [0x60, 0, 0], [...load(0), ...load(0), ...op(13, ...range(17, 32)), 0x1A]],
+  ["no such", [0x60, 0, 0], op(154)], ["align", [0x60, 0, 0], [0x41, 0, ...op(7, 1, 0), 0x1A]], ["far", [0x60, 0, 0], [0x41, ...[0x7C], ...op(0, 0, 0), 0x1A]], ["far store", [0x60, 0, 0], [0x41, 0x7F, ...load(0), ...op(91, 0, 0, 1)]]])
+  print(name, t(() => { const { a } = new WebAssembly.Instance(new WebAssembly.Module(module([kind], [0], [[body]]))).exports; return String(a()); }));
+print(t(() => new WebAssembly.Global({ value: "v128" })), t(() => new WebAssembly.Table({ element: "v128", initial: 1 })));
+</script>

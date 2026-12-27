@@ -833,7 +833,10 @@ fn construct_global(s: &mut Step<'_, '_>) -> Next {
         2 => s.convert(Unary::Text, OF, 3),
         3 => {
             if type_in(s, OF).is_none() {
-                let why = "Descriptor property 'value' must be a WebAssembly type";
+                let why = match &s.show(s.at(OF))[..] {
+                    "v128" => "A global of type 'v128' cannot be created in JavaScript",
+                    _ => "Descriptor property 'value' must be a WebAssembly type",
+                };
                 return wrong(s, NAME, why);
             }
             s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, MADE, 4)

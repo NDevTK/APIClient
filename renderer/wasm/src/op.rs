@@ -106,6 +106,34 @@ macro_rules! whats {
             /// Writes `k`.
             Constant,
             Move,
+            /// These read and write vectors, which lie in the register that is named and the next one. `k` has the number of the instruction in
+            /// its lower half, and that of a lane above it, or for `VectorThree` the third register.
+            MoveVector,
+            /// As `Select`.
+            SelectVector,
+            GetGlobalVector,
+            VectorSplat,
+            VectorOne,
+            VectorTwo,
+            VectorThree,
+            /// `b` by the number `c`.
+            VectorShift,
+            /// `b` with the number `c` as a lane.
+            VectorReplace,
+            /// The lanes of `b` and `c` that the table `k` of the function names, four bytes to an entry.
+            VectorShuffle,
+            /// The address is `b`, and `k` has the offset in its lower half and the number above it.
+            VectorLoad,
+            /// The same into a lane, whose number stands above that, of `c`.
+            VectorLoadLane,
+            /// These write a number.
+            VectorExtract,
+            VectorTest,
+            /// `c` at the address `b`.
+            VectorStore,
+            VectorStoreLane,
+            /// The global `k` is `c`.
+            SetGlobalVector,
             /// `b` where the register `k` is not zero, and else `c`.
             Select,
             /// Goes on at `k`.
@@ -229,10 +257,31 @@ impl What {
             | What::GetGlobal
             | What::MemorySize
             | What::IsNull
+            | What::VectorExtract
+            | What::VectorTest
             | What::TableSize => Some(Row::Numbers),
             _ if self.is_branch() || self as u16 >= What::I32Store as u16 => None,
             _ => Some(Row::Numbers),
         }
+    }
+
+    /// Whether it writes a vector to `a` and nothing else.
+    pub fn writes_vector(self) -> bool {
+        matches!(
+            self,
+            What::MoveVector
+                | What::SelectVector
+                | What::GetGlobalVector
+                | What::VectorSplat
+                | What::VectorOne
+                | What::VectorTwo
+                | What::VectorThree
+                | What::VectorShift
+                | What::VectorReplace
+                | What::VectorShuffle
+                | What::VectorLoad
+                | What::VectorLoadLane
+        )
     }
 }
 

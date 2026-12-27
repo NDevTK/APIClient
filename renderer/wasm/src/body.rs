@@ -5,6 +5,7 @@ use crate::emit::{Emitter, Fix, Label, TooMany};
 use crate::module::{Function, Module};
 use crate::op::{Found, Op, What, found, saturation};
 use crate::reader::{Invalid, Reader, wrong};
+use crate::simd::{self, Shape};
 use crate::types::{Heap, Signature, Type, are};
 use renderer_base::Work;
 use std::sync::Arc;
@@ -531,10 +532,10 @@ impl Body {
                 };
                 let is_reference = global.of.is_reference();
                 if byte == 0x23 {
-                    let what = if is_reference {
-                        What::GetGlobalReference
-                    } else {
-                        What::GetGlobal
+                    let what = match global.of {
+                        Type::V128 => What::GetGlobalVector,
+                        _ if is_reference => What::GetGlobalReference,
+                        _ => What::GetGlobal,
                     };
                     self.emit(|to| to.none(what, global.of, index.into()));
                     self.push(global.of);
@@ -542,10 +543,10 @@ impl Body {
                     if !global.is_mutable {
                         return wrong(at, format!("immutable global #{index} cannot be assigned"));
                     }
-                    let what = if is_reference {
-                        What::SetGlobalReference
-                    } else {
-                        What::SetGlobal
+                    let what = match global.of {
+                        Type::V128 => What::SetGlobalVector,
+                        _ if is_reference => What::SetGlobalReference,
+                        _ => What::SetGlobal,
                     };
                     self.takes(at, what, &[global.of], index.into())?;
                 }
@@ -618,6 +619,7 @@ impl Body {
                 self.push(of);
             }
             0xFC => self.more(at, reader, around)?,
+            0xFD => self.vector(at, reader, around)?,
             _ => return wrong(at, format!("invalid opcode 0x{byte:x}")),
         }
         Ok(())
@@ -668,6 +670,92 @@ impl Body {
             self.emitter.branch_table(&mut labels, &entries);
         }
         self.over();
+        Ok(())
+    }
+
+    /// §5.4.8 "Vector Instructions", those behind the byte 0xFD.
+    fn vector(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
+        const V: Type = Type::V128;
+        let number = reader.number("prefixed opcode index")?;
+        let Some(shape) = simd::shape(number) else {
+            return wrong(at, "invalid simd opcode");
+        };
+        let lane = |reader: &mut Reader<'_>, count: u32| {
+            let at = reader.at;
+            let lane = reader.byte("lane")?;
+            if u32::from(lane) >= count {
+                return wrong(at, "invalid lane index");
+            }
+            Ok(u64::from(lane))
+        };
+        let k = u64::from(number);
+        let (what, params, result, k): (_, &[Type], _, _) = match shape {
+            Shape::Load(size) => {
+                let offset = access(reader, around, size)?;
+                (What::VectorLoad, &[Type::I32], V, offset | k << 32)
+            }
+            Shape::Store => {
+                let offset = access(reader, around, 16)?;
+                return self.takes(at, What::VectorStore, &[Type::I32, V], offset);
+            }
+            Shape::LoadLane(size) => {
+                let offset = access(reader, around, size)?;
+                let lane = lane(reader, 16 / size)?;
+                let k = offset | k << 32 | lane << 48;
+                (What::VectorLoadLane, &[Type::I32, V], V, k)
+            }
+            Shape::StoreLane(size) => {
+                let offset = access(reader, around, size)?;
+                let lane = lane(reader, 16 / size)?;
+                let k = offset | k << 32 | lane << 48;
+                return self.takes(at, What::VectorStoreLane, &[Type::I32, V], k);
+            }
+            Shape::Constant => {
+                let (low, high) = (reader.f64()?, reader.f64()?);
+                self.emit(|to| to.constant_vector(low, high));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::Shuffle => {
+                let begins = reader.at;
+                let mut lanes = [0; 4];
+                for entry in &mut lanes {
+                    *entry = reader.f32()?;
+                    if entry.to_le_bytes().iter().any(|lane| *lane >= 32) {
+                        return wrong(begins, "invalid shuffle mask");
+                    }
+                }
+                self.pop_all(at, &[V, V])?;
+                self.emit(|to| to.shuffle(lanes));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::Splat(of) => {
+                self.pop(at, of)?;
+                self.emit(|to| to.vector(What::VectorSplat, 1, V, k));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::Extract(count, of) => {
+                let lane = lane(reader, count.into())?;
+                (What::VectorExtract, &[V], of, k | lane << 32)
+            }
+            Shape::Replace(count, of) => {
+                let lane = lane(reader, count.into())?;
+                self.pop_all(at, &[V, of])?;
+                self.emit(|to| to.vector(What::VectorReplace, 2, V, k | lane << 32));
+                self.push(V);
+                return Ok(());
+            }
+            Shape::One => (What::VectorOne, &[V], V, k),
+            Shape::Two => (What::VectorTwo, &[V, V], V, k),
+            Shape::Three => (What::VectorThree, &[V, V, V], V, k),
+            Shape::Shift => (What::VectorShift, &[V, Type::I32], V, k),
+            Shape::Tests => (What::VectorTest, &[V], Type::I32, k),
+        };
+        self.pop_all(at, params)?;
+        self.emit(|to| to.vector(what, params.len(), result, k));
+        self.push(result);
         Ok(())
     }
 
@@ -780,6 +868,7 @@ pub(crate) fn value_type(reader: &mut Reader<'_>) -> Result<Type, Invalid> {
         0x7E => Ok(Type::I64),
         0x7D => Ok(Type::F32),
         0x7C => Ok(Type::F64),
+        0x7B => Ok(Type::V128),
         // §5.3.4 "Reference Types": may it be null or not, of the heap type behind it.
         byte @ (0x63 | 0x64) => Ok(Type::Ref(heap_type(reader)?, byte == 0x63)),
         byte => match Heap::of_byte(byte) {
