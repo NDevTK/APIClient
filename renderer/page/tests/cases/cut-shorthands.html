@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<div id=d></div>
+<script>/*print*/
+// css-variables-1 §2.2: which custom properties are in a cycle, by what is asked for before that is known.
+for (const c of ["--a:var(--b);--b:var(--a) var(--c);--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--a) var(--n,var(--c));--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--a) var(--g,var(--c));--g:5px;--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--n,var(--c)) var(--a);--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--g,var(--c)) var(--a);--g:1;--c:var(--b,13px)",
+  "--b:var(--g,var(--c));--g:1;--c:var(--b,13px)",
+  "--b:var(--n,var(--c));--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--n) var(--a);--n2:1;--c:var(--b,13px)",
+  "--b:var(--n) var(--c);--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--a,var(--c));--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--a,1) var(--n,var(--c));--c:var(--b,13px)",
+  "--a:var(--b);--b:var(--n) var(--a) var(--c);--c:var(--b,13px)",
+  "--b:var(--n) var(--mm,var(--c));--c:var(--b,13px)", "--b:var(--n) var(--c,1);--c:var(--b,13px)"]) { d.style.cssText = c; const s = getComputedStyle(d); print(c, "=>", ["--a", "--b", "--c"].map(n => "[" + s.getPropertyValue(n) + "]").join("")); }
+// §3.2 Variables in Shorthand Properties: a longhand that a script sets over a shorthand with a var() leaves the others to it.
+const say = t => { const s = getComputedStyle(d); print(t, "=>", ["marginTop", "marginRight", "marginBottom", "marginLeft", "borderTopWidth", "borderLeftWidth", "borderLeftStyle", "paddingTop", "paddingLeft"].map(n => s[n]).join(" "), JSON.stringify([d.style.margin, d.style.marginLeft]), d.style.length); };
+document.documentElement.style.cssText = "--m:3px;--w:1px";
+d.style.cssText="margin:var(--m)";d.style.marginTop="5px";
+say("margin");
+d.style.marginLeft="7px";
+say("margin again");
+d.style.cssText="margin:var(--m)";d.style.marginTop="5px";d.style.margin="var(--w)";
+say("over");
+d.style.cssText="border-style:dashed;border-left:var(--w) solid;border-width:var(--w)";d.style.borderLeft="4px solid";
+say("border");
+d.style.cssText="margin:var(--m)";d.style.setProperty("margin-top","5px","important");
+say("important one");
+d.style.cssText="margin:var(--m);margin-top:5px";
+say("text");
+d.setAttribute("style","margin-top:5px;margin:var(--m);margin-left:9px");
+say("attr");
+d.style.color="red";
+say("attr color");
+d.style.cssText = "border-left:var(--l);border-width:var(--w);border-style:solid"; document.documentElement.style.setProperty("--l", "7px dotted"); say("two"); d.style.borderTopWidth = "2px"; say("two and one"); d.style.borderLeft = "var(--l)"; say("two again"); d.style.borderBottomWidth = "5px"; say("three");
+const sheet = document.createElement("style"); sheet.textContent = "#d{margin:var(--m)}"; document.head.append(sheet); d.style.cssText = ""; sheet.sheet.cssRules[0].style.marginTop = "8px"; say("rule");
+</script>
