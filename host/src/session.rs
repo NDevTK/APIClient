@@ -3,6 +3,7 @@
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -29,12 +30,16 @@ use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use fetch_metadata::Origin;
 use mime_sniff::Comes;
 use url::Url;
 
+use crate::data_url;
+use crate::download_name::{self, Asked};
+use crate::downloads::{Downloads, From};
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type,
-    serialized_origin, site_of_origin, type_is_inside,
+    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
+    origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
 use crate::font_service::FontService;
 use crate::lettering;
@@ -61,7 +66,7 @@ use crate::text_edit::TextEdit;
 use crate::title_page::{Line, TitlePage};
 use crate::toolbar;
 use crate::ui::{Link, PersonAct};
-use crate::visit::{self, Form, To};
+use crate::visit::{self, Form, To, essence};
 use crate::web_storage::StorageAreas;
 
 /// The memory that the machine is left: a page's work is ended before the pages together take the last of it.
@@ -81,6 +86,12 @@ enum Then {
     Solving(solving::Owed),
     /// The reply to the person's send of this number.
     PersonSend(u64),
+    /// What a link of a document of this origin is to be kept of, with the name that it has for it, or empty.
+    File {
+        address: String,
+        suggested: String,
+        origin: Origin,
+    },
     /// The icon at this address, for a tab.
     Icon(TabId, String),
 }
@@ -154,6 +165,7 @@ pub struct Session {
     /// The zone's revision of the refused requests that the store has.
     refused_seen: u64,
     view: Option<View>,
+    downloads: Downloads,
     /// The person closed the window, and no page has them stay.
     is_over: bool,
     /// The hold on the profile, let go of as the session ends.
@@ -280,8 +292,10 @@ impl Session {
         zone: ZoneFetch,
         store: RecordStore,
         fonts: FontService,
+        downloads: PathBuf,
     ) -> Session {
         Session {
+            downloads: Downloads::new(downloads, pump.waker()),
             pump,
             net,
             zone,
@@ -633,6 +647,19 @@ impl Session {
         };
         let from = of.solved.filter(|_| of.history.is_from_page());
         self.is_changed();
+        let response = match response {
+            Ok(response) if visit::is_file(&response) => match response.status {
+                200..300 => return self.keeps_navigation(tab, response),
+                status => {
+                    self.lets_go(response.stream);
+                    let address = &entry.address;
+                    Err(format!(
+                        "{address} answered with the status {status} and no page"
+                    ))
+                }
+            },
+            response => response,
+        };
         let stream = response.as_ref().ok().and_then(|of| of.stream);
         let opaque = self.zone.opaque();
         match response.map(|response| visit::document(&entry.address, response, opaque)) {
@@ -660,6 +687,164 @@ impl Session {
                 let of = &mut self.tabs[tab];
                 of.history.finalize(entry);
                 of.page = Page::Failed(why);
+            }
+        }
+    }
+
+    /// A navigation led to a file, and the page that stands there stays. A page that nobody did anything with has the person keep one.
+    fn keeps_navigation(&mut self, tab: TabId, response: Response) {
+        let count = self.tabs.all().count();
+        let of = &mut self.tabs[tab];
+        let (page, is_pages) = (of.solved, of.history.is_from_page());
+        of.history.stop();
+        let is_empty = page.is_none() && of.history.current_url().is_none();
+        match page.filter(|_| is_pages) {
+            Some(page) if !self.may_keep(page, &response.url_list[0]) => {
+                self.lets_go(response.stream);
+            }
+            _ => self.keeps(response, ""),
+        }
+        // A window that a page opened for it shows nothing else.
+        if is_pages && is_empty && count > 1 {
+            self.closed(tab);
+        }
+    }
+
+    /// A link says that what it leads to is to be kept: HTML §4.6.6, "download the hyperlink". It speaks as the document, and as Chrome 159 for no
+    /// person.
+    fn keeps_link(
+        &mut self,
+        page: solving::PageId,
+        to: &Target,
+        suggested: &str,
+        document: DocumentRecord,
+    ) {
+        let address = to.address.to_string();
+        if !document.sandbox.may_download() || !self.may_keep(page, &address) {
+            return;
+        }
+        if let Some((kind, body)) = data_url::read(&address) {
+            let url = Url::parse(&address, None).expect("a renderer said it");
+            let name = download_name::of(
+                &Asked {
+                    url: &url,
+                    disposition: None,
+                    suggested,
+                    kind: essence(&kind),
+                },
+                cfg!(windows),
+            );
+            self.is_changed();
+            return self
+                .downloads
+                .begins(&name, Some(body.len() as u64), body, From::Nobody);
+        }
+        let url = Url::parse(&address, None);
+        let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
+        let Some(url_origin) = url.map(|url| origin_of_url(&url)) else {
+            return;
+        };
+        let policy = ReferrerPolicy::named(&to.policy).unwrap_or(document.referrer_policy);
+        let origin = document.origin.clone();
+        let by = DocumentRecord {
+            referrer_policy: policy,
+            ..document
+        };
+        let is_own = url_origin == origin;
+        let request = visit::file(&address, &by, is_own);
+        let fetch = self.zone.begin(&mut self.net, request, None);
+        let then = Then::File {
+            address,
+            suggested: suggested.to_owned(),
+            origin,
+        };
+        self.waiting.insert(fetch, then);
+    }
+
+    /// This came of such a link. What it calls the file counts where that is of its own origin.
+    fn keeps_answer(&mut self, address: &str, suggested: &str, origin: &Origin, outcome: Outcome) {
+        self.is_changed();
+        let why = match visit::response(address, outcome) {
+            Ok(response) if (200..300).contains(&response.status) && response.status != 204 => {
+                let url = response.url_list.last().expect("a response has an address");
+                let is_own = origin_of_url(&Url::parse(url, None).expect("the zone asked for it"))
+                    == *origin;
+                return self.keeps(response, if is_own { suggested } else { "" });
+            }
+            Ok(response) => {
+                self.lets_go(response.stream);
+                format!("the server answered with the status {}", response.status)
+            }
+            Err(why) => why,
+        };
+        self.downloads.fails(address, &why);
+    }
+
+    fn keeps(&mut self, response: Response, suggested: &str) {
+        let url = response.url_list.last().expect("a response has an address");
+        let url = Url::parse(url, None).expect("the zone asked for it");
+        let disposition = get(&response.headers, "Content-Disposition");
+        let asked = Asked {
+            url: &url,
+            disposition: disposition.as_deref(),
+            suggested,
+            kind: essence(&response.computed_type),
+        };
+        let name = download_name::of(&asked, cfg!(windows));
+        // What is counted is behind the content codings.
+        let whole = get(&response.headers, "Content-Length");
+        let whole = whole.filter(|_| get(&response.headers, "Content-Encoding").is_none());
+        let whole = whole.and_then(|of| String::from_utf8(of).ok()?.trim().parse().ok());
+        eprintln!(
+            "[host] @DOWNLOAD {}",
+            json_object!("url": url.as_str(), "name": &name)
+        );
+        let from = response.stream.map_or(From::Nobody, From::Stream);
+        self.downloads.begins(&name, whole, response.body, from);
+        self.is_changed();
+    }
+
+    /// Whether the page may have the person keep a file now: once for each time that they did something in it, and once before (Chromium's
+    /// DownloadRequestLimiter, which asks them about the next).
+    ///
+    /// Residual. Not covered: the question whether the page may have more kept. The next diff builds: a box as those of `page_dialog` and the
+    /// answer kept by the origin. Absence shows as: a page that offers several files at once, of which the first alone comes.
+    fn may_keep(&mut self, page: solving::PageId, address: &str) -> bool {
+        let may = self.view.is_some() && self.solving.may_keep(page);
+        if !may {
+            let why = "a file that the person did not ask for";
+            eprintln!(
+                "[host] @STAYS {}",
+                json_object!("address": address, "why": why)
+            );
+        }
+        may
+    }
+
+    /// Takes on what the downloads and the pages say of files.
+    fn downloads_go_on(&mut self) {
+        for (page, response) in self.solving.kept() {
+            match self.may_keep(page, &response.url_list[0]) {
+                true => self.keeps(response, ""),
+                false => self.lets_go(response.stream),
+            }
+        }
+        for (root, piece) in self.solving.saved() {
+            let is_new = piece.from == 0;
+            if is_new && !self.may_keep(root.0, &piece.address) {
+                continue;
+            }
+            self.is_changed();
+            self.downloads.saves(root, &piece);
+        }
+        let Some(wrote) = self.downloads.goes_on() else {
+            return;
+        };
+        self.is_changed();
+        for (send, wrote) in wrote {
+            match wrote {
+                Some(bytes) => self.net.stream_taken(send, bytes),
+                None => self.zone.drop_stream(&mut self.net, send),
             }
         }
     }
@@ -706,10 +891,7 @@ impl Session {
         // MIME Sniffing §4 its essence, before its parameters.
         let essence = document.computed_type.split(';').next().unwrap_or_default();
         let kind = Str::new(essence).filter(|_| Comes::of(essence).is_some());
-        let Some(kind) = kind else {
-            self.tabs[tab].page = Page::Other(essence.to_owned());
-            return self.lets_go(document.stream);
-        };
+        let kind = kind.expect("one of another type is a file");
         let url = document.record.url.clone();
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
@@ -852,6 +1034,7 @@ impl Session {
     fn take_pictures(&mut self) -> Option<Instant> {
         for root in self.solving.lost() {
             self.may_leave(root, false);
+            self.downloads.page_goes(root);
             let is_its = |of: &PageDialog| of.asker.is_some_and(|of| of.root == root);
             let tab = self.tab_of(root.0);
             let of = tab.and_then(|tab| self.tabs.get_mut(tab));
@@ -943,6 +1126,7 @@ impl Session {
                 let shown = (&kind, said.to_string(), &first[..]);
                 return self.asks((page, of), number, shown, &document);
             }
+            Did::Saves { .. } => unreachable!("it was kept as it came"),
             Did::MayLeave { asks } => return self.may_leave((page, of), asks),
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
@@ -1012,6 +1196,7 @@ impl Session {
             | Did::PickerGone { .. }
             | Did::Asks { .. }
             | Did::MayLeave { .. }
+            | Did::Saves { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
@@ -1203,7 +1388,7 @@ impl Session {
                     window: Str::new("").expect("it is short"),
                     is_behind: false,
                     policy: Str::new("").expect("it is short"),
-                    is_download: false,
+                    download: None,
                     other: None,
                 };
                 self.leaves((page, of), to, document.clone(), true);
@@ -1220,8 +1405,11 @@ impl Session {
         document: DocumentRecord,
         is_reload: bool,
     ) {
-        // A new window is none of the page's, and no more is a file.
-        let is_new = !to.window.is_empty() || to.is_download;
+        if let Some(suggested) = &to.download {
+            return self.keeps_link(page, &to, suggested, document);
+        }
+        // A new window is none of the page's.
+        let is_new = !to.window.is_empty();
         let leads = match is_new {
             true => solving::Leads::Page(page, to),
             false => self.solving.leads(page, (of, to, &document), is_reload),
@@ -1286,7 +1474,6 @@ impl Session {
         let address = to.address.to_string();
         let url = Url::parse(&address, None);
         let why = match url {
-            _ if to.is_download => Some("a download"),
             Some(url) if matches!(url.scheme(), "http" | "https") => None,
             _ => Some("no server's address"),
         };
@@ -1336,7 +1523,7 @@ impl Session {
     /// diff builds: the tab's window among those of `Windows`, with an opener. Absence shows as: a sign-in window that cannot answer the page.
     fn opens_tab(&mut self, page: solving::PageId, to: &Target, document: DocumentRecord) {
         let opener = self.tab_of(page).filter(|_| self.view.is_some());
-        let opener = opener.filter(|_| to.is_download || self.solving.opens_window(page));
+        let opener = opener.filter(|_| self.solving.opens_window(page));
         let Some(opener) = opener else {
             let why = "a new window without an act of the person";
             return eprintln!(
@@ -1344,9 +1531,6 @@ impl Session {
                 json_object!("url": &document.url, "address": to.address.to_string(), "why": why)
             );
         };
-        if to.is_download {
-            return self.page_navigates(opener, to, document);
-        }
         let opened = Opened::ByTab {
             opener,
             is_front: !to.is_behind,
@@ -1599,6 +1783,11 @@ impl Session {
                         entry,
                         navigation,
                     } => self.responds(tab, entry, navigation, outcome),
+                    Then::File {
+                        address,
+                        suggested,
+                        origin,
+                    } => self.keeps_answer(&address, &suggested, &origin, outcome),
                     Then::Icon(tab, address) => {
                         if let Some(tab) = self.tabs.get_mut(tab) {
                             tab.icon.came(address, &outcome);
@@ -1629,6 +1818,7 @@ impl Session {
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());
+            self.downloads_go_on();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
             self.solving.run_visits(Instant::now());
@@ -1701,6 +1891,10 @@ impl Session {
             }
             for (send, event) in self.net.take_stream_events() {
                 self.zone.on_stream(&mut self.net, send, &event);
+                if self.downloads.hears(send, &event) {
+                    self.is_changed();
+                    continue;
+                }
                 if self.hear_head(send, &event) {
                     continue;
                 }
@@ -1733,6 +1927,7 @@ impl Session {
         self.fold();
         self.waiting.clear();
         self.solving.end_all();
+        self.downloads.end();
         self.release_profile();
     }
 
@@ -1898,6 +2093,11 @@ impl Session {
                     self.answers_dialog(is_ok);
                 }
             }
+            PersonAct::On(Act::EndsDownload(number)) => {
+                view.changed = true;
+                let stream = self.downloads.ends(number);
+                self.lets_go(stream);
+            }
             PersonAct::On(act) => {
                 view.is_in_page = false;
                 view.panel.leave_field();
@@ -1957,7 +2157,11 @@ impl Session {
                 let view = self.view.as_mut().expect("the person acts in a window");
                 view.toggle_panel();
             }
-            Act::Tab(_) | Act::CloseTab(_) | Act::NewTab | Act::Answers(_) => {
+            Act::Tab(_)
+            | Act::CloseTab(_)
+            | Act::NewTab
+            | Act::Answers(_)
+            | Act::EndsDownload(_) => {
                 unreachable!("they were taken before");
             }
         }
@@ -2045,6 +2249,7 @@ impl Session {
             is_panel_open: view.is_panel_open,
             is_panel_gone,
             dialog,
+            downloads: self.downloads.lines(),
             findings,
             requests,
             is_early,

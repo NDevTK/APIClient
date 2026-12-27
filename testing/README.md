@@ -28,6 +28,9 @@ stands before the person, what the server was asked and what each page knows of 
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
 that in each of these ways, and closes the window over it.
 
+`testing/window_downloads_native.mjs` follows links to files, of a server, of `data:` and of `blob:`, and compares what is in the directory for
+downloads, and the names of it, with what Chrome 159 has there.
+
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
 

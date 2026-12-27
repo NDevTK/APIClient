@@ -24,6 +24,11 @@ pub fn time_zone() -> String {
     name.unwrap_or_else(|| "UTC".to_owned())
 }
 
+/// The person's own directory for downloads, where the system or their settings name one.
+pub fn downloads() -> Option<std::path::PathBuf> {
+    backend::platform::downloads().filter(|of| of.is_absolute())
+}
+
 /// The machine's memory in bytes.
 pub fn machine_memory() -> u64 {
     backend::platform::machine_memory()
