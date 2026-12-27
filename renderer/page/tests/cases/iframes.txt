@@ -46,6 +46,7 @@ in child ?d loading true undefined
 child's own load complete
 loaded /child.html?d
 loaded about:srcdoc
+mode CSS1Compat
 in child ?d loading true undefined
 child's own load complete
 loaded /child.html?d
