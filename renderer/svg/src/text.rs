@@ -16,6 +16,7 @@ use renderer_heap::Ref;
 use renderer_js::text;
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::style::{Collapse, Float, TextStyle, word};
+use renderer_layout::tree::cases::transformed;
 use renderer_layout::visual;
 use std::ops::Range;
 use std::sync::Arc;
@@ -194,7 +195,8 @@ impl Texts {
                     let units = text::units(tree.laid.store, mem, mem.get(at).data());
                     let start = texts.units.len();
                     let text = TextStyle::of(tree.laid.store, &own, faces);
-                    let units = renderer_layout::tree::transformed(&units, &text);
+                    let before = texts.units.last().copied().unwrap_or(0x20);
+                    let units = transformed(&units, text.case(), before);
                     for unit in units {
                         let is_space = matches!(unit, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C);
                         let folds =

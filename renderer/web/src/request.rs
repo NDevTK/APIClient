@@ -56,7 +56,7 @@ record! {
         pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
-        /// The request of the style sheet or the module script that names what is asked for, or none where the document itself does.
+        /// The request of the style sheet or the script that names what is asked for, or none where the document itself does.
         pub by: Ref<Request>,
         /// The number of the request that left for it: its own, or that of the one whose answer it has.
         out: u32,
@@ -64,7 +64,7 @@ record! {
         says: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
-        /// The module script that waits for it, or a hole.
+        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole.
         pub module: Value,
         pub method: Value,
         /// The serialized URL.
@@ -609,14 +609,14 @@ pub fn of_element(
 }
 
 /// Asks for what will be needed, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs" and §4.6.7.20 "map of
-/// preloaded resources". None for an address that no server is asked for.
+/// preloaded resources". `policy`: the referrer policy that is stated for it, or a hole. None for an address that no server is asked for.
 pub fn ask_ahead(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     address: Value,
     how: How,
-    integrity: Value,
+    (integrity, policy): (Value, Value),
 ) -> Option<Ref<Request>> {
     let whole = text::whole(interpreter.store, mem, address).to_string();
     if !whole.starts_with("http:") && !whole.starts_with("https:") {
@@ -624,7 +624,7 @@ pub fn ask_ahead(
     }
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
-    (new.purpose, new.integrity) = (purpose as u16, integrity);
+    (new.purpose, new.integrity, new.policy) = (purpose as u16, integrity, policy);
     let all = tasks::of(interpreter, mem);
     if let Some(place) = place_ahead(interpreter, mem, r) {
         return mem.get(all).ahead.get(mem, place).map(request);
@@ -1144,6 +1144,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         _ => {
             let reply = (answer != Value::NULL).then(|| body::of(answer));
             let reply = reply.filter(|reply| body::is_taken(mem, *reply));
+            if let Some(reply) = reply {
+                let script = module::classic(interpreter, mem, r, reply);
+                mem.edit(r).module = script;
+            }
             mem.edit(r).answer = reply.map_or(Value::NULL, |reply| {
                 let around = Some(encoding_for(interpreter, mem, r));
                 body::text_of(interpreter.store, mem, reply, Kind::Text, around).0
@@ -1340,6 +1344,10 @@ impl Sent {
             Use::Says => None,
             _ => of.by.some().and_then(|by| mem.get(by).left()),
         };
+        debug_assert!(
+            by.is_none() || mem.get(of.by).answer != Value::HOLE,
+            "what names a request was read, so it came"
+        );
         let asker = match worker::of_realm(mem, of.realm) {
             Some(r) if of.is_owners != 0 => worker::owner(mem, r),
             _ => of.realm,

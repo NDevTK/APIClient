@@ -1132,7 +1132,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
 /// A tile that shows nothing of what changed is not drawn again, and what is below a dialog is as it was.
 fn what_stands_still_is_drawn_once() {
     const PAGE: &[u8] = b"<!doctype html><style>
-        html { background: linear-gradient(90deg, #f00 50%, #00f 0) fixed }
+        html { height: 720px; background: linear-gradient(90deg, #f00 50%, #00f 0) }
         div { position: absolute; top: 0; left: 0; height: 700px }
         #ground { width: 1200px; backdrop-filter: blur(4px) invert(1) }
         #dialog { width: 100px; height: 100px; background: #0a0 }</style>

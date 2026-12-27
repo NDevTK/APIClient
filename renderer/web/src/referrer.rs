@@ -45,22 +45,38 @@ fn name(place: u32) -> &'static str {
 
 /// A meta element in the page's document may state that of the document. One that states none leaves it as it is.
 pub fn meta(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let place = stated(interpreter, mem, r);
+    if place != 0 {
+        let window = window::window(interpreter, mem);
+        mem.edit(window).policy = place;
+    }
+}
+
+/// The policy of a request that is asked for ahead of an element, as `Request::policy` has it: the element's own, or what a meta element
+/// before it stated.
+pub fn ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, meta: u16) -> Value {
+    let own = script::policy_attribute(interpreter, mem, r);
+    let own = place(&text::whole(interpreter.store, mem, own).to_string());
+    match if own == 0 { u32::from(meta) } else { own } {
+        0 => Value::HOLE,
+        place => Value::name(interpreter.store.name(name(place)).0),
+    }
+}
+
+/// The place of the policy that a meta element states, or 0 for none.
+pub fn stated(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> u32 {
     let store = interpreter.store;
     let get = |name| {
         let v = attributes::get(mem, r, QName::plain(store.name(name)))?;
         Some(text::whole(store, mem, v).to_string())
     };
     if !get("name").is_some_and(|word| word.eq_ignore_ascii_case("referrer")) {
-        return;
+        return 0;
     }
     let given = get("content").unwrap_or_default();
     // Chrome 159 takes no space around it, where the standard strips that.
     let old = OLD.iter().find(|(old, _)| old.eq_ignore_ascii_case(&given));
-    let place = place(old.map_or(&given, |(_, now)| now));
-    if place != 0 {
-        let window = window::window(interpreter, mem);
-        mem.edit(window).policy = place;
-    }
+    place(old.map_or(&given, |(_, now)| now))
 }
 
 /// What a script of the document, or of the one that it is made by, stated for it, or nothing.

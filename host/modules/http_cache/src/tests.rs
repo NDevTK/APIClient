@@ -311,3 +311,29 @@ fn vary_and_invalidation() {
         "a POST's success invalidated the stored response"
     );
 }
+
+/// A page that has validators of its own is given the 304, which freshens the stored response where they are its.
+#[test]
+fn the_pages_own_validators() {
+    let mut c = HttpCache::new();
+    let get =
+        |c: &mut HttpCache, request: &[Field], answer| hop(c, "/o", "GET", request, T, answer);
+    let first = [("ETag", "\"1\""), ("X-N", "1")];
+    get(&mut c, &[], reply(200, &first, "body"));
+    let own = f(&[("If-None-Match", "\"1\"")]);
+    let (r, sent) = get(&mut c, &own, reply(304, &[("X-N", "2")], ""));
+    assert_eq!(
+        (r.status, sent),
+        (304, Some(vec![])),
+        "nothing is added to it"
+    );
+    let other = f(&[("If-None-Match", "\"2\"")]);
+    let (r, _) = get(&mut c, &other, reply(304, &[("X-N", "3")], ""));
+    assert_eq!(r.status, 304);
+    let (r, sent) = get(&mut c, &[], reply(304, &[], ""));
+    assert_eq!(
+        (r.status, &r.body[..], sent),
+        (200, &b"body"[..], Some(own))
+    );
+    assert_eq!(first_value(&r.headers, "x-n"), Some(b"2".to_vec()));
+}

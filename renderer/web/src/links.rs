@@ -4,6 +4,7 @@
 
 use crate::address::{self, Resolved};
 use crate::member::web;
+use crate::referrer;
 use crate::request::{self, How, Request, Use};
 use crate::tree::is_connected;
 use crate::{document, module, script, sheets, source_set, tasks, window};
@@ -247,7 +248,7 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             wanted.purpose,
             address,
             wanted.how,
-            integrity,
+            (integrity, referrer::ahead(interpreter, mem, r, 0)),
         );
         if let Some(out) = out {
             hear(interpreter, mem, r, out);
