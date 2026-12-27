@@ -101,6 +101,8 @@ pub struct Native {
     /// What the function reads with [`Call::data`] or [`Step::data`], where many share one `run`.
     pub data: u16,
     pub run: Run,
+    /// The kinds of realm that have it, as bits: see `Realm::kind`.
+    pub kinds: u8,
 }
 
 /// Arguments that a built-in has converted before it runs.
@@ -147,7 +149,13 @@ impl Native {
             gives: None,
             data: 0,
             run,
+            kinds: u8::MAX,
         }
+    }
+
+    pub const fn only_in(mut self, kinds: u8) -> Native {
+        self.kinds = kinds;
+        self
     }
 
     pub const fn role(mut self, role: Role) -> Native {
@@ -263,6 +271,9 @@ pub struct Exotic {
     pub writes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
     /// The function that a call of an object with [[IsHTMLDDA]] runs, with the object as `this`.
     pub calls: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> Value,
+    /// Whether nobody defines or writes a property of this key, of one that has no function in `writes`: Web IDL §3.9.3
+    /// [[DefineOwnProperty]].
+    pub keeps: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> bool,
     /// Takes away a property that `own` answers.
     pub deletes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> bool,
 }
@@ -272,8 +283,8 @@ pub struct Tables {
     pub homes: Vec<Made>,
     pub natives: Vec<Native>,
     pub constants: Vec<(Home, &'static str, Constant, u8)>,
-    /// The class of the global object, and its prototype, which stands behind it.
-    pub global: (Class, Home),
+    /// The class of the global object, and the prototype that it has in each kind of realm, which stands behind it.
+    pub global: (Class, Vec<(u8, Home)>),
     /// The names of an object's property %Symbol.unscopables%.
     pub unscopables: Vec<(Home, Vec<&'static str>)>,
     pub exotic: Exotic,
@@ -343,7 +354,10 @@ impl Tables {
             homes: INTRINSICS.iter().map(made).collect(),
             natives: natives.concat(),
             constants: constants.concat().iter().map(constant).collect(),
-            global: (Class::Ordinary, Intrinsic::ObjectPrototype as Home),
+            global: (
+                Class::Ordinary,
+                vec![(u8::MAX, Intrinsic::ObjectPrototype as Home)],
+            ),
             unscopables: vec![(Intrinsic::ArrayPrototype as Home, UNSCOPABLES.to_vec())],
             exotic: Exotic {
                 own: |_, _, _, _| None,
@@ -352,6 +366,7 @@ impl Tables {
                 reads: |_, _, _, _| None,
                 writes: |_, _, _, _| None,
                 calls: |_, _, _| Value::UNDEFINED,
+                keeps: |_, _, _, _| false,
                 deletes: |_, _, _, _| false,
             },
             resolve: None,

@@ -18,7 +18,9 @@ real-site evidence for it.
 
 It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor on youtube.com, whose own path ended at a function that is not built.
 
-**What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
+**What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, a reply that no server sent counted as one (below), the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
+
+**A request that did not leave, and one that was refused, have another side.** Only the visit's requests leave, so a forced path that waits for its own would end there, and a page that is seen logged out would show its login alone. Where a script reads the reply, another path goes on with one that is made up: JSON with nothing in it, whose text is sought by what the page asks of it as that of any source is. A reply that came with a status of 400 and above is such a one on the paths that go on as if it had succeeded; one that succeeded is what the server sent on every path. The fork stands where the page asks (its status, a member of its text) and not at the request, so a reply that is only passed on costs one path. Such a path is forced, and its lane has half the share of what stands on replies that came, half again for each further one. It comes 100 ms after the request by the path's clock, which is a placeholder: no site has shown an order of replies and timers that a forced path needs.
 
 **What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
@@ -61,6 +63,15 @@ By age alone a request that needs two parameters at once was not made within 8M 
 **All solvers together have half of the machine's memory**, or what the machine has left for them where that is less, each as much as the others (`share` in host/src/solving/mod.rs). The zone states it with each slice of work, so one more page takes from the others at their next slice, and `Explorer::within` shares it out. The half is a placeholder: solving is work behind the page that the person sees, and the half leaves as much to all else. What settles it is how much the person's pages and other programs take on real machines beside solvers of real sites, seen as the count of @SOLVERPAUSED and the time that the system pages.
 
 A new function and a new request count for one turn alone, and a finding for nothing beyond its place. A request is new where none went to its address by its method, or where a parameter, a header or a member of its body has a name that none had there, or it names another operation of its server; another value makes a record and nothing new. Before that each of 45 envelopes that error reports of forced paths sent to one address on the saved tldraw.com brought its path a turn before all others. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
+
+## The agents of one path
+
+`renderer/page/src/workers.rs`. The rules are in docs/renderer-design.md section 3. Two numbers are placeholders:
+
+- **A slice of 50,000 units** for an agent that computes while another can go on. It is short beside a task that a person would notice, and long beside the change of stacks. What settles it is how pages that compute in workers divide their work, by a count of the changes on real sites.
+- **100,000 units for a millisecond** of the clock that another agent's may pass by beside one that computes. On the solver's paths alone: the visit has real time. A page that gives its worker up after some seconds should do so where Chrome's would, so what settles it is the units that such tasks take here beside their time in Chrome.
+
+Acts of others come to a page whose worker computes as to one that waits for an answer: by the work of its path.
 
 ## What a unit of work costs
 

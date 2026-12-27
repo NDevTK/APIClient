@@ -12,7 +12,7 @@ use renderer_dom::{Attributes, Node, QName, Tree, node};
 use renderer_heap::{Derived, Heap, Ref, Value};
 use renderer_js::{text, unknown};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The number of a chain: what an element and each of its ancestors are called, their ids and their class lists. Elements of one
 /// chain differ to a selector only in what else it asks.
@@ -34,11 +34,13 @@ pub(crate) struct Chain {
     pub asked: Vec<(QName, Text)>,
     /// One of all these holds units from outside.
     pub outside: bool,
+    /// Or one of what the links around say.
+    within_outside: bool,
     /// The keys that stand on the links around, and with them those of this one.
     pub above: Filter,
     below: Filter,
-    /// The style rules for its elements.
-    pub row: Option<Arc<Row>>,
+    /// The style rules for its elements, once they were looked for.
+    pub row: OnceLock<Arc<Row>>,
 }
 
 /// What a chain is found by.
@@ -57,13 +59,74 @@ struct Link {
     outside: Vec<Value>,
 }
 
-/// All chains of a document, whichever of its elements have them now.
+/// All chains of a document, whichever of its elements have them now. Worlds share those that they had when they parted, and each has what
+/// it finds behind that for itself: what it finds first makes a layer over the others.
 #[derive(Clone, Default)]
 struct Known {
+    before: Option<Arc<Known>>,
+    /// How many chains there are in the layers before.
+    from: u32,
     chains: Vec<Chain>,
     numbers: HashMap<Link, ChainId, Seeded>,
     /// Class lists by the text of the attribute.
     lists: HashMap<Text, Arc<[Name]>, Seeded>,
+}
+
+impl Known {
+    fn len(&self) -> usize {
+        self.from as usize + self.chains.len()
+    }
+
+    fn layers(&self) -> impl Iterator<Item = &Known> {
+        std::iter::successors(Some(self), |layer| layer.before.as_deref())
+    }
+
+    fn chain(&self, chain: ChainId) -> &Chain {
+        let mut layers = self.layers();
+        let layer = layers.find(|layer| layer.from <= chain.0);
+        let layer = layer.expect("the first layer is from none");
+        &layer.chains[(chain.0 - layer.from) as usize]
+    }
+
+    fn number(&self, link: &Link) -> Option<ChainId> {
+        self.layers()
+            .find_map(|layer| layer.numbers.get(link).copied())
+    }
+
+    fn list(&self, text: &Text) -> Option<&Arc<[Name]>> {
+        self.layers().find_map(|layer| layer.lists.get(text))
+    }
+
+    fn weight(&self) -> usize {
+        self.chains.len() + self.lists.len()
+    }
+
+    /// The layer that is this world's alone, for one thing more. It takes those before it into itself that are no larger with that, so there
+    /// are no more of them than the logarithm of what they hold.
+    fn own(known: &mut Arc<Known>) -> &mut Known {
+        if Arc::get_mut(known).is_none() {
+            let from = u32::try_from(known.len()).expect("fewer chains than memory holds");
+            *known = Arc::new(Known {
+                before: Some(known.clone()),
+                from,
+                ..Known::default()
+            });
+        }
+        let own = Arc::get_mut(known).expect("it was just made");
+        let is_small = |own: &Known| {
+            let before = own.before.as_ref();
+            before.is_some_and(|before| before.weight() <= own.weight() + 1)
+        };
+        while is_small(own) {
+            let before = own.before.take().expect("just seen");
+            let mut before = Arc::unwrap_or_clone(before);
+            before.chains.append(&mut own.chains);
+            before.numbers.extend(own.numbers.drain());
+            before.lists.extend(own.lists.drain());
+            *own = before;
+        }
+        own
+    }
 }
 
 /// What an element says of itself that a chain holds.
@@ -142,7 +205,7 @@ impl Memo {
 
     /// How many chains it knows.
     pub(crate) fn len(&self) -> usize {
-        self.known.chains.len()
+        self.known.len()
     }
 
     /// The chain that the element was given, if there is one.
@@ -228,10 +291,10 @@ impl Memo {
             attributes: own.asked,
             outside: own.outside,
         };
-        if let Some(number) = self.known.numbers.get(&link) {
-            return *number;
+        if let Some(number) = self.known.number(&link) {
+            return number;
         }
-        let number = ChainId(self.known.chains.len() as u32);
+        let number = ChainId(self.known.len() as u32);
         let above = around.map_or_else(Filter::default, |around| self.get(around).below);
         let mut new = Chain {
             around,
@@ -241,9 +304,11 @@ impl Memo {
             open: own.open,
             asked: link.attributes.clone(),
             outside: !link.outside.is_empty(),
+            within_outside: !link.outside.is_empty()
+                || around.is_some_and(|around| self.get(around).within_outside),
             above,
             below: above,
-            row: None,
+            row: OnceLock::new(),
         };
         let mut below = above;
         new.keys(|key| below.put(key));
@@ -251,18 +316,26 @@ impl Memo {
             below.put(Key::Attribute(name));
         }
         new.below = if own.open { Filter::ALL } else { below };
-        let known = Arc::make_mut(&mut self.known);
+        let known = Known::own(&mut self.known);
         known.chains.push(new);
         known.numbers.insert(link, number);
         number
     }
 
     pub(crate) fn get(&self, chain: ChainId) -> &Chain {
-        &self.known.chains[chain.0 as usize]
+        self.known.chain(chain)
     }
 
-    pub(crate) fn get_mut(&mut self, chain: ChainId) -> &mut Chain {
-        &mut Arc::make_mut(&mut self.known).chains[chain.0 as usize]
+    /// The rules for the elements of a chain were found. Worlds that have the chain in common have them too, but where they went by what
+    /// this path answered of a text from outside, which another may answer otherwise.
+    pub(crate) fn found(&mut self, chain: ChainId, row: Arc<Row>) -> Arc<Row> {
+        if self.get(chain).within_outside {
+            let own = Arc::get_mut(&mut self.known).filter(|own| own.from <= chain.0);
+            if own.is_none() {
+                return row;
+            }
+        }
+        self.get(chain).row.get_or_init(|| row).clone()
     }
 
     pub(crate) fn element(&mut self, of: Matching<'_>, r: Ref<Node>) -> &Chain {
@@ -283,14 +356,14 @@ impl Memo {
     fn words(&mut self, of: Matching<'_>, v: Value) -> Arc<[Name]> {
         let units = text::units(of.store, of.mem, v);
         let text = Text::from_units(&units);
-        if let Some(list) = self.known.lists.get(&text) {
+        if let Some(list) = self.known.list(&text) {
             return list.clone();
         }
         let words = units
             .split(|unit| is_space(*unit))
             .filter(|word| !word.is_empty());
         let list: Arc<[Name]> = words.map(|word| of.name(word)).collect();
-        let lists = &mut Arc::make_mut(&mut self.known).lists;
+        let lists = &mut Known::own(&mut self.known).lists;
         lists.insert(text, list.clone());
         list
     }
@@ -342,5 +415,62 @@ impl Chain {
             }
         }
         put(Key::Tag(self.tag));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each of many worlds, one gone on from the other, finds its chains and those of before, and none of another that parted from it.
+    #[test]
+    fn worlds_share_the_chains_of_before() {
+        let link = |i: usize| Link {
+            around: None,
+            root: false,
+            name: QName::plain(Name::CLASS),
+            id: None,
+            classes: i,
+            attributes: Vec::new(),
+            outside: Vec::new(),
+        };
+        let put = |known: &mut Arc<Known>, i: usize| {
+            let number = ChainId(known.len() as u32);
+            let own = Known::own(known);
+            own.numbers.insert(link(i), number);
+            own.chains.push(Chain {
+                around: None,
+                tag: Name(i as u32),
+                id: None,
+                classes: Arc::default(),
+                open: false,
+                asked: Vec::new(),
+                outside: false,
+                within_outside: false,
+                above: Filter::default(),
+                below: Filter::default(),
+                row: OnceLock::new(),
+            });
+        };
+        let mut known = Arc::new(Known::default());
+        let mut worlds = Vec::new();
+        for i in 0..1000 {
+            let mut other = known.clone();
+            put(&mut other, 10_000 + i);
+            put(&mut known, i);
+            worlds.extend([(known.clone(), i, i), (other, i, 10_000 + i)]);
+        }
+        for (known, i, last) in &worlds {
+            assert_eq!(known.len(), i + 1);
+            assert!(known.layers().count() <= 12);
+            for (at, of) in (0..*i).step_by(97).map(|at| (at, at)).chain([(*i, *last)]) {
+                let number = known.number(&link(of)).expect("it was put there");
+                assert_eq!(
+                    (number.0, known.chain(number).tag.0),
+                    (at as u32, of as u32)
+                );
+            }
+            assert!(known.number(&link(10_000 + 2 * i - last)).is_none());
+        }
     }
 }

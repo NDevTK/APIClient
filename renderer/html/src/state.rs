@@ -197,6 +197,7 @@ record! {
         root: Ref<Node>,
         table_text: Value,
         made: List<Value>,
+        ended: List<Value>,
         template_modes: List<u8>,
         open: List<Value>,
                 formatting: List<Value>,
@@ -317,12 +318,12 @@ impl Parser {
         mem.edit(r).marks = marks;
     }
 
-    /// The code of a custom element runs that lies in what a script wrote: what that code writes goes behind it, as in Chrome 159.
-    /// `script_ran` ends it.
+    /// The code of a custom element runs that lies in what a script wrote: what that code writes goes behind it, as in Chrome 159, and so
+    /// to the end of an input that a script opened. `script_ran` ends it.
     pub fn element_runs(mem: &mut Mem, r: Ref<Parser>) {
         let marks = mem.get(r).marks;
         let mark = marks.len().checked_sub(1).and_then(|i| marks.get(mem, i));
-        let marks = marks.push(mem, mark.expect("the insertion point of the script"));
+        let marks = marks.push(mem, mark.unwrap_or(0));
         mem.edit(r).marks = marks;
     }
 
@@ -342,6 +343,18 @@ impl Parser {
         mem.edit(tree).made = List::default();
         let get = |i| made.get(mem, i).and_then(ObjectValue::as_object);
         (0..made.len()).filter_map(get).collect()
+    }
+
+    /// The svg elements inside of others that the parser is behind since this was asked last, for each of which it rests.
+    pub fn take_ended(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
+        let tree = mem.get(r).tree;
+        let ended = mem.get(tree).ended;
+        if ended.is_empty() {
+            return Vec::new();
+        }
+        mem.edit(tree).ended = List::default();
+        let get = |i| ended.get(mem, i).and_then(ObjectValue::as_object);
+        (0..ended.len()).filter_map(get).collect()
     }
 
     /// The node whose children the parser makes: the document, or HTML §13.4's root of a fragment.
@@ -411,6 +424,8 @@ pub(crate) struct Step<'a> {
     pub coming: List<Value>,
     /// The iframe elements, and the img, link, details and meta elements made with attributes, that nobody was told of.
     pub made: List<Value>,
+    /// See `Parser::take_ended`.
+    pub ended: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.
     pub marks: List<u32>,
@@ -504,6 +519,7 @@ impl<'a> Step<'a> {
             ahead: parser.ahead,
             coming: parser.coming,
             made: tree.made,
+            ended: tree.ended,
             next: tree.next,
             marks: parser.marks,
             mode: Mode::of(parser.mode),
@@ -583,6 +599,7 @@ impl<'a> Step<'a> {
         tree.root = self.root;
         tree.table_text = self.table_text;
         tree.held = self.held;
+        tree.ended = self.ended;
         (tree.held_in, tree.held_before) = (self.held_place.parent, self.held_place.before);
         tree.template_modes = self.template_modes;
         tree.open = self.open;

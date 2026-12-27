@@ -36,13 +36,18 @@ fn lines(interpreter: &Interpreter<'_>) -> Vec<String> {
     all.split('\n').map(str::to_owned).collect()
 }
 
-fn check(source: &str, expected: &[&str]) {
+fn check_once(source: &str, expected: &[&str]) {
     let store = Store::new();
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
     let rest = finish(&mut interpreter, &mut world, 1000);
     assert!(matches!(rest, Rest::Done(_)), "{rest:?}");
     assert_eq!(lines(&interpreter), expected, "in one go");
+}
+
+fn check(source: &str, expected: &[&str]) {
+    let store = Store::new();
+    check_once(source, expected);
 
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
@@ -404,11 +409,12 @@ fn a_path_holds_to_its_answers() {
         if (u < 5) l += 1; if (u < 9) l += 2; if (5 > u) l += 4; if (u >= 5) l += 8; print(l);",
         &[&["7"], &["10"], &["0"], &["8"]],
     );
+    // A text is not null, whatever it is.
     worlds(
         "var u = unknown('s', 'a'), l = 0;
         if (u === 'b') l += 1; if (u !== 'b') l += 2; if ('b' === u) l += 4; if (u == null) l += 8; if (u != null) l += 16;
         print(l, u);",
-        &[&["18 unknown(s) a"], &["10 unknown(s) a"], &["21 b"]],
+        &[&["18 unknown(s) a"], &["21 b"]],
     );
 }
 
@@ -2261,6 +2267,37 @@ fn a_function_has_as_much_of_everything_as_it_wants() {
 }
 
 /// V8's `Error.stackTraceLimit` may be any number.
+/// A call without end throws, by whichever way the page calls itself, and what caught it goes on.
+#[test]
+fn calls_without_end_throw() {
+    // In one go alone: a trace at every instruction would go through the whole stack each time.
+    check_once(
+        "const ends = f => { try { return f(); } catch (e) { return e instanceof RangeError && e.message; } };
+         const object = { toString() { return String(object); }, get own() { return object.own; } }, other = new Proxy({}, {});
+         Object.setPrototypeOf(other, other);
+         print(ends(function f() { return 1 + f(); }));
+         print(ends(() => String(object)));
+         print(ends(() => object.own));
+         print(ends(() => other.any));
+         print(ends(function f() { [1].forEach(f); }));
+         print(ends(function f() { 'a'.replace(/a/, f); }));
+         class Own { constructor() { new Own; } }
+         print(ends(() => new Own));
+         let list = []; for (let i = 0; i < 100000; i++) list = [list];
+         print(ends(() => JSON.stringify(list).length), ends(() => (n => { const f = n => n && f(n - 1) + 1; return f(n); })(20000)));",
+        &[
+            "Maximum call stack size exceeded",
+            "Maximum call stack size exceeded",
+            "Maximum call stack size exceeded",
+            "Maximum call stack size exceeded",
+            "Maximum call stack size exceeded",
+            "Maximum call stack size exceeded",
+            "Maximum call stack size exceeded",
+            "200002 20000",
+        ],
+    );
+}
+
 #[test]
 fn a_stack_of_no_most_calls_is_shown_whole() {
     check(

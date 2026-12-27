@@ -297,6 +297,8 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
             let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
             let parameters = if name == "onerror" && s.object(B) == global {
                 "event, source, lineno, colno, error"
+            } else if is_svg(s.mem, s.object(B)) {
+                "evt"
             } else {
                 "event"
             };
@@ -319,6 +321,12 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
         }
         _ => Next::Return(Value::NULL),
     }
+}
+
+/// SVG §15.8 "Event attributes": whether the handler's event is named as SVG has it.
+fn is_svg(mem: &Mem, target: Ref<Object>) -> bool {
+    let of = mem.get(target);
+    of.is_node() && of.is_a(Kind::Element) && of.name().space() == Space::Svg
 }
 
 /// The objects that stand in the scope of an element's handler, the outermost first: its document, its form owner and itself.

@@ -371,32 +371,63 @@ pub(crate) fn among(step: &mut Step<'_, '_>, v: Value, names: &[Value]) -> Early
             return Ok(Some(name));
         }
     }
-    let names = &names[..];
-    // Half of what is left at a time, whatever the text at hand is: a path that another text leads here is asked the same.
-    let mut left = names;
-    let mut asked = left;
-    while !asked.is_empty() {
-        let question = match asked {
-            [name] => Question::Compare(Compare::StrictEqual, v, *name),
-            names => {
-                let spelled = names.iter().map(|name| text::whole(store, step.mem, *name));
-                let spelled: Vec<String> = spelled.map(|name| pattern::literal(&name)).collect();
-                let pattern = format!("^(?:{})$", spelled.join("|"));
-                step.work.charge(pattern.len() as u64);
-                Question::Match(pattern::ready(store, &pattern, ""), v, 0)
-            }
-        };
-        left = if step.ask_whether(question)? {
-            asked
-        } else {
-            &left[asked.len()..]
-        };
+    let names: Vec<Name> = names.iter().map(|v| name(store, step.mem, *v)).collect();
+    for block in blocks(&names) {
+        let mut asked = block;
+        let mut is_there = asks_for(step, v, asked)?;
+        // Half of what is left at a time, whatever the text at hand is: a path that another text leads here is asked the same.
+        while known(step.mem, v).is_none() && is_there && asked.len() > 1 {
+            let (low, high) = asked.split_at(asked.len().div_ceil(2));
+            asked = if asks_for(step, v, low)? { low } else { high };
+            is_there = asked.len() > 1 || asks_for(step, v, asked)?;
+        }
         if let Some(known) = known(step.mem, v) {
             return Ok(Some(known));
         }
-        asked = &left[..left.len().div_ceil(2)];
     }
     Ok(None)
+}
+
+/// Whether an unknown text is one of these on this path.
+pub(crate) fn is_one_of(step: &mut Step<'_, '_>, v: Value, all: &[Value]) -> Early<bool> {
+    let store = step.interpreter.store;
+    let names: Vec<Name> = all.iter().map(|v| name(store, step.mem, *v)).collect();
+    for block in blocks(&names) {
+        if asks_for(step, v, block)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn name(store: &Store, mem: &Mem, v: Value) -> Name {
+    let whole = || store.intern(text::whole(store, mem, v));
+    v.as_name().map_or_else(whole, Name)
+}
+
+/// The texts that one question is about: of many a power of two, so that a table that grows leaves most of the questions as they were,
+/// with their patterns and the answers that the path has.
+fn blocks(names: &[Name]) -> impl Iterator<Item = &[Name]> {
+    const FEW: usize = 64;
+    let mut left = names;
+    std::iter::from_fn(move || {
+        let count = match left.len() {
+            0 => return None,
+            few @ ..=FEW => few,
+            many => 1 << many.ilog2(),
+        };
+        let (block, rest) = left.split_at(count);
+        left = rest;
+        Some(block)
+    })
+}
+
+fn asks_for(step: &mut Step<'_, '_>, v: Value, names: &[Name]) -> Early<bool> {
+    step.work.charge(names.len() as u64);
+    step.ask_whether(match names {
+        [name] => Question::Compare(Compare::StrictEqual, v, Value::name(name.0)),
+        names => Question::Match(pattern::one_of(step.interpreter.store, names), v, 0),
+    })
 }
 
 /// The same of the text of an unknown number: which of the numbers that the texts say.
@@ -628,4 +659,26 @@ pub fn form(store: &Store, mem: &mut Mem, of: Value) -> Value {
 /// ECMAScript §19.2.6.5 Decode ( string, preserveEscapeSet ), of a text that spells none.
 fn malformed(step: &mut Step<'_, '_>) -> Next {
     step.error(Intrinsic::UriErrorPrototype, "URI malformed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocks;
+    use crate::store::{Name, Store};
+
+    #[test]
+    fn a_table_that_grows_asks_little_again() {
+        let store = Store::new();
+        let names: Vec<Name> = (0..1000).map(|i| store.name(&format!("k{i}"))).collect();
+        let sizes = |count| {
+            blocks(&names[..count])
+                .map(<[Name]>::len)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(0), []);
+        assert_eq!(sizes(64), [64]);
+        assert_eq!(sizes(999), [512, 256, 128, 64, 39]);
+        assert_eq!(sizes(1000), [512, 256, 128, 64, 40]);
+        assert_eq!(blocks(&names).flatten().count(), 1000);
+    }
 }

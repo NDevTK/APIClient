@@ -66,6 +66,35 @@ record! {
 }
 
 choice! {
+    /// Which client of the document asks. A worker whose address holds its script has no document of its own to the zone: it is one with less
+    /// authority than the document that made it, so the renderer's word for it permits nothing.
+    pub enum Client {
+        /// The document, or the worker that is one to the zone.
+        Itself = 1,
+        /// A worker of a `blob:` address, which has the document's origin and no referrer.
+        Blob = 2,
+        /// One of a `data:` address, or a worker that such a one made, whose origin is no one else's.
+        Data = 3,
+    }
+}
+
+choice! {
+    /// "Referrer policy".
+    pub enum Policy {
+        /// None is stated, and the client's own holds.
+        Unstated = 1,
+        NoReferrer = 2,
+        NoReferrerWhenDowngrade = 3,
+        SameOrigin = 4,
+        Origin = 5,
+        StrictOrigin = 6,
+        OriginWhenCrossOrigin = 7,
+        StrictOriginWhenCrossOrigin = 8,
+        UnsafeUrl = 9,
+    }
+}
+
+choice! {
     /// "Credentials mode".
     pub enum Credentials {
         Omit = 1,
@@ -120,6 +149,9 @@ choice! {
         /// The empty one, of an EventSource, whose request has the header `Last-Event-ID` or none. Its answer is `Ended` where it did not
         /// leave or was cancelled, and else what `ToRenderer::Stream` says.
         Events = 13,
+        /// Of the script that a dedicated worker begins with, which has the mode "same-origin". Where one comes, the worker is a document
+        /// to the zone, as a frame's is: `ToRenderer::FrameIs`.
+        Worker = 14,
     }
 }
 

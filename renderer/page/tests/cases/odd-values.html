@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<style id=s></style><body><svg id=drawn><marker id=m></marker></svg><div id=o data-a="50" data-b="%" data-c="5 %"></div>
+<script>/*print*/
+const css = getComputedStyle(o);
+// A mix in a mix, as a value and in a transition of it.
+for (const value of ["color-mix(in srgb, color-mix(in srgb, red, blue), lime)", "color-mix(in srgb, currentcolor, color-mix(in srgb, currentcolor 20%, color-mix(in srgb, white, black 30%)) 40%)", "color-mix(in srgb, color-mix(in srgb, red, blue))"]) {
+  o.style.color = "rgb(10, 200, 30)"; o.style.backgroundColor = ""; o.style.backgroundColor = value; print(o.style.backgroundColor, "|", css.backgroundColor);
+}
+o.style.backgroundColor = "color-mix(in srgb, currentcolor, red)"; css.backgroundColor;
+o.style.transition = "background-color 100s -50s linear"; o.style.backgroundColor = "color-mix(in srgb, currentcolor, blue)"; print(css.backgroundColor); o.style.transition = "";
+// The unit of `attr()` may be `%`, and nothing else that is no name.
+for (const value of ["attr(data-a %)", "attr(data-a %, 7px)", "attr(data-a px)", "attr(data-a +)", "attr(data-a + , 3px)", "attr(data-a 5)", "attr(data-b %)", "attr(data-c %, 9%)", "attr(data-none %, 4px)", "attr(data-a % px)", "attr(data-a % , attr(data-a +))"]) {
+  o.style.marginLeft = ""; o.style.marginLeft = value; o.style.setProperty("--a", value); print(value, "|", o.style.marginLeft, "|", CSS.supports("margin-left", value), "|", css.getPropertyValue("--a"));
+}
+for (const text of ["5", " 5", "5 ", "5 x", "5x", "+5.50", "1e2", "", "5%", "5;", "calc(5)"]) { o.dataset.d = text; o.style.setProperty("--a", "attr(data-d %, no) attr(data-d px, no) attr(data-d number, no)"); print(JSON.stringify(text), css.getPropertyValue("--a")); }
+// Numbers of SVG are floats of 32 bits, and stay in their range.
+const angle = drawn.createSVGAngle(), length = drawn.createSVGLength();
+for (const value of [3e38, -3e38, 1e-50, .1, 16777217]) { angle.value = value; length.value = value; print(value, angle.value, angle.valueInSpecifiedUnits, length.value); }
+for (const unit of [1, 2, 3, 4]) { angle.newValueSpecifiedUnits(unit, 3e38); print(unit, angle.value, angle.valueInSpecifiedUnits); }
+for (const unit of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) { length.newValueSpecifiedUnits(unit, 3e38); const most = length.valueInSpecifiedUnits; length.newValueSpecifiedUnits(unit, -3e38); print(unit, most, length.valueInSpecifiedUnits); if (unit > 4) { print(length.value); length.value = 3e38; print(length.valueInSpecifiedUnits, length.value); length.convertToSpecifiedUnits(6); print(length.valueInSpecifiedUnits); } }
+// A rule is read without the prefixes where only that rule needs none.
+const seen = sheet => [...sheet.cssRules].map(rule => rule.cssText).join(" ~ ");
+const put = (text, rule, at) => {
+  const sheet = new CSSStyleSheet(), of = s.sheet; s.textContent = ""; s.textContent = text;
+  let said = "ok"; try { s.sheet.insertRule(rule, at); } catch (e) { said = e.name; } print(text, "|", rule, at, said, "|", seen(s.sheet));
+};
+put("@import 'data:text/css,';", "@namespace a url(b);", 1); put("@import 'data:text/css,';", "@namespace a url(b);", 0); put("@namespace a url(b);", "@import 'data:text/css,';", 0);
+put("@namespace a url(b);", "@import 'data:text/css,';", 1); put("@namespace a url(b);", "a|p{color:red}", 1); put("@namespace a url(b);", "c|p{color:red}", 1); put("p{}", "@namespace url(b);", 0); put("@layer a;", "@namespace url(b);", 1); put("@layer a;", "@import 'data:text/css,';", 1); put("@layer a; @import 'data:text/css,';", "@layer b;", 0); put("@layer a; @import 'data:text/css,'; p{}", "@layer b;", 1); put("@layer a; @import 'data:text/css,'; @layer c;", "@layer b;", 1); put("@layer a; @import 'data:text/css,'; p{}", "@namespace url(b);", 0); put("@layer a; @import 'data:text/css,';", "@namespace url(b);", 2); put("@layer a; @namespace url(b);", "@namespace c url(d);", 1); put("@layer a; @namespace url(b); @layer c;", "@layer d;", 1); put("@layer a; @layer b;", "@import 'data:text/css,';", 1); put("p{}", "@import 'data:text/css,';", 1); put("p{}", "@import 'data:text/css,';", 0);
+// A change of what is in the element makes it another sheet, be the text the same.
+const t = (name,f)=>{ s.textContent="p{} "+name; const a=s.sheet; a.insertRule("q{}",0); f(); print(name, s.sheet===a, s.sheet.cssRules.length, a.ownerNode===s, a.cssRules.length); };
+t("same textContent",()=>s.textContent="p{} same textContent");
+t("empty and same",()=>{s.textContent="";s.textContent="p{} empty and same"});
+t("data same",()=>{s.firstChild.data=s.firstChild.data});
+t("append empty",()=>{s.append("")});
+t("append no string",()=>{s.append()});
+t("append element",()=>{s.append(document.createElement("b"))});
+t("append comment",()=>{s.append(document.createComment("b"))});
+t("innerHTML same",()=>{s.innerHTML=s.innerHTML});
+t("replace same",()=>{s.replaceChild(document.createTextNode(s.textContent), s.firstChild)});
+t("normalize",()=>{s.normalize()});
+t("split",()=>{s.firstChild.splitText(2)});
+t("move children",()=>{const c=s.firstChild; c.remove(); s.append(c)});
+t("grandchild",()=>{const b=s.appendChild(document.createElement("b")); const now=s.sheet; b.append("x"); print("  g", s.sheet===now)});
+t("attribute",()=>{s.setAttribute("title","x"); s.removeAttribute("title")});
+t("media",()=>{s.media="print"; s.media=""});
+t("type",()=>{s.type="text/css"});
+t("disabled",()=>{s.disabled=true; s.disabled=false});
+// The same text by `textContent` is no change until somebody observes the document.
+const kept = (e, set = (e, v) => e.textContent = v) => { e.textContent = "abcd"; const c = e.firstChild; set(e, ["ab", "cd"].join("")); return e.firstChild === c; };
+print(kept(o), kept(document.createDocumentFragment()), kept(o, (e, v) => e.innerText = v), kept(document.createElement("script"), (e, v) => e.text = v), kept(o, (e, v) => e.innerHTML = v), kept(o, (e, v) => e.replaceChildren(v)));
+print(kept(o, (e, v) => { e.append(""); e.textContent = v; }), kept(o, (e, v) => { e.innerHTML = "<b>abcd</b>"; e.textContent = v; }));
+new MutationObserver(() => {}).observe(s, { attributes: true }); print(kept(o));
+// A function says what is in it.
+s.textContent = "@function --f(--x <length>: 3px, --y type(<number> | auto)) returns <length> { --z: 2; result: calc(var(--x) * 2); @media (width > 1px) { result: 4px; } --w: 1px }";
+for (const rule of s.sheet.cssRules) { print(JSON.stringify(rule.cssText)); for (const own of rule.cssRules) print(own.constructor.name, JSON.stringify(own.cssText)); }
+// The window has what is in a drawing by its id.
+print(window.drawn === document.querySelector("svg"), window.m === document.querySelector("marker"), typeof window.none);
+</script>

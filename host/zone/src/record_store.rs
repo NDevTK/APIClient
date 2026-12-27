@@ -170,8 +170,15 @@ impl RecordStore {
         }
     }
 
-    /// API record `a` as it stands now, in its endpoint's group and in the feed.
+    /// API record `a` as it stands now, in its endpoint's group and in the feed. One that rests on more replies that nobody sent than it did
+    /// before says nothing new.
     fn api_row(&mut self, mut a: ApiRow) {
+        let key = RowKey::Record(a.partition.clone(), a.identity);
+        if let Some(Row::Api(was)) = self.feed.get(&key)
+            && was.made_up.len() < a.made_up.len()
+        {
+            return;
+        }
         a.sent_here = self.sent_here(&groups::key_of(&a, &self.splits).0);
         let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
@@ -342,6 +349,7 @@ mod tests {
             operations: Vec::new(),
             operations_by_example: false,
             provenance: Provenance::Derived,
+            made_up: vec![],
             door: "fetch".to_owned(),
             attacker: None,
             credentials: Vec::new(),

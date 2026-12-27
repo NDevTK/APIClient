@@ -21,7 +21,7 @@ use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
 use renderer_css::sheet::{Place, RuleKind, Sheet};
 use renderer_dom::node::{Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes, flag};
+use renderer_dom::{Kind, Tree, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -154,6 +154,11 @@ fn is_namespace(piece: &Text) -> bool {
     String::from_utf16_lossy(&word).eq_ignore_ascii_case("@namespace")
 }
 
+/// Whether a rule stands before those that the names of the sheet are for, and is read without them.
+fn is_alone(piece: &Text) -> bool {
+    is_namespace(piece) || starts(piece, "@import")
+}
+
 fn joined(one: &Text, other: &Text) -> Text {
     match one.is_empty() {
         true => other.clone(),
@@ -170,7 +175,7 @@ pub fn pieces(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Vec<Text>> {
     let names = text::whole(store, mem, cell(mem, r, sheet::NAMESPACES));
     let all = items(mem, pieces).into_iter().map(|piece| {
         let piece = text::whole(store, mem, piece);
-        match is_namespace(&piece) {
+        match is_alone(&piece) {
             true => piece,
             false => joined(&names, &piece),
         }
@@ -197,7 +202,7 @@ fn spot_in(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>, at: u32
     } else {
         let piece = mem.get(Row::at(pieces)).cells.get(mem, at)?;
         let piece = text::whole(store, mem, piece);
-        if is_namespace(&piece) {
+        if is_alone(&piece) {
             (piece, 0)
         } else {
             let names = text::whole(store, mem, cell(mem, r, sheet::NAMESPACES));
@@ -567,10 +572,13 @@ fn splice(
     match own.held {
         Held::Sheet(r, at) => {
             let store = interpreter.store;
-            // What it is read behind is not its own.
-            let names = text::whole(store, mem, cell(mem, r, sheet::NAMESPACES));
             let pieces = cell(mem, r, sheet::PIECES);
-            let piece = text::of_units(mem, &whole[names.len()..]);
+            // What it is read behind is not its own.
+            let start = match own.kind() {
+                RuleKind::Import(_) | RuleKind::Namespace => 0,
+                _ => text::whole(store, mem, cell(mem, r, sheet::NAMESPACES)).len(),
+            };
+            let piece = text::of_units(mem, &whole[start..]);
             mem.get(Row::at(pieces)).cells.set(mem, at, piece);
             changed(mem, r);
         }
@@ -940,7 +948,7 @@ enum Stage {
     Rules,
 }
 
-/// None for `@layer` statements, which stand before all of these too.
+/// None for `@layer` statements, which may stand before all of these too.
 fn stage(piece: &Text, kind: &RuleKind) -> Option<Stage> {
     debug_assert!(!piece.is_empty(), "a rule has a text");
     Some(match kind {
@@ -1004,18 +1012,23 @@ fn insert_rule(call: &mut Call<'_, '_>, given: &Text, at: u32) -> Result<Value, 
             let spot = spot_in(call.interpreter, call.mem, this, nth).expect("so many are there");
             stages.push(stage(&spot.text, spot.kind()));
         }
-        if own == Some(Stage::Namespaces) && stages.contains(&Some(Stage::Rules)) {
-            return Err(exception::throw(
-                call,
-                "InvalidStateError",
-                "Failed to insert the rule",
-            ));
+        // As in Chrome 159 a statement with none of the first two behind it is one of the rules.
+        let behind = stages
+            .iter()
+            .rposition(|of| of.is_some_and(|of| of < Stage::Rules));
+        for of in &mut stages[behind.map_or(0, |at| at + 1)..] {
+            *of = Some(Stage::Rules);
         }
+        let has_rules = stages.contains(&Some(Stage::Rules));
         stages.insert(at as usize, own);
         let stages: Vec<Stage> = stages.into_iter().flatten().collect();
-        if !stages.is_sorted() {
-            let why = "Failed to insert the rule.";
-            return Err(exception::throw(call, "HierarchyRequestError", why));
+        let is_namespace = own == Some(Stage::Namespaces);
+        if !stages.is_sorted() || is_namespace && has_rules {
+            let (name, why) = match is_namespace {
+                true => ("InvalidStateError", "Failed to insert the rule"),
+                false => ("HierarchyRequestError", "Failed to insert the rule."),
+            };
+            return Err(exception::throw(call, name, why));
         }
     }
     let piece = &units[read.rules[one as usize].place.start as usize..];
@@ -1247,7 +1260,7 @@ pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Val
         return Value::object(kept);
     }
     let store: &Store = interpreter.store;
-    let title = attributes::get(mem, r, QName::plain(store.name("title")));
+    let title = sheets::said(store, mem, r, "title");
     let title = title.filter(|v| text::len(store, mem, *v) > 0);
     let quirks = mem.get(mem.get(r).owner()).has(flag::QUIRKS);
     let with = [
@@ -1282,6 +1295,15 @@ pub fn forget(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     if let Some(old) = mem_item(mem, holder, 0).as_object() {
         set(mem, old, sheet::OWNER, Value::NULL);
         mem.get(Row::at(holder)).cells.set(mem, 0, Value::HOLE);
+    }
+}
+
+/// HTML §4.2.6 "update a style block": a child of a `style` element comes, leaves or has other data, be that the same, and with that the
+/// element has another sheet.
+pub fn child_changes(store: &Store, mem: &mut Mem, child: Ref<Node>) {
+    let parent = mem.get(child).parent();
+    if !parent.is_none() && sheets::is_style(mem, parent) {
+        forget(store, mem, parent);
     }
 }
 

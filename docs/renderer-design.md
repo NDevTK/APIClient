@@ -56,9 +56,10 @@ the DOM's crate declares a word. Attributes are one record of names and values. 
 it is one only if it is at least a quarter of it, so a node keeps no more than four times its own length alive. An element, a text
 or a value made of an unknown says which of its units made it.
 
-Each document remembers which nodes changed last, about thirty, and the number of the last change, in one block. What is derived
-from the tree remembers the number it was derived at, and one that fell behind the row takes the whole document as changed. So the
-first change behind a fork costs a world one block more, however deep the node lies.
+Each document remembers the last change of each node that changed, by its number, in a log that grows with how many nodes changed and
+does not keep them. What is derived from the tree remembers the number it was derived at and asks for those behind it. So the
+first change behind a fork costs a world two blocks more, however deep the node lies, and a change of any size leaves what it does
+not reach to be shared.
 
 A handle means nothing outside its world and its build. The panel, the messages (section 12) and any memo key on the world and the handle; a
 journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
@@ -102,6 +103,23 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
   and a document. Whoever runs the page lets each document go on with its load, and then takes the task of all of them that is due
   first, by its time and by its place among all that were queued. The window of a frame is made when something first asks for it. When a
   frame navigates, the old and the new global object exchange what they are, so the one that others hold is the window that is shown.
+- **A worker is an agent of its page's world** (`renderer/web/src/worker.rs`, `renderer/page/src/workers.rs`), so a fork forks it, and what
+  a path has its workers do is that path's. Each agent has a stack, a clock, an event loop and its jobs; the code of one is never on
+  the stack of another.
+  - Agents have turns by the work that they did, the least first, for one task or a slice of work. It follows from what lies in the world,
+    never from the quantum.
+  - Each agent's clock passes where that agent has nothing due, whatever the others do. A message, an answer or an error comes at the sender's
+    moment, and its receiver has it at the later of that and its own: the rule that CLAUDE.md has between renderers.
+  - Of all agents that wait, that with the first moment goes on first, so none passes a message that is still to come. Beside one that computes a
+    clock passes no further than its work is worth in time, and on the person's visit no further than real time went. That bounds how far
+    two clocks part, and a worker that never ends stops no timer, no answer and no act of its page.
+  - A message is copied in the receiver's realm by the structured clone, which keeps where each text and number is from. So it is one more
+    step of what an attacker reaches. A worker's program, what it imports and what it evaluates run with the page's origin.
+  - To the zone a worker with an address of a server is a document of its own, and one of a `blob:` or `data:` address is said with each of its
+    requests, which gives it less than its page has.
+  - What outlives the page or is shared with others (a SharedWorker, a service worker, its registration and its caches) is changed by the
+    visit's unforced run alone. What another path registers, stores or sends there stays in its world, and the zone asserts it of each
+    message that lasts, from the first that is built.
 - An unknown is a value like any other: a handle to a record of its source, its domain and its example. An operation that reads
   the kind of a value has to handle the unknown, because the match does not compile without it.
 
@@ -222,7 +240,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Family | To the renderer | To the host |
 |---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
-| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, and the request of the style sheet that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
@@ -240,8 +258,8 @@ side makes room for; a download is a request whose answer the zone keeps for the
   `Changed`.
 - **The renderer rasters.** A thread reads a finished display list and draws it into tiles of shared memory. `Drawn` names the tiles, by
   layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
-  transform, clip and opacity. The host composes them and nothing
-  more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
+  transform, clip and opacity. The host composes them, with
+  a filter of what is below a layer where the frame names one (filter-effects-2 §2.1) and within a limit that it counts itself, and nothing more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on

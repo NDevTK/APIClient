@@ -72,13 +72,13 @@ pub mod keyboard;
 mod keys;
 pub mod layout_map;
 pub mod links;
+pub mod loading;
 pub mod locks;
 pub mod markup;
 pub mod matrix;
 pub mod media;
 mod media_session;
 pub mod member;
-pub mod mime;
 pub mod module;
 pub mod moment;
 pub mod mouse;
@@ -91,6 +91,7 @@ pub mod own_page;
 pub mod parent;
 pub mod performance;
 pub mod person;
+pub mod picture_document;
 pub mod platform;
 mod player;
 pub mod plugins;
@@ -125,6 +126,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+pub mod svg_load;
 pub mod tables;
 pub mod target;
 pub mod tasks;
@@ -143,6 +145,8 @@ pub mod view;
 pub mod visit;
 pub mod web_socket;
 pub mod window;
+pub mod worker;
+pub mod xml_markup;
 pub mod xpath;
 
 pub use member::tables;
@@ -193,6 +197,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<web_socket::Socket>(),
     Kind::of::<event_source::Source>(),
     Kind::of::<coming::Coming>(),
+    Kind::of::<worker::Worker>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
@@ -349,6 +354,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SpeechSynthesisVoice, &[]),
     (Home::StyleMedia, &[browser::STYLE_MEDIA]),
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
+    (Home::DedicatedWorkerGlobalScope, &[worker::DEDICATED]),
+    (Home::Worker, &[worker::WORKER]),
+    (Home::WorkerGlobalScope, &[worker::GLOBAL]),
+    (Home::WorkerLocation, &[]),
+    (Home::WorkerNavigator, &[]),
     (Home::DOMStringList, &[indexed_db::members::STRINGS]),
     (Home::IDBCursor, &[indexed_db::members::CURSOR]),
     (Home::IDBCursorWithValue, &[indexed_db::members::CURSOR_VALUE]),
@@ -654,6 +664,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::XMLHttpRequest, &[exchange::MEMBERS]),
     (Home::XMLHttpRequestEventTarget, &[]),
     (Home::XMLHttpRequestUpload, &[]),
+    (Home::XMLSerializer, &[xml_markup::SERIALIZES]),
     (Home::XPathEvaluator, &[xpath::EVALUATOR, xpath::BASE]),
     (Home::XPathExpression, &[xpath::EXPRESSION]),
     (Home::XPathResult, &[xpath::RESULT]),

@@ -40,6 +40,8 @@ pub(crate) enum To {
     Click(Name, u32),
     /// A place where an attacker's text comes to what may run it.
     Site(Rc<Site>),
+    /// A made up reply to a request of this method and address without its query.
+    Reply(Name),
 }
 
 /// What the place of an item in the order is found by.
@@ -230,7 +232,7 @@ impl Queue {
         let least = lanes.next().map(|((acts, _), _)| *acts);
         least
             .into_iter()
-            .chain(self.owed.iter().map(Item::acts))
+            .chain(self.owed.iter().map(Item::steps))
             .min()
     }
 
@@ -241,7 +243,7 @@ impl Queue {
             let of = match to {
                 To::Question(..) => &mut all[0],
                 To::Message(_) | To::Click(..) => &mut all[1],
-                To::Site(_) => continue,
+                To::Site(_) | To::Reply(_) => continue,
             };
             of[0] += 1;
             of[1] += usize::from(self.served[*arm as usize] > 0);
@@ -258,7 +260,7 @@ impl Queue {
         let is_attack = item.is_attack();
         let came = *item.rank_mut().came.get_or_insert(self.count);
         let number = if is_attack { came } else { self.count };
-        let lane = self.lanes.entry((item.acts(), is_attack)).or_default();
+        let lane = self.lanes.entry((item.steps(), is_attack)).or_default();
         // One that had nothing waiting saved nothing up.
         if lane.waiting.is_empty() {
             lane.had = lane.had.max(self.now);
@@ -279,7 +281,7 @@ impl Queue {
     /// The next one. Its turn is counted.
     pub fn take(&mut self) -> Option<Item> {
         if let Some(item) = self.owed.pop_front() {
-            self.last = (item.acts(), item.is_attack());
+            self.last = (item.steps(), item.is_attack());
             return Some(item);
         }
         let lanes = self.lanes.iter();

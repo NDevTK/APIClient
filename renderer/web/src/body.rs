@@ -24,17 +24,21 @@ use crate::streams::body as stream;
 use crate::tasks;
 use crate::window;
 use renderer_base::Text;
+use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
 use renderer_html::Decoder;
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
+use renderer_js::spot;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_js::unknown::{self, Question};
 
 record! {
     pub struct Response = 56 {
@@ -57,6 +61,8 @@ record! {
         text: Value,
         /// What came of its body while a page had it, or none where all was there.
         coming: Ref<Coming>,
+        /// The status as a script reads it: a hole until then where that is another source, by `status_of`.
+        status_read: Value,
     }
 }
 
@@ -130,6 +136,11 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Val
     (new.url, new.status_text, new.body) = (url, status_text, body);
     (new.headers, new.headers_object) = (headers, Value::HOLE);
     (new.source, new.text) = (Value::HOLE, Value::HOLE);
+    let is_asked = reply.is_made || reply.status >= 400;
+    new.status_read = match is_asked {
+        true => Value::HOLE,
+        false => Value::int(reply.status.into()),
+    };
     new.redirected = reply.redirected.into();
     value(r)
 }
@@ -140,6 +151,31 @@ pub fn is_for_scripts(store: &Store, mem: &mut Mem, r: Ref<Response>, to: Ref<Re
     let spelled = [of.method, of.address].map(|v| text::whole(store, mem, v).to_string());
     let source = store.name(&format!("reply {} to {}", of.id, spelled.join(" ")));
     mem.edit(r).source = Value::name(source.0);
+}
+
+/// The status of a reply for a script. One that is none of a success, or of a reply that nobody sent, is a source as the text is: another
+/// status says of what comes with it that nobody has it. Read into the first own cell, with this stage behind it.
+pub fn status_of(s: &mut Step<'_, '_>, r: Ref<Response>, read: i32) -> Result<Value, Next> {
+    let (of, store) = (s.mem.get(r), s.interpreter.store);
+    if of.status_read != Value::HOLE {
+        return Ok(of.status_read);
+    }
+    let (source, status) = (of.source, of.status);
+    if !s.interpreter.asks_sources || source == Value::HOLE {
+        return Ok(Value::int(status as i32));
+    }
+    if s.stage() == read {
+        let text = s.at(OWN);
+        let status = spot::number_in(store, s.mem, text);
+        // RFC 9110 §15 Status Codes: from 100 to 599, and those below 200 end no exchange.
+        unknown::lies(s.mem, status, 200.0, 599.0);
+        s.mem.edit(r).status_read = status;
+        return Ok(status);
+    }
+    let of = text::whole(store, s.mem, source).to_string();
+    let source = Value::name(store.name(&format!("status of {of}")).0);
+    let status = Value::name(store.name(&status.to_string()).0);
+    Err(s.run(Machine::ReadSource, [source, status], OWN, read))
 }
 
 /// Has a machine read the text of a reply into the cell where it is a source that no script has read yet: `was_read` takes it from there.
@@ -178,12 +214,12 @@ pub fn of(v: Value) -> Ref<Response> {
 pub fn copy(mem: &mut Mem, r: Ref<Response>, body: Value) -> Ref<Response> {
     let of = mem.get(r);
     let (kind, status, url, status_text) = (of.kind, of.status, of.url, of.status_text);
-    let (headers, redirected) = (of.headers, of.redirected);
+    let (headers, redirected, status_read) = (of.headers, of.redirected, of.status_read);
     let headers = Headers::copy(mem, headers);
     let (r, new) = mem.make::<Response>(0);
     (new.kind, new.status, new.url, new.status_text) = (kind, status, url, status_text);
     (new.headers, new.redirected, new.body) = (headers, redirected, body);
-    new.headers_object = Value::HOLE;
+    (new.headers_object, new.status_read) = (Value::HOLE, status_read);
     r
 }
 
@@ -331,6 +367,7 @@ pub fn filtered(mem: &mut Mem, r: Ref<Response>) {
     let empty = Value::name(Name::EMPTY.0);
     let of = mem.edit(r);
     (of.status, of.status_text, of.url) = (0, empty, empty);
+    of.status_read = Value::int(0);
     (of.headers, of.body, of.redirected) = (headers, Value::NULL, 0);
 }
 
@@ -479,13 +516,12 @@ impl Whose {
 
     fn is_used(self, mem: &Mem) -> bool {
         let used = match self {
-            Whose::Request(r) => mem.get(r).is_used,
-            Whose::Response(r) => mem.get(r).is_used,
+            Whose::Request(r) => mem.get(r).is_used != 0,
+            Whose::Response(r) => mem.get(r).is_used != 0,
         };
-        used != 0
-            || self
-                .stream(mem)
-                .is_some_and(|of| stream::is_disturbed(mem, of))
+        used || self
+            .stream(mem)
+            .is_some_and(|of| stream::is_disturbed(mem, of))
     }
 
     /// Whether nobody else can have its body: it is used, or a stream that is locked.
@@ -833,6 +869,7 @@ fn initialized(
     (new.url, new.body) = (Value::name(Name::EMPTY.0), bytes);
     (new.headers, new.headers_object) = (list, Value::HOLE);
     (new.source, new.text) = (Value::HOLE, Value::HOLE);
+    new.status_read = Value::int(status as i32);
     Ok(r)
 }
 
@@ -892,6 +929,7 @@ pub const RESPONSE: &[Built] = &[
         (new.url, new.status_text, new.body) = (empty, empty, Value::NULL);
         (new.headers, new.headers_object) = (headers, Value::HOLE);
         (new.source, new.text) = (Value::HOLE, Value::HOLE);
+        new.status_read = Value::int(status as i32);
         Ok(Value::object(object(call.interpreter, call.mem, r)))
     }),
     does("type", |call| {
@@ -905,12 +943,19 @@ pub const RESPONSE: &[Built] = &[
     does("redirected", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).redirected != 0))
     }),
-    does("status", |call| {
-        Ok(Value::int(call.mem.get(this(call)).status as i32))
+    steps("status", 1, |s| {
+        let r = self::of(platform::state(s.mem, s.this_node()));
+        Next::Return(need!(status_of(s, r, 1)))
     }),
-    does("ok", |call| {
-        let status = call.mem.get(this(call)).status;
-        Ok(Value::boolean((200..300).contains(&status)))
+    steps("ok", 1, |s| {
+        let r = self::of(platform::state(s.mem, s.this_node()));
+        let status = need!(status_of(s, r, 1));
+        let mut is = |compare, with| {
+            let question = Question::Compare(compare, status, Value::int(with));
+            s.ask_whether(question)
+        };
+        let is_ok = need!(is(Compare::GreaterEqual, 200)) && need!(is(Compare::Less, 300));
+        Next::Return(Value::boolean(is_ok))
     }),
     does("statusText", |call| {
         Ok(call.mem.get(this(call)).status_text)
@@ -937,12 +982,14 @@ pub const RESPONSE: &[Built] = &[
         let (kind, status, redirected) = (of.kind, of.status, of.redirected);
         let (url, status_text, source, text) = (of.url, of.status_text, of.source, of.text);
         let coming = of.coming;
+        let status_read = of.status_read;
         let headers = Headers::copy(s.mem, of.headers);
         let (r, new) = s.mem.make::<Response>(0);
         (new.kind, new.status, new.redirected) = (kind, status, redirected);
         (new.url, new.status_text, new.body) = (url, status_text, body);
         (new.headers, new.headers_object) = (headers, Value::HOLE);
         (new.source, new.text, new.coming) = (source, text, coming);
+        new.status_read = status_read;
         Next::Return(Value::object(object(s.interpreter, s.mem, r)))
     }),
 ];

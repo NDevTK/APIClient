@@ -319,6 +319,25 @@ fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(interpreter.path).time
 }
 
+/// A task that is due now, by the clock of who queues it, and that is not queued before `release`.
+pub fn hold<const N: usize>(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    machine: Machine,
+    given: [Value; N],
+) -> Value {
+    let r = make(mem, machine, given);
+    mem.edit(r).due = time(interpreter, mem);
+    Value::handle::<{ tag::STATE }, _>(r)
+}
+
+/// Queues it behind what waits, no sooner than its receiver's clock shows.
+pub fn release(interpreter: &Interpreter<'_>, mem: &mut Mem, held: Value) {
+    let r = task(held);
+    let delay = mem.get(r).due - time(interpreter, mem);
+    wait(interpreter, mem, r, delay.max(0.0));
+}
+
 fn wait(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f64) {
     wait_at(interpreter, mem, r, delay, 0.0);
 }
@@ -749,6 +768,7 @@ pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Reques
 /// a script waits below, whose jobs wait for it.
 pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
+    const SVGS: i32 = 5;
     let (ready, document) = (
         s.at(A).as_int().expect("a readiness") as u32,
         window::document(s.interpreter, s.mem),
@@ -770,7 +790,12 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             s.mem.edit(all).ready = ready as u16;
             came(s, if is_complete { LOAD - 1 } else { 0 });
             let target = Value::object(document);
-            send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
+            let then = if is_complete { SVGS } else { 1 };
+            send(s, Home::Event, "readystatechange", 0, &[], target, 0, then)
+        }
+        SVGS => {
+            let loads = web(s.interpreter.store).svg_loads;
+            s.run(loads, [Value::HOLE, s.at(B)], GOT, 1)
         }
         1 if is_complete => {
             came(s, LOAD);

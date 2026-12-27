@@ -26,8 +26,10 @@ pub(crate) struct Source {
     pub name: Name,
     /// What it holds on this path.
     pub held: Text,
-    /// What it held on the visit.
+    /// What it held on the visit, or what a reply that was made up began with.
     pub visit: Text,
+    /// It is the text of a reply that nobody sent.
+    pub is_made: bool,
     /// Whether an attacker sets it.
     pub class: Class,
     /// What the path was asked of that. A fact about two sources is in the list of each.

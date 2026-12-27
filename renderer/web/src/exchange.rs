@@ -18,12 +18,13 @@ use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::headers::{Guard, Headers, is_token};
 use crate::member::{Built, NEW, attribute, does, steps, web};
-use crate::mime::Mime;
 use crate::platform;
 use crate::request::{self, How, Request, Use};
 use crate::target;
 use crate::tasks;
 use crate::window;
+use crate::worker;
+use mime_sniff::MimeType;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -187,7 +188,7 @@ pub const MEMBERS: &[Built] = &[
         |call| Ok(Value::number(call.mem.get(this(call)).timeout)),
         |call| {
             let r = this(call);
-            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+            if is_documents(call.interpreter, call.mem) && call.mem.get(r).has(flag::SYNCHRONOUS) {
                 let why = "Timeouts cannot be set for synchronous requests made from a document.";
                 return Err(exception::throw(call, "InvalidAccessError", why));
             }
@@ -227,11 +228,12 @@ pub const MEMBERS: &[Built] = &[
         };
         Ok(body::address(call.interpreter.store, call.mem, reply))
     }),
-    does("status", |call| {
-        let reply = call.mem.get(this(call)).reply();
-        Ok(Value::int(
-            reply.map_or(0, |reply| call.mem.get(reply).status as i32),
-        ))
+    steps("status", 1, |s| {
+        let r = of(s.mem, s.this_node());
+        Next::Return(match s.mem.get(r).reply() {
+            Some(reply) => need!(body::status_of(s, reply, 1)),
+            None => Value::int(0),
+        })
     }),
     does("statusText", |call| {
         let reply = call.mem.get(this(call)).reply();
@@ -276,7 +278,7 @@ pub const MEMBERS: &[Built] = &[
                     "The response type cannot be set if the object's state is LOADING or DONE.";
                 return Err(exception::throw(call, "InvalidStateError", why));
             }
-            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+            if is_documents(call.interpreter, call.mem) && call.mem.get(r).has(flag::SYNCHRONOUS) {
                 let why = "The response type cannot be changed for synchronous requests made from a document.";
                 return Err(exception::throw(call, "InvalidAccessError", why));
             }
@@ -311,6 +313,11 @@ pub const MEMBERS: &[Built] = &[
         document(s, r)
     }),
 ];
+
+/// Whether a document makes the request, and no worker.
+fn is_documents(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    worker::of_realm(mem, interpreter.realm).is_none()
+}
 
 fn not_opened(call: &mut Call<'_, '_>) -> Stop {
     let why = "The object's state must be OPENED.";
@@ -365,12 +372,13 @@ fn open(s: &mut Step<'_, '_>) -> Next {
         address = Value::name(store.name(url.as_str()).0);
     }
     let is_synchronous = !matches!(s.given(2), Value::HOLE | Value::TRUE);
+    let is_refused = is_synchronous && is_documents(s.interpreter, s.mem);
     let of = s.mem.get(r);
-    if is_synchronous && of.timeout != 0.0 {
+    if is_refused && of.timeout != 0.0 {
         let why = "Synchronous requests from a document must not set a timeout.";
         return exception::next(s, "InvalidAccessError", why);
     }
-    if is_synchronous && of.kind != empty() {
+    if is_refused && of.kind != empty() {
         let why = "Synchronous requests from a document must not set a response type.";
         return exception::next(s, "InvalidAccessError", why);
     }
@@ -558,7 +566,7 @@ fn send(s: &mut Step<'_, '_>) -> Next {
             s.set(REQUEST, request::value(new));
             if is_synchronous {
                 request::ask(s.interpreter, s.mem, new);
-                let given = [Value::name(store.name(PAUSES).0), request::value(new)];
+                let given = pauses(store, new);
                 return s.run(Machine::Host, given, GOT, CAME);
             }
             progress(s, me, "loadstart", [0.0; 2], 0, GOT, HEARD)
@@ -599,6 +607,11 @@ fn send(s: &mut Step<'_, '_>) -> Next {
 
 /// The name under which the host is told of a request that a script stands still for.
 const PAUSES: &str = "XMLHttpRequest";
+
+/// What tells the host so.
+pub fn pauses(store: &Store, r: Ref<Request>) -> [Value; 2] {
+    [Value::name(store.name(PAUSES).0), request::value(r)]
+}
 
 /// The request that a `Rest::Host` of this name and value waits for, if it is of one.
 pub fn paused(store: &Store, call: Name, value: Value) -> Option<Ref<Request>> {
@@ -943,12 +956,12 @@ pub fn proceed(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §3.6.6 "get a response MIME type" and "get a final MIME type", whose override is given first.
-fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<Mime>; 2] {
+fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<MimeType>; 2] {
     let of = mem.get(r);
     let (given, reply) = (of.mime, of.reply());
-    let read = |mem: &Mem, v: Value| Mime::parse(&text::whole(store, mem, v).to_string());
+    let read = |mem: &Mem, v: Value| MimeType::parse(&text::whole(store, mem, v).to_string());
     let given = (given != Value::HOLE).then(|| {
-        let otherwise = || Mime::parse("application/octet-stream").expect("a type");
+        let otherwise = || MimeType::parse("application/octet-stream").expect("a type");
         read(mem, given).unwrap_or_else(otherwise)
     });
     let headers = reply.map(|reply| body::headers(mem, reply));
@@ -981,7 +994,7 @@ fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value
         return Ok(empty());
     };
     let mimes = mimes(store, mem, r);
-    let said = |mime: &Option<Mime>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
+    let said = |mime: &Option<MimeType>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
     let label = mimes.iter().find_map(said);
     let name = label.and_then(|label| encoding::named(&label));
     let is_utf_8 = matches!(name, None | Some("utf-8"));
@@ -1084,7 +1097,7 @@ fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
                 Ok(text) => text,
                 Err(gap) => return Next::Gap(gap),
             };
-            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence);
+            let kind = mime.map_or("text/xml".to_owned(), |mime| mime.essence());
             let kind = Value::name(store.name(&kind).0);
             let address = body::address(store, s.mem, reply);
             let given = [text, address, kind, Value::TRUE];

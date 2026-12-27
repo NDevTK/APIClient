@@ -212,7 +212,7 @@ impl<'s> Interpreter<'s> {
 
     /// A path that has run nothing, in a new realm.
     pub fn path(&mut self, mem: &mut Mem) -> Ref<Path> {
-        let realm = self.make_realm(mem, false);
+        let realm = self.make_realm(mem, false, 1);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
@@ -222,9 +222,25 @@ impl<'s> Interpreter<'s> {
         path
     }
 
+    /// Another agent of the path that runs, whose realm this is, and which has jobs and modules of its own. Its clock shows what the
+    /// path's does.
+    ///
+    /// ECMAScript §9.6 Agents. What is drawn at random in it follows from what the path draws next.
+    pub fn another_agent(&mut self, mem: &mut Mem, realm: Ref<Realm>) -> Ref<Path> {
+        let secret = [(); 4].map(|()| self.draw_secret(mem));
+        let of = mem.get(self.path);
+        let (time, is_plain) = (of.time, of.is_plain);
+        let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
+        let (path, new) = mem.make::<Path>(0);
+        (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
+        (new.time, new.is_plain) = (time, is_plain);
+        (new.draws, new.secret) = (secret[0], secret);
+        path
+    }
+
     /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
     pub fn renew(&mut self, mem: &mut Mem) {
-        let realm = self.make_realm(mem, false);
+        let realm = self.make_realm(mem, false, 1);
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let path = mem.edit(self.path);
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
@@ -546,7 +562,16 @@ impl<'s> Interpreter<'s> {
         let (mut invoke, mut suspended) = (None, None);
         loop {
             let leave = if let Some(call) = invoke.take() {
-                self.invoke(mem, stack, call)
+                match stack.is_deep() {
+                    true => Leave::Throw(self.too_deep(mem)),
+                    false => {
+                        let leave = self.invoke(mem, stack, call);
+                        if matches!(leave, Leave::Frames) && mem.full() {
+                            return Rest::Full;
+                        }
+                        leave
+                    }
+                }
             } else if let Some(op) = suspended.take() {
                 self.suspend(mem, stack, op)
             } else {
@@ -566,6 +591,13 @@ impl<'s> Interpreter<'s> {
             match leave {
                 Leave::Rest(rest) => return rest,
                 Leave::Frames => {}
+                Leave::Call(..) if stack.is_deep() => {
+                    let error = self.too_deep(mem);
+                    self.thrown_at(mem, stack, error);
+                    if !self.unwind(mem, stack, error) {
+                        return Rest::Thrown(error);
+                    }
+                }
                 Leave::Call(machine, given) => self.push_machine(mem, stack, machine, &given),
                 Leave::Invoke(call) => invoke = Some(call),
                 Leave::Suspend(op) => suspended = Some(op),
@@ -577,6 +609,14 @@ impl<'s> Interpreter<'s> {
                 }
             }
         }
+    }
+
+    /// What a call throws where the stack is deep.
+    #[cold]
+    #[inline(never)]
+    fn too_deep(&mut self, mem: &mut Mem) -> Value {
+        let text = "Maximum call stack size exceeded";
+        self.error(mem, Intrinsic::RangeErrorPrototype, text)
     }
 
     /// ECMAScript §6.2.4 The Completion Record Specification Type: looks for the handler of a throw, frame by frame.
@@ -1729,8 +1769,12 @@ impl<'s> Interpreter<'s> {
                         if !called.plain || self.leaves_realm(mem, object) {
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
-                        code = called;
                         at!(cell::PC) = Value::int(pc as i32);
+                        if stack.is_at_end() {
+                            frame = stack.frame();
+                            invoke!(from, count, at!(from + 1), Value::UNDEFINED);
+                        }
+                        code = called;
                         pc = 0;
                         let given = 2 + count.min(code.parameters) as usize;
                         let function = cell::FUNCTION as usize;
@@ -1783,8 +1827,11 @@ impl<'s> Interpreter<'s> {
                     };
                     let quick =
                         called.filter(|code| code.constructs && code.simple && !code.derived);
-                    let quick =
-                        quick.filter(|_| r.is_none_or(|r| !self.leaves_realm(mem, mem.get(r))));
+                    let is_at_end = stack.is_at_end();
+                    frame = stack.frame();
+                    let quick = quick.filter(|_| {
+                        !is_at_end && r.is_none_or(|r| !self.leaves_realm(mem, mem.get(r)))
+                    });
                     let (Some(r), Some(called)) = (r, quick) else {
                         // Whether an unknown is one is seen as it is called.
                         if as_unknown(callee).is_none() && !is_constructor(self, mem, callee) {

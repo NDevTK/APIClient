@@ -226,19 +226,19 @@ fn a_document_says_what_changed() {
     let mem = &mut page.world.mem;
     let document = mem.get(body).owner();
     let seen = Changes::count(mem, document);
-    assert_eq!(Changes::since(mem, document, seen), Some(vec![]));
+    assert_eq!(Changes::since(mem, document, seen), []);
     let first = mem.get(body).first();
     node::remove(mem, first);
     let text = body_text(mem, document);
     node::append(mem, first, text);
     let since = Changes::since(mem, document, seen);
-    assert_eq!(since, Some(vec![first, body]));
-    for _ in 0..40 {
+    assert_eq!(since, [first, body]);
+    for _ in 0..400 {
         let text = body_text(mem, document);
         node::append(mem, body, text);
     }
-    assert_eq!(Changes::since(mem, document, seen), None);
-    assert_eq!(page.shown().lines().count(), 42);
+    assert_eq!(Changes::since(mem, document, seen), [body, first]);
+    assert_eq!(page.shown().lines().count(), 402);
 }
 
 fn body_text(mem: &mut Mem, document: Ref<Node>) -> Ref<Node> {

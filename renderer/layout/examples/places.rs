@@ -15,13 +15,12 @@ use renderer_dom::{Node, QName, Tree, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
 use renderer_layout::flow::Layouter;
-use renderer_layout::lines::{Drawn, Faces, Metrics, There};
+use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{Family, Font, TextStyle};
 use renderer_layout::tree::{Boxes, Builder, root};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
-use std::ops::Range;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -125,32 +124,39 @@ impl Faces for Machines {
         }
     }
 
-    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
+    fn advances(
+        &mut self,
+        style: &TextStyle,
+        text: &[u16],
+        units: Units,
+        to: &mut Vec<f32>,
+    ) -> Others {
         let face = self.face(&style.font);
-        let start = to.len();
-        to.resize(start + units.len(), 0.0);
+        let (start, first) = (to.len(), units.range.start);
+        to.resize(start + units.range.len(), 0.0);
         let shaped = face.shape(&fonts::shape::Run {
-            text: units,
-            range: 0..units.len(),
+            text,
+            range: units.range,
             size: style.font.size.get(),
             rounds: false,
             script: fonts::shape::Script::of_code(b"Latn").expect("a script"),
-            is_rtl: false,
+            is_rtl: units.is_rtl,
             features: &[],
         });
         for glyph in shaped.glyphs {
             let at = glyph.cluster as usize;
             let spacing = style.letter_spacing.get();
-            let word = if units[at] == 0x20 {
+            let word = if text[at] == 0x20 {
                 style.word_spacing.get()
             } else {
                 0.0
             };
-            to[start + at] += glyph.advance[0] + spacing + word;
+            to[start + at - first] += glyph.advance[0] + spacing + word;
         }
+        Vec::new()
     }
 
-    fn glyphs(&mut self, _: &TextStyle, _: &[u16], _: Range<usize>) -> Vec<Drawn> {
+    fn glyphs(&mut self, _: &TextStyle, _: &[u16], _: Units) -> Vec<Drawn> {
         unreachable!("places are of boxes, and no glyph is drawn")
     }
 

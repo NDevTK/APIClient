@@ -17,6 +17,12 @@ use std::sync::atomic::Ordering::Relaxed;
 pub const FRAME: usize = 256;
 /// Cells of the window a frame can begin in.
 const WINDOW: usize = if cfg!(miri) { 128 } else { 2048 };
+/// Cells of frames after which a stack `is_deep`.
+///
+/// Chrome 159 has 984 KB for a stack, which holds up to some 20,000 calls of a function without arguments and fewer of others. How many
+/// depends on what it compiled, so no page counts on it; what one does count on is that a call without end throws. This is more than Chrome
+/// has in each case that was measured, and so nothing throws here that does not throw there.
+const DEEP: u64 = 1 << 21;
 /// The cell of a frame that says how many cells below it the caller's frame begins, 0 for the first frame.
 const LINK: usize = 0;
 
@@ -111,6 +117,15 @@ impl Stack {
         self.stand(mem, at, traced);
     }
 
+    /// Cells of the last frame of an agent's stack, running or not; 0 when it has none.
+    pub fn size_of(&self, mem: &Mem, agent: u32) -> usize {
+        if agent == self.agent {
+            return self.size();
+        }
+        let at = self.stood(mem, agent);
+        (at.top - at.base) as usize
+    }
+
     /// Whether the agent has a stack.
     fn is_known(&self, mem: &Mem, agent: u32) -> bool {
         let entered = REGION + u64::from(agent) * 2;
@@ -196,6 +211,18 @@ impl Stack {
     #[inline(always)]
     pub fn at_first(&self) -> bool {
         self.cells[self.base + LINK] == Value::int(0)
+    }
+
+    /// Whether there are so many frames that a further call throws: see `DEEP`.
+    #[inline(always)]
+    pub fn is_deep(&self) -> bool {
+        self.low % REGION >= DEEP
+    }
+
+    /// Whether the window is written to the table for the next call, after which the heap may be short of memory and the stack deep.
+    #[inline(always)]
+    pub fn is_at_end(&self) -> bool {
+        self.top > WINDOW
     }
 
     /// Calls: puts a frame of `size` cells on the running one, each `fill` but for the `count` copied from the running

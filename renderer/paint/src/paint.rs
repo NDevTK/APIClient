@@ -20,7 +20,7 @@ use crate::shadow;
 use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Canvas};
 use crate::table;
-use raster::filter::{Filter, Filters};
+use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
@@ -33,13 +33,13 @@ use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::fields::Look;
-use renderer_layout::fragment::{Fragment, Line, Point, Shows};
+use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
-use renderer_layout::stacking::{is, is_visible, opacity};
+use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
@@ -164,6 +164,19 @@ struct Drawing {
     clips: Vec<list::Clip>,
 }
 
+/// Those that `will-change` makes a backdrop root by, beside those whose group is drawn as one picture.
+const ROOTS: [&str; 9] = [
+    "backdrop-filter",
+    "clip-path",
+    "filter",
+    "mask",
+    "mask-image",
+    "mix-blend-mode",
+    "opacity",
+    "-webkit-filter",
+    "-webkit-mask",
+];
+
 /// The number of a transform or a clip in `Drawing` has this bit until the others are counted.
 const OWN: u32 = 1 << 31;
 
@@ -244,6 +257,8 @@ struct Held {
     is_open: bool,
     /// Its element has a filter, whose group is in it.
     is_filtered: bool,
+    /// filter-effects-2 §3.2 Backdrop Root Triggers: nothing in it is laid on what is below by a filter of that.
+    is_root: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -293,14 +308,19 @@ impl Default for Slice {
     }
 }
 
-/// How wide the parts of an item are in the lines before one, and in those behind it.
-fn widths_beside(lines: &[Line], line: usize, item: u32) -> [LayoutUnit; 2] {
-    let wide = |lines: &[Line]| {
-        let pieces = lines.iter().flat_map(|line| &line.pieces);
-        let own = pieces.filter(|piece| piece.item == item);
-        own.fold(LayoutUnit::ZERO, |sum, piece| sum + piece.size[0])
-    };
-    [wide(&lines[..line]), wide(&lines[line + 1..])]
+/// How wide the parts of an inline box are before one of them, and behind it.
+fn widths_beside(lines: &[Line], own: &Piece) -> [LayoutUnit; 2] {
+    let pieces = lines.iter().flat_map(|line| &line.pieces);
+    let parts = pieces.filter(|piece| piece.item == own.item);
+    let mut wide = [LayoutUnit::ZERO; 2];
+    let mut is_behind = false;
+    for piece in parts {
+        match std::ptr::eq(piece, own) {
+            true => is_behind = true,
+            false => wide[usize::from(is_behind)] += piece.size[0],
+        }
+    }
+    wide
 }
 
 fn background(style: &Style) -> Option<[u8; 4]> {
@@ -444,6 +464,9 @@ impl Painter {
             if let Some(filters) = &mut group.filters {
                 filters.transform = settled(filters.transform, others[0]);
             }
+            if let Some(Backdrop { filters, .. }) = group.backdrop.as_deref_mut() {
+                filters.transform = settled(filters.transform, others[0]);
+            }
         }
         for item in &mut painted.list.items {
             item.transform = settled(item.transform, others[0]);
@@ -454,8 +477,8 @@ impl Painter {
 }
 
 impl Eye for Hand<'_> {
-    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
-        let unit = self.drawing.enter(laid, unit);
+    fn enter(&mut self, _: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+        let unit = self.drawing.enter(self.page, unit);
         // The first is the root, and what is done to that is done to the canvas behind it, but for its transform.
         if self.drawing.canvas.is_none() {
             let paint = |unit: Unit| self.drawing.paint_canvas(self.page, unit.space.group);
@@ -476,7 +499,7 @@ impl Eye for Hand<'_> {
     }
 
     fn leave(&mut self, _: Laid<'_>, unit: Unit) {
-        self.drawing.mask(self.page, unit);
+        self.drawing.mask(self.page, unit, unit.space);
     }
 
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
@@ -488,7 +511,8 @@ impl Eye for Hand<'_> {
 impl Drawing {
     /// The space that a stacking context is painted in: css-transforms-2 §3, and css-color-4 §12 Transparency. None for one that shows
     /// nothing.
-    fn enter(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, page: Page<'_>, unit: Unit) -> Option<Unit> {
+        let laid = page.laid;
         let shown = unit.own_shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
         let is_masked = has_mask(style);
@@ -511,10 +535,18 @@ impl Drawing {
         if mode != Mode::SrcOver {
             self.isolate(space.group);
         }
+        let has_backdrop = self.canvas.is_some() && !is(style.named("backdrop-filter"), "none");
+        if has_backdrop {
+            self.backdrop(page, unit, style, opacity);
+        }
         space = self.faded(space, clip, opacity);
         let group = space.group.expect("just made") as usize;
         self.painted.list.groups[group].mode = mode;
-        let is_one = opacity < 1.0 || is_masked || mode != Mode::SrcOver;
+        let will = |name: &str| ROOTS.contains(&name);
+        self.held[group].is_root = !is(style.named("clip-path"), "none")
+            || !is(style.named("filter"), "none")
+            || stacking::will_change(laid.store, style, will);
+        let is_one = opacity < 1.0 || is_masked || mode != Mode::SrcOver || has_backdrop;
         if is_one {
             self.isolate(space.group);
         }
@@ -548,6 +580,62 @@ impl Drawing {
         })
     }
 
+    /// filter-effects-2 §2.1 Filtering and Clipping: what is below the border box of a box, filtered. As in Chrome 159 it is a picture by itself
+    /// below that of the box, with the same opacity, mask, clips and filter, and is blended with nothing.
+    ///
+    /// Residual. Not covered: an inline box, and a mask that is an element. The next diff builds: the area of each part of an inline box, and
+    /// two drawings that are under way at once. Absence shows as: what is below such a one is seen as it is.
+    fn backdrop(&mut self, page: Page<'_>, unit: Unit, style: &Style, opacity: f32) {
+        let is_element = has_mask(style) && background::has_element(style);
+        if unit.part.is_some() || is_element {
+            let gap = "`backdrop-filter` of an inline box or with a mask that is an element";
+            self.painted.gaps.insert(gap);
+            return;
+        }
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let mut all = Vec::new();
+        for name in ["backdrop-filter", "filter"] {
+            match filter::steps(style, name, current) {
+                Ok(steps) => all.extend(steps.unwrap_or_default()),
+                Err(gap) => {
+                    self.painted.gaps.insert(gap);
+                }
+            }
+        }
+        // The nearest group around it that is a root is drawn as one, and it is of that.
+        let mut around = unit.space.group;
+        while let Some(at) = around {
+            let held = &mut self.held[at as usize];
+            if held.is_open && held.is_root {
+                self.isolate(around);
+                self.held[at as usize].has = Has::More;
+            }
+            if !self.held[at as usize].is_open {
+                break;
+            }
+            around = self.painted.list.groups[at as usize].parent;
+        }
+        let space = self.grouped(unit.space, Mode::SrcOver, false);
+        let Some(cut) = self.cut(page.laid, unit, style, (space, unit.clip)) else {
+            return;
+        };
+        let size = unit.fragment(page.laid).size;
+        let area = Rounded::of(style, pixels(unit.at, size), size.map(LayoutUnit::float));
+        let group = space.group.expect("just made") as usize;
+        let group = &mut self.painted.list.groups[group];
+        (group.opacity, group.clip) = (opacity, cut);
+        group.backdrop = Some(Box::new(Backdrop {
+            filters: Filters {
+                transform: space.transform,
+                steps: all,
+            },
+            shape: area.shape(),
+        }));
+        // An item by which it is met.
+        self.put((space, None), area.shape(), [0; 4]);
+        self.mask(page, unit, space);
+    }
+
     /// What `clip-path` leaves within a clip. None where that is nothing.
     ///
     /// Residual. Not covered: an inline box, and in a box that is no group by itself what is out of the flow and held by one further out.
@@ -579,14 +667,13 @@ impl Drawing {
     }
 
     /// css-masking-1 §3 Masks: what is in the group of a box stays as far as the layers of its mask are there.
-    fn mask(&mut self, page: Page<'_>, unit: Unit) {
+    fn mask(&mut self, page: Page<'_>, unit: Unit, mut space: Space) {
         let laid = page.laid;
         let style = unit.own_shown(laid).style.as_deref();
         let style = style.expect("a box that makes a context has a style");
         if !has_mask(style) {
             return;
         }
-        let mut space = unit.space;
         let group = &self.painted.list.groups[space.group.expect("a context has one") as usize];
         if group.filters.is_some() {
             // §5: first the filter, then the mask.
@@ -690,6 +777,7 @@ impl Drawing {
             clip: None,
             is_light: false,
             filters: None,
+            backdrop: None,
         });
         space.group = Some(list.groups.len() as u32 - 1);
         let (place, has) = ((space, clip), Has::Nothing);
@@ -698,6 +786,7 @@ impl Drawing {
             has,
             is_open: true,
             is_filtered: false,
+            is_root: false,
         });
         space
     }
@@ -762,12 +851,14 @@ impl Drawing {
                 && group.mode == Mode::SrcOver
                 && !group.is_light
                 && group.filters.is_none()
+                && group.backdrop.is_none()
                 && !held.is_filtered;
         }
         // What is blended in a group is blended with that alone.
         for at in 0..list.groups.len() {
             let own = &list.groups[at];
-            let is_blended = !matches!(own.mode, Mode::SrcOver | Mode::DstIn);
+            let is_blended =
+                !matches!(own.mode, Mode::SrcOver | Mode::DstIn) || own.backdrop.is_some();
             if let Some(parent) = own.parent.filter(|_| is_blended && !self.held[at].is_open) {
                 list.groups[parent as usize].begins_below = false;
             }
@@ -1127,13 +1218,14 @@ impl Drawing {
                 _ => &laid.contents.get(unit.of).text,
             };
             let mut all = Vec::new();
-            faces.advances(
-                text,
-                &inline.units[from as usize..caret.at as usize],
-                &mut all,
-            );
+            faces.advances(text, &inline.units, piece.units(), &mut all);
             let own = faces.metrics(text);
-            let across = LayoutUnit::of(all.iter().sum::<f32>());
+            let before = &all[..(caret.at - from) as usize];
+            let before = LayoutUnit::of(before.iter().sum::<f32>());
+            let across = match piece.is_rtl() {
+                true => piece.size[0] - before,
+                false => before,
+            };
             let size = [LayoutUnit::whole(1), own.ascent + own.descent];
             let color = color(style, "caret-color").or_else(|| color(style, "color"));
             if let Some(color) = color {
@@ -1145,7 +1237,6 @@ impl Drawing {
             (Shows::Text(from, to), OfText::Text(.., text)) => {
                 work.charge(u64::from(to - from));
                 let ascent = faces.metrics(text).ascent;
-                let range = from as usize..to as usize;
                 let place = [at[0].float(), (at[1] + ascent).float()];
                 let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
                 let of = (faces, page.pictures);
@@ -1153,7 +1244,7 @@ impl Drawing {
                     outlines,
                     is_masked,
                     pictures,
-                } = glyphs::drawn(of, text, &inline.units, range, place, current[3]);
+                } = glyphs::drawn(of, text, &inline.units, piece.units(), place, current[3]);
                 let mut decoration = own.decoration(piece.item);
                 let (mut under, mut over) = (Vec::new(), Vec::new());
                 while let Some(of) = decoration {
@@ -1211,7 +1302,7 @@ impl Drawing {
                     self.put(place_in, shape, color);
                 }
             }
-            (Shows::Inline, _) => {
+            (Shows::Inline(ends), _) => {
                 // CSS 2 §9.2.1.1: a block breaks the inline boxes around it, which have no part beside it.
                 let mut beside = lines[line]
                     .pieces
@@ -1220,12 +1311,6 @@ impl Drawing {
                 if beside.any(|item| matches!(item, OfText::Block(_))) {
                     return;
                 }
-                let is_in = |line: Option<&Line>| {
-                    let mut pieces = line.into_iter().flat_map(|line| &line.pieces);
-                    pieces.any(|of| of.item == piece.item)
-                };
-                let before = line.checked_sub(1).and_then(|line| lines.get(line));
-                let ends = [!is_in(before), !is_in(lines.get(line + 1))];
                 let padding = ["top", "right", "bottom", "left"].map(|side| {
                     let of = style.named(&format!("padding-{side}")).number();
                     of.map_or(0.0, |(width, _)| width as f32)
@@ -1233,7 +1318,7 @@ impl Drawing {
                 let of = (style, page.image);
                 let has_image = !is(style.named("background-image"), "none");
                 let beside = match has_image && ends != [true; 2] {
-                    true => widths_beside(lines, line, piece.item),
+                    true => widths_beside(lines, piece),
                     false => [LayoutUnit::ZERO; 2],
                 };
                 let beside = match has(style, "direction", "rtl") {

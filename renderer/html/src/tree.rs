@@ -6,7 +6,7 @@ use crate::kinds::{self, FORMATTING, IMPLIED, IMPLIED_THOROUGHLY, SCOPE, TABLE_S
 use crate::state::{Mode, Step, flag};
 use crate::unit::{LF, REPLACEMENT, Unit, is_space};
 use renderer_content::store::Name;
-use renderer_dom::custom::{self, Definition, Walk};
+use renderer_dom::custom::{self, Agent, Definition, Walk};
 use renderer_dom::{
     Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, focus, node,
     observe, shadow,
@@ -463,6 +463,11 @@ impl Step<'_> {
             self.settled = false;
             self.mem.edit(node).set_flag(node_flag::OPEN, false);
         }
+        let is_svg = name == QName::svg(Name::SVG) && !self.has(flag::AHEAD);
+        if is_svg && !node::is_outer_svg(self.mem, node) {
+            self.ended = self.ended.push(self.mem, Value::object(node));
+            self.stopped = self.stopped.or(Some(Rest::Quantum));
+        }
     }
 
     pub fn pop(&mut self) {
@@ -688,8 +693,8 @@ impl Step<'_> {
     }
 
     fn upgrade(&mut self, node: Ref<Node>, definition: Ref<Definition>) {
-        let registry = custom::of(self.mem, node).expect("the definition's");
-        custom::upgrades(self.mem, registry, node, definition);
+        let agent = custom::of(self.mem, node).expect("one that has definitions");
+        custom::upgrades(self.mem, agent, node, definition);
     }
 
     /// The element, and the definition of the custom element that it is to be.
@@ -812,10 +817,10 @@ impl Step<'_> {
 
     /// `node` left a document's tree, or came into one, with what is in it: HTML §4.13.7 hears of it.
     pub fn moved(&mut self, node: Ref<Node>, walk: Walk) {
-        if let Some(registry) = custom::of(self.mem, node)
+        if let Some(agent) = custom::of(self.mem, node)
             && node::is_connected(self.mem, node)
         {
-            custom::Registry::walk(self.mem, registry, node, walk, [Value::HOLE; 2]);
+            Agent::walk(self.mem, agent, node, walk, [Value::HOLE; 2]);
         }
     }
 

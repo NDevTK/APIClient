@@ -121,10 +121,12 @@ fn an_answer_is_every_path_s_that_asked_the_same() {
     }
 }
 
+/// It does so without a reply, and another goes on with one that is made up.
 #[test]
 fn a_path_whose_request_does_not_leave_goes_on_with_its_timers() {
-    let source = "if (name === 'a') { fetch('admin').then(r => print('never')); setTimeout(print, 9, 'timer'); }";
-    let lost = check(source, echo, &[&[], &["timer"]], &["admin"]);
+    let source = "if (name === 'a') { fetch('admin').then(r => print('made up')); setTimeout(print, 9, 'timer'); }";
+    let printed: &[&[&str]] = &[&[], &["timer"], &["timer", "made up"]];
+    let lost = check(source, echo, printed, &["admin"]);
     assert_eq!(lost, 1);
 }
 

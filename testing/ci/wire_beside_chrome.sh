@@ -4,7 +4,7 @@
 set -u
 chrome="$1" host="$2" red=0
 cd "$(dirname "$0")/../.."
-for name in cookie_h2 wire_h1 connections wire_websocket wire_events wire_pieces; do
+for name in cookie_h2 wire_h1 connections wire_websocket wire_events wire_pieces wire_scripts; do
   said="$(timeout 300 node "testing/${name}_native.mjs" --chrome "$chrome" --host "$host" 2>&1)" && { echo "PASS $name"; continue; }
   red=$((red + 1))
   echo "FAIL $name"

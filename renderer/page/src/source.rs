@@ -67,6 +67,16 @@ pub fn replied(name: &str) -> Option<(&str, &str)> {
     request.split_once(' ')
 }
 
+/// The number of that request in its page, and what it was. Also of its status, which is a source of its own.
+pub fn replied_to(name: &str) -> Option<(u32, &str)> {
+    let name = name.strip_prefix(STATUS).unwrap_or(name);
+    let (number, request) = name.strip_prefix("reply ")?.split_once(" to ")?;
+    Some((number.parse().ok()?, request))
+}
+
+/// What the name of the status of a reply has before that of its text.
+pub const STATUS: &str = "status of ";
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
@@ -88,6 +98,8 @@ pub fn source(name: &str) -> Source {
             true => (Class::Attacker, Some(ORIGIN)),
             false => (Class::Attacker, None),
         },
+        // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
+        name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
         // What a server answers is the attacker's where the server is.
         name => match replied(name) {
             Some((_, address)) if is_attackers(address) => (Class::Attacker, None),

@@ -124,8 +124,8 @@ pub fn share(units: &[u16], is_first: &[bool], widths: &mut [f32]) {
     }
 }
 
-/// How far a text is read for the script of what has none.
-const NEAR: usize = 64;
+/// How far a text is read for the script of what has none, and for the forms of its letters.
+pub const NEAR: usize = 64;
 
 /// The script of the first letter near the beginning of a text.
 fn first_script(units: &[u16]) -> Option<Script> {

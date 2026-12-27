@@ -379,6 +379,10 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
     let (bytes, kind) = match data {
         Value::NULL => (Value::NULL, None),
         data => match extracted(s.interpreter, s.mem, data) {
+            Ok((stream, _)) if stream.as_object().is_some() => {
+                let why = "sendBeacon cannot have a ReadableStream body.";
+                return crate::member::next_type_error(s, why);
+            }
             Ok(extracted) => extracted,
             Err(stop) => return crate::member::next(stop),
         },
@@ -392,8 +396,8 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
         "multipart/form-data",
         "text/plain",
     ];
-    let essence = kind.as_deref().and_then(crate::mime::Mime::parse);
-    let is_free = essence.is_none_or(|kind| FREE.contains(&&kind.essence[..]));
+    let essence = kind.as_deref().and_then(mime_sniff::MimeType::parse);
+    let is_free = essence.is_none_or(|kind| FREE.contains(&&kind.essence()[..]));
     let how = How {
         mode: if is_free { How::NO_CORS } else { How::CORS },
         credentials: 2,

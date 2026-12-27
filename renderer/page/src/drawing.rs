@@ -132,7 +132,7 @@ impl Drawings {
         interpreter.stand(&world.mem, Pages::path(&world));
         let document = window::document(interpreter, &world.mem);
         let mem = &mut world.mem;
-        let parser = Parser::new(mem, document);
+        let parser = Parser::new(mem, document, false);
         let units = Text::from(&*String::from_utf8_lossy(file));
         Parser::feed(mem, parser, Value::name(self.store.intern(units).0));
         Parser::close(mem, parser);
@@ -151,6 +151,7 @@ impl Drawings {
                 Rest::Full => world.collect(),
                 Rest::Quantum => {}
                 Rest::Input => unreachable!("the input is closed"),
+                Rest::Script(_) | Rest::Custom => unreachable!("no script runs in an image"),
             }
         }
         let mem = &world.mem;

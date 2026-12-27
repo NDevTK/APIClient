@@ -12,13 +12,17 @@ use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::history::{self, Past};
 use crate::indexed_db::Factory;
+use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::platform;
 use crate::rendering;
+use crate::request::Client;
 use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visit::{Browser, Window as Sizes};
+use crate::worker::{self, Worker};
+use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::observe::Watch;
 use renderer_dom::raised;
@@ -86,6 +90,8 @@ record! {
         pub extent: Ref<Extent>,
         /// The window whose origin, base URL and cookies it has: of a document at `about:blank` or `about:srcdoc` the one around it.
         creator: Ref<Window>,
+        /// The worker whose global object it stands for, whose document no script finds: it has the address of the worker. Else none.
+        pub worker: Ref<Worker>,
     }
 }
 
@@ -100,6 +106,8 @@ record! {
         /// Of each `storage::Kind`.
         pub areas: [Ref<Area>; 2],
         pub cookies: Ref<Cookies>,
+        /// See `custom_elements`.
+        pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
         pub blobs: Ref<Map>,
         /// HTML §4.8.4.3.3 "list of available images": see `image::listed`.
@@ -108,6 +116,8 @@ record! {
         pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.
         pub channels: List<Value>,
+        /// The `Worker`s that run or will, by the numbers of their stacks from 1 on, and holes.
+        pub workers: List<Value>,
         pub caches: Ref<Caches>,
         /// See `indexed_db`.
         pub databases: Ref<Factory>,
@@ -321,7 +331,7 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
         .expect("a text for each source"))
 }
 
-/// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document. `sources`: what is held outside,
+/// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type. `sources`: what is held outside,
 /// by the names of `SOURCES`.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
@@ -329,8 +339,9 @@ pub fn open(
     sources: &[(&str, &str)],
     of: &Browser<'_>,
     sizes: Sizes,
+    kind: &str,
 ) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     for (name, _) in sources {
         assert!(
             SOURCES.iter().any(|of| of.0 == *name),
@@ -358,7 +369,10 @@ pub fn open(
     let (frame, _) = mem.make::<Frame>(0);
     let (site, new) = mem.make::<Site>(0);
     new.top = frame;
+    let agent = custom_elements::agent(interpreter, mem);
+    mem.edit(site).agent = agent;
     mem.edit(frame).realm = interpreter.realm;
+    frames::set_kind(interpreter.store, mem, frame, kind);
     let window = make(interpreter, mem, document, held, (tasks, past, site));
     mem.edit(window).frame = frame;
     let languages = of.languages.join(" ");
@@ -374,7 +388,7 @@ pub fn open(
 
 /// The same with what the window `old` of another realm has that is not of its document.
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, loading::HTML);
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
@@ -386,23 +400,24 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
     new.extent = extent;
     mem.edit(frame).realm = interpreter.realm;
+    frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
 }
 
 /// How large one in a frame is before its container has a box.
 const FRAME: [u32; 2] = [300, 150];
 
-/// Makes the interpreter's realm, which was just made, one of a Window in a frame of the window `above`, with a new HTML document at
-/// the address. No source is asked for what it reads: that is what the page itself gave it.
+/// Makes the interpreter's realm, which was just made, one of a Window in a frame of the window `above`, with a new document of a
+/// type at the address. No source is asked for what it reads: that is what the page itself gave it.
 pub fn begin(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     above: Ref<Window>,
     frame: Ref<Frame>,
-    name: Value,
-    address: Value,
+    (name, address): (Value, Value),
+    kind: &str,
 ) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     let held = placed(interpreter, mem, above, name, address);
     let tasks = tasks::new(interpreter, mem);
     let kept = held.get(mem, 1).expect("a text for each source");
@@ -428,6 +443,54 @@ pub fn begin(
     document
 }
 
+/// Makes the interpreter's realm, which was just made, one of the worker that a script of the window `above` began, at the address: HTML
+/// §10.2.4 "run a worker".
+pub fn begin_worker(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    above: Ref<Window>,
+    worker: Ref<Worker>,
+    [name, address]: [Value; 2],
+) {
+    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let held = placed(interpreter, mem, above, name, address);
+    // URL §4.7 Origin: that of a `blob:` address is the one within it.
+    let whole = text::whole(interpreter.store, mem, address).to_string();
+    let origin = Url::parse(&whole, None).map(|url| url.origin().to_string());
+    let origin = interpreter
+        .store
+        .name(&origin.expect("an address that was resolved"));
+    let place = SOURCES.iter().position(|of| of.0 == "location.origin");
+    let place = place.expect("one of the sources") as u32;
+    for place in [place, place + SOURCES.len() as u32] {
+        held.set(mem, place, Value::name(origin.0));
+    }
+    let tasks = tasks::new(interpreter, mem);
+    let shown = mem.get(mem.get(above).frame).shown;
+    let frame = frames::of_worker(mem, interpreter.realm, shown);
+    let (state, new) = mem.make::<Window>(0);
+    (new.tasks, new.document, new.held) = (tasks, document, held);
+    (new.frame, new.worker) = (frame, worker);
+    (new.event, new.address) = (Value::UNDEFINED, Value::HOLE);
+    (new.storages, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
+    let of = mem.get(above);
+    let (browser, hints, site, extent) = (of.browser, of.hints, of.site, of.extent);
+    let new = mem.edit(state);
+    (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    let value = Value::handle::<{ tag::STATE }, _>(state);
+    platform::set(mem, global, Home::DedicatedWorkerGlobalScope, value);
+    let location = platform::make(interpreter, mem, Home::WorkerLocation, Value::HOLE);
+    mem.edit(state).location = Value::object(location);
+    node::set_address(mem, document, address);
+    if text::has_parts(interpreter.store, mem, address) {
+        set_address(interpreter, mem, address);
+    }
+    if !is_secure(interpreter, mem) {
+        crate::member::hide_secure(interpreter, mem);
+    }
+}
+
 /// HTML §7.4.5 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
 /// initial `about:blank`, so it stays for the document at the address.
 pub fn begin_again(
@@ -435,15 +498,17 @@ pub fn begin_again(
     mem: &mut Mem,
     above: Ref<Window>,
     address: Value,
+    kind: &str,
 ) -> Ref<Node> {
     let window = window(interpreter, mem);
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     let name = mem.get(window).held.get(mem, SOURCES.len() as u32);
     let name = name.expect("a place for each source");
     let held = placed(interpreter, mem, above, name, address);
     let kept = held.get(mem, 1).expect("a text for each source");
     let past = history::new(mem, kept);
-    shows(interpreter, mem, document, kept);
+    let agent = mem.get(mem.get(window).site).agent;
+    shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
@@ -517,7 +582,8 @@ fn make(
     (tasks, past, site): (Ref<Loop>, Ref<Past>, Ref<Site>),
 ) -> Ref<Window> {
     let address = held.get(mem, 1).expect("a text for each source");
-    shows(interpreter, mem, document, address);
+    let agent = mem.get(site).agent;
+    shows(interpreter, mem, document, address, agent);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let (state, new) = mem.make::<Window>(0);
     (new.tasks, new.past, new.site) = (tasks, past, site);
@@ -539,9 +605,15 @@ fn make(
 }
 
 /// The document gets what the interpreter's realm has for the one that its window shows.
-fn shows(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>, address: Value) {
+fn shows(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    address: Value,
+    agent: Ref<Agent>,
+) {
     node::set_address(mem, document, address);
-    custom_elements::begin(interpreter, mem, document);
+    custom_elements::begin(mem, document, agent);
     let names = platform::names_of_window(interpreter, mem, document);
     let prototype = Realm::home(mem, interpreter.realm, prototype_home(Home::Window));
     mem.edit(prototype).prototype = names;
@@ -620,7 +692,8 @@ pub fn principal_part(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> S
     text::whole(interpreter.store, mem, held_by(mem, window, name)).to_string()
 }
 
-fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
+/// What the window has for one of `SOURCES`.
+pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);
     let held = mem.get(window).held;
     let place = place.expect("one of the sources") as u32;
@@ -795,9 +868,17 @@ pub fn is_of_https(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     principal_part(interpreter, mem, "location.protocol") == "https:"
 }
 
-/// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes.
+/// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes. A worker whose address holds its script
+/// is as its owner.
 pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let of = |name| principal_part(interpreter, mem, name);
+    let mut window = window(interpreter, mem);
+    while let Some(worker) = mem.get(window).worker.some()
+        && worker::client(interpreter.store, mem, worker) != Client::Itself
+    {
+        window = of_realm(mem, worker::owner(mem, worker));
+    }
+    let window = principal(mem, window);
+    let of = |name| text::whole(interpreter.store, mem, held_by(mem, window, name)).to_string();
     match &of("location.protocol")[..] {
         // A page of no address is one of the engine's own.
         "https:" | "file:" | "about:" => true,

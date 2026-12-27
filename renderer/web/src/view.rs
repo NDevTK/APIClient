@@ -28,6 +28,7 @@ use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
+use renderer_layout::lines::Units;
 use renderer_layout::place::Advances;
 use renderer_layout::stacking::stacks;
 use renderer_layout::style::{Inner, Overflow, TextStyle, length, word, words};
@@ -50,10 +51,14 @@ fn asked<R>(
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
 }
 
+/// The rectangle around the boxes of an element, or none for one that has none.
+pub fn rect_of(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Rect>> {
+    asked(s, r, |view| view.rect(r))
+}
+
 /// Whether a point of the window lies in the rectangle around the boxes of an element.
 pub fn is_within(s: &mut Step<'_, '_>, r: Ref<Node>, point: [f64; 2]) -> Early<bool> {
-    let rect = asked(s, r, |view| view.rect(r))?;
-    Ok(rect.is_some_and(|[left, top, width, height]| {
+    Ok(rect_of(s, r)?.is_some_and(|[left, top, width, height]| {
         let sides = [(left, width), (top, height)];
         let mut sides = sides.iter().zip(point);
         sides.all(|((from, size), at)| (*from..=from + size).contains(&at))
@@ -69,10 +74,10 @@ fn asked_with_faces<R>(
     // The layout takes the faces too.
     asked(s, r, |_| ())?;
     let mut faces = thread(s.interpreter).faces.take();
-    let mut advances = |style: &TextStyle, units: &[u16]| {
+    let mut advances = |style: &TextStyle, text: &[u16], units: Units| {
         let mut to = Vec::new();
         if let Some(faces) = &mut faces {
-            faces.advances(style, units, &mut to);
+            faces.advances(style, text, units, &mut to);
         }
         to
     };

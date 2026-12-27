@@ -21,7 +21,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
 | emoji-segmenter | 0.4.0 | `renderer/faces/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
 | HarfBuzz | 15.0.0 | `fonts/src/shape.rs` and `fonts/src/shape`, for what the OpenType specification leaves to a shaper: the stages, the fallbacks for a font without marks or tables, and the limits, from `src/hb-ot-{map,shape}.cc`, `src/hb-ot-shape-{normalize,fallback}.cc`, `src/hb-ot-shaper-{arabic,hangul,hebrew,thai}.cc` and `src/hb-ot-layout-gsubgpos.hh`; the glyphs in `fonts/tests/shapes.txt` are its answers | Old MIT |
-| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc`; `renderer/layout/src/caret.rs`'s caret where two directions meet, from `third_party/blink/renderer/core/editing/bidi_adjustment.cc` | BSD-3-Clause |
 | skcms, as Skia carries it | Skia 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/images/src/color/{convert,curve,matrix}.rs`, whose arithmetic follows `modules/skcms/{skcms.cc,src/Transform_inl.h}`, and the sample bytes of `host/images/src/color.rs`'s `TRIED` | BSD-3-Clause |
 | fontconfig | 2.15.0 | `host/fonts/src/{face,folding,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
 | The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
@@ -85,7 +85,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-76 drafts of the CSS Working Group and other W3C groups, each
+77 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -145,6 +145,7 @@ Copyright © 2026 World Wide Web Consortium.
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
 - Filter Effects Module Level 1, <https://drafts.csswg.org/filter-effects-1/> (fetched 2026-12-24)
+- Filter Effects Module Level 2, <https://drafts.csswg.org/filter-effects-2/> (fetched 2026-12-27)
 - Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)

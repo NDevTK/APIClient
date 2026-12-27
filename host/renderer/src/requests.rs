@@ -4,14 +4,15 @@
 use crate::Broken;
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
-    Request, Str, ToHost, ToRenderer, Way,
+    Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
+    Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
 
 /// What a page asks for, as its renderer says it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Asked {
     pub document: Document,
+    pub client: Client,
     pub request: Request,
     pub way: Way,
     /// Milliseconds since the page began, by the page's own clock.
@@ -23,8 +24,9 @@ pub struct Asked {
     pub cache: Cache,
     pub redirect: Redirect,
     pub destination: Destination,
-    /// The request of the style sheet that names it, by the renderer's word.
-    pub sheet: Option<Request>,
+    /// The request of the style sheet or the script that names it, by the renderer's word.
+    pub by: Option<Request>,
+    pub policy: Policy,
     pub is_prefetch: bool,
     /// Of a request for a frame's document alone, which has the mode "navigate".
     pub frame: Option<FrameOf>,
@@ -32,6 +34,11 @@ pub struct Asked {
     pub headers: Vec<(String, Vec<u8>)>,
     pub body: Option<Vec<u8>>,
     pub wants: Wants,
+}
+
+/// Whether a request is for the script that a worker begins with, and not for one that a module among these imports.
+pub fn is_first_of_worker(destination: &Destination, mode: &Mode) -> bool {
+    *destination == Destination::Worker && *mode == Mode::SameOrigin
 }
 
 /// One whose messages are not all there.
@@ -49,6 +56,7 @@ impl Asking {
     pub fn new(message: ToHost) -> Result<Asking, Broken> {
         let ToHost::Ask {
             document,
+            client,
             request,
             way,
             at,
@@ -59,7 +67,8 @@ impl Asking {
             cache,
             redirect,
             destination,
-            sheet,
+            by,
+            policy,
             is_prefetch,
             frame,
             integrity,
@@ -74,6 +83,7 @@ impl Asking {
         let is_frames = destination == Destination::Frame;
         let is_one = is_frames == frame.is_some()
             && is_frames == (mode == Mode::Navigate)
+            && (!is_frames || client == Client::Itself)
             && (destination == Destination::Socket) == (mode == Mode::WebSocket)
             && match destination {
                 Destination::None => true,
@@ -86,6 +96,7 @@ impl Asking {
         Ok(Asking {
             asked: Asked {
                 document,
+                client,
                 request,
                 way,
                 at,
@@ -96,7 +107,8 @@ impl Asking {
                 cache,
                 redirect,
                 destination,
-                sheet,
+                by,
+                policy,
                 is_prefetch,
                 frame,
                 integrity: integrity.to_string(),
