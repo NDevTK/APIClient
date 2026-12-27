@@ -1,13 +1,13 @@
 //! css-overflow-3 §3 Scrolling and Clipping Overflow, the scroll bar: what the person does with one of a box or of the window. The steps
-//! and their times are those of Chrome 159 on Linux (cc's ScrollbarController): the track goes on by the most of what is seen and an arrow by a line, at once
-//! and then, held for a moment, as fast as twenty of these a second, which the track does until the thumb is under the pointer; a thumb goes
-//! with the pointer wherever that is.
+//! and their times are those of Chrome 159 on Linux (cc's ScrollbarController): the track goes on by the most of what is seen and an arrow
+//! by a line, at once and then, held for a moment, as fast as twenty of these a second, which the track does until the thumb is under the
+//! pointer; a thumb goes with the pointer wherever that is.
 //!
-//! Residual. Not covered: a bar in a box that is turned or made larger, whose thumb goes faster than the pointer; the corner between two bars, where
-//! Chrome finds what is in the box and here is the box; Chromium's way on Windows, where
-//! a thumb springs back whose pointer is far away, which was measured nowhere; and a look of its own under the pointer. The next diffs build: the
-//! way of the pointer in the space of the box; and the state of a bar where it is painted. Absence shows as: a thumb that leaves the pointer
-//! in a zoomed panel, and one that does not darken as it is held.
+//! Residual. Not covered: a bar in a box that is turned or made larger, whose thumb goes faster than the pointer; the corner between two
+//! bars, where Chrome finds what is in the box and here is the box; Chromium's way on Windows, where a thumb springs back whose pointer is
+//! far away, which was measured nowhere; and a look of its own under the pointer. The next diffs build: the way of the pointer in the space
+//! of the box; and the state of a bar where it is painted. Absence shows as: a thumb that leaves the pointer in a zoomed panel, and one that
+//! does not darken as it is held.
 
 use crate::boxes::View;
 use crate::member::web;

@@ -36,6 +36,7 @@ const control = (letter) => held('Control', 17, key(letter, `Key${letter.toUpper
 const shift = (...does) => held('Shift', 16, ...does);
 const TEXT = [30, 30], END = [205, 30];
 const FIELD = '<input id=i class="at a" style="width: 200px; font: 16px monospace" value="one two">';
+const FAR = '<iframe id=far class="at b" style="width: 300px; height: 200px; border: 0"></iframe><script>far.src = `http://other.test:${location.port}/far`</script>';
 const EDITED = '<div id=e class="at a" contenteditable style="width: 200px; height: 40px">edit</div>';
 
 // The name, what is in the page, what the person does, and what has to be told or asked for, as an expression over all that was, a line each.
@@ -46,6 +47,7 @@ const ROWS = [
   ['the thumb of the window', '', drag([1270, 40], [1270, 200]), /told scroll down/],
   ['the track of the window', '', click(1270, 500), /told scroll down/],
   ['the thumb of a box', '<div class="at b" style="width: 200px; height: 150px; overflow: auto"><div style="height: 900px"></div></div>', drag([512, 110], [512, 150]), /told scroll/],
+  ['the thumb of a frame of another site, with the pointer out of it', FAR, drag([612, 105], [612, 130], [900, 200]), /told scroll down/],
   ['a link in a tab of its own', '<a class="at a" href="/two" target=_blank>link</a>', click(30, 90), /GET \/two/],
   ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
   ['scrolling by the middle button', '', [...click(300, 300, 'auxiliary'), at(300, 500), 'wait 600'], /told scroll/, 'autoscroll'],
@@ -81,7 +83,7 @@ async function run([, body, does, wanted]) {
     let told = '';
     req.on('data', (d) => { told += d; }).on('end', () => all.push(req.url === '/told' ? `told ${told}` : `${req.method} ${req.url}`));
     res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
-    res.end(req.url === '/page' ? PAGE(body) : '<!doctype html><title>two</title>two');
+    res.end(req.url === '/page' ? PAGE(body) : req.url === '/far' ? PAGE('') : '<!doctype html><title>two</title>two');
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const profile = mkdtempSync(join(tmpdir(), 'window-'));

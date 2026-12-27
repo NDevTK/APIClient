@@ -1,0 +1,25 @@
+<!-- header Content-Security-Policy: sandbox allow-scripts allow-same-origin allow-forms -->
+<!doctype html>
+<body>
+<dialog id=d open><form method=dialog id=f><button id=b value=v></button></form></dialog>
+<form id=g action=echo><input required id=i><button id=c></button><button id=n formnovalidate></button></form>
+<script>const events = [];</script>
+<iframe id=blank></iframe><iframe id=own sandbox=allow-scripts onload="events.push(id)"></iframe>
+<script>/*print*/</script>
+<script>
+  // What a sandbox that the page's own policy states leaves to its document.
+  const plain = text => text.replaceAll(location.host, "HOST");
+  const says = f => { try { print(plain(String(f()))); } catch (e) { print(plain(e.name + ": " + e.message)); } };
+  for (const name of ["submit", "formdata", "invalid"]) addEventListener(name, e => { events.push(name); e.preventDefault(); }, true);
+  says(() => [origin, location.origin === "null", document.domain === location.hostname, location.ancestorOrigins.length, parent === self]);
+  says(() => typeof document.cookie); says(() => localStorage.length); says(() => { document.domain = location.hostname; });
+  says(() => [blank, own].map(of => of.contentDocument === null)); says(() => { own.contentWindow.postMessage(1, "*"); own.contentWindow.document; }); says(() => blank.contentWindow.document === undefined);
+  says(() => { f.submit(); return d.open; }); d.open = true; says(() => { b.click(); return d.open; });
+  says(() => { c.click(); n.click(); g.requestSubmit(n); if (origin === "null") g.submit(); return events; });
+  says(() => { new Worker("worker.js"); });
+  if (origin === "null") {
+    const a = document.body.appendChild(document.createElement("a"));
+    [a.href, a.target] = ["echo", "_blank"]; a.click();
+    says(() => [open("echo"), open("echo", "name"), open("", "_self") === self, confirm("a"), prompt("b")]);
+  }
+</script>

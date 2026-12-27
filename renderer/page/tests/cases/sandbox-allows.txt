@@ -1,0 +1,12 @@
+# Google Chrome for Testing 159.0.8154.112
+http://HOST,false,true,0,true
+string
+0
+SecurityError: Failed to set the 'domain' property on 'Document': Assignment is forbidden for sandboxed iframes.
+false,true
+SecurityError: Failed to read a named property 'document' from 'Window': Blocked a frame with origin "http://HOST" from accessing a cross-origin frame.
+false
+false
+true
+own,submit,invalid,submit,submit
+undefined

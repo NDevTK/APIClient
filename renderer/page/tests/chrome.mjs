@@ -18,8 +18,10 @@ const [chrome, ...names] = process.argv.slice(2);
 const cases = fileURLToPath(new URL("cases/", import.meta.url));
 const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
 // What a document printed goes to the one that takes its place, which has the script print.js for it.
-const PRINT = milliseconds => `const kept = sessionStorage.getItem("printed"), lines = JSON.parse(kept || "[]"); sessionStorage.removeItem("printed");
-  let leaves = false; const keep = () => { if (leaves) { sessionStorage.setItem("printed", JSON.stringify(lines)); } };
+// One without an origin has no storage.
+const PRINT = milliseconds => `const store = origin === "null" ? { getItem() {}, removeItem() {}, setItem() {} } : sessionStorage;
+  const kept = store.getItem("printed"), lines = JSON.parse(kept || "[]"); store.removeItem("printed");
+  let leaves = false; const keep = () => { if (leaves) { store.setItem("printed", JSON.stringify(lines)); } };
   window.addEventListener("pagehide", () => { leaves = true; keep(); });
   window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
   window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), ${milliseconds}));`;

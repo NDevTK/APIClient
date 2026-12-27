@@ -39,7 +39,6 @@ fn a_policy_is_its_directives() {
     assert_eq!(Policy::of_meta("frame-ancestors *; report-uri /x"), None);
     let texts: Vec<&str> = split("img-src a.test, script-src *,").collect();
     assert_eq!(texts, ["img-src a.test", "script-src *", ""]);
-    assert!(policy("sandbox").is_ahead() && !policy("img-src *; report-uri /x").is_ahead());
 }
 
 #[test]

@@ -1,0 +1,13 @@
+# Google Chrome for Testing 159.0.8154.112
+null,false,false,0,true
+SecurityError: Failed to read the 'cookie' property from 'Document': The document is sandboxed and lacks the 'allow-same-origin' flag.
+SecurityError: Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.
+SecurityError: Failed to set the 'domain' property on 'Document': Assignment is forbidden for sandboxed iframes.
+true,true
+SecurityError: Failed to read a named property 'document' from 'Window': Blocked a frame with origin "null" from accessing a cross-origin frame.
+SecurityError: Failed to read a named property 'document' from 'Window': Blocked a frame with origin "null" from accessing a cross-origin frame.
+false
+true
+own,formdata
+SecurityError: Failed to construct 'Worker': Script at 'http://HOST/worker.js' cannot be accessed from origin 'null'.
+,,true,false,

@@ -48,9 +48,12 @@ use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use url::Url;
 
-use crate::fetch::{DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin};
+use crate::fetch::{
+    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
+};
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
+use crate::visit;
 
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
@@ -593,30 +596,46 @@ impl Worker {
         });
     }
 
-    /// `page`: the zone's record of the page's own document. The number of the document that it brings, where it is one.
+    /// `page`: the zone's record of the page's own document. `root`: the outermost document that the one that asks is in. The number of the
+    /// document that it brings, where it is one.
     fn answer(
         &mut self,
         asked: &Asked,
         answer: Answer,
         took: u32,
-        page: &DocumentRecord,
+        (page, root): (&DocumentRecord, Document),
     ) -> Option<Document> {
         self.open -= 1;
         if self.state == State::Ends {
             return None;
         }
         // HTML §7.1.6 Policy containers: one of its own, from its response.
-        let (address, policy) = match &answer {
-            Answer::Reply(reply) => (reply.address.clone(), requests::policy_of(reply)),
+        let (address, policy, stated) = match &answer {
+            Answer::Reply(reply) => {
+                let headers = requests::headers_of(reply);
+                let policy = stated_policy(&headers).unwrap_or_default();
+                let stated = visit::sandbox(&visit::policies(&headers));
+                (reply.address.clone(), policy, stated)
+            }
             _ => Default::default(),
         };
         let document = self.renderer.answer(asked, answer, took);
         if let Some(document) = document {
+            let by = self.record(asked.document, page);
+            // A frame's own document may ask, whose flags are not those of the next one.
+            let sandbox = match &asked.frame {
+                Some(frame) => {
+                    let around = self.record(root, page).sandbox;
+                    around.with(Flags::held(frame.sandbox))
+                }
+                None => by.sandbox,
+            };
             let record = DocumentRecord {
                 url: address,
                 referrer_policy: policy,
                 is_worker: asked.destination == Destination::Worker,
-                ..self.record(asked.document, page).clone()
+                sandbox: sandbox.with(stated),
+                ..by.clone()
             };
             self.frames.insert(document, record);
         }
@@ -1597,9 +1616,8 @@ impl Solving {
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
         let site = self.site(self.top_of(page));
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        let sandbox = self.around(page, of).and_then(|of| of.sandbox.as_deref());
         let aim = windows::By {
-            sandbox: Flags::of(sandbox),
+            sandbox: by.sandbox,
             is_touched: pressed.is_some(),
             is_active: pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE),
             is_tops: url.is_some_and(|url| crate::fetch::site_of_url(&url) == site),
@@ -2088,6 +2106,7 @@ impl Visited {
         Some(Container {
             page: who.page,
             record: visit.record(asked.document, &self.document),
+            sandbox: visit.record(among.root, &self.document).sandbox,
             around: self.roots.get(&among.root).map(|of| &of.around),
             origins: among.origins.clone(),
             is_cross_site: visit.record(among.root, &self.document).is_cross_site,
@@ -2159,10 +2178,12 @@ impl Visited {
                 Answer::Elsewhere => "is elsewhere",
             };
         }
-        let root = self.inner.get(&asked.document).copied();
-        let root = root.unwrap_or(asked.document);
+        let root = match is_visits {
+            true => self.outer_of(asked.document),
+            false => DOCUMENT,
+        };
         if let Some(worker) = self.worker(is_visits)
-            && let Some(document) = worker.answer(asked, answer, took, &page)
+            && let Some(document) = worker.answer(asked, answer, took, (&page, root))
             && is_visits
         {
             self.inner.insert(document, root);

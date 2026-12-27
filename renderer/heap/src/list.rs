@@ -119,7 +119,7 @@ impl<T: Item> Deref for List<T> {
 unsafe impl<T: Item> Field for List<T> {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         if self.place != 0 {
-            tracer.reach(self.place - 1);
+            tracer.reach_list(self.place - 1);
         }
     }
 }

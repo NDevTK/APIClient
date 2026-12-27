@@ -29,6 +29,8 @@ pub enum Look {
     Request(String),
     /// The payload shows an alert on the target's page, which nothing tells this one.
     Alert,
+    /// The same where a sandbox lets none be shown.
+    Console,
 }
 
 /// `s` as text of the document: no byte of it begins markup or a character reference.
@@ -211,7 +213,7 @@ impl AttackPage<'_> {
             "The solver ran these steps in its browser and {}.",
             match self.look {
                 Look::Request(_) => "the page made the request",
-                Look::Alert => "they worked there",
+                Look::Alert | Look::Console => "they worked there",
             }
         )];
         if let Some(what) = &self.not_asked {
@@ -220,6 +222,9 @@ impl AttackPage<'_> {
         let look = match &self.look {
             Look::Request(said) => said,
             Look::Alert => "When it works, the target's page shows an alert.",
+            Look::Console => {
+                "When it works, the console of the target's page says that a call to alert() was ignored: its sandbox shows no dialog."
+            }
         };
         let notes = top
             .iter()

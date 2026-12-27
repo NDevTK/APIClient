@@ -886,6 +886,12 @@ fn no_script_runs_in_a_sandbox_that_allows_none() {
 }
 
 #[test]
+fn a_policy_puts_the_page_in_a_sandbox() {
+    check("sandbox-alone");
+    check("sandbox-allows");
+}
+
+#[test]
 fn what_is_transferred_goes_once_the_value_is_copied() {
     check("transfer-order");
 }
