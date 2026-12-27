@@ -83,6 +83,7 @@ renderer-idl = { path = "renderer/idl" }
 renderer-js = { path = "renderer/js" }
 renderer-layout = { path = "renderer/layout" }
 renderer-locale = { path = "renderer/locale" }
+renderer-temporal = { path = "renderer/temporal" }
 renderer-page = { path = "renderer/page" }
 renderer-canvas = { path = "renderer/canvas" }
 renderer-paint = { path = "renderer/paint" }

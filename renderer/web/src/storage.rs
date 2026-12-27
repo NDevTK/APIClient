@@ -23,7 +23,7 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::property::{Got, Key, Place, Property};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, PLAIN, Store};
 use renderer_js::text;
 
@@ -83,7 +83,7 @@ pub const MEMBERS: &[Built] = &[
         read(s, of, key, Value::NULL)
     }),
     does("setItem", |call| {
-        let (of, key) = (area(call.mem, call.this_node()), call.name_of(0));
+        let (of, key) = (call.this_node(), call.name_of(0));
         let value = call.given(1);
         match write(call.interpreter, call.mem, of, key, value) {
             Ok(()) => Ok(Value::UNDEFINED),
@@ -92,18 +92,23 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("removeItem", |call| {
         let (this, key) = (call.this_node(), call.name_of(0));
-        remove(call.interpreter, call.mem, area(call.mem, this), key);
+        remove(call.interpreter, call.mem, this, key);
         Ok(Value::UNDEFINED)
     }),
     does("clear", |call| {
-        let of = area(call.mem, call.this_node());
+        let this = call.this_node();
+        let of = area(call.mem, this);
         let (kind, items) = (call.mem.get(of).kind(), call.mem.get(of).items);
         let had_some = call.mem.get(items).count() > 0;
         empty(call.mem, of);
-        note(call.interpreter, call.mem, kind, None, None);
-        if had_some {
-            broadcast(call.interpreter, call.mem, kind, [Value::NULL; 3]);
-        }
+        let changed = had_some.then_some([Value::NULL; 3]);
+        tells(
+            call.interpreter,
+            call.mem,
+            (this, kind),
+            (None, None),
+            changed,
+        );
         Ok(Value::UNDEFINED)
     }),
 ];
@@ -189,9 +194,35 @@ pub fn changed(
     }
 }
 
-/// §12.2.1 "broadcast" to the documents here that have the area too: the item of the key had the first value and has the second, or all are
-/// gone where the key is null.
-fn broadcast(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind, changed: [Value; 3]) {
+/// Who runs the page and the documents that have the area hear of an item, and what of it `changed`: from the document that the object is
+/// of, whichever writes to it.
+fn tells(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (r, kind): (Ref<Object>, Kind),
+    (key, value): (Option<Name>, Option<Value>),
+    changed: Option<[Value; 3]>,
+) {
+    let is_its = |realm: &Ref<Realm>| {
+        let window = mem.get(window::of_realm(mem, *realm));
+        window.storages[kind as usize] == Value::object(r)
+    };
+    let own = match is_its(&interpreter.realm) {
+        true => None,
+        false => sharing(interpreter, mem).into_iter().find(is_its),
+    };
+    // One whose document is gone writes as who has it.
+    let own = own.unwrap_or(interpreter.realm);
+    frames::within(interpreter, mem, own, |interpreter, mem| {
+        note(interpreter, mem, kind, key, value);
+        if let Some(changed) = changed {
+            broadcast(interpreter, mem, kind, changed);
+        }
+    });
+}
+
+/// The windows here but for the one that runs that have its areas.
+fn sharing(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Realm>> {
     let own = root::partition(interpreter, mem);
     let of = |realm| {
         mem.get(mem.get(window::of_realm(mem, realm)).root)
@@ -201,8 +232,14 @@ fn broadcast(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind, chang
     all.extend(frames::all(interpreter, mem));
     all.retain(|frame| frames::is_alive(mem, *frame));
     let all = all.into_iter().filter_map(|of| frames::realm_here(mem, of));
-    let others = all.filter(|realm| *realm != interpreter.realm && of(*realm) == own);
-    let others = Vec::from_iter(others);
+    all.filter(|realm| *realm != interpreter.realm && of(*realm) == own)
+        .collect()
+}
+
+/// §12.2.1 "broadcast" to the documents here that have the area too: the item of the key had the first value and has the second, or all are
+/// gone where the key is null.
+fn broadcast(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind, changed: [Value; 3]) {
+    let others = sharing(interpreter, mem);
     let by = window::visited_value(interpreter, mem, "location.href");
     for realm in others {
         frames::within(interpreter, mem, realm, |interpreter, mem| {
@@ -307,23 +344,24 @@ fn empty(mem: &mut Mem, of: Ref<Area>) {
 fn write(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    of: Ref<Area>,
+    r: Ref<Object>,
     key: Name,
     value: Value,
 ) -> Result<(), String> {
+    let of = area(mem, r);
     let old = example_of(interpreter.store, mem, of, key);
     if !put(interpreter.store, mem, of, key, value) {
         let key = interpreter.store.text(key);
         return Err(format!("Setting the value of '{key}' exceeded the quota."));
     }
     let kind = mem.get(of).kind();
-    note(interpreter, mem, kind, Some(key), Some(value));
     let units = |v| text::whole(interpreter.store, mem, v);
     let new = renderer_js::unknown::example(mem, value).filter(|v| text::is_text(*v));
-    if old.map(units) != new.map(units) {
-        let changed = [Value::name(key.0), old.unwrap_or(Value::NULL), value];
-        broadcast(interpreter, mem, kind, changed);
-    }
+    let is_other = old.map(units) != new.map(units);
+    let old = old.unwrap_or(Value::NULL);
+    let changed = is_other.then_some([Value::name(key.0), old, value]);
+    let item = (Some(key), Some(value));
+    tells(interpreter, mem, (r, kind), item, changed);
     Ok(())
 }
 
@@ -383,14 +421,15 @@ fn note(
 }
 
 /// Whether there was an item. The path knows from here on that there is none.
-fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Name) -> bool {
+    let of = area(mem, r);
     let old = example_of(interpreter.store, mem, of, key);
     let was_there = take(interpreter.store, mem, of, key);
     if was_there {
         let kind = mem.get(of).kind();
-        note(interpreter, mem, kind, Some(key), None);
         let changed = [Value::name(key.0), old.unwrap_or(Value::NULL), Value::NULL];
-        broadcast(interpreter, mem, kind, changed);
+        let item = (Some(key), None);
+        tells(interpreter, mem, (r, kind), item, Some(changed));
     }
     was_there
 }
@@ -465,8 +504,7 @@ pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>,
     let Some(name) = visible(interpreter, mem, r, key) else {
         return false;
     };
-    let of = area(mem, r);
-    remove(interpreter, mem, of, name)
+    remove(interpreter, mem, r, name)
 }
 
 /// The function that reads the property: none where the path knows its item, or that there is none, as a visit does from the first.
@@ -520,5 +558,5 @@ pub fn set(
     value: Value,
 ) -> Result<(), (&'static str, String)> {
     let full = |why| (QUOTA, why);
-    write(interpreter, mem, area(mem, r), name, value).map_err(full)
+    write(interpreter, mem, r, name, value).map_err(full)
 }

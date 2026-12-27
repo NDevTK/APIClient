@@ -8,6 +8,7 @@
 
 mod answer_record;
 mod backdrop;
+mod compose;
 mod confirmation;
 mod data_url;
 mod egress_list;

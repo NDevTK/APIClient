@@ -11,6 +11,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// A computed value.
@@ -181,6 +182,10 @@ pub fn places() -> &'static [(u8, u16)] {
     })
 }
 
+/// The row of `color` and what else of a text places nothing, and that of borders and backgrounds.
+const TEXT: usize = 1;
+const EDGES: usize = 4;
+
 pub fn is_inherited(row: usize) -> bool {
     row < INHERITED
 }
@@ -208,6 +213,33 @@ pub struct Style {
     pub is_styled: bool,
     /// css-color-adjust-1 §2.3: its used colour scheme is the dark one.
     pub is_dark: bool,
+    pub facts: Facts,
+}
+
+/// What was found of a style, once for all elements that have it: whether each of some things is so. A copy is one to be changed, of which
+/// nothing is known.
+#[derive(Default, Debug)]
+pub struct Facts(AtomicU32);
+
+impl Clone for Facts {
+    fn clone(&self) -> Facts {
+        Facts::default()
+    }
+}
+
+impl Facts {
+    /// The answer to a question of this number, below 16, which `find` has where nobody asked yet.
+    pub fn ask(&self, number: u32, find: impl FnOnce() -> bool) -> bool {
+        let (known, is) = (1 << (2 * number), 2 << (2 * number));
+        let was = self.0.load(Ordering::Relaxed);
+        if was & known != 0 {
+            return was & is != 0;
+        }
+        let found = find();
+        let new = known | if found { is } else { 0 };
+        self.0.fetch_or(new, Ordering::Relaxed);
+        found
+    }
 }
 
 fn word(name: &str) -> Keyword {
@@ -228,8 +260,25 @@ impl Style {
         items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
     }
 
+    #[inline(always)]
     pub fn named(&self, name: &str) -> &Computed {
         self.get(longhand(name))
+    }
+
+    /// Whether two styles of a box that is laid out the same have it painted in the same place among the others, cut and moved the same way: they
+    /// may have other colours, borders and backgrounds, but no other corners.
+    pub fn is_placed_as(&self, other: &Style) -> bool {
+        const CORNERS: [&str; 4] = [
+            "border-top-left-radius",
+            "border-top-right-radius",
+            "border-bottom-right-radius",
+            "border-bottom-left-radius",
+        ];
+        let rows = self.rows.iter().zip(&other.rows).enumerate();
+        let mut rows = rows.filter(|(row, _)| ![TEXT, EDGES].contains(row));
+        rows.all(|(_, (a, b))| Arc::ptr_eq(a, b) || a == b)
+            && (Arc::ptr_eq(&self.rows[EDGES], &other.rows[EDGES])
+                || (CORNERS.iter()).all(|name| self.named(name) == other.named(name)))
     }
 
     /// Whether the two say the same.

@@ -438,6 +438,11 @@ impl Boxes {
         }
     }
 
+    /// The same, or none where the element has no such box in these.
+    pub fn find(&self, id: ShownId) -> Option<&Shown> {
+        self.rows.get(id.of)?.shown.get(id.part as usize)
+    }
+
     pub fn shown(&self, id: ShownId) -> &Shown {
         let row = self.rows.get(id.of).expect("it was made");
         &row.shown[id.part as usize]
@@ -1995,8 +2000,23 @@ impl Builder {
         of: Ref<Node>,
     ) {
         self.made += 1;
+        let mut style = styled.own.clone();
+        // As in Chrome 159 a button that scrolls goes by its last line all the same, and a text area only where it does not.
+        let source = field.as_ref().map(|field| match field.rows {
+            None => style.source.or(Some(1)),
+            Some(_) => (!style.scrolls()).then_some(1),
+        });
+        if let Some(source) = source.filter(|source| *source != style.source) {
+            style = contents.styles.own(BoxStyle {
+                source,
+                ..(*style).clone()
+            });
+        }
+        if let Some(sign) = &style.ellipsis {
+            self.boxes.wants.text(&styled.text, sign);
+        }
         let new = contents.put(BoxNode {
-            style: styled.own.clone(),
+            style,
             text: styled.text.clone(),
             content,
             field,
