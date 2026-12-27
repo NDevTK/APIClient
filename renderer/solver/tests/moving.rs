@@ -114,6 +114,14 @@ fn what_is_seen_to_move_has_frames() {
             1..4,
         ),
         (
+            "<svg width=90 height=90><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+            88..92,
+        ),
+        (
+            "<svg width=90 height=90><circle r=20><animate attributeName=r values=1;2;3;4 calcMode=discrete dur=2s repeatCount=indefinite /></circle></svg>",
+            2..4,
+        ),
+        (
             "<div style='transition: width 60s' id=d></div><script>setTimeout(() => { d.style.width = '900px' }, 100)</script>",
             88..92,
         ),
@@ -138,6 +146,9 @@ fn what_nobody_sees_move_has_none() {
         "<div></div>",
         "<p style='height: 5000px'></p><div class=turns></div>",
         "<div class=turns style='display: none'></div>",
+        "<svg width=90 height=90 style='display: none'><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
+        "<svg width=90 height=90><circle r=20><set attributeName=r to=90 dur=9s /></circle></svg>",
+        "<svg width=90 height=90 onload=pauseAnimations()><circle r=20><animate attributeName=r to=90 dur=9s /></circle></svg>",
         "<div class=turns style='visibility: hidden'></div>",
         "<div class=turns style='animation-play-state: paused'></div>",
         "<div class=turns style='animation-iteration-count: 0.5; animation-fill-mode: both'></div>",

@@ -514,9 +514,8 @@ pub fn ticked(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>
         return Vec::new();
     }
     mem.edit(frames).ticked = now;
-    smil::update(interpreter, mem);
+    let mut changed = smil::update(interpreter, mem);
     let document = window::document(interpreter, mem);
-    let mut changed = Vec::new();
     for animation in all_of(interpreter.store, mem, document) {
         let target = note(interpreter, mem, animation);
         changed.extend(target.filter(|r| !changed.contains(r)));

@@ -20,7 +20,7 @@ impl Interval {
         self.begin.is_finite()
     }
 
-    fn has(&self, time: Time) -> bool {
+    pub fn has(&self, time: Time) -> bool {
         self.begin <= time && time < self.end
     }
 }

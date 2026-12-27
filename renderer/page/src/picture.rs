@@ -52,8 +52,8 @@ pub struct Picture {
 /// What the next pictures of a page are made of while nothing but animations change it.
 pub struct Motion {
     styled: Arc<Styled>,
-    /// The animations of the page's own document that are seen, and the boxes that they change without another painting.
-    seen: Vec<Value>,
+    /// What moves of the page's own document and is seen, and the boxes that they change without another painting.
+    seen: Vec<moving::Moves>,
     moving: Vec<Moving>,
 }
 
