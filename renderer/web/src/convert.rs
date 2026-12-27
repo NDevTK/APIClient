@@ -515,6 +515,7 @@ fn text_by_page(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
 }
 
 /// Converts the first cell to the type of the number in the second, for what the number in the third says (`Context`).
+/// The fourth has the member of a dictionary that it is for, if it is for one: the number of its type and its place.
 pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
     const NOW: usize = OWN + 1;
@@ -566,22 +567,12 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 s.get_name(from, name, NOW, 3)
             }
             3 => {
-                let (name, to, given) = *fields(of)
-                    .nth(s.number(AT) as usize)
-                    .expect("read just now");
+                let at = s.number(AT) as usize;
+                let (_, member, given) = *fields(of).nth(at).expect("read just now");
                 let v = s.at(NOW);
-                let failed = |s: &mut Step<'_, '_>, why: &str| {
-                    // Chrome names the dictionary that has the member itself.
-                    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
-                    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
-                    let of = of.expect("one of them has it").name;
-                    wrong(
-                        s,
-                        &format!("Failed to read the '{name}' property from '{of}': {why}"),
-                    )
-                };
+                let failed = |s: &mut Step<'_, '_>, why: &str| wrong(s, &unread(of, at, why));
                 if v != Value::UNDEFINED {
-                    return match now(s.interpreter, s.mem, to, v) {
+                    return match now(s.interpreter, s.mem, member, v) {
                         Now::Is(v) => s.give(NOW, v, 4),
                         Now::Gap(gap) => Next::Gap(gap),
                         Now::Wrong(why) => match why.strip_prefix("is not of type ") {
@@ -592,7 +583,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                         },
                         Now::Runs | Now::Asks(_) => {
                             let machine = web(s.interpreter.store).convert;
-                            s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4)
+                            let place = Value::int((u32::from(to) << MEMBERS | at as u32) as i32);
+                            let given = [v, Value::int(member.into()), s.at(C), place];
+                            s.run(machine, given, NOW, 4)
                         }
                     };
                 }
@@ -600,7 +593,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     return failed(s, "Required member is undefined.");
                 }
                 let store = s.interpreter.store;
-                let v = default(store, s.mem, to, given);
+                let v = default(store, s.mem, member, given);
                 s.give(NOW, v, 4)
             }
             _ => {
@@ -648,7 +641,8 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     };
                 }
                 let machine = web(s.interpreter.store).convert;
-                s.run(machine, [v, Value::int(inner.into()), s.at(C)], NOW, 5)
+                let given = [v, Value::int(inner.into()), s.at(C), s.at(D)];
+                s.run(machine, given, NOW, 5)
             }
             _ => {
                 let (out, v) = (s.row(OUT), s.frame[NOW]);
@@ -696,7 +690,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 let machine = web(s.interpreter.store).convert;
                 s.run(
                     machine,
-                    [s.at(NOW), Value::int(inner.into()), s.at(C)],
+                    [s.at(NOW), Value::int(inner.into()), s.at(C), s.at(D)],
                     NOW,
                     4,
                 )
@@ -764,8 +758,33 @@ fn become_type(s: &mut Step<'_, '_>, to: TypeId) -> Next {
 /// The throw of a value that is none of the type.
 fn wrong(s: &mut Step<'_, '_>, why: &str) -> Next {
     let of = s.number(C) as i32;
+    let why = match s.at(D).as_int() {
+        Some(member) => {
+            let (to, at) = (
+                member as u32 >> MEMBERS,
+                member as u32 & ((1 << MEMBERS) - 1),
+            );
+            let Type::Fields(of) = TYPES[to as usize] else {
+                unreachable!("only a dictionary has members");
+            };
+            &unread(of, at as usize, why)
+        }
+        None => why,
+    };
     let text = web(s.interpreter.store).message(of, why);
     s.type_error(&text)
+}
+
+/// How many bits the place of a dictionary's member has beside the number of its type.
+const MEMBERS: u32 = 8;
+
+/// What Chrome says of a member that cannot be converted: it names the dictionary that has the member itself.
+fn unread(of: &'static Dictionary, at: usize, why: &str) -> String {
+    let name = fields(of).nth(at).expect("the place of a member").0;
+    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
+    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
+    let of = of.expect("one of them has it").name;
+    format!("Failed to read the '{name}' property from '{of}': {why}")
 }
 
 /// Converts what a member is called with in the order of its arguments, and then runs it. The function, `this`, a `Row` of

@@ -14,8 +14,8 @@ use crate::lines::{Boxed, Breaker, Breaking, Faces, Measured, aligned, intrinsic
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
-    BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Position, RIGHT, Side, Sides, Size,
-    TOP, TextStyle,
+    BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT, Side, Sides,
+    Size, TOP, TextStyle,
 };
 use crate::tree::{Content, Inline, Item, Natural};
 use crate::unit::LayoutUnit;
@@ -58,9 +58,18 @@ pub struct Space {
     pub beside: BesideId,
     /// How much of the width such floats have that it does not go around.
     pub taken: LayoutUnit,
+    /// How much further down the content of a table's cell stands in it.
+    pub above: LayoutUnit,
+    /// By how much the width is less than what the paddings above and below content are shares of: a cell has those of the whole table.
+    pub more: LayoutUnit,
 }
 
 impl Space {
+    /// What percentages of the paddings at the left and the right are of, and those above and below.
+    pub(crate) fn whole(&self) -> Point {
+        [self.width, self.width + self.more]
+    }
+
     /// One of a width and of no known height, for a box that is as wide as its content.
     pub(crate) fn open(width: LayoutUnit) -> Space {
         Space {
@@ -73,6 +82,8 @@ impl Space {
             sets: [Set::Own; 2],
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
+            above: LayoutUnit::ZERO,
+            more: LayoutUnit::ZERO,
         }
     }
 }
@@ -171,7 +182,7 @@ pub(crate) struct State {
     /// What its style says where its container leaves that to it.
     pub(crate) style: Arc<BoxStyle>,
     /// That of its border box.
-    width: LayoutUnit,
+    pub(crate) width: LayoutUnit,
     /// Its borders and paddings.
     pub(crate) edges: Sides<LayoutUnit>,
     /// What its children are laid out in.
@@ -206,6 +217,11 @@ pub(crate) struct State {
     /// How far right the margins of what is in its flow go, and how far down where that is not where its content ends.
     pub(crate) across: LayoutUnit,
     pub(crate) end: Option<LayoutUnit>,
+    /// As in the fragment of a table.
+    pub(crate) frame: Option<Area>,
+    pub(crate) slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
+    /// How high its border box is, where that is known with what is in it.
+    pub(crate) settled: Option<LayoutUnit>,
     /// The tracks of a grid.
     pub(crate) drawn: Option<Arc<Drawn>>,
     /// What is a share of its height is one of the height around it.
@@ -281,13 +297,14 @@ fn margin(style: &BoxStyle, side: usize, whole: LayoutUnit) -> LayoutUnit {
     margin.map_or(LayoutUnit::ZERO, |margin| margin.get(whole))
 }
 
-/// The paddings, whose percentages are of the width around.
-fn padding(style: &BoxStyle, whole: LayoutUnit) -> Sides<LayoutUnit> {
-    [TOP, RIGHT, BOTTOM, LEFT].map(|side| style.padding[side].get(whole).or_zero())
+/// The paddings: see `Space::whole`.
+fn padding(style: &BoxStyle, whole: Point) -> Sides<LayoutUnit> {
+    let of = |side: usize| whole[usize::from(side == TOP || side == BOTTOM)];
+    [TOP, RIGHT, BOTTOM, LEFT].map(|side| style.padding[side].get(of(side)).or_zero())
 }
 
 /// Borders and paddings.
-pub(crate) fn edges(style: &BoxStyle, whole: LayoutUnit) -> Sides<LayoutUnit> {
+pub(crate) fn edges(style: &BoxStyle, whole: Point) -> Sides<LayoutUnit> {
     let padding = padding(style, whole);
     [TOP, RIGHT, BOTTOM, LEFT].map(|side| style.border[side] + padding[side])
 }
@@ -318,7 +335,7 @@ fn left(style: &One<BoxStyle>, space: Space) -> Arc<BoxStyle> {
         return style.share();
     }
     let mut own = BoxStyle::clone(style);
-    let edges = edges(style, space.width);
+    let edges = edges(style, space.whole());
     let around = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
     for (axis, set) in space.sets.into_iter().enumerate() {
         own.size[axis] = match set {
@@ -326,11 +343,14 @@ fn left(style: &One<BoxStyle>, space: Space) -> Arc<BoxStyle> {
             Set::Content => Size::Auto,
             Set::To(size) | Set::Loose(size) => {
                 let inner = (size - around[axis]).or_zero();
-                Size::Of(Length::Of(if style.by_border { size } else { inner }))
+                let by_border = style.by_border || !space.above.is_zero();
+                Size::Of(Length::Of(if by_border { size } else { inner }))
             }
         };
         (own.least[axis], own.most[axis]) = (Size::Auto, Size::Auto);
     }
+    // With what is above the content of a cell its edges are others.
+    own.by_border |= !space.above.is_zero();
     Arc::new(own)
 }
 
@@ -407,6 +427,8 @@ impl Run {
             sets: [Set::Own; 2],
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
+            above: LayoutUnit::ZERO,
+            more: LayoutUnit::ZERO,
         }
     }
 }
@@ -593,6 +615,18 @@ impl Layouter {
         };
         let mut fragment = match &node.content {
             Content::Replaced(natural) => replaced(*natural, layout.space, state),
+            Content::Table(table) => {
+                let is_rtl = node.text.is_rtl;
+                match self.table(contents, state, layout.space, table, is_rtl) {
+                    Ok(content) => state.finish(layout.space, content, None),
+                    Err(waits) => {
+                        run.stack.push(Frame::Layout(layout));
+                        run.stack.extend(waits);
+                        return;
+                    }
+                }
+            }
+            Content::Part(_) => unreachable!("the table makes the fragments of its parts"),
             Content::Flex(kids) | Content::Grid(kids) => {
                 let (space, is_rtl) = (layout.space, node.text.is_rtl);
                 let found = match node.style.grid {
@@ -859,14 +893,18 @@ impl Layouter {
         if style.skips {
             fragment.inside = [LayoutUnit::ZERO; 2];
         }
-        let id = FragmentId(self.fragments.len() as u32);
-        self.fragments.push(Arc::new(fragment));
+        let id = self.keep(fragment);
         let space = Space {
             height: layout.space.height.filter(|_| self.get(id).asks_height),
             ..layout.space
         };
         self.numbers.insert((layout.id, space), id);
         run.done = Some(id);
+    }
+
+    pub(crate) fn keep(&mut self, fragment: Fragment) -> FragmentId {
+        self.fragments.push(Arc::new(fragment));
+        FragmentId(self.fragments.len() as u32 - 1)
     }
 
     /// The state of a box before its first child, or none where its width goes by its content's, which is found first.
@@ -882,7 +920,7 @@ impl Layouter {
         let style = left(&node.style, space);
         let own = &style;
         let style: &BoxStyle = &style;
-        let edges = edges(style, space.width);
+        let edges = edges(style, space.whole());
         let bars = bars(style.overflow, style.bar, is_over);
         let across = edges[LEFT] + edges[RIGHT];
         let margins = margin(style, LEFT, space.width) + margin(style, RIGHT, space.width);
@@ -898,9 +936,12 @@ impl Layouter {
             .and_then(|height| form::by_ratio(style, &edges, 0, height));
         let holds = by_ratio.is_some() && form::holds_content(style, 0);
         // A field is as wide as it is by itself, be it a block or not.
-        let fits = space.fits || node.field.is_some();
+        // And a table as wide as its columns: CSS 2 §17.5.2.
+        let is_table = matches!(node.content, Content::Table(_));
+        let fits = space.fits || node.field.is_some() || is_table && !space.is_item;
         let asks = fits && by_ratio.is_none() && style.size[0] == Size::Auto
             || holds
+            || is_table
             || [&style.size[0], &style.least[0], &style.most[0]]
                 .into_iter()
                 .any(is_content);
@@ -926,6 +967,12 @@ impl Layouter {
         };
         let ends = [&style.least[0], &style.most[0]].map(of);
         let width = form::within(width, ends, further).max(across);
+        let width = match space.sets[0] {
+            // A cell is no wider for its paddings.
+            Set::To(width) if style.part() == Some(Part::Cell) => width,
+            _ if is_table => width.max(content[0]),
+            _ => width,
+        };
         let is_shut = is_shut(style, space);
         let floats = match space.beside {
             BesideId::NONE => Floats::default(),
@@ -939,7 +986,7 @@ impl Layouter {
         let passes = !is_said
             && (style.is_anonymous
                 || space.is_quirky && !style.is_out_of_flow() && style.inner == Inner::Flow);
-        Some(State {
+        let mut state = State {
             style: own.clone(),
             width,
             edges,
@@ -957,6 +1004,8 @@ impl Layouter {
                 sets: [Set::Own; 2],
                 beside: BesideId::NONE,
                 taken: LayoutUnit::ZERO,
+                above: LayoutUnit::ZERO,
+                more: LayoutUnit::ZERO,
             },
             at: 0,
             down: edges[TOP],
@@ -977,9 +1026,15 @@ impl Layouter {
             bars,
             across: LayoutUnit::ZERO,
             end: None,
+            frame: None,
+            slots: None,
+            settled: None,
             drawn: None,
             passes,
-        })
+        };
+        state.edges[TOP] += space.above;
+        state.down += space.above;
+        Some(state)
     }
 
     /// One step of finding the widths of what is in a box.
@@ -1023,6 +1078,15 @@ impl Layouter {
                 let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
                 measure.found = [width; 2];
             }
+            Content::Table(table) => match self.table_widths(contents, measure.id, table) {
+                Ok(found) => measure.found = found,
+                Err(waits) => {
+                    run.stack.push(Frame::Measure(measure));
+                    run.stack.extend(waits);
+                    return;
+                }
+            },
+            Content::Part(_) => unreachable!("the table measures its parts"),
             Content::Flex(kids) | Content::Grid(kids) => {
                 let found = match node.style.grid {
                     Some(_) => self.grid_widths(contents, measure.id, kids),
@@ -1101,7 +1165,7 @@ impl Layouter {
         let node = contents.get(id);
         let style = &node.style;
         let zero = LayoutUnit::ZERO;
-        let edges = edges(style, zero);
+        let edges = edges(style, [zero; 2]);
         let across = edges[LEFT] + edges[RIGHT];
         let bar = bars(style.overflow, style.bar, [false; 2])[0];
         let margins = margin(style, LEFT, zero) + margin(style, RIGHT, zero);
@@ -1111,6 +1175,11 @@ impl Layouter {
         };
         let mut further = [None; 2];
         let own = match (fixed(&style.size[0]), &node.content) {
+            // A table is as wide as its columns at least.
+            (Some(width), Content::Table(_)) => {
+                let own = self.wanted_widths(waits, id)?;
+                [width.max(own[0] + across); 2]
+            }
             (Some(width), _) => [width; 2],
             (None, Content::Replaced(natural)) => {
                 let space = Space::open(zero);
@@ -1280,7 +1349,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         bars: [LayoutUnit::ZERO; 2],
         reach: [LayoutUnit::ZERO; 2],
         inside: [LayoutUnit::ZERO; 2],
-        padding: padding(style, space.width),
+        padding: padding(style, space.whole()),
         ends: [LayoutUnit::ZERO; 2],
         asks_height: false,
         is_asked: false,
@@ -1291,6 +1360,9 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         loose: Vec::new(),
         away: Vec::new(),
         drawn: None,
+        frame: None,
+        slots: None,
+        seen: Vec::new(),
         is_replaced: true,
         floats: Vec::new(),
     }
@@ -1649,6 +1721,15 @@ impl State {
         );
     }
 
+    /// What is out of the flow is placed in an area of this box that a part of it has.
+    pub(crate) fn hold(&mut self, loose: Loose, around: Area, is_rtl: bool) {
+        self.held.push(Waits {
+            loose,
+            around,
+            is_rtl,
+        });
+    }
+
     /// How high the border box is that so high a content with its edges would make.
     pub(crate) fn outer_height(&self, space: Space, content: LayoutUnit) -> LayoutUnit {
         let style: &BoxStyle = &self.style;
@@ -1701,7 +1782,9 @@ impl State {
             end = self.floats.end().map_or(end, |floats| floats.max(end));
         }
         let content = end + self.edges[BOTTOM] + self.bars[1];
-        let height = self.outer_height(space, content);
+        let height = self
+            .settled
+            .unwrap_or_else(|| self.outer_height(space, content));
         let said = height_of(style, space, &self.edges);
         // The margins of the last child go out below only where the box ends with it.
         if height != content || said.is_some() {
@@ -1722,7 +1805,7 @@ impl State {
             None => Parts::Blocks(std::mem::take(&mut self.kids)),
         };
         // css-overflow-3 §2.2: the padding stands behind the content that a box scrolls.
-        let padding = padding(style, space.width);
+        let padding = padding(style, space.whole());
         let flow = match style.scrolls() {
             true => {
                 let end = self.end.unwrap_or(end);
@@ -1755,6 +1838,9 @@ impl State {
             loose: Vec::new(),
             away: Vec::new(),
             drawn: self.drawn.take(),
+            frame: self.frame,
+            slots: self.slots.take(),
+            seen: Vec::new(),
             is_replaced: false,
             floats: if is_context {
                 Vec::new()

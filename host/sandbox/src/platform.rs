@@ -24,6 +24,11 @@ pub fn time_zone() -> String {
     name.unwrap_or_else(|| "UTC".to_owned())
 }
 
+/// The machine's memory in bytes.
+pub fn machine_memory() -> u64 {
+    backend::platform::machine_memory()
+}
+
 /// The bytes the system could still commit to this host's processes beside what they hold now.
 pub fn commit_room() -> u64 {
     backend::platform::commit_room()

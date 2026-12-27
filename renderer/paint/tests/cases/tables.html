@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; font: 10px/1 Ahem; background: #eef; }
+table { float: left; margin: 3px; }
+td, th { padding: 1px; font-weight: 400; color: #246; }
+.c { border-collapse: collapse; }
+</style>
+<!-- Backgrounds of the parts behind the cells, with the spaces between free. -->
+<table style="background:#fd8;border:2px solid #a40"><colgroup><col style="background:#8cf"><col></colgroup><caption style="background:#cfc;border:1px solid #080">x</caption>
+<thead style="background:#f9c"><tr><td>x<td>xx</thead><tr style="background:rgb(0,128,0,.5)"><td>x<td>x<tr><td rowspan=2 style="background:#fff">x<td>x<tr style="background:#aaa"><td>x</table>
+<!-- What an empty cell shows. -->
+<table style="border:1px solid #000;empty-cells:hide"><tr><td style="border:2px solid #a00;background:#ff0"><td style="border:2px solid #a00;background:#ff0">x<tr><td style="empty-cells:show;border:2px solid #0a0;background:#0ff"><td>x</table>
+<!-- Collapsed borders: the wider one, the style that comes first, and where they meet. -->
+<table class=c style="border:3px solid #000"><tr><td style="border:1px solid #f00">x<td style="border:5px solid #00f">x<td>x<tr><td style="border-bottom:4px solid #0a0">x<td>x<td style="border:2px solid #f0f">x<tr><td>x<td colspan=2>x</table>
+<table class=c><tr style="border:4px solid #a40"><td>x<td style="border:4px solid #04a">x<tr><td style="border:4px double #0a0">x<td style="border:6px double #000">xx<tr><td style="border:hidden">x<td style="border:2px solid #888">x</table>
+<table class=c style="background:#ffd"><tr><td rowspan=2 style="border:2px solid #000">x<td style="border:2px solid #000;background:#8f8">x<tr style="background:#f88"><td style="border:2px solid rgb(0,0,255,.5)">x<tr><td>x<td style="border-left:3px solid #f80">x</table>
+<table class=c dir=rtl><tr><td style="border:3px solid #a00">x<td style="border:1px solid #0a0">xx<tr><td style="border:1px solid #00a">xxx<td style="border:5px solid #aa0">x</table>
+<div style="display:table;float:left;margin:3px;background:#fff;border:1px solid #ccc"><b style="display:table-caption;caption-side:bottom;background:#ddd;font-weight:400">xx xx</b><i style="display:block;width:30px;height:20px;background:#6a6"></i></div>
+<table class=c><tr><td style="border:4px solid rgb(255,0,0,.5)">x<td style="border:4px solid rgb(0,0,255,.5)">x<tr><td style="border:4px solid rgb(0,0,255,.5)">x<td style="border:2px solid rgb(0,128,0,.5)">x</table>

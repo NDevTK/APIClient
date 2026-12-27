@@ -59,7 +59,7 @@ pub enum Control {
     Other(Natural),
 }
 
-fn attribute(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
+pub(crate) fn attribute(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
     let value = attributes::get(mem, r, QName::plain(store.name(name)))?;
     Some(text::whole(store, mem, value).to_string())
 }

@@ -1,0 +1,241 @@
+# Google Chrome for Testing 159.0.8154.112, drawn in software
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*3 008800*44 eeeeff*6 000000*30 eeeeff*21 0000ff*22 eeeeff*21 aa4400*17 0044aa*32 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*28 000000 eeeeff*6 000000*15 0000ff*22 000000*15 eeeeff*6 aa4400*17 0044aa*32 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*28 000000 eeeeff*6 000000*15 0000ff*22 000000*15 eeeeff*6 aa4400*17 0044aa*32 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*16 eeeeff*2 000000 eeeeff*6 000000*15 0000ff*22 000000*15 eeeeff*6 aa4400*17 0044aa*32 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*16 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff*12 0000ff*22 eeeeff*12 000000*3 eeeeff*6 aa4400*4 eeeeff*13 0044aa*4 eeeeff*24 0044aa*4 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00*12 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff*12 0000ff*5 eeeeff*12 0000ff*5 eeeeff*12 000000*3 eeeeff*6 aa4400*4 eeeeff*13 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff*12 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 008800 ccffcc*16 000000*10 ccffcc*16 008800 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 008800*44 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 aa4400*44 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 aa4400*44 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff 224466*10 eeeeff*13 0044aa*4 eeeeff*4
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00 224466*10 ffff00 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff 224466*10 eeeeff 000000*3 eeeeff*6 aa4400*4 eeeeff 224466*10 eeeeff*2 0044aa*4 eeeeff*24 0044aa*4 eeeeff*4
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc*12 ffdd88*2 ff99cc*22 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*10 aa0000*2 ffff00*12 aa0000*2 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*5 eeeeff*12 0000ff*5 eeeeff*12 000000*3 eeeeff*6 aa4400*4 eeeeff*12 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*10 aa0000*16 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff*12 0000ff*22 eeeeff*12 000000*3 eeeeff*6 00aa00*16 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*10 aa0000*16 eeeeff*2 000000 eeeeff*6 000000*3 eeeeff*12 0000ff*22 eeeeff*12 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*2 eeeeff*2 000000*2 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*28 000000 eeeeff*6 000000*3 ff0000*12 0000ff*22 ff00ff*12 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*2 eeeeff*2 000000*2 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*28 000000 eeeeff*6 000000*3 eeeeff*12 0000ff*22 ff00ff*12 000000*3 eeeeff*6 00aa00*16 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*6 eeeeff*20 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff 0000ff*22 eeeeff*12 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*6 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*20 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*2 eeeeff*2 000000*2 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc 224466*10 ff99cc ffdd88*2 ff99cc 224466*20 ff99cc ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 ff99cc*12 ffdd88*2 ff99cc*22 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f*12 ffdd88*2 7fae44*22 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*2 00ffff*2 00aa00*2 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*6 eeeeff*3 224466*10 eeeeff*7 000000 eeeeff*6 000000*3 eeeeff*15 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 8697b1 224466*9 8697b1 eeeeff*2 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*2 00aa00*6 eeeeff*20 000000 eeeeff*6 00aa00*18 8697b1 224466*9 8697b1 eeeeff*5 ff00ff*2 eeeeff*13 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff 224466*20 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*28 000000 eeeeff*6 00aa00*18 eeeeff*16 ff00ff*15 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff 224466*10 eeeeff 000000*2 eeeeff*2 000000*2 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*6 000000 eeeeff*28 000000 eeeeff*6 00aa00*18 eeeeff*16 ff00ff*15 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*6 000000*30 eeeeff*6 00aa00*18 eeeeff*31 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*42 000000*3 eeeeff*46 000000*3 eeeeff*6 00aa00 eeeeff*2 00aa00 eeeeff*12 000000*2 eeeeff*2 000000*2 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*22 000000*2 eeeeff*2 000000*2 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*22 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*22 000000*34 eeeeff*3
+eeeeff*3 aa4400*2 ffdd88*2 44a67f 224466*10 44a67f ffdd88*2 7fae44 224466*10 7fae44*11 ffdd88*2 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*33 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 44a67f*12 ffdd88*2 7fae44*22 ffdd88*2 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*26 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*42 000000*3 eeeeff 224466*10 eeeeff*4 8697b1 224466*9 8697b1 eeeeff*20 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*42 000000*3 eeeeff*46 000000*3 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*42 000000*52 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*42 000000*52 eeeeff*9 224466*10 eeeeff*7 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*42 000000*52 eeeeff*26 224466*10 eeeeff*16 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*146 888888*2 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*119 888888*29 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*119 888888*29 eeeeff*5
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*3 224466*10 ffdd88*13 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*26 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*26 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*26 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*2 aaaaaa*22 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff 224466*10 ffffff ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa 224466*10 aaaaaa*11 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*2 ffffff*12 ffdd88*2 aaaaaa*22 ffdd88*2 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*2 ffdd88*40 aa4400*2 eeeeff*153
+eeeeff*3 aa4400*44 eeeeff*153
+eeeeff*3 aa4400*44 eeeeff*153
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200
+eeeeff*200

@@ -54,3 +54,45 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     assert_eq!(explorer.turn(1000), Waits::Full);
     assert_eq!((explorer.spent(), explorer.counts.solved), (0, found));
 }
+
+/// Less memory than its paths have takes the worlds of those that wait, which are made again, and only too little for what stays ends it.
+/// With more it goes on.
+#[test]
+fn a_limit_that_falls_takes_worlds_first() {
+    let store = renderer_page::store();
+    let source: String = (0..20)
+        .map(|i| {
+            format!("if (unknown('h{i}', '') === 'a') {{ var own = new Array(200000).fill({i}); for (var n = 0; n < 30000; n++); throw print(own[7]); }}")
+        })
+        .collect();
+    let markup = format!("<script>{source}</script>");
+    let run = |limits: &[(usize, usize)]| {
+        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+        let (mut turns, mut full) = (0, 0);
+        loop {
+            if let Some((_, most)) = limits.iter().find(|(at, _)| *at == turns) {
+                explorer.limit(*most);
+            }
+            turns += 1;
+            match explorer.turn(1000) {
+                Waits::Nothing | Waits::Again(4..) => break,
+                Waits::Full => full += 1,
+                _ => {}
+            }
+        }
+        let mut ends: Vec<_> = explorer
+            .ended
+            .iter()
+            .map(|end| end.printed.join(" "))
+            .collect();
+        ends.sort();
+        ends.dedup();
+        (ends, full)
+    };
+    let (free, _) = run(&[]);
+    assert_eq!(free.len(), 21);
+    let (short, full) = run(&[(3000, 1 << 27)]);
+    assert_eq!((short, full), (free.clone(), 0));
+    let (stopped, full) = run(&[(3000, 1 << 20), (3010, 8 << 30)]);
+    assert_eq!((stopped, full), (free, 10));
+}

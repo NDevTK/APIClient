@@ -153,7 +153,7 @@ impl Item<'_> {
 
     /// The size of its border box where it fills an area along an axis, within what its style allows.
     fn filled(&self, axis: usize, space: Space, area: LayoutUnit) -> LayoutUnit {
-        let own = edges(self.style, space.width);
+        let own = edges(self.style, space.whole());
         let of = |size: &Size| said(self.style, size, axis, space, &own);
         let size = area - self.margins(axis, space.width);
         let size = size.min(of(&self.style.most[axis]).unwrap_or(LayoutUnit::MAX));
@@ -199,7 +199,7 @@ impl Item<'_> {
         if !is_open {
             return content[0];
         }
-        let sides = edges(self.style, whole);
+        let sides = edges(self.style, [whole; 2]);
         let sides = sides[STARTS[axis]] + sides[ENDS[axis]];
         let margins = self.margins(axis, whole);
         let own = match &self.style.least[axis] {
@@ -728,7 +728,7 @@ impl Layouter {
     ) -> Result<Point, Vec<Frame>> {
         let style = &contents.get(id).style;
         let grid = style.grid.as_ref().expect("a grid says how it lays out");
-        let sides = edges(style, ZERO);
+        let sides = edges(style, [ZERO; 2]);
         let fills = [0, 1].map(|axis: usize| {
             let around = sides[STARTS[axis]] + sides[ENDS[axis]];
             let inner = |size: &Size| match size {

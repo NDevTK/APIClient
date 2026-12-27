@@ -64,6 +64,78 @@ pub enum Size {
     Of(Length),
 }
 
+/// css-tables-3 §2.1.1: the parts of a table.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Part {
+    Caption,
+    Columns,
+    Column,
+    /// The rows of the first of these stand above all others, and those of the first `Foot` below.
+    Head,
+    Body,
+    Foot,
+    Row,
+    Cell,
+}
+
+/// What a table and its parts say of its layout.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct TableStyle {
+    /// §3.5.1: `table-layout: fixed`.
+    pub is_fixed: bool,
+    /// §3.5.2 `border-collapse`.
+    pub is_collapsed: bool,
+    /// §3.5.2.1 `border-spacing`, across and down.
+    pub spacing: [LayoutUnit; 2],
+    /// §3.5.3 `caption-side`: a caption stands below the rows.
+    pub is_below: bool,
+    /// §5.4 `visibility: collapse`.
+    pub is_gone: bool,
+    /// Where borders are collapsed, how much that of each side is before another as wide: §3.7.1.3. 0 is none.
+    pub lines: Sides<u8>,
+    /// How wide they are then.
+    pub widths: Sides<LayoutUnit>,
+}
+
+impl TableStyle {
+    fn of(style: &Style, widths: Sides<LayoutUnit>) -> TableStyle {
+        let spacing = |name: &str| match length(style.named(name)) {
+            Some(Length::Of(length)) => length,
+            _ => LayoutUnit::ZERO,
+        };
+        let is_collapsed = word(style, "border-collapse") == "collapse";
+        let rank = |side: &str| match word(style, &format!("border-{side}-style")) {
+            "inset" => 1,
+            "groove" => 2,
+            "outset" => 3,
+            "ridge" => 4,
+            "dotted" => 5,
+            "dashed" => 6,
+            "solid" => 7,
+            "double" => 8,
+            "hidden" => 9,
+            _ => 0,
+        };
+        TableStyle {
+            is_fixed: word(style, "table-layout") == "fixed",
+            is_collapsed,
+            spacing: [
+                "-webkit-border-horizontal-spacing",
+                "-webkit-border-vertical-spacing",
+            ]
+            .map(spacing),
+            is_below: word(style, "caption-side") == "bottom",
+            is_gone: word(style, "visibility") == "collapse",
+            lines: if is_collapsed { sides(rank) } else { [0; 4] },
+            widths: if is_collapsed {
+                widths
+            } else {
+                [LayoutUnit::ZERO; 4]
+            },
+        }
+    }
+}
+
 /// css-display-3 §2: what the box is to those around it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Outer {
@@ -82,8 +154,8 @@ pub enum Inner {
     Flex,
     Grid,
     Table,
-    /// A part of a table.
-    Part,
+    /// One of a table.
+    Part(Part),
     /// What is laid out as a flow although it is none.
     Other,
 }
@@ -180,6 +252,8 @@ pub struct BoxStyle {
     pub flex: Option<Flex>,
     /// The same of a grid container.
     pub grid: Option<Arc<Grid>>,
+    /// Of a table and its parts.
+    pub table: Option<Arc<TableStyle>>,
     pub item: ItemStyle,
 }
 
@@ -460,6 +534,7 @@ impl Styles {
             return styled.clone();
         }
         let mut own = BoxStyle::of(style);
+        own.table_part(style);
         own.holds = Holds::of(store, style);
         own.grid = (own.inner == Inner::Grid).then(|| Arc::new(Grid::of(store, style)));
         let lines = crate::grid::style::lines(store, style);
@@ -687,6 +762,7 @@ impl BoxStyle {
             skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
+            table: None,
             item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
             source: match word(style, "baseline-source") {
@@ -702,6 +778,68 @@ impl BoxStyle {
                 }
                 _ => Some(1),
             },
+        }
+    }
+
+    /// css-tables-3 §3.6 Style overrides.
+    fn table_part(&mut self, style: &Style) {
+        if !matches!(self.inner, Inner::Table | Inner::Part(_)) {
+            return;
+        }
+        let table = TableStyle::of(style, self.border);
+        let is_collapsed = table.is_collapsed;
+        self.table = Some(Arc::new(table));
+        if self.inner == Inner::Table {
+            for overflow in &mut self.overflow {
+                if matches!(overflow, Overflow::Auto | Overflow::Scroll) {
+                    *overflow = Overflow::Visible;
+                }
+            }
+            if is_collapsed {
+                self.padding = [Length::ZERO; 4];
+            }
+        }
+        let (is_cell, is_caption) = (
+            self.inner == Inner::Part(Part::Cell),
+            self.inner == Inner::Part(Part::Caption),
+        );
+        if self.inner == Inner::Table || is_caption {
+            if is_collapsed && !is_caption {
+                self.border = [LayoutUnit::ZERO; 4];
+            }
+            return;
+        }
+        self.margin = [const { Some(Length::ZERO) }; 4];
+        if is_collapsed || !is_cell {
+            // Those of a cell come with the table: `table::model`.
+            self.border = [LayoutUnit::ZERO; 4];
+        }
+        if !is_cell {
+            self.padding = [Length::ZERO; 4];
+            self.overflow = [Overflow::Visible; 2];
+        }
+    }
+
+    /// An anonymous part of a table, or an anonymous table, in a box of this style: css-tables-3 §2.2.2.
+    pub fn of_table(inner: Inner, outer: Outer, around: &Style) -> BoxStyle {
+        BoxStyle {
+            outer,
+            inner,
+            is_anonymous: false,
+            table: Some(Arc::new(TableStyle {
+                lines: [0; 4],
+                is_fixed: false,
+                ..TableStyle::of(around, [LayoutUnit::ZERO; 4])
+            })),
+            source: Some(if inner == Inner::Table { 0 } else { 1 }),
+            ..BoxStyle::anonymous()
+        }
+    }
+
+    pub fn part(&self) -> Option<Part> {
+        match self.inner {
+            Inner::Part(part) => Some(part),
+            _ => None,
         }
     }
 
@@ -734,6 +872,7 @@ impl BoxStyle {
             skips: false,
             flex: None,
             grid: None,
+            table: None,
             item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
             source: Some(1),
@@ -944,7 +1083,14 @@ fn display_of(words: &[&str]) -> (Outer, Inner) {
             "inline-grid" | "inline-grid-lanes" => (outer, inner) = (Outer::Inline, Inner::Grid),
             "table" => inner = Inner::Table,
             "inline-table" => (outer, inner) = (Outer::Inline, Inner::Table),
-            word if word.starts_with("table-") => inner = Inner::Part,
+            "table-caption" => inner = Inner::Part(Part::Caption),
+            "table-column-group" => inner = Inner::Part(Part::Columns),
+            "table-column" => inner = Inner::Part(Part::Column),
+            "table-header-group" => inner = Inner::Part(Part::Head),
+            "table-row-group" => inner = Inner::Part(Part::Body),
+            "table-footer-group" => inner = Inner::Part(Part::Foot),
+            "table-row" => inner = Inner::Part(Part::Row),
+            "table-cell" => inner = Inner::Part(Part::Cell),
             "ruby" | "ruby-text" => (outer, inner) = (Outer::Inline, Inner::Flow),
             "math" | "block math" => inner = Inner::Other,
             _ => {}

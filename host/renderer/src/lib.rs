@@ -98,13 +98,20 @@ impl Renderer {
         self.peer.send(frame(message));
     }
 
-    /// Gives it a document whole, with what that finds, to run for as much work.
-    pub fn open(&mut self, document: Document, work: u32, opens: &Opens, body: &[u8]) {
+    /// Gives it a document whole, with what that finds, to run for as much work within so many bytes of memory.
+    pub fn open(
+        &mut self,
+        document: Document,
+        (work, memory): (u32, u64),
+        opens: &Opens,
+        body: &[u8],
+    ) {
         self.last = self.last.max(document.0);
         self.say(&ToRenderer::Commit {
             document,
             paths: self.paths.clone(),
             work,
+            memory,
         });
         self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
             document,

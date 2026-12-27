@@ -218,6 +218,8 @@ pub struct Web {
     pub cache_came: Machine,
     /// `cookie::read`.
     pub cookies_read: Machine,
+    /// `sensors::tells`.
+    pub senses: Machine,
     /// `browser::calls_back`.
     pub calls_back: Machine,
     /// `broadcast::brings`.
@@ -918,7 +920,7 @@ pub fn tables() -> Tables {
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
-    let refocus = machine(&mut tables, "refocus", 3, crate::focus::refocus);
+    let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
@@ -929,6 +931,7 @@ pub fn tables() -> Tables {
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
     let cookies_read = machine(&mut tables, "cookies_read", 1, crate::cookie::read);
+    let senses = machine(&mut tables, "senses", 0, crate::sensors::tells);
     let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
     let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
     let permission_asked = machine(
@@ -1143,6 +1146,7 @@ pub fn tables() -> Tables {
         seals,
         cache_came,
         cookies_read,
+        senses,
         calls_back,
         broadcast,
         permission_asked,

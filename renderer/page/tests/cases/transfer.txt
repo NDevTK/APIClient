@@ -1,0 +1,42 @@
+# Google Chrome for Testing 159.0.8154.112
+new ["none","none",[],[],[]]
+[object DataTransfer] [object DataTransferItemList] [object FileList] false true true true function false
+copy none none
+move none none
+link none none
+copyMove none none
+all none none
+uninitialized none none
+COPY none none
+x none none
+none none none
+ none none
+set ["none","none",["text/plain","text/uri-list","text/html","x-mine","a b",""],[["string","text/plain"],["string","text/uri-list"],["string","text/html"],["string","x-mine"],["string","a b"],["string",""]],[]]
+["one","one","https://a.b/c","# a comment\r\nhttps://a.b/c\r\nhttps://d.e/","<b>","","1","none","",""]
+again ["none","none",["text/uri-list","text/html","x-mine","a b","","text/plain"],[["string","text/uri-list"],["string","text/html"],["string","x-mine"],["string","a b"],["string",""],["string","text/plain"]],[]]
+two two
+false [object DataTransferItem] string text/uri-list null null undefined
+[object DataTransferItem] file text/plain true a.txt
+with a file ["none","none",["text/uri-list","text/html","x-mine","a b","","text/plain","Files"],[["string","text/uri-list"],["string","text/html"],["string","x-mine"],["string","a b"],["string",""],["string","text/plain"],["file","text/plain"]],["a.txt"]]
+true 1 7 null
+7 8 false
+[object DataTransferItem] TypeError: Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'. TypeError: Failed to execute 'add' on 'DataTransferItemList': 1 argument required, but only 0 present. text/uri-list,text/html,x-mine,a b,,text/plain,Text/Other,text/other,2,Files
+TypeError: Failed to execute 'setData' on 'DataTransfer': 2 arguments required, but only 1 present. TypeError: Failed to execute 'getData' on 'DataTransfer': 1 argument required, but only 0 present. undefined TypeError: Failed to execute 'remove' on 'DataTransferItemList': 1 argument required, but only 0 present. undefined TypeError: Failed to execute 'setDragImage' on 'DataTransfer': parameter 1 is not of type 'Element'. TypeError: Failed to construct 'DataTransfer': Please use the 'new' operator, this DOM object constructor cannot be called as a function. TypeError: Failed to construct 'DataTransferItem': Illegal constructor
+removed ["none","none",["text/html","x-mine","a b","","text/plain","Text/Other","text/other","2","Files"],[["string","text/html"],["string","x-mine"],["string","a b"],["string",""],["string","text/plain"],["file","text/plain"],["string","Text/Other"],["string","text/other"],["string","2"]],["a.txt"]]
+string text/uri-list
+cleared one ["none","none",["x-mine","a b","","text/plain","Text/Other","text/other","2","Files"],[["string","x-mine"],["string","a b"],["string",""],["string","text/plain"],["file","text/plain"],["string","Text/Other"],["string","text/other"],["string","2"]],["a.txt"]]
+cleared ["none","none",["Files"],[["file","text/plain"]],["a.txt"]]
+empty ["none","none",[],[],[]]
+undefined undefined TypeError: Failed to execute 'getAsString' on 'DataTransferItem': parameter 1 is not of type 'Function'.
+before
+2 c text/plain,Files false 3 0,1,2
+1 1 true
+[object DragEvent] true 3 true null TypeError: Failed to construct 'DragEvent': Failed to read the 'dataTransfer' property from 'DragEventInit': Failed to convert value to 'DataTransfer'. TypeError: Failed to construct 'DragEvent': 1 argument required, but only 0 present.
+[object ClipboardEvent] true false null
+paste text/plain,Files false
+NotSupportedError: Failed to execute 'add' on 'DataTransferItemList': An item already exists for type 'text/plain'. a [object DataTransferItem] text/plain,TEXT/plain a
+TEXT/plain
+1
+TypeError: Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'. TypeError: Illegal invocation undefined
+TEXT/plain,Files
+as a string later true

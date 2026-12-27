@@ -99,7 +99,7 @@ fn run(
     from: &Receiver<ToRenderer>,
     draw: Option<&Sender<Draws>>,
     files: &Arc<Files>,
-    most: usize,
+    most: u64,
 ) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
@@ -120,8 +120,10 @@ fn run(
                 document,
                 paths,
                 work,
+                memory,
             }) => {
-                let was = documents.insert(document, Document::new(paths, work, most));
+                let memory = most.min(memory) as usize;
+                let was = documents.insert(document, Document::new(paths, work, memory));
                 assert!(was.is_none(), "{document:?} was committed twice");
             }
             Some(ToRenderer::Opens {
@@ -144,9 +146,15 @@ fn run(
                     running.push_back(document);
                 }
             }
-            Some(ToRenderer::Solve { document, work, at }) => {
+            Some(ToRenderer::Solve {
+                document,
+                work,
+                memory,
+                at,
+            }) => {
+                let memory = most.min(memory) as usize;
                 let of = documents.get_mut(&document);
-                of.expect("it was committed").solve(work, at);
+                of.expect("it was committed").solve(work, memory, at);
                 running.push_back(document);
             }
             Some(ToRenderer::Input {
@@ -238,6 +246,7 @@ fn run(
                         waits,
                         at,
                         inputs: of.inputs,
+                        memory: renderer_solver::taken() as u64,
                     });
                 }
             }
@@ -278,7 +287,7 @@ fn main() {
         });
         is_up.recv().expect("the thread starts");
     }
-    let most = usize::try_from(locked.memory()).expect("a machine of 64 bits");
+    let most = locked.memory();
     locked.seal();
     run(&from, draw.as_ref(), &files, most)
 }

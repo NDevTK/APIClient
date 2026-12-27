@@ -63,6 +63,8 @@ struct Pool {
     chunks: [usize; WHOLE + 1],
     vacant: Vec<usize>,
     next: usize,
+    /// Bytes that the arena takes from the system at most.
+    ceiling: usize,
 }
 
 impl Pool {
@@ -70,32 +72,37 @@ impl Pool {
     fn taken(&self) -> usize {
         self.chunks.iter().sum::<usize>() * size_of::<Chunk>()
     }
+
+    /// How many of its bytes it leaves for the steps that run once it is short.
+    fn reserve(&self) -> usize {
+        LEAST.max(self.ceiling / 16)
+    }
 }
+
+/// The bytes that steps are left at the least.
+const LEAST: usize = LEFT * size_of::<Chunk>();
 
 pub struct Arena {
     chunks: Box<[AtomicPtr<Chunk>]>,
     pool: Mutex<Pool>,
-    /// Bytes it takes from the system at most, and how many of them it leaves for the steps that then run.
-    ceiling: usize,
-    reserve: usize,
     /// Bytes that `Held`s hold beside the units, which count against the ceiling like them.
     beside: AtomicUsize,
 }
 
 impl Arena {
     pub fn new(ceiling: usize) -> Arena {
-        let reserve = (LEFT * size_of::<Chunk>()).max(ceiling / 16);
         assert!(
-            reserve < ceiling,
-            "a heap needs a ceiling above {reserve} bytes"
+            LEAST < ceiling,
+            "a heap needs a ceiling above {LEAST} bytes"
         );
         // SAFETY: an `AtomicPtr` of zeros is a null pointer.
         let chunks = unsafe { Box::new_zeroed_slice(CHUNKS).assume_init() };
         let arena = Arena {
             chunks,
-            pool: Mutex::default(),
-            ceiling,
-            reserve,
+            pool: Mutex::new(Pool {
+                ceiling,
+                ..Pool::default()
+            }),
             beside: AtomicUsize::new(0),
         };
         let mut first = Vec::new();
@@ -219,11 +226,11 @@ impl Arena {
             let layout = Layout::new::<Chunk>();
             let taken = pool.taken() + layout.size() + self.beside.load(Relaxed);
             assert!(
-                taken <= self.ceiling,
+                taken <= pool.ceiling,
                 "a step made more than the {} bytes left to it: it has to rest sooner",
-                self.reserve
+                pool.reserve()
             );
-            short = taken + self.reserve > self.ceiling;
+            short = taken + pool.reserve() > pool.ceiling;
             // SAFETY: the layout is not empty, and zeros are a chunk of class 0, which is written before others see it.
             let chunk = unsafe {
                 let chunk = alloc_zeroed(layout).cast::<Chunk>();
@@ -250,12 +257,17 @@ impl Arena {
     pub fn has_room(&self) -> bool {
         let pool = self.pool();
         let free = pool.free[WHOLE].len() * cost(WHOLE);
-        pool.taken() + self.beside.load(Relaxed) + self.reserve <= self.ceiling + free
+        pool.taken() + self.beside.load(Relaxed) + pool.reserve() <= pool.ceiling + free
     }
 
     /// Bytes taken from the system for units.
     pub fn taken(&self) -> usize {
         self.pool().taken()
+    }
+
+    /// Has another ceiling from now on, which may be below what is taken: `has_room` says so, and nothing steps until worlds went.
+    pub fn limit(&self, ceiling: usize) {
+        self.pool().ceiling = ceiling.max(2 * LEAST);
     }
 
     /// Counts `more` bytes beside the units, and `less` no more.
