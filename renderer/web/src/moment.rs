@@ -7,7 +7,7 @@ const DAY: f64 = 86_400_000.0;
 const LAST: i64 = 275_760;
 
 /// The days from 1970 to a day of the proleptic Gregorian calendar.
-fn days(year: i64, month: i64, day: i64) -> i64 {
+pub fn days(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
     let of_era = year.rem_euclid(400);
@@ -16,7 +16,7 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The year, the month and the day so many days from 1970.
-fn date(days: i64) -> (i64, i64, i64) {
+pub fn date(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
     let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;

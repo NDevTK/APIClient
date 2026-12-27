@@ -1,5 +1,6 @@
 //! Calls between JavaScript and WebAssembly, and between instances: WebAssembly JavaScript Interface §5.6 "Exported Functions".
 
+use super::aggregate;
 use super::{Activation, Exception, Function, Global, Rest, run};
 use crate::builtins::{Native, Role, steps};
 use crate::bytes::Element;
@@ -12,7 +13,7 @@ use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{CONFIGURABLE, Name};
 use renderer_heap::{List, Mem, Record, Ref, Value};
-use renderer_wasm::{Heap, Signature, Type};
+use renderer_wasm::{Composite, Heap, Signature, Type, Types};
 
 /// The function that a script has for one of an instance.
 pub const NATIVE: Native =
@@ -82,10 +83,7 @@ pub fn shown(
     reference: Value,
 ) -> Value {
     match of {
-        Type::Ref(Heap::Func, _) if reference != Value::NULL => {
-            interpreter.function_for(mem, Function::at(reference))
-        }
-        Type::Ref(..) => reference,
+        Type::Ref(..) => aggregate::shown(interpreter, mem, reference),
         _ => element(of).value(mem, number),
     }
 }
@@ -119,51 +117,61 @@ impl Into {
 }
 
 /// §5.6 ToWebAssemblyValue ( v, type ) for a type that is a reference, or V8's words for why the value is none.
-pub fn reference(mem: &Mem, of: Type, v: Value) -> Result<Value, &'static str> {
+pub fn reference(mem: &Mem, types: &Types, of: Type, v: Value) -> Result<Value, &'static str> {
     let Type::Ref(heap, may_be_null) = of else {
         unreachable!("a number is no reference");
     };
     if v == Value::NULL && may_be_null && of.is_open() {
         return Ok(v);
     }
-    // §2.3.4 "Heap Types", i31: an integer of 31 bits, and here the number that a script has for it.
-    let small = v
-        .as_number()
-        .filter(|n| *n == n.trunc() && n.to_bits() != (-0.0_f64).to_bits());
-    let small = small.filter(|n| (-1_073_741_824.0..1_073_741_824.0).contains(n));
-    let small = small.map(|n| Value::int(n as i32));
-    match heap {
-        Heap::Extern | Heap::Any if v == Value::NULL => Err("null is not allowed for a non-nullable type"),
-        Heap::Extern => Ok(v),
-        Heap::Any => Ok(small.unwrap_or(v)),
-        Heap::Eq => small.ok_or(
-            "eqref object must be null (if nullable), or a wasm i31 object, or a Number that fits in i31ref range",
-        ),
-        Heap::I31 => small.ok_or(
-            "i31ref object must be null (if nullable) or a wasm i31 object or a Number that fits in i31ref range",
-        ),
-        Heap::Func => exported(mem, v)
-            .map(Function::value)
-            .ok_or("function-typed object must be null (if nullable) or a Wasm function object"),
-        Heap::Struct => Err("structref object must be null (if nullable) or a wasm struct"),
-        Heap::Array => Err("arrayref object must be null (if nullable) or a wasm array"),
+    // What stands for the object of a script's in WebAssembly: a function, a structure or an array.
+    let behind = aggregate::behind(mem, v);
+    let is_function = matches!(heap, Heap::Func | Heap::NoFunc)
+        || matches!(heap, Heap::Of(number) if matches!(types.kind(number), Composite::Func(_)));
+    let made = match heap {
+        _ if is_function => exported(mem, v).map(Function::value),
+        Heap::Extern | Heap::Any if v == Value::NULL => {
+            return Err("null is not allowed for a non-nullable type");
+        }
+        Heap::Extern => return Ok(behind.unwrap_or(v)),
+        Heap::Any => return Ok(aggregate::small(v).or(behind).unwrap_or(v)),
         // No script has a value of theirs, null neither.
-        Heap::Exn if v == Value::NULL && may_be_null => Err("invalid type (ref null exn)"),
-        Heap::Exn => Err("invalid type (ref exn)"),
-        Heap::NoExn if v == Value::NULL && may_be_null => Err("invalid type (ref null noexn)"),
-        Heap::NoExn => Err("invalid type (ref noexn)"),
-        Heap::NoFunc | Heap::NoExtern | Heap::None => Err("only null allowed for null types"),
+        Heap::Exn if v == Value::NULL && may_be_null => return Err("invalid type (ref null exn)"),
+        Heap::Exn => return Err("invalid type (ref exn)"),
+        Heap::NoExn if v == Value::NULL && may_be_null => {
+            return Err("invalid type (ref null noexn)");
+        }
+        Heap::NoExn => return Err("invalid type (ref noexn)"),
+        _ => aggregate::small(v).or(behind),
+    };
+    let wants = Type::Ref(heap, false);
+    if let Some(made) = made.filter(|made| aggregate::tests(mem, types, *made, wants)) {
+        return Ok(made);
     }
+    Err(match heap {
+        Heap::Eq => {
+            "eqref object must be null (if nullable), or a wasm i31 object, or a Number that fits in i31ref range"
+        }
+        Heap::I31 => {
+            "i31ref object must be null (if nullable) or a wasm i31 object or a Number that fits in i31ref range"
+        }
+        Heap::Func => "function-typed object must be null (if nullable) or a Wasm function object",
+        Heap::Struct => "structref object must be null (if nullable) or a wasm struct",
+        Heap::Array => "arrayref object must be null (if nullable) or a wasm array",
+        Heap::NoFunc | Heap::NoExtern | Heap::None => "only null allowed for null types",
+        _ if is_function => "assigned exported function has to be a subtype of the expected type",
+        _ => "object is not a subtype of expected type",
+    })
 }
 
 /// §5.6 ToWebAssemblyValue where that needs no code of the page. Whether it does not.
-fn gives(mem: &mut Mem, into: Into, of: Type, v: Value) -> bool {
+fn gives(mem: &mut Mem, types: &Types, into: Into, of: Type, v: Value) -> bool {
     match of {
         Type::I32 | Type::F32 | Type::F64 if v.as_number().is_some() => {
             let bits = element(of).bits(mem, v);
             into.number(mem, bits);
         }
-        Type::Ref(..) => match reference(mem, of, v) {
+        Type::Ref(..) => match reference(mem, types, of, v) {
             Ok(v) => into.reference(mem, v),
             Err(_) => return false,
         },
@@ -174,7 +182,7 @@ fn gives(mem: &mut Mem, into: Into, of: Type, v: Value) -> bool {
 
 /// The machine that does the rest of it: the value, the number of the type, and what it goes into with the register.
 pub fn give(s: &mut Step<'_, '_>) -> Next {
-    let of = Type::of_number(s.at(B).as_int().expect("a type's number") as u16);
+    let of = Type::of_number(s.at(B).as_int().expect("a type's number") as u32);
     let holder = s.at(C);
     let kind = holder.as_handle::<{ tag::STATE }, Global>();
     let kind = s
@@ -197,7 +205,7 @@ pub fn give(s: &mut Step<'_, '_>) -> Next {
         let bits = element(of).bits(s.mem, v);
         into.number(s.mem, bits);
     } else {
-        let is_done = gives(s.mem, into, of, v);
+        let is_done = gives(s.mem, &s.interpreter.store.wasm.types, into, of, v);
         debug_assert!(is_done, "a value of the type");
     }
     Next::Return(Value::UNDEFINED)
@@ -205,10 +213,10 @@ pub fn give(s: &mut Step<'_, '_>) -> Next {
 
 /// Puts a value there, and goes on at the stage.
 pub fn give_to(s: &mut Step<'_, '_>, v: Value, of: Type, into: Into, then: i32) -> Next {
-    if gives(s.mem, into, of, v) {
+    if gives(s.mem, &s.interpreter.store.wasm.types, into, of, v) {
         return s.to(then);
     }
-    let of = Value::int(of.number().into());
+    let of = Value::int(of.number() as i32);
     let (holder, at) = match into {
         Into::Register(r, at) => (Activation::value(r), Value::int(at as i32)),
         Into::Global(r) => (Global::value(r), Value::HOLE),
@@ -477,7 +485,7 @@ fn called(s: &mut Step<'_, '_>) -> Next {
         for (i, (of, at)) in params {
             let into = Into::Register(Activation::at(s.frame[OWN]), at);
             let v = s.argument(i);
-            if !gives(s.mem, into, of, v) {
+            if !gives(s.mem, &store.wasm.types, into, of, v) {
                 return give_to(s, v, of, into, i as i32 + 1);
             }
         }
