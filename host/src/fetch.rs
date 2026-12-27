@@ -16,14 +16,17 @@ use url::Url;
 
 use apiclient_check::dfail;
 use apiclient_messages::Credentials;
+use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
 use apiclient_net::{
     CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
     request_priority_to_string,
 };
+use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
 use apiclient_view::endpoint::Outcome as ObservedOutcome;
 use apiclient_zone::chrome_request::{
-    CacheMode, Composed, Composition, PreflightComposition, compose, compose_preflight,
+    CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
+    compose, compose_preflight, compose_websocket,
 };
 use apiclient_zone::cors::{
     cors_check, has_unsafe_request_header, safelisted_method, unsafe_request_header_names,
@@ -234,12 +237,18 @@ fn nosniff(headers: &[Header]) -> bool {
 
 /// The site a cookie's same-site question compares (HTML §7.1.1.1 Sites' obtain a site, schemeful) of a URL a
 /// request is sent to: the scheme and the host's registrable domain, or the host where it has none. URL §3.2
-/// gives only a domain a public suffix, so an IP address is its own registrable-domain-less host.
+/// gives only a domain a public suffix, so an IP address is its own registrable-domain-less host. A WebSocket's is that of the
+/// address with the HTTP scheme, as net::SchemefulSite::ConvertWebSocketToHttp has it.
 pub fn site_of_url(u: &Url) -> String {
     let host = site_host(u).unwrap_or_else(|| {
         panic!("the site of {u}, which has no host, was asked; a client's site is its origin's")
     });
-    format!("{}://{host}", u.scheme())
+    let scheme = match u.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        scheme => scheme,
+    };
+    format!("{scheme}://{host}")
 }
 
 /// That site's host, whatever the scheme; None for a URL that has none.
@@ -750,6 +759,27 @@ impl Fetch {
         }
     }
 
+    fn is_websocket(&self) -> bool {
+        self.r.mode == Mode::Websocket
+    }
+
+    /// The handshake of a WebSocket, whose subprotocols are the one field that is the page's.
+    fn handshake(&self, cookie: Option<&[u8]>) -> Composed {
+        let h = self.hop();
+        let origin = h.origin_header.as_deref();
+        let headers = compose_websocket(&WebSocketComposition {
+            origin: origin.expect("a document opens a WebSocket"),
+            cookie,
+            protocols: h.pairs.first().map(|(_, value)| &value[..]),
+        });
+        Composed {
+            headers,
+            // Chrome's of a WebSocket, which no frame of HTTP/2 states.
+            priority: RequestPriority::Lowest,
+            priority_incremental: false,
+        }
+    }
+
     /// The act of the hop's actual request.
     fn act(&self) -> Act {
         let composed = self.composed(None, &[]);
@@ -808,6 +838,9 @@ impl Fetch {
     }
 
     fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
+        if self.is_websocket() {
+            return self.handshake(cookie);
+        }
         let h = self.hop();
         compose(&Composition {
             url: h.current.as_str(),
@@ -902,6 +935,9 @@ pub struct ZoneFetch {
     leaves: Leaves,
     /// Fetches that ended since `take_finished`.
     finished: Vec<(FetchId, Outcome)>,
+    /// The WebSockets that were asked for and not answered, by the network process's id, and those not told by `take_sockets` yet.
+    handshakes: HashMap<u64, (Fetch, Vec<String>)>,
+    sockets: Vec<(FetchId, u64)>,
 }
 
 impl ZoneFetch {
@@ -930,6 +966,8 @@ impl ZoneFetch {
             early_next: 0,
             leaves: Leaves::Every,
             finished: Vec::new(),
+            handshakes: HashMap::new(),
+            sockets: Vec::new(),
         }
     }
 
@@ -950,7 +988,11 @@ impl ZoneFetch {
             self.finished.push((id, Outcome::NetworkError { why }));
             return id;
         };
-        if !matches!(first.scheme(), "http" | "https") {
+        let is_served = match r.mode {
+            Mode::Websocket => matches!(first.scheme(), "ws" | "wss"),
+            _ => matches!(first.scheme(), "http" | "https"),
+        };
+        if !is_served {
             dfail!(&format!(
                 "a request to a `{}:` URL reached the zone, which has no Fetch §4.3 scheme fetch for it; build that \
                  scheme's fetch",
@@ -1023,6 +1065,53 @@ impl ZoneFetch {
     /// The fetches that ended since the last call, each with its outcome, in the order they ended.
     pub fn take_finished(&mut self) -> Vec<(FetchId, Outcome)> {
         std::mem::take(&mut self.finished)
+    }
+
+    /// The WebSockets whose handshakes left since the last call, each with the network process's id, which stand for the outcomes of
+    /// their fetches. `on_socket` is told of each what comes of it.
+    pub fn take_sockets(&mut self) -> Vec<(FetchId, u64)> {
+        std::mem::take(&mut self.sockets)
+    }
+
+    /// This came of a WebSocket: the answer to its handshake is recorded as any other, with the cookies that it sets.
+    pub fn on_socket(&mut self, id: u64, event: &FromSocket) {
+        let Some((f, cookies)) = self.handshakes.remove(&id) else {
+            return;
+        };
+        let outcome = match event {
+            FromSocket::Opened { cookies: set, .. } => {
+                for cookie in set {
+                    self.receive_cookie(f.hop(), cookie);
+                }
+                ObservedOutcome::Answered {
+                    status: 101,
+                    from_cache: false,
+                    mime: String::new(),
+                }
+            }
+            FromSocket::Failed { message } => ObservedOutcome::NetworkError(message.clone()),
+            event => unreachable!("{event:?} of a WebSocket that did not open"),
+        };
+        self.passive.push(passive_send(&f, cookies, outcome));
+    }
+
+    /// The page is gone, or wants the WebSocket no more.
+    pub fn drop_socket(&mut self, net: &mut NetProcess, id: u64) {
+        if let Some((f, cookies)) = self.handshakes.remove(&id) {
+            let why = ObservedOutcome::NetworkError("the page gave it up".to_owned());
+            self.passive.push(passive_send(&f, cookies, why));
+        }
+        net.drop_socket(id);
+    }
+
+    /// Fetch §4.7 HTTP-network fetch: a `Set-Cookie` of the reply to a request that included credentials.
+    fn receive_cookie(&mut self, h: &Hop, cookie: &[u8]) {
+        let source = Source::Http {
+            same_site: h.same_site,
+            top_level_navigation: h.top_level_navigation,
+        };
+        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
+        let _ignored = self.jar.receive(jar_uri(&h.current), cookie, source, now());
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
@@ -1493,6 +1582,9 @@ impl ZoneFetch {
             let names = self.fetches[&id].cookie_names(&mut self.jar);
             x.cookies = names.iter().map(|n| isomorphic(n)).collect();
         }
+        if self.fetches[&id].is_websocket() {
+            return self.open_socket(net, id, leg, x);
+        }
         // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
         // A preflight's act is its request, since it includes none.
         let wire = |zone: &mut ZoneFetch, validators: &[Field]| -> Request {
@@ -1559,6 +1651,47 @@ impl ZoneFetch {
                 };
                 self.issue(net, id, leg, x, sent, Some(cached));
             }
+        }
+    }
+
+    /// WebSockets Standard §3.1 "establish a WebSocket connection": the handshake leaves, and its fetch is over.
+    fn open_socket(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
+        assert!(
+            x.answerer == Answerer::Person,
+            "no setting permits a WebSocket's origin (egress_url.rs's widenable), so the visit alone opens one"
+        );
+        let f = &self.fetches[&id];
+        let cookie = f.send_cookie(&mut self.jar);
+        let fields = f.actual_fields(cookie.as_deref(), &[]);
+        let is_protocols = |h: &Header| h.name.eq_ignore_ascii_case(SUBPROTOCOLS.as_bytes());
+        let (protocols, headers): (Vec<_>, Vec<_>) = fields.into_iter().partition(is_protocols);
+        let text = |h: &Header| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value));
+        let listed: Vec<String> = headers.iter().chain(&protocols).map(text).collect();
+        let privacy_mode = privacy_mode(x.act.credentialed);
+        let url = x.act.request.url.clone();
+        eprintln!(
+            "[host] @SOCKET {}",
+            json_object!("url": &url, "privacy_mode": format!("{privacy_mode:?}"), "headers": listed)
+        );
+        let protocols = protocols.iter().flat_map(|h| {
+            let all = isomorphic(&h.value);
+            all.split(", ").map(str::to_owned).collect::<Vec<_>>()
+        });
+        let open = OpenSocket {
+            partition: x.partition.clone(),
+            privacy_mode,
+            url,
+            headers,
+            protocols: protocols.collect(),
+            proxy: None,
+        };
+        match net.open_socket(open, CredentialState::Credentialed) {
+            Ok(socket) => {
+                let f = self.fetches.remove(&id).expect("just seen");
+                self.handshakes.insert(socket, (f, x.cookies));
+                self.sockets.push((id, socket));
+            }
+            Err(why) => self.failed(net, id, leg, x, None, SendError::Network(why)),
         }
     }
 
@@ -1788,6 +1921,8 @@ impl ZoneFetch {
         let serialized_origin = fetch_metadata::serialize_request_origin(&md_request, &site_fn);
         let origin_header = if r.client.is_none() {
             None
+        } else if r.mode == Mode::Websocket {
+            Some(serialized_origin.clone())
         } else {
             request_origin_header(
                 &serialized_origin,
@@ -1824,7 +1959,11 @@ impl ZoneFetch {
         let mut wire = current.clone();
         wire.set_fragment(None);
         let partition = f.top_level.clone().unwrap_or_else(|| site_of_url(&current));
-        let key = cache_key(r, &f.request_origin, &wire, &partition);
+        // No cache answers a WebSocket.
+        let key = match r.mode {
+            Mode::Websocket => None,
+            _ => cache_key(r, &f.request_origin, &wire, &partition),
+        };
         // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
         // CORS-safelisted one needs no entry unless the use-CORS-preflight flag is set) and every CORS-unsafe
         // request-header name.
@@ -1991,16 +2130,7 @@ impl ZoneFetch {
                 .iter()
                 .filter(|c| c.name.eq_ignore_ascii_case(b"set-cookie"))
             {
-                // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-                let _ignored = self.jar.receive(
-                    jar_uri(&h.current),
-                    &c.value,
-                    Source::Http {
-                        same_site: h.same_site,
-                        top_level_navigation: h.top_level_navigation,
-                    },
-                    now(),
-                );
+                self.receive_cookie(&h, &c.value);
             }
         }
         let current = &h.current;

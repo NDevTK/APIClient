@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use apiclient_messages::{Credentials, Destination, Filter, Mode, Redirect};
 use apiclient_renderer::{Answer, Asked, Reply};
-use apiclient_zone::chrome_request::CacheMode;
+use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
@@ -50,7 +50,14 @@ pub fn request(
     {
         return Err(format!("the method {:?}", asked.method));
     }
-    for (name, value) in &asked.headers {
+    let is_socket = asked.destination == Destination::Socket;
+    if is_socket && !is_handshake(asked) {
+        return Err(format!(
+            "the socket {:?} with {:?}",
+            asked.address, asked.headers
+        ));
+    }
+    for (name, value) in asked.headers.iter().filter(|_| !is_socket) {
         if !is_token(name.as_bytes()) || !is_value(value) {
             return Err(format!("the header {name:?}"));
         }
@@ -80,6 +87,7 @@ pub fn request(
             Mode::Cors => fetch_metadata::Mode::Cors,
             // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
             Mode::Navigate => fetch_metadata::Mode::SameOrigin,
+            Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
         credentials: asked.credentials.clone(),
         referrer: Some(sheet.map_or(&document.url, |sheet| &sheet.address).clone()),
@@ -124,6 +132,23 @@ pub fn request(
         is_prefetch: asked.is_prefetch,
         keepalive: false,
     })
+}
+
+/// WebSockets Standard §3.1 "establish a WebSocket connection": whether it asks for what a page can ask for, by the address of a socket and
+/// no field but the subprotocols.
+fn is_handshake(asked: &Asked) -> bool {
+    let is_list = |value: &[u8]| {
+        let mut names = value.split(|byte| *byte == b',');
+        names.all(|name| is_token(name.trim_ascii_start()))
+    };
+    let is_its = match &asked.headers[..] {
+        [] => true,
+        [(name, value)] => name == SUBPROTOCOLS && is_list(value),
+        _ => false,
+    };
+    let url = Url::parse(&asked.address, None);
+    let is_served = url.is_some_and(|url| matches!(url.scheme(), "ws" | "wss"));
+    is_its && is_served && asked.method == "GET" && asked.body.is_none()
 }
 
 /// Whether it asks for the document of a frame that is none for the renderer of this page: it is of another origin, or of one that is no
@@ -178,6 +203,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Frame => To::IFrame,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
+        Destination::Socket => To::None,
     }
 }
 

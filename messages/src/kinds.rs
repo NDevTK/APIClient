@@ -7,6 +7,7 @@ use crate::picture::{Area, Frame};
 use crate::requests::{
     Cache, Credentials, Destination, End, Filter, FrameOf, Mode, Redirect, Request, Way,
 };
+use crate::sockets::{Hears, Says};
 use crate::visit::Input;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -128,6 +129,9 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 15,
+        /// This came of the socket that the request opened, so many milliseconds behind the asking. The renderer of all paths is told what
+        /// the visit's socket brought, but for `Read`.
+        Socket { request: Request, took: u32, hears: Hears, } = 16,
     }
 }
 
@@ -232,6 +236,8 @@ choice! {
         } = 11,
         /// No frame of the visit shows any more what this request led to in another renderer.
         FrameGone { document: Document, request: Request, } = 12,
+        /// The visit does this with the socket that the request opens.
+        Socket { request: Request, says: Says, } = 13,
     }
 }
 

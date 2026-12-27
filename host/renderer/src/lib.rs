@@ -4,6 +4,7 @@
 
 mod conversation;
 mod requests;
+mod sockets;
 
 pub use conversation::{Broken, Conversation, Heard};
 pub use requests::{Answer, Asked, Reply};

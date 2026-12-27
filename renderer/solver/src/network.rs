@@ -528,14 +528,19 @@ impl Explorer<'_> {
         next
     }
 
-    /// Whether the request at this place may have an answer yet.
+    /// Whether the request at this place may have an answer yet that a path's clock waits for. One that opened a socket holds none.
     fn awaits_at(&self, entry: u32) -> bool {
         let of = &self.network.entries[entry as usize];
         of.came.is_none() && of.heard.is_empty()
     }
 
+    /// Whether anything may come yet of one of them.
     pub(crate) fn awaits_of(&self, of: &Requests) -> bool {
-        of.open.iter().any(|open| self.awaits_at(open.entry))
+        let mut entries = of
+            .open
+            .iter()
+            .map(|open| &self.network.entries[open.entry as usize]);
+        entries.any(|of| of.came.is_none() && of.heard.last().is_none_or(|last| !last.0.is_last()))
     }
 
     pub(crate) fn give_answer(&mut self, here: &mut Here, given: Given) {

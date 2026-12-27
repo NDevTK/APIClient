@@ -69,7 +69,9 @@ impl Asking {
         };
         let count = bytes.unwrap_or(0) as usize;
         let is_frames = destination == Destination::Frame;
-        let is_one = is_frames == frame.is_some() && is_frames == (mode == Mode::Navigate);
+        let is_one = is_frames == frame.is_some()
+            && is_frames == (mode == Mode::Navigate)
+            && (destination == Destination::Socket) == (mode == Mode::WebSocket);
         if count > Request::BODY || !is_one {
             return Err(Broken::Request(request));
         }
