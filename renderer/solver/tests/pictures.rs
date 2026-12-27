@@ -1,6 +1,6 @@
 //! The visit has its picture while its scripts run, between two of its tasks.
 
-use renderer_faces::{Ask, Font, Shared};
+use renderer_faces::{Ask, FaceTable, Font, Shared};
 use renderer_solver::{Explorer, Visit, Waits};
 
 /// It makes one box higher in each of so many tasks, none of which waits for another.
@@ -18,6 +18,17 @@ port2.postMessage(0);
 const AHEM: &[u8] = include_bytes!("../../layout/tests/Ahem.ttf");
 
 /// The machine has one font.
+fn answer(table: &mut FaceTable, ask: &Ask) {
+    const OWN: Font = Font {
+        file: 0,
+        instance: 0,
+    };
+    match ask {
+        Ask::Question(number, _) => table.answered(*number, Some(OWN)),
+        Ask::File(file) => table.came(*file, AHEM, true),
+    }
+}
+
 fn answers(faces: &Shared) {
     let mut table = faces.table();
     loop {
@@ -25,18 +36,7 @@ fn answers(faces: &Shared) {
         if asks.is_empty() {
             return;
         }
-        for ask in asks {
-            match ask {
-                Ask::Question(number, _) => table.answered(
-                    number,
-                    Some(Font {
-                        file: 0,
-                        instance: 0,
-                    }),
-                ),
-                Ask::File(file) => table.came(file, AHEM, true),
-            }
-        }
+        asks.iter().for_each(|ask| answer(&mut table, ask));
     }
 }
 
@@ -57,4 +57,37 @@ fn a_page_that_never_rests_is_painted_between_its_tasks() {
         page.hears();
     }
     assert!((3..150).contains(&before), "{before} pictures");
+}
+
+/// A picture rests while it is made, and a font that it saw missing in its first text comes before it has looked at the last one.
+#[test]
+fn a_font_that_comes_while_a_picture_is_made_is_not_missed() {
+    let store = renderer_page::store();
+    let page = "<!doctype html>".to_owned()
+        + &"<p>A text in lines.".repeat(1000)
+        + "<script>const p = document.createElement('p');
+p.style.cssText = 'font-family: Other; height: 77777px'; p.append('new'); document.body.prepend(p);</script>";
+    let mut page = Explorer::new(&store, &page, &Visit::of(&[]));
+    let faces = Shared::default();
+    page.measures_with(Box::new(faces.clone()));
+    page.paints_with(faces.clone());
+    let mut height = 0;
+    loop {
+        let waits = page.turn(10_000);
+        if let Some((_, picture)) = page.paint(100) {
+            height = picture.size[1];
+        }
+        let asks = faces.table().asks();
+        if asks.is_empty() && !matches!(waits, Waits::New) && !page.is_painting() {
+            break;
+        }
+        for ask in asks {
+            answer(&mut faces.table(), &ask);
+            page.hears();
+        }
+    }
+    assert!(
+        height > 77_777,
+        "nothing comes any more, and the last picture is {height} pixels high"
+    );
 }
