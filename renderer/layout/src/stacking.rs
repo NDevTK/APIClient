@@ -59,16 +59,39 @@ const CHANGES: [&str; 11] = [
     "-webkit-transform",
 ];
 
-fn will_stack(store: &Store, style: &Style) -> bool {
+/// Whether `will-change` names one that `is` one of these.
+fn will_change(store: &Store, style: &Style, is: impl Fn(&str) -> bool) -> bool {
     let named = |item: &Item| match item {
-        Item::Ident(name) => {
-            let name = store.text(*name).to_string();
-            let is = |of: &str| name.eq_ignore_ascii_case(of);
-            PLAIN.iter().any(|(of, _)| is(of)) || CHANGES.iter().any(|of| is(of))
-        }
+        Item::Ident(name) => is(&store.text(*name).to_string().to_ascii_lowercase()),
         _ => false,
     };
     style.named("will-change").items().iter().any(named)
+}
+
+fn will_stack(store: &Store, style: &Style) -> bool {
+    let is = |name: &str| PLAIN.iter().any(|(of, _)| *of == name) || CHANGES.contains(&name);
+    will_change(store, style, is)
+}
+
+/// Whether an inline box is painted by itself and not as a part of its lines: CSS 2 §9.9.1, with what else has it in Chrome 159. No
+/// transform and no containment applies to one, so what makes a stacking context by these alone makes none here.
+pub fn is_apart(store: &Store, style: &Style, position: Position) -> bool {
+    const APART: [&str; 7] = [
+        "backdrop-filter",
+        "clip-path",
+        "filter",
+        "isolation",
+        "mask-image",
+        "mix-blend-mode",
+        "view-transition-name",
+    ];
+    let own = PLAIN.iter().filter(|(name, _)| APART.contains(name));
+    let mut own = own.map(|(name, none)| !is(style.named(name), none));
+    let will = |name: &str| matches!(name, "opacity" | "filter" | "backdrop-filter");
+    position != Position::Static
+        || opacity(style) < 1.0
+        || own.any(|is_one| is_one)
+        || will_change(store, style, will)
 }
 
 /// css-contain-2 §3.3 Layout Containment and §3.4 Paint Containment.

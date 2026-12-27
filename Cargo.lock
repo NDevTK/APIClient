@@ -83,6 +83,7 @@ dependencies = [
  "mime_sniff",
  "public_suffix",
  "raster",
+ "unicode",
  "url",
 ]
 

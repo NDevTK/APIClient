@@ -4,6 +4,7 @@
 use raster::path::{Path, Point, Rect};
 
 use crate::lettering::{Sheet, Type, plain};
+use crate::page_view::Place;
 use crate::record_row::counted;
 use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown};
 use crate::text_edit::TextEdit;
@@ -21,9 +22,39 @@ const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
 const TAB_WIDTH: f32 = 260.0;
 
+/// The size of a title's letters, and how far they are from the left and the right side of the tab, in logical pixels.
+const TITLE: f32 = 12.5;
+const BESIDE: [f32; 2] = [32.0, 12.0];
+/// How far a tab is below the window's upper edge.
+const ABOVE: f32 = 6.0;
+
 /// How high both are together, in window pixels.
 pub fn height(scale: f64) -> u32 {
     (f64::from(STRIP_HEIGHT + BAR_HEIGHT) * scale).round() as u32
+}
+
+/// The left and the right side of the tab in a window so wide, in logical pixels.
+fn tab(width: f32) -> [f32; 2] {
+    [8.0, (8.0 + TAB_WIDTH).min(width - 8.0)]
+}
+
+/// Where the title stands in a window so many pixels wide.
+pub fn title(width: u32, scale: f64) -> Place {
+    let [left, right] = tab((f64::from(width) / scale) as f32);
+    let px = |of: f32| (f64::from(of) * scale).round().max(0.0) as u32;
+    let sides = [px(left + BESIDE[0]), px(right - BESIDE[1])];
+    let heights = [px(ABOVE), px(STRIP_HEIGHT)];
+    Place {
+        left: sides[0],
+        top: heights[0],
+        width: sides[1].saturating_sub(sides[0]),
+        height: heights[1] - heights[0],
+    }
+}
+
+/// How large a title's letters are, in window pixels.
+pub fn letters(scale: f64) -> f32 {
+    TITLE * scale as f32
 }
 
 /// Where an act on them asks something, the last one uppermost.
@@ -98,23 +129,25 @@ impl Bar<'_> {
 
     /// The page's title, or its address where it has none, behind a mark while a document is on its way.
     fn tab(&mut self, shown: &Shown, right: f32) {
-        let (left, to) = (8.0, (8.0 + TAB_WIDTH).min(right - 8.0));
-        let area = self.area([left, 6.0, to, STRIP_HEIGHT]);
+        let [left, to] = tab(right);
+        let area = self.area([left, ABOVE, to, STRIP_HEIGHT]);
         let radius = 9.0 * self.scale;
         self.sheet.fill_round(area, [radius, 0.0], PAPER);
-        let middle = (6.0 + STRIP_HEIGHT) / 2.0;
+        let middle = (ABOVE + STRIP_HEIGHT) / 2.0;
         match shown.loading {
             true => self.turning([left + 18.0, middle], 5.5, BLUE),
             false => self.leaf([left + 18.0, middle]),
         }
         let title = match shown.title.trim() {
+            _ if shown.is_title_apart => return,
             "" => &shown.address,
             title => title,
         };
-        let own = self.of(12.5);
-        let title = own.cut(title, (to - left - 32.0 - 12.0).max(0.0) * self.scale);
+        let own = self.of(TITLE);
+        let room = to - left - BESIDE[0] - BESIDE[1];
+        let title = own.cut(title, room.max(0.0) * self.scale);
         let at = [
-            (left + 32.0) * self.scale,
+            (left + BESIDE[0]) * self.scale,
             own.baseline(area.top, area.bottom),
         ];
         self.sheet.text(own, at, &title, INK);

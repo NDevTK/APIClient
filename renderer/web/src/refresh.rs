@@ -133,7 +133,7 @@ pub fn refresh(s: &mut Step<'_, '_>) -> Next {
         replaces: true,
         ..Aim::default()
     };
-    history::follow(s, to, aim)
+    history::follow(s, to, aim, (Value::NULL, false))
 }
 
 /// Whether the element is a meta of HTML.

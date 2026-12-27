@@ -5,7 +5,7 @@
 //! each time, and no fact says that none leads there.
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
-use crate::act::Next;
+use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
@@ -271,8 +271,8 @@ const ACTS: [&str; 34] = [
     "wheel",
 ];
 
-/// How many turns the visit has for one of all other paths until its page is loaded: docs/scheduler-policy.md.
-const BEFORE_LOAD: u32 = 15;
+/// How many turns the visit has for one of all other paths until its page stands: docs/scheduler-policy.md.
+const BEFORE_IT_STANDS: u32 = 15;
 
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
@@ -350,14 +350,17 @@ pub struct Explorer<'s> {
     is_short: bool,
     /// The page before its first step.
     first: Option<Root>,
-    /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has every second one, and more
-    /// before its page is loaded: who opened the page waits for it, and a script of it that never ends holds no other path.
+    /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has a share of them, which
+    /// docs/scheduler-policy.md states: a script of it that never ends holds no other path.
     pub(crate) visit: Option<Box<Waiting>>,
     had_visit: bool,
     /// How many turns in a row it had.
     visits: u32,
-    /// Whether the visit's page was loaded.
-    is_loaded: bool,
+    /// How many turns others had since, and how much work the visit had done when it last came to code or to a request that no path had.
+    others: u64,
+    brought: u64,
+    /// Whether somebody could do something on the visit's page once it was loaded.
+    pub(crate) has_stood: bool,
     spent: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
@@ -367,6 +370,8 @@ pub struct Explorer<'s> {
     pub(crate) has_clicked: bool,
     /// The elements that do something where they are clicked and that nobody can click.
     pub(crate) unreached: BTreeSet<String>,
+    /// Those that somebody can, on some path.
+    pub(crate) reached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
@@ -452,13 +457,16 @@ impl<'s> Explorer<'s> {
             visit: Some(first.into()),
             had_visit: false,
             visits: 0,
-            is_loaded: false,
+            others: 0,
+            brought: 0,
+            has_stood: false,
             spent: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
             has_posted: false,
             has_clicked: false,
             unreached: BTreeSet::new(),
+            reached: BTreeSet::new(),
             outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
@@ -529,7 +537,7 @@ impl<'s> Explorer<'s> {
             }
         });
         let events: BTreeSet<String> = events.collect();
-        let unreached = self.unreached.iter().map(|on| {
+        let unreached = self.unreached.difference(&self.reached).map(|on| {
             format!("a click does something at {on}, and neither a pointer nor the keys come to it")
         });
         sinks.chain(events).chain(unreached).collect()
@@ -586,10 +594,19 @@ impl<'s> Explorer<'s> {
             return Waits::Full;
         }
         let mut work = Work::new(quantum);
-        let most = if self.is_loaded { 1 } else { BEFORE_LOAD };
-        let goes_on = self.visits < most || self.queue.is_empty();
-        self.had_visit = self.visit.is_some() && goes_on;
-        self.visits = if self.had_visit { self.visits + 1 } else { 0 };
+        let is_due = match self.has_stood {
+            false => self.visits < BEFORE_IT_STANDS,
+            // The longer it brought nothing new, by the work that it did until then, the more turns the others have for one of it.
+            true => {
+                let done = self.visit.as_ref().map_or(0, |of| of.stand.way.work);
+                self.others > (done - self.brought.min(done)) / self.brought.max(1)
+            }
+        };
+        self.had_visit = self.visit.is_some() && (is_due || self.queue.is_empty());
+        (self.visits, self.others) = match self.had_visit {
+            true => (self.visits + 1, 0),
+            false => (0, self.others + 1),
+        };
         let next = match self.had_visit {
             true => self.visit.take().map(Item::World),
             false => self.queue.take(),
@@ -906,17 +923,13 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Waits { time, .. } => {
-                    let is_lost = match self.waits(&mut here, time) {
-                        Then::Rests(..) => true,
-                        Then::Gives => false,
-                        Then::Goes => match self.acts(&mut here, false) {
-                            Next::Done => false,
-                            Next::Lost => true,
-                            Next::Nothing => {
-                                here.way.stood += 1;
-                                false
-                            }
-                        },
+                    let is_lost = match self.acts(&mut here, false) {
+                        Next::Done => false,
+                        Next::Lost => true,
+                        Next::Nothing => {
+                            here.way.stood += 1;
+                            matches!(self.waits(&mut here, time), Then::Rests(..))
+                        }
                     };
                     if is_lost {
                         break false;
@@ -1065,7 +1078,6 @@ impl<'s> Explorer<'s> {
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
-                self.is_loaded |= self.pages.is_loaded(&self.world);
                 let at = self.since();
                 let all = self.pages.happened(&mut self.world);
                 self.did
@@ -1073,6 +1085,9 @@ impl<'s> Explorer<'s> {
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
+            if is_visit && here.brings {
+                self.brought = here.way.work;
+            }
             match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
                     self.world.collect();
@@ -1151,9 +1166,7 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Ask(asked) => {
-                    let count = self.records.len();
                     self.asked(&mut here, asked, true);
-                    here.brings |= self.records.len() > count;
                 }
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
@@ -1167,25 +1180,29 @@ impl<'s> Explorer<'s> {
                             false => return self.sleeps(here),
                         }
                     }
-                    let (next, entry) = match self.waits(&mut here, time) {
-                        Then::Gives => continue,
+                    // What was done here was done before anything came.
+                    match self.acts(&mut here, false) {
+                        Next::Done => continue,
+                        Next::Lost => return self.loses(here),
+                        Next::Nothing => {}
+                    }
+                    match self.waits(&mut here, time) {
+                        Then::Gives => {}
                         Then::Goes => {
                             let time = time.expect("it waits for its clock");
-                            (self.passes(&mut here, time), None)
+                            self.invites(&mut here, Stands::Passes(time));
                         }
                         // One that rests for good stands as one that has nothing left.
-                        Then::Rests(entry, until) if self.is_unsent(entry) => {
-                            (self.acts(&mut here, true), Some((entry, until)))
+                        Then::Rests(entry, _) if self.is_unsent(entry) => {
+                            match self.acts(&mut here, true) {
+                                Next::Done => continue,
+                                Next::Lost => return self.loses(here),
+                                Next::Nothing => return self.pause(here, entry, None),
+                            }
                         }
-                        Then::Rests(entry, until) => (Next::Nothing, Some((entry, until))),
-                    };
-                    match (next, entry) {
-                        (Next::Nothing, Some((entry, until))) => {
-                            return self.pause(here, entry, until);
-                        }
-                        (Next::Lost, _) => return self.loses(here),
-                        _ => {}
+                        Then::Rests(entry, until) => return self.pause(here, entry, until),
                     }
+                    here.way.stood += 1;
                 }
                 Rest::Frame => self.visit_shows(here.way.work),
                 Rest::Missed(what) => here.way.missed = Some(what),
@@ -1208,7 +1225,7 @@ impl<'s> Explorer<'s> {
                         Next::Done => {}
                         Next::Lost => return self.loses(here),
                         Next::Nothing => {
-                            self.invites(&mut here, None);
+                            self.invites(&mut here, Stands::Over);
                             break Pages::thrown(&self.world);
                         }
                     }
@@ -1258,8 +1275,14 @@ impl<'s> Explorer<'s> {
         let thrown = Pages::thrown(&self.world);
         self.pages.waits_again(&mut self.world);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
-        if self.is_unsent(entry) {
-            self.invites(&mut here, None);
+        let is_over = self.is_unsent(entry);
+        let stands = if is_over {
+            Stands::Over
+        } else {
+            Stands::Awaits
+        };
+        self.invites(&mut here, stands);
+        if is_over {
             self.end(&here, thrown, true);
             self.ends(&mut here);
         }
@@ -1657,7 +1680,7 @@ pub(crate) struct Here {
     pub aim: Option<Aim>,
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
-    brings: bool,
+    pub(crate) brings: bool,
 }
 
 impl Here {

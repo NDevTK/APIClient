@@ -176,7 +176,7 @@ pub struct Key<'a> {
 /// HTML §7.4.1.1: the "session history entry" that the page is opened at.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Entry<'a> {
-    /// Its "classic history API state", as [`Happened::Entry`] gave it, or nothing for null.
+    /// Its states and names, as [`Happened::Entry`] gave them, or nothing for one that has none yet: see `history::tells`.
     pub state: &'a [u8],
     /// How many entries of other documents are before and behind it.
     pub before: u32,
@@ -215,7 +215,7 @@ pub enum Happened {
     Title(String),
     /// The page's icon is another: its address, or nothing for a page that has none.
     Icon(String),
-    /// The page's document has this address and state now, without a new document.
+    /// The page's document has this address now, and these states and names, without a new document.
     Entry {
         address: String,
         state: Vec<u8>,

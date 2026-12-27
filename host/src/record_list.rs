@@ -455,10 +455,7 @@ impl RecordList {
                 let own = row.map(|r| record_detail::lines(r, self.engine_record));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
-                l.splice(
-                    0..0,
-                    of.map(|r| record_detail::guesses(r)).unwrap_or_default(),
-                );
+                l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
                 l
             }
             Some(form) => {
@@ -983,7 +980,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(said(2), [("An attacker can trigger this".to_owned(), true)]);
-        let through = "through the text after # in the page's address";
+        let through = "through # text";
         let shapes = format!("An attacker can shape its address, {through}");
         assert_eq!(said(1), [(shapes, true)]);
         l.filter(&Words::of("after shape"));

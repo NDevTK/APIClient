@@ -333,6 +333,8 @@ pub struct Line {
     pub height: LayoutUnit,
     /// From the box's upper edge.
     pub baseline: LayoutUnit,
+    /// From where to where it is filled, before anything in it is moved by `position: relative`.
+    pub span: [LayoutUnit; 2],
     pub pieces: Vec<Piece>,
 }
 

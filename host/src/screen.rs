@@ -18,6 +18,8 @@ pub struct Shown {
     pub address: String,
     /// The page's own title, which is text that it wrote.
     pub title: String,
+    /// Whether another process draws that, since the toolbar's faces cannot.
+    pub is_title_apart: bool,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
     pub loading: bool,
@@ -111,6 +113,11 @@ impl Parts {
             edge: edge.saturating_sub(line),
             line,
         }
+    }
+
+    /// Where the page's title stands on its tab.
+    pub fn title(self) -> Place {
+        toolbar::title(self.width, self.scale)
     }
 
     /// The page's area.
@@ -265,6 +272,7 @@ mod tests {
         Shown {
             address: "https://a.test/".to_owned(),
             title: "caf\u{e9}".to_owned(),
+            is_title_apart: false,
             editing: None,
             loading: false,
             can_back: false,

@@ -216,6 +216,12 @@ pub struct Who {
     is_visits: bool,
 }
 
+impl Who {
+    pub fn page(self) -> PageId {
+        self.page
+    }
+}
+
 /// The number of a page, which no other of this session has.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct PageId(u64);
@@ -644,11 +650,6 @@ impl Solving {
                 is_visits,
             })
         })
-    }
-
-    /// Whose page it is.
-    pub fn is_of(who: Who, page: PageId) -> bool {
-        who.page == page
     }
 
     pub fn document(&self, who: Who) -> &DocumentRecord {

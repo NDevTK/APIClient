@@ -12,6 +12,7 @@ use crate::computed;
 use crate::event;
 use crate::given::Given;
 use crate::member::{Built, does, steps, web};
+use crate::navigation;
 use crate::reflect::parse_integer;
 use crate::select::Answers;
 use crate::sheets;
@@ -587,6 +588,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                     || !kept::is_pointed(s.mem, page)
                     || takes_text(states, new));
             kept::set(s.mem, page, new, is_seen);
+            navigation::focus_moves(s.interpreter, s.mem);
             kept::see(s.mem, page);
             if flags & SCROLLS == 0 {
                 return s.to(SHOWS);

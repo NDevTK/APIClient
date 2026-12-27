@@ -232,8 +232,8 @@ struct Files(Mutex<Vec<Vec<u8>>>);
 impl Images for Files {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
         let Some(fragment) = drawn else {
-            // As any image that comes over the network.
-            return Some(ImageFile::of([3, 4], 1));
+            // As any image that comes over the network, but for what the pages have as none.
+            return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
         let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
         let mut files = self.0.lock().expect("no one panicked");
@@ -664,6 +664,21 @@ fn web_audio_has_and_refuses_what_it_does_in_chrome() {
 }
 
 #[test]
+fn navigations_tell_and_keep_what_they_do_in_chrome() {
+    check("navigation");
+}
+
+#[test]
+fn a_script_intercepts_a_navigation_as_in_chrome() {
+    check("intercepts");
+}
+
+#[test]
+fn a_media_session_is_what_chrome_gives_a_page() {
+    check("mediasession");
+}
+
+#[test]
 fn an_audio_graph_renders_what_it_does_in_chrome() {
     check("audio");
 }
@@ -897,6 +912,16 @@ fn tables_are_laid_out_as_in_chrome() {
 }
 
 #[test]
+fn registered_properties_go_by_their_own_font() {
+    check("registered");
+}
+
+#[test]
+fn inline_boxes_are_painted_in_the_order_of_chrome() {
+    check("inline_contexts");
+}
+
+#[test]
 fn containers_are_asked_for_their_size_as_in_chrome() {
     check("containers");
 }
@@ -919,6 +944,17 @@ fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
 #[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
+}
+
+#[test]
+fn a_missing_image_is_its_text_or_a_frame() {
+    check("broken-images");
+    check("broken-images-quirks");
+}
+
+#[test]
+fn a_block_without_a_line_has_a_baseline_in_what_holds_it() {
+    check("inner-baselines");
 }
 
 #[test]

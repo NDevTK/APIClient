@@ -861,26 +861,39 @@ impl Layouter {
                     broken.height += state.beside_lines(&mut broken.lines, item, &kid, start);
                 }
                 let shifts = shifts(contents, inline, state.inner);
-                for piece in broken.lines.iter_mut().flat_map(|line| &mut line.pieces) {
-                    let kid = state.boxes[piece.item as usize].as_ref();
-                    let kid = kid.filter(|_| matches!(piece.shows, Shows::Box(_)));
-                    // The margins of a box in a line are in the line, but not those of a float.
-                    let in_line = kid.filter(|kid| !kid.style.is_floating());
-                    let margins = in_line.map_or([LayoutUnit::ZERO; 2], |kid| {
-                        [RIGHT, BOTTOM].map(|side| margin(&kid.style, side, state.inner.width))
-                    });
-                    let size = [0, 1].map(|axis: usize| piece.size[axis] + margins[axis]);
-                    state.across = state.across.max(piece.at[0] + size[0]);
-                    if let Some(by) = shifts.get(piece.item as usize) {
-                        piece.at = [piece.at[0] + by[0], piece.at[1] + by[1]];
+                for line in &mut broken.lines {
+                    let mut span: Option<[LayoutUnit; 2]> = None;
+                    for piece in &mut line.pieces {
+                        let kid = state.boxes[piece.item as usize].as_ref();
+                        let kid = kid.filter(|_| matches!(piece.shows, Shows::Box(_)));
+                        // The margins of a box in a line are in the line, but not those of a float.
+                        let in_line = kid.filter(|kid| !kid.style.is_floating());
+                        let margins = in_line.map_or([LayoutUnit::ZERO; 2], |kid| {
+                            [RIGHT, BOTTOM].map(|side| margin(&kid.style, side, state.inner.width))
+                        });
+                        let size = [0, 1].map(|axis: usize| piece.size[axis] + margins[axis]);
+                        state.across = state.across.max(piece.at[0] + size[0]);
+                        if !kid.is_some_and(|kid| kid.style.is_floating() || kid.style.is_marker) {
+                            let before = in_line.map_or(LayoutUnit::ZERO, |kid| {
+                                margin(&kid.style, LEFT, state.inner.width)
+                            });
+                            let own = [piece.at[0] - before, piece.at[0] + size[0]];
+                            let with =
+                                |was: [LayoutUnit; 2]| [was[0].min(own[0]), was[1].max(own[1])];
+                            span = Some(span.map_or(own, with));
+                        }
+                        if let Some(by) = shifts.get(piece.item as usize) {
+                            piece.at = [piece.at[0] + by[0], piece.at[1] + by[1]];
+                        }
+                        let is_there = !size.contains(&LayoutUnit::ZERO);
+                        let whole = is_there.then(|| Extent::of(size));
+                        let own = kid.and_then(|kid| kid.fragment.extent());
+                        let is_moved = kid.is_some_and(|kid| kid.fragment.moved.is_some());
+                        for extent in [own, whole.filter(|_| !is_moved)] {
+                            state.reach = state.reach.with(piece.at, extent);
+                        }
                     }
-                    let is_there = !size.contains(&LayoutUnit::ZERO);
-                    let whole = is_there.then(|| Extent::of(size));
-                    let own = kid.and_then(|kid| kid.fragment.extent());
-                    let is_moved = kid.is_some_and(|kid| kid.fragment.moved.is_some());
-                    for extent in [own, whole.filter(|_| !is_moved)] {
-                        state.reach = state.reach.with(piece.at, extent);
-                    }
+                    line.span = span.unwrap_or_default();
                 }
                 for line in broken.lines.iter().filter(|line| {
                     let is_wide = |piece: &Piece| !piece.size[0].is_zero();
@@ -1705,6 +1718,15 @@ impl State {
         self.across = self.across.max(end);
         let at = shifted(style, [left, top], self.inner);
         let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
+        // CSS 2 §10.8.1 has an inline-block go by its last line box, which Chrome 159 seeks in no table, and has at the lower margin edge of
+        // a block that scrolls.
+        let last = match style.inner {
+            Inner::Table => None,
+            Inner::Flow | Inner::FlowRoot if style.scrolls() => {
+                Some(top + kid.size[1] + margin(style, BOTTOM, whole))
+            }
+            _ => last,
+        };
         self.baselines = [self.baselines[0].or(first), last.or(self.baselines[1])];
         self.reach = self.reach.with(at, kid.extent());
         let step = self.kids.len() as u32;

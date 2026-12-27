@@ -505,7 +505,7 @@ impl<'s> Pages<'s> {
     /// the entry of another document, and nothing where there is none.
     pub fn go(&mut self, world: &mut World, delta: i32) {
         self.at_top(world, |interpreter, mem| {
-            history::go_on(interpreter, mem, delta.into());
+            history::go_on(interpreter, mem, delta.into(), true);
         });
         self.waits_again(world);
     }
@@ -528,6 +528,13 @@ impl<'s> Pages<'s> {
         self.at_top(world, |interpreter, mem| {
             let global = interpreter.intrinsic(mem, Intrinsic::Global);
             target::has(interpreter, mem, global, kind)
+        })
+    }
+
+    /// Whether the person sees something of the page's own document: HTML §8.1.7.3 has no rendering of one that is render-blocked.
+    pub fn is_shown(&mut self, world: &mut World) -> bool {
+        self.at_top(world, |interpreter, mem| {
+            !tasks::is_render_blocked(interpreter, mem)
         })
     }
 

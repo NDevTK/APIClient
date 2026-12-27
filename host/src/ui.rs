@@ -32,8 +32,8 @@ pub enum PersonAct {
     PanelWidth(u32),
     /// The window is so large now, and on this screen.
     Display(Display),
-    /// The page's area and the panel's have these sizes now, in the window's pixels.
-    Areas([[u32; 2]; 2]),
+    /// The page's area, the panel's and the title's have these sizes now, in the window's pixels.
+    Areas([[u32; 2]; 3]),
     /// The window shows this of the page.
     Sees(Sees),
 }
@@ -42,9 +42,10 @@ pub enum PersonAct {
 pub struct Link {
     /// Shows a state of it.
     pub show: Box<dyn Fn(Arc<Shown>) + Send>,
-    /// Shows a picture of the page, or none, and of the panel.
+    /// Shows a picture of the page, or none, of the panel, and of the page's title.
     pub show_page: Box<dyn Fn(Option<Picture>) + Send>,
     pub show_panel: Box<dyn Fn(Option<Picture>) + Send>,
+    pub show_title: Box<dyn Fn(Option<Picture>) + Send>,
     /// Says why nothing else is shown yet.
     pub say: Box<dyn Fn(&'static str) + Send>,
     /// Has the pointer look so over the page or the panel.
@@ -63,6 +64,7 @@ enum Told {
     Shows(Arc<Shown>),
     Page(Option<Picture>),
     Panel(Option<Picture>),
+    Title(Option<Picture>),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
     Cursor(Area, Cursor),
@@ -79,8 +81,9 @@ pub struct Ui {
     shown: Option<(Arc<Shown>, Screen)>,
     page: PageView,
     panel: PageView,
-    /// Where the page and the panel are.
-    places: [Place; 2],
+    title: PageView,
+    /// Where the three are.
+    places: [Place; 3],
     said: &'static str,
     parts: Parts,
     /// The window's size in its pixels.
@@ -125,7 +128,8 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         shown: None,
         page: PageView::default(),
         panel: PageView::default(),
-        places: [Place::default(); 2],
+        title: PageView::default(),
+        places: [Place::default(); 3],
         said: "",
         parts: Parts::default(),
         width: 0,
@@ -149,12 +153,13 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         }
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
-    let (pictures, panels, cursors) = (teller(), teller(), teller());
+    let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
     let raises = window.clone();
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
         show_panel: Box::new(move |picture| panels(Told::Panel(picture))),
+        show_title: Box::new(move |picture| titles(Told::Title(picture))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
@@ -245,14 +250,16 @@ impl Ui {
         self.place_pages();
     }
 
-    /// Gives the page and the panel the areas that the toolbar leaves.
+    /// Gives the page and the panel the areas that the toolbar leaves, and the title its place on the tab.
     fn place_pages(&mut self) {
         let is_open = self.is_panel_open();
-        let places = [self.parts.page(is_open), self.parts.panel()];
+        let parts = self.parts;
+        let places = [parts.page(is_open), parts.panel(), parts.title()];
         if places != self.places {
             self.places = places;
             self.page.place(places[0]);
             self.panel.place(places[1]);
+            self.title.place(places[2]);
             let sizes = places.map(|place| [place.width, place.height]);
             self.act(PersonAct::Areas(sizes));
         }
@@ -264,12 +271,11 @@ impl Ui {
         shown.is_none_or(|(shown, _)| shown.is_panel_open)
     }
 
-    /// Tells the zone what of the page and the panel is seen, where that is another part or another picture.
+    /// Tells the zone what of them is seen, where that is another part or another picture.
     fn sees(&mut self) {
-        for sees in [self.page.sees(), self.panel.sees()] {
-            if let Some(sees) = sees {
-                self.act(PersonAct::Sees(sees));
-            }
+        let seen = [self.page.sees(), self.panel.sees(), self.title.sees()];
+        for sees in seen.into_iter().flatten() {
+            self.act(PersonAct::Sees(sees));
         }
     }
 
@@ -434,6 +440,10 @@ impl Shell for Ui {
                     self.panel.show(picture);
                     self.sees();
                 }
+                Told::Title(picture) => {
+                    self.title.show(picture);
+                    self.sees();
+                }
                 Told::Says(text) => self.said = text,
                 Told::Cursor(over, cursor) => {
                     self.cursors[usize::from(over == Area::Panel)] = cursor;
@@ -460,8 +470,11 @@ impl Shell for Ui {
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32) {
         self.lay_out(width, height);
         match &self.shown {
-            Some((_, screen)) => {
+            Some((shown, screen)) => {
                 screen.paint(target);
+                if shown.is_title_apart {
+                    self.title.paint(target, width);
+                }
                 if self.shows_page() {
                     self.page.paint(target, width);
                 }

@@ -42,12 +42,13 @@ async function visit({ name, url }) {
   const profile = mkdtempSync(join(tmpdir(), 'sites-')), log = createWriteStream(join(out, name + '.log'));
   const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, ...trustAnchorArgs(), '--seed', url]);
   const solver = solverResult(), calls = new Set(), sent = new Set();
-  let last = '', refused = null;
+  let last = '', refused = null, panic = null;
   host.stderr.on('data', (d) => {
     log.write(d);
     const lines = (last + d).split('\n');
     last = lines.pop();
     for (const l of lines) {
+      if (l.startsWith('@E ')) panic = l;
       const record = /^\[host\] (@[A-Z]+) (\{.*)$/.exec(l);
       if (!record) continue;
       const body = JSON.parse(record[2]);
@@ -64,6 +65,8 @@ async function visit({ name, url }) {
   clearTimeout(stop); clearTimeout(kill); log.end();
   rmSync(profile, { recursive: true, force: true });
   const said = solver.document();
+  // SIGTERM is how it is told to end, and it does so by itself.
+  if (code !== 0) said.gone.push(`the browser itself ended with ${code}: ${panic}`);
   const learned = new Set(said.records.filter((r) => r.kind === 'Call' && r.provenance !== 'Observed').map((r) => `${r.method} ${r.address}`));
   return { name, url, code, refused, calls: [...calls].sort(), learned: [...learned].sort(), sent: [...sent].sort(), solving: said.solving, units: said.units, found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
 }

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body><p id=p>text<a id=link href="linked?1">link</a><a id=saved href="file.txt" download="name.txt">save</a><a id=named href="#p">named</a><form id=form method=post action="posted"><input name=a value=1><button id=send name=b value=2>send</button></form><input id=field>
+<script>
+// HTML §7.2.6 The navigation API, in one document.
+const tries = act => { try { const v = act(); return v === undefined ? "nothing" : String(v); } catch (e) { return e.name + ": " + e.message; } };
+const later = (time = 30) => new Promise(done => setTimeout(done, time)), cut = url => url === null ? "null" : url.replace(/^\w+:\/\/[^\/]*\/(.*\/)?/, "");
+let log = []; const say = async (what, time) => { await later(time); print(what + ": " + log.join("; ")); log = []; };
+const N = navigation, where = () => `${N.entries().map(e => cut(e.url) + (e === N.currentEntry ? "*" : "")).join()} ${N.canGoBack}${N.canGoForward} ${history.length - first}`, first = history.length;
+const isId = text => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(text), now = e => e ? `${cut(e.url)} ${e.index} ${e.sameDocument} ${JSON.stringify(e.getState())}` : e;
+const both = (what, r) => { r.committed.then(v => log.push(what + " committed " + (v === N.currentEntry)), e => log.push(what + " not committed " + e.name + ": " + e.message.replace(/URL '.*/, "URL"))); r.finished.then(v => log.push(what + " finished " + (v === N.currentEntry)), e => log.push(what + " not finished " + (e && e.name || e) + ": " + (e && e.message || "none").replace(/URL '.*/, "URL"))); };
+print(String(N), N === window.navigation, Object.prototype.toString.call(N.currentEntry), N.entries().length, N.entries() === N.entries(), N.currentEntry === N.entries()[0], now(N.currentEntry), isId(N.currentEntry.key), isId(N.currentEntry.id), N.currentEntry.key === N.currentEntry.id, N.canGoBack, N.canGoForward, N.transition, tries(() => new Navigation), tries(() => new NavigationHistoryEntry));
+print(String(N.activation), N.activation === N.activation, N.activation.entry === N.currentEntry, N.activation.from, N.activation.navigationType, N.onnavigate, Object.keys(Navigation.prototype).sort().join(), Object.keys(NavigateEvent.prototype).sort().join());
+let then = null; // What the next `navigate` does.
+N.onnavigate = e => { const d = e.destination; log.push(`navigate ${e.navigationType} ${cut(d.url)} ${[d.key && isId(d.key), d.id && isId(d.id), d.index, d.sameDocument, JSON.stringify(d.getState())]} can ${e.canIntercept} by ${e.userInitiated} hash ${e.hashChange} cancel ${e.cancelable} ${e.info} form ${e.formData && [...e.formData].join()} save ${e.downloadRequest} from ${e.sourceElement && (e.sourceElement.id || e.sourceElement.localName)} ${e.isTrusted}${e.bubbles}${e.signal.aborted} at ${cut(location.href)}`); const act = then; then = null; if (act) act(e); };
+N.oncurrententrychange = e => log.push(`change ${e.navigationType} from ${cut(e.from.url)} ${e.from.index} to ${cut(N.currentEntry.url)} ${N.currentEntry.index}`);
+N.onnavigatesuccess = e => log.push("success " + e.bubbles + e.cancelable + (N.transition && N.transition.navigationType)); N.onnavigateerror = e => log.push(`error ${e.constructor.name} ${e.message} ${e.error} ${e.cancelable} ${N.transition && N.transition.navigationType}`);
+onpopstate = e => log.push("popstate " + JSON.stringify(e.state)); onhashchange = e => log.push("hashchange " + cut(e.newURL));
+const watched = e => { e.ondispose = () => log.push("dispose " + cut(e.url) + " " + e.index); return e; };
+(async () => {
+  await later(); const zero = watched(N.currentEntry), key = zero.key, id = zero.id;
+  history.pushState({ a: 1 }, "", "pushed"); log.push("after " + cut(location.href)); await say("pushState"); print(where(), now(N.currentEntry), zero.index, zero.key === key, N.currentEntry.key !== key);
+  const one = watched(N.currentEntry); history.replaceState({ b: 1 }, "", "replaced"); await say("replaceState"); print(where(), one.index, one.key === N.currentEntry.key, one.id === N.currentEntry.id, cut(one.url));
+  history.replaceState(null, "", "#x"); await say("replaceState to a fragment"); location.hash = "y"; log.push("after"); await say("hash"); location.hash = "y"; await say("the same hash"); link.hash = ""; named.click(); log.push("after"); await say("a link to a fragment"); print(where());
+  history.back(); log.push("after"); await say("back", 100); both("back", N.back({ info: "mine" })); log.push("after"); await say("navigation.back()", 100); print(where()); history.go(2); await say("go(2)", 100); both("to", N.traverseTo(key)); both("again", N.traverseTo(key, { info: 1 })); await say("traverseTo", 100); print(where(), N.currentEntry === zero, N.currentEntry.id === id);
+  both("none", N.back()); both("bad", N.traverseTo("nothing")); both("own", N.traverseTo(key)); await say("nowhere"); both("on", N.forward()); await say("forward", 100);
+  history.pushState(null, "", "cuts"); await say("push that cuts"); print(where());
+  both("frag", N.navigate("#z", { state: { deep: [1] }, info: { toString: () => "info" } })); log.push("after"); await say("navigate to a fragment"); print(where(), now(N.currentEntry)); N.updateCurrentEntry({ state: "new" }); await say("updateCurrentEntry"); print(now(N.currentEntry), tries(() => N.updateCurrentEntry()), tries(() => N.updateCurrentEntry({})), tries(() => N.updateCurrentEntry({ state: () => 1 })));
+  both("bad", N.navigate("http://[")); both("script", N.navigate("javascript:1")); both("state", N.navigate("#q", { state: () => 1 })); both("same", N.navigate(location.href, { history: "push" })); await say("refused"); print(tries(() => N.navigate()), tries(() => N.navigate("a", { history: "x" })));
+  then = e => { e.preventDefault(); log.push("aborted " + e.signal.aborted); }; both("stopped", N.navigate("#no")); log.push("after"); await say("canceled"); then = e => { e.signal.onabort = () => log.push("abort " + e.signal.reason.name); e.preventDefault(); }; location.href = "elsewhere"; log.push("after"); await say("canceled location"); then = e => e.preventDefault(); history.pushState(null, "", "never"); await say("canceled pushState"); print(where());
+})().then(() => print("done"), e => print("ended by", e.name, e.message));
+</script>

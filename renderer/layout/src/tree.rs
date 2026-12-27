@@ -16,8 +16,8 @@ use crate::lines::{Faces, There};
 use crate::lists;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
-    BoxStyle, Collapse, Family, Float, Inner, Outer, Overflow, PageFace, PageFaces, Size, Styled,
-    TextStyle, word,
+    BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
+    Size, Styled, TextStyle, word,
 };
 use crate::table::model::{Span, Table};
 use crate::unit::LayoutUnit;
@@ -122,6 +122,16 @@ pub enum Pictured {
     Image(u32),
     /// Another document.
     Document,
+    /// The sign that an image is missing.
+    Broken,
+}
+
+/// An `img` that shows no image, now or later, and what it has for one.
+pub struct Missing {
+    /// Its `alt`, or its `title` where it has none, if it has any.
+    pub text: Option<Vec<u16>>,
+    pub has_alt: bool,
+    pub has_source: bool,
 }
 
 impl Natural {
@@ -209,6 +219,10 @@ pub trait Source {
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>>;
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
+    /// None for an element that shows an image or waits for one, or is no `img`.
+    fn missing(&mut self, _: Ref<Node>) -> Option<Missing> {
+        None
+    }
     /// What stands in a control: the value of a field, or the label of the option that a select shows.
     fn value(&mut self, element: Ref<Node>) -> Vec<u16>;
     /// The page's own faces.
@@ -1058,6 +1072,10 @@ impl Builder {
                 self.run().put_break(shown, r, clear);
                 return Poll::Ready(());
             }
+            _ if is_replaced && let Some(missing) = source.missing(r) => {
+                self.missing(source, contents, (r, &style, &styled), missing);
+                return Poll::Ready(());
+            }
             _ if is_replaced => {
                 let value = match &tag[..] {
                     "input" | "textarea" | "select" => source.value(r),
@@ -1259,6 +1277,103 @@ impl Builder {
         let around = self.show(None, r);
         self.set_kids(around, run.shown);
         self.filled().marker = Some((new, around));
+    }
+
+    /// HTML §15.4.2 Images: an `img` that shows none is its text, behind a sign that something is missing. As HTMLImageFallbackHelper has it,
+    /// one that says how large it is is a frame of that size, unless it has a text.
+    fn missing(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        of: Missing,
+    ) {
+        /// The sides of the sign, and of the least frame that has it in it.
+        const SIGN: i32 = 16;
+        const FRAMED: i32 = 18;
+        let mut own = BoxStyle::clone(&styled.own);
+        let is_said = |size: &Size| *size != Size::Auto;
+        if self.is_quirky {
+            match own.size.each_ref().map(is_said) {
+                [true, false] => own.size[1] = own.size[0].clone(),
+                [false, true] => own.size[0] = own.size[1].clone(),
+                _ => {}
+            }
+        }
+        let said = own.size.iter().filter(|size| is_said(size)).count();
+        let has_size = said == 2 || said == 1 && own.ratio.is_some();
+        let is_framed = has_size && (self.is_quirky || !of.has_alt);
+        let is_less = |size: &Size| match size {
+            Size::Of(Length::Of(size)) => *size < LayoutUnit::whole(FRAMED),
+            _ => false,
+        };
+        let is_small = own.size.iter().any(is_less);
+        let has_sign = match (&of.text, is_framed) {
+            (_, true) => !is_small,
+            (Some(text), false) => !text.is_empty(),
+            (None, false) => of.has_source,
+        };
+        if !is_framed && own.outer == Outer::Inline && own.inner == Inner::Flow {
+            (own.size, own.ratio) = ([Size::Auto, Size::Auto], None);
+        }
+        own.inner = Inner::FlowRoot;
+        let mut run = Run::default();
+        if has_sign && let Some(style) = source.pseudo(r, Pseudo::BrokenImage) {
+            let is_rtl = styled.text.is_rtl;
+            let sign = BoxStyle {
+                float: if is_rtl { Side::Right } else { Side::Left },
+                ..BoxStyle::anonymous()
+            };
+            let natural = Natural {
+                shows: Pictured::Broken,
+                ..Natural::of([Some(LayoutUnit::whole(SIGN)); 2])
+            };
+            let own = contents.styles.own(sign);
+            let sign = contents.put(BoxNode {
+                style: own,
+                text: styled.text.clone(),
+                content: Content::Replaced(natural),
+                field: None,
+                span: None,
+            });
+            let shown = self.show(Some(&style), r);
+            run.put(Item::Aside(sign), Some(shown), Ref::NONE);
+        }
+        let units = transformed(&of.text.unwrap_or_default(), &styled.text);
+        self.boxes.wants.text(&styled.text, &units);
+        let styled = Styled {
+            own: contents.styles.own(own),
+            ..styled.clone()
+        };
+        let shown = self.show(Some(style), r);
+        run.put_text(&units, &styled.text, shown);
+        let items = std::mem::take(&mut run.shown);
+        let mut content = self.lines(run.lines);
+        let mut kids = items;
+        if is_framed && let Some(style) = source.pseudo(r, Pseudo::AltText) {
+            let own = &styled.own;
+            let mut frame = BoxStyle::clone(&contents.styles.of(source.store(), &style).own);
+            frame.size = own.size.clone();
+            frame.most = own.most.clone();
+            if is_small {
+                frame.border = [LayoutUnit::ZERO; 4];
+                frame.padding = [const { Length::ZERO }; 4];
+            }
+            let own = contents.styles.own(frame);
+            let frame = contents.put(BoxNode {
+                style: own,
+                text: styled.text.clone(),
+                content,
+                field: None,
+                span: None,
+            });
+            self.boxes.lines.push(frame);
+            let around = self.show((!is_small).then_some(&style), r);
+            self.set_kids(around, kids);
+            (content, kids) = (Content::Blocks(vec![frame]), vec![Some(around)]);
+        }
+        self.set_kids(shown, kids);
+        self.deliver(contents, content, &styled, shown, r);
     }
 
     /// A control with a text in it, which is that of the page or its placeholder.

@@ -580,6 +580,22 @@ pub fn shown_size(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[
     Some([(down * width / height).floor() / 64.0, down / 64.0])
 }
 
+/// Whether an element is an `img` whose image is none and does not come: HTMLImageElement::ResetLayoutDisposition. `has_text`: whether it
+/// says something in place of it, by which one that never had an address is missing or not (ImageLoader::NoImageResourceToLoad).
+pub fn is_missing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name, has_text: bool) -> bool {
+    if mem.get(r).name() != QName::html(Name::IMG) {
+        return false;
+    }
+    let kept = property::kept(store, mem, r, key);
+    let kept: Option<Ref<Loader>> = kept.and_then(|kept| kept.as_handle::<{ tag::STATE }, _>());
+    let Some(kept) = kept else {
+        return has_text;
+    };
+    let of = mem.get(kept);
+    let is_none = |of: Ref<Request>| matches!(mem.get(of).answer, Value::NULL | Value::FALSE);
+    of.waits != Value::TRUE && of.content.some().is_none_or(is_none)
+}
+
 /// The image that an element shows, and its density. `key`: `Thread::image`.
 pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(ImageFile, f64)> {
     let kept = property::kept(store, mem, r, key)?;

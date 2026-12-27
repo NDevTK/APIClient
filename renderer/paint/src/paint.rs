@@ -426,9 +426,13 @@ impl Drawing {
     /// The space that a stacking context is painted in: css-transforms-2 §3, and css-color-4 §12 Transparency. None for one that shows
     /// nothing.
     fn enter(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Unit> {
-        let shown = unit.shown(laid).style.as_deref();
+        let shown = unit.own_shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
         let is_masked = has_mask(style);
+        if is_masked && unit.part.is_some() {
+            self.painted.gaps.insert("a mask of an inline box");
+            return None;
+        }
         // Without its mask a box would be seen where Chrome shows a part of it or nothing.
         if let Some(gap) = background::unmasked(style).filter(|_| is_masked) {
             self.painted.gaps.insert(gap);
@@ -465,7 +469,7 @@ impl Drawing {
     /// css-masking-1 §3 Masks: what is in the group of a box stays as far as the layers of its mask are there.
     fn mask(&mut self, page: Page<'_>, unit: Unit) {
         let laid = page.laid;
-        let style = unit.shown(laid).style.as_deref();
+        let style = unit.own_shown(laid).style.as_deref();
         let style = style.expect("a box that makes a context has a style");
         if !has_mask(style) {
             return;
@@ -838,6 +842,7 @@ impl Drawing {
             (Some(None), _) => return,
             (Some(Some(own)), _) => Source::Own(own.clone()),
             (None, Pictured::Image(image)) => Source::Named(image),
+            (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
                 self.painted.gaps.insert("what a replaced element shows");
                 return;
@@ -974,9 +979,7 @@ impl Drawing {
                 let place = [at[0].float(), (at[1] + ascent).float()];
                 let (outlines, is_masked) =
                     glyphs::outlines(faces, text, &inline.units, range, place);
-                let item = piece.item as usize;
-                let decoration = own.decorations.get(item).copied();
-                let mut decoration = decoration.unwrap_or(unit.decoration);
+                let mut decoration = own.decoration(piece.item);
                 let (mut under, mut over) = (Vec::new(), Vec::new());
                 while let Some(of) = decoration {
                     let of = found.decorations[of as usize];

@@ -273,7 +273,7 @@ impl Explorer<'_> {
         );
         if asks && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
-            self.record(here, asked, entry);
+            here.brings |= self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
             if is_sheet {
@@ -340,7 +340,7 @@ impl Explorer<'_> {
                 let sent = self.pages.sent(&self.world, asked);
                 if leaves(&sent) && !here.is_made_again() {
                     self.assumes(here);
-                    self.record(here, asked, None);
+                    here.brings |= self.record(here, asked, None);
                 }
                 Left::To {
                     sent: Box::new(sent),
