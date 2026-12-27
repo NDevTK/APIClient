@@ -17,6 +17,7 @@ use crate::tasks;
 use crate::url_record;
 use crate::window;
 use crate::worker;
+use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::builtins::promise::Reaction;
@@ -326,6 +327,11 @@ pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wante
     let kind = kind.map_or(String::new(), |kind| {
         text::whole(store, mem, kind).to_string()
     });
+    // MIME Sniffing §4.6 MIME type groups, "JSON MIME type".
+    let is_json = MimeType::parse(&kind).is_some_and(|kind| {
+        kind.subtype.ends_with("+json")
+            || matches!(&kind.essence()[..], "application/json" | "text/json")
+    });
     let kind = kind.to_ascii_lowercase();
     let kind = kind
         .split(';')
@@ -335,7 +341,7 @@ pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wante
         .to_owned();
     let fits = match wanted {
         Kind::Script => mime_sniff::javascript_essence(&kind),
-        Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
+        Kind::Json => is_json,
         Kind::Text => true,
     };
     if fits && body::is_taken(mem, reply) {
