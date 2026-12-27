@@ -34,7 +34,9 @@ pub fn heeds(interpreter: &Interpreter<'_>, mem: &mut Mem, window: Ref<Object>, 
     }
 }
 
-/// The task that tells the window in `A` what a sensor says: §6.1.3 and §6.6.2 "fire" the event "with the attributes initialized to null".
+/// The task that tells the window in `A` what a sensor says: §6.1 deviceorientation Event, §6.2 deviceorientationabsolute Event and §6.3
+/// devicemotion Event, of an implementation that "can never provide" it. Where the standard has null for each part of a motion, Chrome 159
+/// has objects whose numbers are null.
 pub fn tells(s: &mut Step<'_, '_>) -> Next {
     let place = s.at(B).as_int().expect("a place") as usize;
     let window = window::window(s.interpreter, s.mem);
@@ -64,7 +66,7 @@ pub fn tells(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
 
-/// Permissions §"request permission to use" a sensor, which Chrome 159 grants.
+/// requestPermission ( ), which Chrome 159 grants.
 fn granted(s: &mut Step<'_, '_>) -> Next {
     let store = s.interpreter.store;
     let promise = s.interpreter.new_promise(s.mem);
