@@ -202,6 +202,10 @@ pub struct Style {
     pub blockifies: bool,
     /// It was inline-level before §2.7 made it block-level.
     pub was_inline: bool,
+    /// The page set its background, its borders or their corners, by which Chrome 159 draws no control for it.
+    pub is_styled: bool,
+    /// css-color-adjust-1 §2.3: its used colour scheme is the dark one.
+    pub is_dark: bool,
 }
 
 fn word(name: &str) -> Keyword {
@@ -234,6 +238,8 @@ impl Style {
             && Variables::are_same(&self.alone, &other.alone)
             && self.size_keyword == other.size_keyword
             && self.is_sized == other.is_sized
+            && self.is_dark == other.is_dark
+            && self.is_styled == other.is_styled
             && self.blockifies == other.blockifies
             && self.was_inline == other.was_inline
     }

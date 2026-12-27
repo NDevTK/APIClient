@@ -42,6 +42,9 @@ record! {
         /// How wide the window's scroll bar at its right is, and how high the one below. The window draws them over the page.
         pub across: u32,
         pub down: u32,
+        /// Their colours, that of the thumb and the arrows and that of the track, as `ground` has it.
+        pub thumb: u32,
+        pub track: u32,
         /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
         pub holds: List<Area, HOLDS>,
         /// Red, green and blue, the last in the least byte.
