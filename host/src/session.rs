@@ -36,11 +36,13 @@ use crate::font_service::FontService;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
+use crate::panel_page::{self, PanelPage};
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
 use crate::poc_page;
 use crate::poc_steps;
+use crate::pointer;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown};
 use crate::solving::{self, Solving};
@@ -74,6 +76,7 @@ enum Then {
 struct View {
     link: Link,
     panel: PanelView,
+    panel_page: PanelPage,
     /// The address as the person edits it.
     editing: Option<TextEdit>,
     /// What stands in the page's area, but for a page that runs.
@@ -84,8 +87,8 @@ struct View {
     /// The person clicked in the page last, and it has the keys.
     is_in_page: bool,
     panel_width: PanelWidth,
-    /// The size of the page's area, in the window's pixels.
-    area: [u32; 2],
+    /// The sizes of the page's area and of the panel's, in the window's pixels.
+    areas: [[u32; 2]; 2],
     display: Option<Display>,
     /// The window as the page was told of it last.
     told: Window,
@@ -120,12 +123,17 @@ pub struct Session {
 }
 
 impl View {
+    fn toggle_panel(&mut self) {
+        self.is_panel_open ^= true;
+        self.panel_page.is_asked();
+    }
+
     /// The window as a page is told of it, or none while it has no size.
     ///
     /// Residual. Not covered: more than one pixel of the screen to a CSS pixel. The next diff builds: the scale beside the sizes, and
     /// tiles of that many pixels. Absence shows as: a page whose letters are small on a screen of many pixels.
     fn window(&self) -> Option<Window> {
-        let [width, height] = self.area;
+        let [width, height] = self.areas[0];
         let display = self.display.filter(|_| width > 0 && height > 0)?;
         let size = |of: Rect| Size {
             width: of.width.round() as u32,
@@ -250,14 +258,14 @@ impl Session {
         self.view = Some(View {
             link,
             panel: PanelView::new(confirm),
+            panel_page: PanelPage::default(),
             editing: None,
             page: Page::None,
             refused: None,
-            // Until pages are drawn the panel is what there is to see.
             is_panel_open: true,
             is_in_page: false,
             panel_width,
-            area: [0; 2],
+            areas: [[0; 2]; 2],
             display: None,
             told: Window::COMMON,
             loads: String::new(),
@@ -406,7 +414,7 @@ impl Session {
                 opens,
                 body: document.body,
             };
-            let area = self.view.as_ref().map_or([0; 2], |view| view.area);
+            let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
             match self
                 .solving
@@ -466,6 +474,9 @@ impl Session {
         loop {
             match self.solving.next_picture(Instant::now()) {
                 Ok(picture) => match &self.view {
+                    Some(view) if view.panel_page.page() == Some(picture.page) => {
+                        (view.link.show_panel)(Some(picture));
+                    }
                     Some(view) => (view.link.show_page)(Some(picture)),
                     // Nobody looks, and the next one may be drawn.
                     None => {
@@ -482,7 +493,15 @@ impl Session {
 
     /// The page that the person has before them did something: its own act, which a browser does what it has to with.
     fn did(&mut self, act: solving::Act) {
-        let solving::Act { did, document } = act;
+        let solving::Act {
+            page,
+            did,
+            document,
+        } = act;
+        let own = self.view.as_ref().and_then(|view| view.panel_page.page());
+        if own == Some(page) {
+            return self.panel_did(did);
+        }
         let origin = serialized_origin(&document.origin);
         match did {
             Did::Title { title } => {
@@ -499,7 +518,7 @@ impl Session {
             Did::Cursor { name } => {
                 let cursor = solving::cursor(&name).expect("no other was heard");
                 if let Some(view) = &self.view {
-                    (view.link.point)(cursor);
+                    (view.link.point)(pointer::Area::Page, cursor);
                 }
             }
             Did::Loaded => {
@@ -543,6 +562,31 @@ impl Session {
                     self.load(entry, CacheMode::Default, navigation, true, None);
                 }
             }
+        }
+    }
+
+    /// The panel's document did something. A link in it that the person followed is what they ask of the panel, and nothing else that a page
+    /// may do is anything to do here.
+    fn panel_did(&mut self, did: Did) {
+        let view = self.view.as_mut().expect("the panel is in a window");
+        match did {
+            Did::Entry { address, .. } => {
+                let Some((intent, seen)) = view.panel_page.asked(&address) else {
+                    return;
+                };
+                if let Err(why) = view.panel.act(intent, &seen) {
+                    eprintln!(
+                        "[host] @PANELREFUSED {}",
+                        json_object!("intent": format!("{intent:?}"), "why": why)
+                    );
+                }
+                view.changed = true;
+            }
+            Did::Cursor { name } => {
+                let cursor = solving::cursor(&name).expect("no other was heard");
+                (view.link.point)(pointer::Area::Panel, cursor);
+            }
+            _ => {}
         }
     }
 
@@ -617,7 +661,18 @@ impl Session {
             self.fonts.ask(who, asked);
         }
         if let Some(gone) = heard.gone {
-            self.says_gone(&document, &gone);
+            self.says_gone(who, &document, &gone);
+        }
+        let own = self.view.as_ref().and_then(|view| view.panel_page.page());
+        if own.is_some_and(|own| Solving::is_of(who, own)) {
+            for said in heard.said {
+                // What the panel's page comes to that is not built is a defect of this browser and nothing of the person's page.
+                eprintln!(
+                    "[host] @PANELSAID {}",
+                    json_object!("what": format!("{said:?}"))
+                );
+            }
+            return;
         }
         for said in heard.said {
             self.keep(document.clone(), said);
@@ -630,15 +685,28 @@ impl Session {
         }
     }
 
-    /// A renderer ended before its time: that of the page, whose place says so then, or that of its solver, of which the panel does.
-    fn says_gone(&mut self, document: &DocumentRecord, gone: &solving::Gone) {
-        let what = if gone.is_visits { "PAGE" } else { "SOLVER" };
+    /// A renderer ended before its time: that of the page, whose place says so then, that of its solver, of which the panel does, or the
+    /// panel's own.
+    fn says_gone(&mut self, who: solving::Who, document: &DocumentRecord, gone: &solving::Gone) {
+        let own = self.view.as_mut().map(|view| &mut view.panel_page);
+        let own = own.filter(|own| own.page().is_some_and(|page| Solving::is_of(who, page)));
+        let what = match own {
+            Some(own) => {
+                own.ended();
+                "PANEL"
+            }
+            None if gone.is_visits => "PAGE",
+            None => "SOLVER",
+        };
         eprintln!(
             "[host] @{what}GONE {}",
             json_object!("url": &document.url, "why": &gone.why)
         );
         if let Some(view) = &mut self.view {
             view.changed = true;
+            if view.panel_page.page().is_none() {
+                (view.link.show_panel)(None);
+            }
         }
     }
 
@@ -745,7 +813,7 @@ impl Session {
             for (who, answer) in answers {
                 if let Some(gone) = self.solving.give_font(who, answer) {
                     let document = self.solving.document(who).clone();
-                    self.says_gone(&document, &gone);
+                    self.says_gone(who, &document, &gone);
                 }
             }
             let mut zone = solving::Zone {
@@ -757,6 +825,9 @@ impl Session {
             }
             self.fold();
             self.take_person();
+            if let Some(view) = &mut self.view {
+                view.panel_page.goes_on(&mut self.solving);
+            }
             self.give_work();
             // What each of these left to another is due at once.
             let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
@@ -898,24 +969,29 @@ impl Session {
         // What they do to the page is seen in its next picture.
         view.changed |= !matches!(act, PersonAct::Page(..) | PersonAct::Sees(_));
         match act {
-            PersonAct::Room(room) => view.panel.room = room,
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
-            PersonAct::Wheel(lines) => view.panel.turned_wheel(lines),
             PersonAct::Display(display) => view.display = Some(display),
-            PersonAct::Area(size) => view.area = size,
+            PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Page(page, pointer) => {
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     view.editing = None;
-                    view.panel.leave_field();
-                    (view.changed, view.is_in_page) = (true, true);
+                    view.is_in_page = view.panel_page.page() != Some(page);
+                    if view.is_in_page {
+                        view.panel.leave_field();
+                    }
+                    view.changed = true;
                 }
                 self.solving.person(page, Input::Pointer { pointer });
             }
             // Chromium binds F12 to the developer tools' toggle before the page or the omnibox gets the key
             // (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112); the panel stands where
             // they dock.
-            PersonAct::Key(key) if key.key == "F12" => view.is_panel_open ^= key.pressed,
+            PersonAct::Key(key) if key.key == "F12" => {
+                if key.pressed {
+                    view.toggle_panel();
+                }
+            }
             PersonAct::Key(key) if view.editing.is_some() => {
                 if key.pressed {
                     self.edit(&key);
@@ -927,20 +1003,14 @@ impl Session {
                 }
             }
             PersonAct::Key(key) => {
-                if key.pressed {
-                    view.panel.key(&key);
+                // One that the panel has no use for scrolls its document.
+                if !(key.pressed && view.panel.key(&key))
+                    && let (Some(page), Some(key)) = (view.panel_page.page(), keyed(&key))
+                {
+                    self.solving.person(page, Input::Key { key });
                 }
             }
-            PersonAct::On(Act::Panel(intent), seen) => {
-                (view.editing, view.is_in_page) = (None, false);
-                if let Err(why) = view.panel.act(intent, &seen.panel) {
-                    eprintln!(
-                        "[host] @PANELREFUSED {}",
-                        json_object!("intent": format!("{intent:?}"), "why": why)
-                    );
-                }
-            }
-            PersonAct::On(act, _) => {
+            PersonAct::On(act) => {
                 view.is_in_page = false;
                 view.panel.leave_field();
                 self.toolbar(act);
@@ -975,8 +1045,7 @@ impl Session {
                 view.refused = None;
             }
             Act::Address => {}
-            Act::TogglePanel => view.is_panel_open ^= true,
-            Act::Panel(_) => unreachable!("the panel takes its own acts"),
+            Act::TogglePanel => view.toggle_panel(),
         }
     }
 
@@ -1020,6 +1089,13 @@ impl Session {
         let panel = view
             .panel
             .state(self.store.feed(), &self.zone, &self.speakers);
+        let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
+        let is_panel_gone = view.panel_page.is_gone();
+        if view.is_panel_open {
+            let window = panel_page::window(view.areas[1]);
+            let own = (&self.pump, &mut self.solving);
+            view.panel_page.show(own, panel, window);
+        }
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
             title: view.title.clone(),
@@ -1030,7 +1106,9 @@ impl Session {
             page,
             refused: view.refused.clone(),
             is_panel_open: view.is_panel_open,
-            panel,
+            is_panel_gone,
+            findings,
+            requests,
         }));
     }
 }

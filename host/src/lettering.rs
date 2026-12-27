@@ -13,8 +13,6 @@ use raster::mode::Mode;
 use raster::path::{Area, Path, Point, Radii, Rect, Rule, Step};
 use raster::stroke::{Cap, Join, Pen};
 
-use crate::record_detail::columns;
-
 /// A face and a size in window pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Type {
@@ -201,7 +199,7 @@ impl Sheet {
         x
     }
 
-    /// The same with each character in a cell of its own, or in as many as it is wide.
+    /// The same with each character in a cell of its own.
     pub fn cells(
         &mut self,
         of: Type,
@@ -210,11 +208,10 @@ impl Sheet {
         text: &str,
         color: u32,
     ) {
-        let (mut path, mut at) = (Path::new(), 0);
-        for c in text.chars() {
+        let mut path = Path::new();
+        for (c, at) in text.chars().zip(0u32..) {
             let place = [left + (at * cell) as f32, baseline];
-            at += columns(c) as u32;
-            letter(&mut path, of, place, c, (columns(c) as u32 * cell) as f32);
+            letter(&mut path, of, place, c, cell as f32);
         }
         self.lettering(path, color);
     }
@@ -311,13 +308,13 @@ mod tests {
         let area = Area {
             left: 0,
             top: 0,
-            right: 28,
+            right: 24,
             bottom: 19,
         };
         sheet.draw(&mut target, 60, area);
         let inked = |column: usize| (0..19).any(|y| target[y * 60 + column] != 0x00ff_ffff);
-        assert!(!inked(7) && inked(8) && inked(18));
-        assert!((28..60).all(|column| !inked(column)));
+        assert!(!inked(7) && inked(8) && inked(17));
+        assert!((24..60).all(|column| !inked(column)));
     }
 
     #[test]

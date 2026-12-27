@@ -17,6 +17,7 @@ mod lettering;
 mod navigation_controller;
 mod page_view;
 mod panel;
+mod panel_page;
 mod panel_state;
 mod panel_width;
 mod person_send;

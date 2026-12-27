@@ -11,7 +11,7 @@ pub use requests::{Answer, Asked, Reply};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::Opens;
+use apiclient_messages::visit::{Content, Opens};
 use apiclient_messages::{Bytes, Document, Paths, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::region::Region;
@@ -135,6 +135,16 @@ impl Renderer {
     }
 
     /// Says bytes in as many messages as they take, one where there are none.
+    /// Has a page of the browser's own hold this, so many milliseconds after it began.
+    pub fn fill(&mut self, document: Document, at: u32, content: &Content) {
+        self.pieces(&content.bytes(), |bytes, last| ToRenderer::Content {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
     fn pieces(
         &mut self,
         bytes: &[u8],

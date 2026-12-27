@@ -1,37 +1,9 @@
-//! What the solver panel shows: the state the zone keeps of it, which the window draws as text (screen.rs), and what the person
-//! asks of it by an act on a part of it. The list is virtual: the zone shows the rows from its scroll offset that there is
-//! room for, and a selected record's detail replaces the list in lines of a fixed width (record_detail.rs).
+//! What the solver panel shows: the state the zone keeps of it, which panel_page.rs writes as a document, and what the person asks of it by
+//! an act on a part of it. A selected record's detail stands in the place of the list (record_detail.rs).
 
 use apiclient_view::surface::{Construct, RowKey};
 
-use crate::record_detail::{self, CopyForm, DetailLine};
-
-/// What the panel's area holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Room {
-    /// The rows its list shows, each of `ROW` lines.
-    pub slots: usize,
-    /// The columns of a detail's values.
-    pub columns: usize,
-}
-
-/// The lines of a row: what it is, and what is known of it.
-pub const ROW: usize = 2;
-
-impl Room {
-    /// Of an area with so many columns and lines of text for the list or a detail.
-    pub fn of(columns: usize, lines: usize) -> Room {
-        Room {
-            slots: (lines / ROW).max(1),
-            columns: record_detail::columns_in(columns),
-        }
-    }
-
-    /// The lines of a detail that it holds.
-    pub fn lines(self) -> usize {
-        self.slots * ROW
-    }
-}
+use crate::record_detail::{CopyForm, DetailLine};
 
 /// Which list the panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +75,7 @@ pub enum Sort {
     Learned,
 }
 
-/// What a row slot shows: a row of the store, the refused requests at one origin that one signal value refused, a gap
+/// What a row shows: a row of the store, the refused requests at one origin that one signal value refused, a gap
 /// construct runs crossed, or a section's heading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowRef {
@@ -121,20 +93,38 @@ pub enum RowRef {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowTone {
     Plain,
-    Heading,
+    /// Whether the rows under it are not shown. Its lead is how many they are.
+    Heading {
+        folded: bool,
+    },
     Proven,
     /// An attacker chooses part of it.
     Attacker,
 }
 
-/// One row as a slot shows it, and what it is.
+/// What became of a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The person's page sent it, with what came back, each kind once.
+    Sent(Vec<String>),
+    /// The page's code sends it, and did not on this visit.
+    Unsent,
+    /// It stands behind a check that this visit did not pass.
+    Checked,
+    /// The zone kept it back.
+    Held,
+}
+
+/// One row, and what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowView {
     pub key: RowRef,
     /// The request's method or an event's act, in a column of its own; empty leaves the column to `main`.
     pub lead: String,
     pub main: String,
-    /// The line under it.
+    /// What became of the request, as a mark beside it.
+    pub mark: Option<Mark>,
+    /// What else is known of it, under it.
     pub sub: String,
     pub tone: RowTone,
 }
@@ -143,11 +133,7 @@ pub struct RowView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
     pub title: String,
-    /// The lines in view, from the first; never more than the document's detail lines.
     pub lines: Vec<DetailLine>,
-    /// The detail's position of the first line in view, and how many lines it has.
-    pub first: usize,
-    pub total: usize,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
     /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
@@ -167,7 +153,7 @@ pub struct Detail {
 /// How many rows a tab holds, and how many of them the filter passes.
 pub type Count = (usize, usize);
 
-/// What the panel shows: a tab's rows in its slots and where they stand in its list, or a selected row's detail.
+/// What the panel shows: a tab's rows, or a selected row's detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelState {
     pub tab: Tab,
@@ -180,13 +166,9 @@ pub struct PanelState {
     pub sort: Option<Sort>,
     /// Whether the list holds only what an attacker chooses a part of, where the tab offers that.
     pub attacker: Option<bool>,
-    /// The rows in the slots, from the first; never more than the document's slots.
     pub rows: Vec<RowView>,
-    /// The slot of the selected row, where it is in view.
+    /// The place of the selected row among them.
     pub selected: Option<usize>,
-    /// The list's position of the first slot's row, and how many rows it shows.
-    pub first: usize,
-    pub total: usize,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
     pub solver: Solver,
@@ -207,7 +189,7 @@ pub enum Solver {
 }
 
 impl PanelState {
-    /// `tab`'s list with `rows` in its slots, the whole of it; what the panel shows on every tab is the session's to
+    /// `tab`'s list of `rows`; what the panel shows on every tab is the session's to
     /// state.
     pub fn of(tab: Tab, rows: Vec<RowView>) -> PanelState {
         PanelState {
@@ -218,8 +200,6 @@ impl PanelState {
             sort: None,
             attacker: None,
             selected: None,
-            first: 0,
-            total: rows.len(),
             rows,
             detail: None,
             solver: Solver::Done,
@@ -227,7 +207,7 @@ impl PanelState {
     }
 }
 
-/// What an element of the panel asks of the zone, as its `data-intent` names it.
+/// What a part of the panel asks of the zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelIntent {
     Tab(Tab),
@@ -238,7 +218,7 @@ pub enum PanelIntent {
     Sort,
     /// Only what an attacker chooses a part of or makes the page send, or everything again.
     Attacker,
-    /// The row in a slot, by the slot's number: its detail opened, or a section folded or unfolded.
+    /// A row, by its place: its detail opened, or a section folded or unfolded.
     Row(usize),
     /// Back from a detail to the list.
     List,
@@ -250,17 +230,6 @@ pub enum PanelIntent {
     Copy(CopyForm),
     /// The Send form opened, or its request sent.
     Send,
-    /// The act of a detail's line, by its slot.
+    /// The act of a detail's line, by its place.
     Line(usize),
-    PageUp,
-    PageDown,
 }
-
-#[cfg(test)]
-pub fn room(slots: usize) -> Room {
-    Room::of(TEST_COLUMNS, slots * ROW)
-}
-
-/// The columns of the area that the tests of a detail's lines are written for.
-#[cfg(test)]
-pub const TEST_COLUMNS: usize = 64;

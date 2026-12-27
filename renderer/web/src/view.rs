@@ -722,7 +722,7 @@ fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> R
 }
 
 /// §6.1 "scroll a target into view": how along each axis, and whether only the nearest box that scrolls does. The machine has two cells for it.
-fn bring(
+pub fn bring(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     behavior: &str,
