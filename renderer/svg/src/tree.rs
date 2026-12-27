@@ -57,6 +57,14 @@ impl Tree<'_> {
         self.laid.mem.get(r).next().some()
     }
 
+    /// The element of a file that an address names, whose root is that where it has no fragment.
+    pub fn in_file(&self, file: Ref<Node>, address: &str) -> Option<Ref<Node>> {
+        match address.split_once('#') {
+            Some((_, id)) if !id.is_empty() => self.named(file, &format!("#{id}")),
+            _ => self.children(file).find(|r| self.tag(*r).is_some()),
+        }
+    }
+
     /// The element that a reference in the document of another one names: SVG 2 §16.1.
     pub fn named(&self, from: Ref<Node>, address: &str) -> Option<Ref<Node>> {
         let mem = self.laid.mem;

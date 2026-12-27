@@ -21,6 +21,7 @@ use crate::player;
 use crate::referrer;
 use crate::script;
 use crate::sheets;
+use crate::svg_files;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
@@ -166,6 +167,8 @@ pub enum Use {
     Import,
     /// An image that a style names: see `shown`.
     Backdrop,
+    /// The file that a `use` names: see `svg_files`.
+    Drawing,
     /// WebSockets Standard §3.1 "establish a WebSocket connection", and no request but what the page does with the one of the request
     /// `sheet`: see `web_socket`.
     Socket,
@@ -222,7 +225,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 31] = [
+const USES: [Use; 32] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -249,6 +252,7 @@ const USES: [Use; 31] = [
     Use::Shown,
     Use::Import,
     Use::Backdrop,
+    Use::Drawing,
     Use::Socket,
     Use::Says,
     Use::Events,
@@ -1125,6 +1129,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             image::style_answered(interpreter, mem, r);
             answers_all(interpreter, mem, r, answer);
         }
+        Use::Drawing => {
+            mem.edit(r).answer = answer;
+            svg_files::answered(interpreter, mem, r);
+        }
         Use::Frame => {
             mem.edit(r).answer = answer;
             frames::answered(interpreter, mem, r);
@@ -1196,6 +1204,8 @@ pub enum Destination {
     None,
     Script,
     Image,
+    /// That of an image, of a file whose elements the page shows itself.
+    Drawing,
     Style,
     Json,
     Text,
@@ -1361,6 +1371,7 @@ impl Sent {
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
+                Use::Drawing => Destination::Drawing,
                 Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
                     Destination::Style
                 }

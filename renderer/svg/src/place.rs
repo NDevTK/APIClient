@@ -204,13 +204,11 @@ fn used(
     let Some(address) = tree.attribute(r, "href") else {
         return Ok(None);
     };
-    if !address.starts_with('#') {
-        return Err("a `use` of another document");
-    }
-    let Some((of, tag)) = tree
-        .named(r, &address)
-        .and_then(|of| Some((of, tree.tag(of)?)))
-    else {
+    let of = match address.starts_with('#') {
+        true => tree.named(r, &address),
+        false => (tree.laid.file)(r).and_then(|file| tree.in_file(file, &address)),
+    };
+    let Some((of, tag)) = of.and_then(|of| Some((of, tree.tag(of)?))) else {
         return Ok(None);
     };
     let outer = around.used.take().map(|(used, _)| used);
