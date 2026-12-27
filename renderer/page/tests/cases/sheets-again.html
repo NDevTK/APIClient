@@ -1,0 +1,14 @@
+<!doctype html><!-- lasts 4500 --><link id=l rel=stylesheet href="one.css"><link id=q rel=stylesheet href="two.css?100" disabled><p id=a class=a>a</p><script>
+/*print*/
+const say = print, l = document.getElementById("l"), q = document.getElementById("q"), all = name => say(name, !!l.sheet, !!q.sheet, document.styleSheets.length);
+for (const e of [l, q]) for (const t of ["load", "error"]) e.addEventListener(t, () => all(e.id + " " + t));
+const rests = ms => new Promise(done => setTimeout(done, ms ?? 60));
+onload = async () => {
+  await rests(); all("first");
+  for (const [name, does] of Object.entries({
+    "off": () => l.disabled = true, "on": () => l.disabled = false, "off and on": () => { l.disabled = true; l.disabled = false; }, "late one on": () => q.disabled = false, "off again": () => q.disabled = true, "on again": () => q.disabled = false,
+    "moved": () => document.body.append(l), "same address": () => l.href = l.href, "other address": () => l.href = "two.css?100", "address of before": () => l.href = "one.css", "one more": () => { const e = document.createElement("link"); e.rel = "stylesheet"; e.href = "one.css"; e.onload = () => say("load of it", !!e.sheet); document.head.append(e); say(!!e.sheet); },
+    "text of a new one": () => { const e = document.createElement("link"); e.rel = "stylesheet"; e.href = "data:text/css,p{}"; e.onload = () => say("load of the data", !!e.sheet); document.head.append(e); say(!!e.sheet); }, "never seen": () => { l.href = "print.css"; },
+  })) { does(); all(name); Promise.resolve().then(() => all("  behind")); await rests(200); all("  later"); }
+};
+</script>

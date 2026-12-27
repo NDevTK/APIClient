@@ -175,7 +175,51 @@ pub fn said(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<Value>
     None
 }
 
-/// HTML §4.6.7.21 Link type "stylesheet": whether the link names a sheet that is to be loaded.
+/// HTML §4.6.8.23 Link type "stylesheet", "alternative style sheet": the document has it aside. One that a script took `disabled` from is
+/// "explicitly enabled", and is none.
+fn is_alternative(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    if !is_link(mem, r) {
+        return false;
+    }
+    let is_aside = match mem.get(r).is_a(Kind::Element) {
+        true => {
+            let rel = word(store, mem, r, "rel").unwrap_or_default();
+            rel.split_ascii_whitespace().any(|word| word == "alternate")
+        }
+        false => word(store, mem, r, "alternate").as_deref() == Some("yes"),
+    };
+    is_aside && !is_enabled(store, mem, r)
+}
+
+/// The own name under which a link has whether it is "explicitly enabled".
+const ENABLED: &str = "explicitly enabled";
+
+fn is_enabled(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    let key = platform::own_name(store, ENABLED);
+    property::kept(store, mem, r, key).is_some()
+}
+
+/// cssom-1 §6.2.2: the name of the "preferred CSS style sheet set": the first title that the sheets of the document have.
+///
+/// Residual. Not covered: `Default-Style`, and titles in the order in which their sheets came to be. The next diff builds: the name as state
+/// of the document, which both set. Absence shows as: a page whose script puts a titled sheet before its others changes over to that.
+fn preferred(interpreter: &mut Interpreter<'_>, mem: &Mem, owners: &[Ref<Node>]) -> Option<String> {
+    owners.iter().find_map(|r| {
+        let may = !is_link(mem, *r) || is_sheet(interpreter, mem, *r);
+        let store = interpreter.store;
+        // As in Chrome 159 one that is explicitly enabled says nothing for the others.
+        let is_one = may && !is_alternative(store, mem, *r) && !is_enabled(store, mem, *r);
+        is_one.then(|| title(store, mem, *r)).flatten()
+    })
+}
+
+fn title(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<String> {
+    let title = said(store, mem, r, "title")?;
+    let title = text::whole(store, mem, title).to_string();
+    (!title.is_empty()).then_some(title)
+}
+
+/// HTML §4.6.8.23 Link type "stylesheet": whether the link names a sheet that is to be loaded.
 fn is_sheet(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     let of = |name| word(interpreter.store, mem, r, name);
     let rel = match mem.get(r).is_a(Kind::Element) {
@@ -183,12 +227,10 @@ fn is_sheet(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
         false if mem.get(r).name() != QName::plain(interpreter.store.name("xml-stylesheet")) => {
             return false;
         }
-        false if of("alternate").as_deref() == Some("yes") => return false,
         false => "stylesheet".to_owned(),
     };
     let has = |of: &str| rel.split_ascii_whitespace().any(|word| word == of);
     has("stylesheet")
-        && !has("alternate")
         && of("disabled").is_none()
         && is_css(of("type"))
         && of("href").is_some_and(|href| !href.is_empty())
@@ -220,6 +262,7 @@ pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
 pub fn ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Value, How)> {
     let store = interpreter.store;
     let is_one = is_sheet(interpreter, mem, r) && applies(interpreter, mem, r);
+    let is_one = is_one && !is_alternative(interpreter.store, mem, r);
     let href = attributes::get(mem, r, QName::plain(store.name("href"))).filter(|_| is_one)?;
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
     Some((href, how))
@@ -235,20 +278,52 @@ pub fn may_load(mem: &Mem, r: Ref<Node>) -> bool {
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
     let names = ["rel", "href", "type", "disabled", "crossorigin"];
     let is = |of: &&str| QName::plain(interpreter.store.name(of)) == name;
-    if may_load(mem, r) && names.iter().any(is) && is_connected(mem, r) {
-        load(interpreter, mem, r, false);
+    if !may_load(mem, r) {
+        return;
+    }
+    let store: &Store = interpreter.store;
+    let is_on = is(&"disabled") && said(store, mem, r, "disabled").is_none();
+    if is_on && !is_enabled(store, mem, r) {
+        let key = platform::own_name(store, ENABLED);
+        platform::keep(interpreter, mem, r, key, Value::TRUE);
+    }
+    if names.iter().any(is) && is_connected(mem, r) {
+        loads(interpreter, mem, r, [false, true]);
     }
 }
 
 /// "Fetch and process the linked resource" of a link element that is connected. `by_parser`: the parser made it, so scripts that the
 /// parser meets behind it wait for its sheet.
 pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_parser: bool) {
+    loads(interpreter, mem, r, [by_parser, false]);
+}
+
+/// The own name under which a link has the request whose sheet holds until the one that was asked for behind it is answered.
+const BEFORE: &str = "sheet before";
+
+/// `stands`: it stood there already, so that its sheet holds as long as the other one is on its way.
+fn loads(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    [by_parser, stands]: [bool; 2],
+) {
     if mem.get(r).owner() != window::document(interpreter, mem) {
         return;
     }
     let key = thread(interpreter).request;
+    let mut before = Value::NULL;
+    let is_one = is_sheet(interpreter, mem, r);
     if let Some(old) = interpreter.own_name(mem, r, key) {
+        let store: &Store = interpreter.store;
         let old = request(old.value);
+        if stands && is_one {
+            before = match mem.get(old).answer {
+                Value::HOLE => held_before(store, mem, r).map_or(Value::NULL, request::value),
+                Value::FALSE => Value::NULL,
+                _ => request::value(old),
+            };
+        }
         let is_out = mem.get(old).answer == Value::HOLE;
         if is_out {
             request::cancel(interpreter, mem, old);
@@ -256,17 +331,23 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
         if imports::leaves(interpreter, mem, old) || is_out {
             goes(interpreter, mem, old);
         }
-        // What came for the element before holds no longer.
-        mem.edit(old).answer = Value::FALSE;
+        if before == Value::NULL {
+            // What came for the element before holds no longer.
+            mem.edit(old).answer = Value::FALSE;
+            stylesheet::forget(store, mem, r);
+        }
         Changes::note(mem, r);
+        let key = platform::own_name(store, BEFORE);
+        platform::keep(interpreter, mem, r, key, before);
     }
-    if !is_sheet(interpreter, mem, r) {
+    if !is_one {
         return;
     }
     let store: &Store = interpreter.store;
     let href = said(store, mem, r, "href");
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
-    let blocks = by_parser && applies(interpreter, mem, r);
+    let is_aside = is_alternative(interpreter.store, mem, r);
+    let blocks = by_parser && !is_aside && applies(interpreter, mem, r);
     let purpose = purpose(interpreter, mem, blocks);
     let href = href.expect("it names a sheet");
     let Some(new) = request::ask_for(interpreter, mem, purpose, r, href, how) else {
@@ -274,14 +355,19 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     };
 
     waits(interpreter, mem, new);
-    if !request::is_known(interpreter, mem, new) {
+    platform::keep(interpreter, mem, r, key, request::value(new));
+    if !request::at_once(interpreter, mem, new) && !request::is_known(interpreter, mem, new) {
         halts(interpreter, mem, new);
     }
-    platform::keep(interpreter, mem, r, key, request::value(new));
     if how == How::of_element(None) {
         let address = text::whole(store, mem, mem.get(new).address).to_string();
         imports::list(interpreter, mem, &address, new);
     }
+}
+
+fn held_before(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Ref<Request>> {
+    let kept = property::kept(store, mem, r, platform::own_name(store, BEFORE))?;
+    (kept != Value::NULL).then(|| request(kept))
 }
 
 /// The document waits for the sheet of this request, with its load event and, for one of the parser's, with its scripts.
@@ -362,7 +448,11 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
     };
     let of = mem.edit(r);
     of.answer = sheet;
-    let element = of.element;
+    let (element, is_own) = (of.element, of.by.is_none());
+    if is_own {
+        // It has another sheet than the one until now.
+        stylesheet::forget(interpreter.store, mem, element);
+    }
     Changes::note(mem, element);
 }
 
@@ -424,7 +514,12 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
-    let asked = mem.get(request(kept.value));
+    let own = request(kept.value);
+    let asked = match mem.get(own).answer {
+        Value::HOLE => held_before(store, mem, r)?,
+        _ => own,
+    };
+    let asked = mem.get(asked);
     if asked.answer == Value::NULL {
         // One that nobody gave, or that a policy blocked, is there for Chrome 159, and is empty.
         let encoding = Value::int(Encoding::UTF_8.number().into());
@@ -523,7 +618,22 @@ fn sheets(
     let machine = media::machine(window::sizes(interpreter, mem));
     let mut alone = 0;
     let owners = owners(mem, scope);
+    let is_document = scope == document;
+    let preferred = match is_document {
+        true => preferred(interpreter, mem, &owners),
+        false => None,
+    };
     for r in &owners {
+        // Of a shadow tree no sheet has a title.
+        let is_other = is_document
+            && !is_enabled(store, mem, *r)
+            && match title(store, mem, *r) {
+                None => is_alternative(interpreter.store, mem, *r),
+                title => title != preferred,
+            };
+        if is_other {
+            continue;
+        }
         let Some([text, address, encoding]) =
             own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
         else {
