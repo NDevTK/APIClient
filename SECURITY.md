@@ -53,7 +53,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - A reply whose bytes are not the ones its request's integrity metadata names is a network error
   (`host/zone/src/subresource_integrity.rs`), an opaque reply too.
 - A reply the page reads passes Fetch's CORS check (`host/zone/src/cors.rs`, `host/zone/src/cors_preflight.rs`),
-  and the type a reply is ingested as is the zone's MIME sniff (`host/modules/mime_sniff`), never a renderer's.
+  and the type a reply is ingested as is the zone's MIME sniff (`mime_sniff`), never a renderer's.
 - The send leaves from the network process, whose stack is a port of the followed Chrome's (`host/net_stack`),
   its wire measured against that Chrome's (`testing/wire_native.mjs`).
 

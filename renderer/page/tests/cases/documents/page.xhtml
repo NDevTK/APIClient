@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<head>
+<title>A page &amp; more</title>
+<link rel="stylesheet" type="text/css" href="sheet.css"/>
+<style type="text/css"><![CDATA[p > b { width: 77px; display: block }]]></style>
+<script type="text/javascript">//<![CDATA[
+const say = (...all) => parent.say("page.xhtml", ...all);
+say("first", document.readyState, document.currentScript.localName, document.body, 1 < 2 && 2 > 1);
+customElements.define("own-one", class extends HTMLElement { constructor() { super(); say("made", this.childNodes.length); } connectedCallback() { say("connected", this.id); } });
+document.addEventListener("DOMContentLoaded", () => say("content", document.readyState));
+Promise.resolve().then(() => say("a job"));
+//]]></script>
+<script src="outer.js"></script>
+<script src="outer.js" defer="defer"></script>
+<script type="module">parent.say("page.xhtml", "module", document.readyState);</script>
+</head>
+<body onload="say('the body is loaded', event.type)">
+<p id="p">a&nbsp;b &lt;c&gt; <b id="b">wide</b></p>
+<own-one id="own">inside</own-one>
+<P>no paragraph</P>
+<script>
+say("later", document.scripts.length, document.getElementById("p").textContent, getComputedStyle(document.getElementById("b")).width, getComputedStyle(document.getElementById("p")).color);
+say(document.querySelectorAll("p").length, document.querySelector("P").namespaceURI, document.querySelector("P").constructor.name, document.createElement("DIV").localName, document.createElement("DIV").tagName, document.querySelector("p").tagName);
+try { document.write("x"); } catch (e) { say(e.name, e.message); }
+document.body.append(document.createElement("i"));
+const made = document.createElement("script"); made.textContent = "say('made by a script', document.currentScript === made)"; document.body.append(made);
+</script>
+<iframe src="words.txt" onload="say('its frame', this.contentDocument.contentType)"></iframe>
+<template><b/><script>say("never")</script></template>
+<script>say(document.querySelector("template").content.childNodes.length);</script>
+</body>
+</html>

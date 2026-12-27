@@ -12,6 +12,7 @@ use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::history::{self, Past};
 use crate::indexed_db::Factory;
+use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::platform;
 use crate::rendering;
@@ -324,7 +325,7 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
         .expect("a text for each source"))
 }
 
-/// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document. `sources`: what is held outside,
+/// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type. `sources`: what is held outside,
 /// by the names of `SOURCES`.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
@@ -332,8 +333,9 @@ pub fn open(
     sources: &[(&str, &str)],
     of: &Browser<'_>,
     sizes: Sizes,
+    kind: &str,
 ) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     for (name, _) in sources {
         assert!(
             SOURCES.iter().any(|of| of.0 == *name),
@@ -364,6 +366,7 @@ pub fn open(
     let agent = custom_elements::agent(interpreter, mem);
     mem.edit(site).agent = agent;
     mem.edit(frame).realm = interpreter.realm;
+    frames::set_kind(interpreter.store, mem, frame, kind);
     let window = make(interpreter, mem, document, held, (tasks, past, site));
     mem.edit(window).frame = frame;
     let languages = of.languages.join(" ");
@@ -379,7 +382,7 @@ pub fn open(
 
 /// The same with what the window `old` of another realm has that is not of its document.
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, loading::HTML);
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
@@ -391,23 +394,24 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
     new.extent = extent;
     mem.edit(frame).realm = interpreter.realm;
+    frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
 }
 
 /// How large one in a frame is before its container has a box.
 const FRAME: [u32; 2] = [300, 150];
 
-/// Makes the interpreter's realm, which was just made, one of a Window in a frame of the window `above`, with a new HTML document at
-/// the address. No source is asked for what it reads: that is what the page itself gave it.
+/// Makes the interpreter's realm, which was just made, one of a Window in a frame of the window `above`, with a new document of a
+/// type at the address. No source is asked for what it reads: that is what the page itself gave it.
 pub fn begin(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     above: Ref<Window>,
     frame: Ref<Frame>,
-    name: Value,
-    address: Value,
+    (name, address): (Value, Value),
+    kind: &str,
 ) -> Ref<Node> {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     let held = placed(interpreter, mem, above, name, address);
     let tasks = tasks::new(interpreter, mem);
     let kept = held.get(mem, 1).expect("a text for each source");
@@ -440,9 +444,10 @@ pub fn begin_again(
     mem: &mut Mem,
     above: Ref<Window>,
     address: Value,
+    kind: &str,
 ) -> Ref<Node> {
     let window = window(interpreter, mem);
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let document = loading::document(interpreter, mem, kind);
     let name = mem.get(window).held.get(mem, SOURCES.len() as u32);
     let name = name.expect("a place for each source");
     let held = placed(interpreter, mem, above, name, address);

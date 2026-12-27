@@ -207,7 +207,7 @@ fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: K
         .trim()
         .to_owned();
     let fits = match wanted {
-        Kind::Script => script::is_javascript(&kind),
+        Kind::Script => mime_sniff::javascript_essence(&kind),
         Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
         Kind::Text => true,
     };

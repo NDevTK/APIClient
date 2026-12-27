@@ -51,6 +51,7 @@ impl<'a> Found<'a> {
     pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
         Visit {
             sources: &self.sources,
+            kind: &self.of.kind,
             cookies: &self.cookies,
             local: &self.local,
             session: &self.session,

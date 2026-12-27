@@ -1,0 +1,41 @@
+# Google Chrome for Testing 159.0.8154.112
+page.xhtml application/xhtml+xml CSS1Compat XMLDocument "A page & more" complete body -//W3C//DTD XHTML 1.0 Strict//EN true
+   page.xhtml first loading script  true
+   page.xhtml a job
+   outer.js loading false
+   outer.js loading true
+   page.xhtml made 0
+   page.xhtml connected own
+   page.xhtml later 5 a b <c> wide 77px rgb(1, 2, 3)
+   page.xhtml 1 http://www.w3.org/1999/xhtml HTMLUnknownElement DIV DIV p
+   page.xhtml InvalidStateError Failed to execute 'write' on 'Document': Only HTML documents support write().
+   page.xhtml made by a script true
+   page.xhtml 2
+   page.xhtml content interactive
+   page.xhtml its frame text/plain
+   page.xhtml the body is loaded load
+picture.svg image/svg+xml CSS1Compat XMLDocument "A picture" complete null null true
+   picture.svg svg A picture rgb(4, 5, 6) http://www.w3.org/2000/svg
+   outer.js loading false
+   picture.svg loaded load
+   "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"80\" height=\"60\" onload=\"parent.say('picture.svg', 'loaded', evt.type)\">\n<title>A picture</title>\n<style>rect { fill: rgb(4, 5, 6) }</style>\n<rect id=\"r\" width=\"30\" height=\"20\"/>\n<script>parent.say(\"picture.svg\", document.documentElement.localName, document.title, getComputedStyle(document.getElementById(\"r\")).fill, document.currentScript.namespaceURI);</script>\n<script xlink:href=\"outer.js\"/>\n</svg>"
+bad.xhtml application/xhtml+xml CSS1Compat XMLDocument "" complete body null true
+   bad.xhtml ran
+   "<html><parsererror style=\"display: block; white-space: pre; border: 2px solid #c77; padding: 0 1em 0 1em; margin: 1em; background-color: #fdd; color: black\"><h3>This page contains the following errors:</h3><div style=\"font-family:monospace;font-size:12px\">error on line 1 at column 117: Unexpected closing tag: {http://www.w3.org/1999/xhtml}b != {http://www.w3.org/1999/xhtml}p</div><h3>Below is a rendering of the page up to the first error.</h3></parsererror><head><script>parent.say(\"bad.xhtml\", \"ran\")</script></head><body><p></p></body></html>"
+tree.xml text/xml CSS1Compat XMLDocument "" complete null null true
+   "<?xml-stylesheet type=\"text/css\" href=\"tree.css\"?><root><item id=\"i\">one</item><item>two</item></root>"
+   33 rgb(7, 8, 9) 1 item
+nothing.xml text/xml CSS1Compat XMLDocument "" complete body null true
+   "<html><body><parsererror style=\"display: block; white-space: pre; border: 2px solid #c77; padding: 0 1em 0 1em; margin: 1em; background-color: #fdd; color: black\"><h3>This page contains the following errors:</h3><div style=\"font-family:monospace;font-size:12px\">error on line 1 at column 1: Unexpected characters outside the root element: x</div><h3>Below is a rendering of the page up to the first error.</h3></parsererror></body></html>"
+words.txt text/plain CSS1Compat HTMLDocument "" complete body null true
+   "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">two  words &lt;b&gt;&amp;amp;\n\n  and more\n</pre></body></html>"
+lines.txt text/plain CSS1Compat HTMLDocument "" complete body null true
+   "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">\n\nafter</pre></body></html>"
+nothing.txt text/plain CSS1Compat HTMLDocument "" complete body null true
+   "<html><head></head><body></body></html>"
+data.json application/json CSS1Compat HTMLDocument "" complete body null true
+   "<html><head><meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\"></head><body><pre>{\"a\": [1, \"&lt;b&gt;\"]}</pre><div class=\"json-formatter-container\"></div></body></html>"
+code.js text/javascript CSS1Compat HTMLDocument "" complete body null true
+   "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">let a = 1 &lt; 2;</pre></body></html>"
+look.css text/css CSS1Compat HTMLDocument "" complete body null true
+   "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">a { color: red }</pre></body></html>"

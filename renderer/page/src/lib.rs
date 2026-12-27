@@ -8,18 +8,19 @@ pub mod drawing;
 pub mod picture;
 pub mod source;
 
-use renderer_base::{Text, Work};
+use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree};
 use renderer_heap::{Heap, Kind, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
-use renderer_js::object::{ObjectValue, tag};
+use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::frames::Frame;
+use renderer_web::loading::{self, Reads};
 pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
@@ -40,7 +41,7 @@ pub use renderer_web::visit::{
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
-    person, rendering, reopen, scan, target, visit, window,
+    person, rendering, reopen, scan, svg_load, target, visit, window, xml_markup,
 };
 use std::sync::Arc;
 
@@ -316,36 +317,27 @@ impl<'s> Pages<'s> {
         let path = Self::path(world);
         let document = javascript::renew(&mut self.interpreter, &mut world.mem);
         self.load(world, path, document);
-        // Half of a pair is no character of the bytes that the text goes by.
-        let whole = text::whole(self.store, &world.mem, text);
-        let sent = Text::from(&whole.to_string()[..]);
-        let text = if sent == whole {
-            text
-        } else {
-            Value::name(self.store.intern(sent).0)
-        };
-        let parser = Self::parser(world);
-        Parser::feed(&mut world.mem, parser, text);
-        Parser::close(&mut world.mem, parser);
+        self.feed(world, text);
         let restore = web(self.store).restore;
         self.begin(world, Runs::Jobs, restore, &operands([]));
     }
 
     /// Begins to load a document.
     fn load(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
-        let start = Start {
-            document,
-            scripting: true,
-            keeps_mode: false,
-            shadow_roots: true,
-        };
-        let parser = Parser::new(&mut world.mem, start);
-        scan::begin(&self.interpreter, &mut world.mem, parser, start);
         let top = frames::top(&self.interpreter, &world.mem);
+        loading::begin(&mut self.interpreter, &mut world.mem, top);
         let of = world.mem.edit(top);
-        (of.parser, of.blocks, of.ended) = (parser, Ref::NONE, Ref::NONE);
+        (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
         (of.deferred, of.phase) = (0.0, Phase::Parses as u32);
         self.stands(world, path, document);
+    }
+
+    /// The page's document gets its whole text, which is a parser's or, of a type that is no markup, what the browser puts into its own.
+    pub fn feed(&mut self, world: &mut World, text: Value) {
+        self.at_top(world, |interpreter, mem| {
+            let top = frames::top(interpreter, mem);
+            loading::feed(interpreter, mem, top, text);
+        });
     }
 
     /// The world is that of the page with this document.
@@ -784,12 +776,10 @@ impl<'s> Pages<'s> {
         self.enter(world, here);
         for frame in [here, into] {
             // A script whose turn is next keeps its insertion point.
-            let (parser, waits) = (
-                world.mem.get(frame).parser,
-                !world.mem.get(frame).ended.is_none(),
-            );
-            while !waits && !parser.is_none() && Parser::has_insertion_point(&world.mem, parser) {
-                Parser::script_ran(&mut world.mem, parser);
+            let reads = Reads::of(&world.mem, frame);
+            let waits = !world.mem.get(frame).ended.is_none();
+            while !waits && reads.has_insertion_point(&world.mem) {
+                reads.script_ran(&mut world.mem);
             }
         }
         let parser = world.mem.get(here).parser;
@@ -854,8 +844,9 @@ impl<'s> Pages<'s> {
     /// A document goes on with its load, in its realm and with nothing on the stack.
     fn advance(&mut self, world: &mut World, work: &mut Work, frame: Ref<Frame>) -> Went {
         let of = world.mem.get(frame);
-        let (phase, blocks, parser, deferred) = (of.phase, of.blocks, of.parser, of.deferred);
-        if parser.is_none() {
+        let (phase, blocks, deferred) = (of.phase, of.blocks, of.deferred);
+        let reads = Reads::of(&world.mem, frame);
+        if reads == Reads::Nothing {
             return Went::Waits;
         }
         let all = tasks::of(&self.interpreter, &world.mem);
@@ -867,7 +858,7 @@ impl<'s> Pages<'s> {
                 world.mem.edit(all).halts = 0;
                 return self.parse(world, work);
             }
-            if let Some(rest) = self.scout(world, work, parser) {
+            if let Some(rest) = self.scout(world, work, reads) {
                 return Went::Rest(rest);
             }
             if blocks.is_none() {
@@ -875,7 +866,7 @@ impl<'s> Pages<'s> {
             }
             if world.mem.get(blocks).answer != Value::HOLE && world.mem.get(all).blocking == 0 {
                 world.mem.edit(frame).blocks = Ref::NONE;
-                Parser::script_runs(&mut world.mem, parser);
+                reads.script_runs(&mut world.mem);
                 self.execute(world, blocks, Runs::Script);
                 return Went::On;
             }
@@ -977,14 +968,19 @@ impl<'s> Pages<'s> {
     /// The parser goes on, with the script that wrote on the stack if one did.
     fn parse(&mut self, world: &mut World, work: &mut Work) -> Went {
         let frame = Self::frame(world);
-        let parser = world.mem.get(frame).parser;
-        if let Some(rest) = self.scout(world, work, parser) {
+        let reads = Reads::of(&world.mem, frame);
+        if let Some(rest) = self.scout(world, work, reads) {
             return Went::Rest(rest);
         }
         let html = markup::html(&mut self.interpreter);
-        let rest = html.parse(self.store, &mut world.mem, parser, work);
+        let rest = reads.parse(self.store, &mut world.mem, html, work);
+        if let Reads::Xml(parser) = reads {
+            let document = window::document(&self.interpreter, &world.mem);
+            xml_markup::declares(&mut self.interpreter, &mut world.mem, document, parser);
+        }
+        let ended = svg_load::ended(&mut self.interpreter, &mut world.mem, reads, rest);
         let mut shown = None;
-        for new in Parser::take_made(&mut world.mem, parser) {
+        for new in reads.take_made(&mut world.mem) {
             shown = element::made(&mut self.interpreter, &mut world.mem, new).or(shown);
         }
         if let Some(shown) = shown {
@@ -995,12 +991,17 @@ impl<'s> Pages<'s> {
             }
             tasks::queue(&self.interpreter, &mut world.mem, machine, given);
         }
+        if ended != Value::HOLE {
+            let given = [ended, Value::boolean(world.stack.size() > 0)];
+            self.between_markup(world, web(self.store).svg_loads, &operands(given));
+            return Went::On;
+        }
         match rest {
             renderer_html::Rest::Quantum => Went::Rest(Rest::Quantum),
             renderer_html::Rest::Full => Went::Rest(Rest::Full),
             renderer_html::Rest::Script(node) => self.prepare(world, node),
             renderer_html::Rest::Custom => {
-                self.construct(world, parser);
+                self.construct(world, reads);
                 Went::On
             }
             renderer_html::Rest::Input if world.stack.size() > 0 => {
@@ -1028,7 +1029,8 @@ impl<'s> Pages<'s> {
     }
 
     /// The parser that reads ahead goes first, and has what it finds asked for. None once it has read what there is.
-    fn scout(&mut self, world: &mut World, work: &mut Work, parser: Ref<Parser>) -> Option<Rest> {
+    fn scout(&mut self, world: &mut World, work: &mut Work, reads: Reads) -> Option<Rest> {
+        let parser = reads.html()?;
         let scout = Parser::scout(&world.mem, parser).some()?;
         loop {
             let html = markup::html(&mut self.interpreter);
@@ -1122,7 +1124,7 @@ impl<'s> Pages<'s> {
     fn prepare(&mut self, world: &mut World, node: Ref<Node>) -> Went {
         let page = world.anchor::<Page>();
         let frame = Self::frame(world);
-        let parser = world.mem.get(frame).parser;
+        let reads = Reads::of(&world.mem, frame);
         let is_nested = world.stack.size() > 0;
         if !is_nested && self.interpreter.has_jobs(&world.mem) {
             world.mem.edit(frame).ended = node;
@@ -1130,12 +1132,12 @@ impl<'s> Pages<'s> {
             return Went::On;
         }
         match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
-            Prepared::Nothing => Parser::script_ran(&mut world.mem, parser),
+            Prepared::Nothing => reads.script_ran(&mut world.mem),
             // HTML §4.12.1.1: a script of the page's own markup waits for the style sheets before it.
             Prepared::Runs(source, of)
                 if !is_nested && of != Value::NULL && self.waits_for_style(world) =>
             {
-                Parser::script_ran(&mut world.mem, parser);
+                reads.script_ran(&mut world.mem);
                 let waits = script::waiting(&self.interpreter, &mut world.mem, node, source);
                 world.mem.edit(frame).blocks = waits;
             }
@@ -1152,7 +1154,7 @@ impl<'s> Pages<'s> {
                 }
             }
             Prepared::Blocks(request) => {
-                Parser::script_ran(&mut world.mem, parser);
+                reads.script_ran(&mut world.mem);
                 world.mem.edit(frame).blocks = request;
                 if is_nested {
                     self.go_back(world);
@@ -1163,22 +1165,26 @@ impl<'s> Pages<'s> {
     }
 
     /// The parser met an element that a script defined, whose constructor runs before it goes on.
-    fn construct(&mut self, world: &mut World, parser: Ref<Parser>) {
+    fn construct(&mut self, world: &mut World, reads: Reads) {
         let is_nested = world.stack.size() > 0;
-        if is_nested {
+        if is_nested && let Some(parser) = reads.html() {
             Parser::element_runs(&mut world.mem, parser);
         }
-        let parser = Value::handle::<{ tag::STATE }, _>(parser);
-        let given = operands([parser, Value::boolean(is_nested)]);
-        let machine = web(self.store).parsed;
+        let [parser, is_xml] = reads.value();
+        let given = operands([parser, Value::boolean(is_nested), is_xml]);
+        self.between_markup(world, web(self.store).parsed, &given);
+    }
+
+    /// Runs a machine that the parser waits for, which goes on behind it.
+    fn between_markup(&mut self, world: &mut World, machine: Machine, given: &machine::Operands) {
         let page = world.anchor::<Page>();
         world.mem.edit(page).parses = 0;
-        if is_nested {
+        if world.stack.size() > 0 {
             let path = Self::path(world);
             self.interpreter
-                .begin(&mut world.mem, &mut world.stack, path, machine, &given);
+                .begin(&mut world.mem, &mut world.stack, path, machine, given);
         } else {
-            self.begin(world, Runs::Custom, machine, &given);
+            self.begin(world, Runs::Custom, machine, given);
         }
     }
 
@@ -1229,8 +1235,8 @@ impl<'s> Pages<'s> {
                 if runs == Runs::Task as u16 || runs == Runs::Address as u16 {
                     self.begin(world, Runs::Jobs, checkpoint, &operands([]));
                 } else if runs == Runs::Script as u16 {
-                    let parser = world.mem.get(world.mem.get(page).here).parser;
-                    Parser::script_ran(&mut world.mem, parser);
+                    let here = world.mem.get(page).here;
+                    Reads::of(&world.mem, here).script_ran(&mut world.mem);
                 }
                 None
             }
@@ -1268,8 +1274,7 @@ impl<'s> Pages<'s> {
             } => {
                 let frame = self.written_into(world);
                 let takes = |pages: &Self, world: &World| {
-                    let parser = world.mem.get(frame).parser;
-                    !parser.is_none() && Parser::has_insertion_point(&world.mem, parser)
+                    Reads::of(&world.mem, frame).has_insertion_point(&world.mem)
                         || pages.opened(world) == Opened::Waits as u16
                 };
                 let all = tasks::of(&self.interpreter, &world.mem);

@@ -12,8 +12,8 @@ use crate::tasks::{self, Ready};
 use crate::tree;
 use crate::window;
 use renderer_dom::Tree;
-use renderer_dom::node::{self, flag};
-use renderer_heap::{List, Mem, Value};
+use renderer_dom::node::{self, Node, flag};
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Machine, Next, OWN, Step, operands};
@@ -69,11 +69,11 @@ pub const DOCUMENT: &[Built] = &[
 ];
 
 fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
+    if let Some(why) = refused(call.interpreter, call.mem, call.this_node(), "write") {
+        return Err(exception::throw(call, "InvalidStateError", &why));
+    }
     if call.this_node() != window::document(call.interpreter, call.mem) {
         return Err(Stop::Gap(OTHER));
-    }
-    if let Some(why) = refused(call.interpreter, call.mem, "write") {
-        return Err(exception::throw(call, "InvalidStateError", &why));
     }
     let store: &Store = call.interpreter.store;
     let mut whole = Value::name(Name::EMPTY.0);
@@ -85,9 +85,17 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
     Err(Stop::Run(Machine::Host, given))
 }
 
-/// HTML §8.4 "throw-on-dynamic-markup-insertion counter": why the member of this name is refused, while the parser waits for the
-/// constructor of a custom element.
-fn refused(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Option<String> {
+/// HTML §8.4 "throw-on-dynamic-markup-insertion counter": why the member of this name is refused, of an XML document or while the parser
+/// waits for the constructor of a custom element.
+fn refused(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    document: Ref<Node>,
+    name: &str,
+) -> Option<String> {
+    if !node::is_html_document(mem, document) {
+        return Some(format!("Only HTML documents support {name}()."));
+    }
     let registry = node::customs(mem, window::document(interpreter, mem)).some()?;
     (mem.get(registry).refuses_markup != 0)
         .then(|| format!("Custom Element constructor should not use {name}()."))
@@ -101,11 +109,11 @@ fn open(s: &mut Step<'_, '_>) -> Next {
     if s.stage() != 0 {
         return Next::Return(s.at(B));
     }
+    if let Some(why) = refused(s.interpreter, s.mem, s.this_node(), "open") {
+        return exception::next(s, "InvalidStateError", &why);
+    }
     if s.this_node() != window::document(s.interpreter, s.mem) {
         return Next::Gap(OTHER);
-    }
-    if let Some(why) = refused(s.interpreter, s.mem, "open") {
-        return exception::next(s, "InvalidStateError", &why);
     }
     let name = Value::name(s.interpreter.store.name(OPENS).0);
     s.run(Machine::Host, [name, Value::HOLE], OWN, 1)
@@ -153,7 +161,7 @@ fn close(s: &mut Step<'_, '_>) -> Next {
     let all = tasks::of(s.interpreter, s.mem);
     let (nested, opened) = (Value::TRUE, s.mem.get(all).opened);
     if s.stage() == 0
-        && let Some(why) = refused(s.interpreter, s.mem, "close")
+        && let Some(why) = refused(s.interpreter, s.mem, s.this_node(), "close")
     {
         return exception::next(s, "InvalidStateError", &why);
     }

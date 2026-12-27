@@ -396,8 +396,8 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
         "multipart/form-data",
         "text/plain",
     ];
-    let essence = kind.as_deref().and_then(crate::mime::Mime::parse);
-    let is_free = essence.is_none_or(|kind| FREE.contains(&&kind.essence[..]));
+    let essence = kind.as_deref().and_then(mime_sniff::MimeType::parse);
+    let is_free = essence.is_none_or(|kind| FREE.contains(&&kind.essence()[..]));
     let how = How {
         mode: if is_free { How::NO_CORS } else { How::CORS },
         credentials: 2,

@@ -21,7 +21,7 @@ use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
 use renderer_css::sheet::{Place, RuleKind, Sheet};
 use renderer_dom::node::{Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes, flag};
+use renderer_dom::{Kind, Tree, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -1260,7 +1260,7 @@ pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Val
         return Value::object(kept);
     }
     let store: &Store = interpreter.store;
-    let title = attributes::get(mem, r, QName::plain(store.name("title")));
+    let title = sheets::said(store, mem, r, "title");
     let title = title.filter(|v| text::len(store, mem, *v) > 0);
     let quirks = mem.get(mem.get(r).owner()).has(flag::QUIRKS);
     let with = [
