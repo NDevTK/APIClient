@@ -37,6 +37,7 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
+pub mod editing;
 pub mod element;
 pub mod encoding;
 pub mod event;
