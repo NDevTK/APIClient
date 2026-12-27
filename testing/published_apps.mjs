@@ -62,11 +62,17 @@ function ofMlflow(root) {
   const all = new Map();
   const add = (method, path) => all.set(`${method} ${path}`, [method, path, method !== 'GET' && method !== 'DELETE']);
   for (const name of ['service', 'model_registry', 'mlflow_artifacts', 'webhooks']) {
-    const text = readFileSync(join(root, 'protos', `${name}_pb2.py`), 'utf8');
-    const spelled = /(GET|POST|PUT|PATCH|DELETE)\\x12(?:\\x[0-9a-f]{2}|\\[nrt'"\\]|[^\\/])?(\/[\w/{}.:=*-]+?)\\x1a\\x04\\x08\\x0(\d)/g;
-    for (const [, method, path, version] of text.matchAll(spelled)) add(method, `/ajax-api/${version}.0${path}`);
+    /* Each is a message of a method, a path and a version, in a literal of Python. */
+    const text = readFileSync(join(root, 'protos', `${name}_pb2.py`), 'utf8')
+      .replace(/\\(?:x([0-9a-f]{2})|([0-7]{3})|(.))/g, (_, hex, octal, one) => (one ? { n: '\n', r: '\r', t: '\t' }[one] ?? one : String.fromCharCode(hex ? parseInt(hex, 16) : parseInt(octal, 8))));
+    const spelled = /(GET|POST|PUT|PATCH|DELETE)\x12[^](\/[\w/{}<>.:=*-]+)\x1a\x04\x08([\x01-\x09])/g;
+    for (const [, method, path, version] of text.matchAll(spelled)) {
+      add(method, `/ajax-api/${version.charCodeAt(0)}.0${path.replace(/<path:(\w+)>/, '{$1:path}')}`);
+    }
   }
   const text = readFileSync(join(root, 'server/handlers.py'), 'utf8') + readFileSync(join(root, 'server/__init__.py'), 'utf8');
+  const both = /in _get_paths\(\s*"([^"]+)"(?:, version=(\d))?\)/g;
+  for (const [, path, version] of text.matchAll(both)) add(/server-info/.test(path) ? 'GET' : 'POST', `/ajax-api/${version ?? 2}.0${path}`);
   const named = /_get_ajax_path\(\s*"([^"]+)"(?:, version=(\d))?\),\s*\w+,\s*\[([^\]]+)\]/g;
   for (const [, path, version, methods] of text.matchAll(named)) {
     for (const [, method] of methods.matchAll(/"(\w+)"/g)) add(method, `/ajax-api/${version ?? 2}.0${path}`);
@@ -151,7 +157,8 @@ export const APPS = {
       cpSync(join(site, 'static-files/index.html'), join(site, 'index.html'));
     },
     endpoints: (of) => ofMlflow(join(of, 'mlflow')),
-    api: /^\/(ajax-api|graphql|get-artifact|model-versions|version|health)\b/,
+    /* Its users and roles are a plugin's, and its assistant is a server of its own. */
+    api: /^\/(ajax-api\/\d\.0\/(?!mlflow\/(users|roles|assistant|skills)\b)|graphql|get-artifact|model-versions|version|health)\b/,
   },
 };
 
