@@ -57,21 +57,31 @@ function ofFastApi(root) {
   return all;
 }
 
-/* Each app: its archive, by its address and SHA-256; the site as its server gives it, made in `site` of what the archive holds; its
- * endpoints; and which paths are of its API. */
+/* The endpoints of an OpenAPI file in JSON. */
+function ofJson(file) {
+  const { paths } = JSON.parse(readFileSync(file, 'utf8'));
+  return Object.entries(paths).flatMap(([path, of]) => METHODS.filter((method) => of[method]).map((method) => [method.toUpperCase(), path]));
+}
+
+/* Each app: its archives, by their addresses and SHA-256, with the parts of each that are wanted; the site as its server gives it, made in
+ * `site` of what they hold; where its page is, if not at the root; its endpoints; and which paths are of its API. */
 const APPS = {
   'open-webui': {
-    archive: 'https://files.pythonhosted.org/packages/06/c0/fdead379a6be2bb2a9b3af4ac1d6486e58af909b8194a9882960750020e8/open_webui-0.14.3-py3-none-any.whl',
-    sha256: '3ac23e4b582f73fafa2ad3c91a1798ede29821b1531b893c46ed701b0289a2d6',
-    parts: ['open_webui/frontend/*', 'open_webui/routers/*', 'open_webui/main.py'],
+    archives: [[
+      'https://files.pythonhosted.org/packages/06/c0/fdead379a6be2bb2a9b3af4ac1d6486e58af909b8194a9882960750020e8/open_webui-0.14.3-py3-none-any.whl',
+      '3ac23e4b582f73fafa2ad3c91a1798ede29821b1531b893c46ed701b0289a2d6',
+      ['open_webui/frontend/*', 'open_webui/routers/*', 'open_webui/main.py'],
+    ]],
     site: (of, site) => cpSync(join(of, 'open_webui/frontend'), site, { recursive: true }),
     endpoints: (of) => ofFastApi(join(of, 'open_webui')),
     api: /^\/(api|ollama|openai|oauth)\//,
   },
   airflow: {
-    archive: 'https://files.pythonhosted.org/packages/6f/f1/0e03c01c210bb50296da1d838d5780a2eb2a07e1c2f2bf50533ad6a8b798/apache_airflow_core-3.4.1-py3-none-any.whl',
-    sha256: '4559a86cb0de1725abbe5edf32c19407ce5fdcf4f2dea262007e65e705ca474f',
-    parts: ['airflow/ui/dist/*', 'airflow/api_fastapi/*.yaml'],
+    archives: [[
+      'https://files.pythonhosted.org/packages/6f/f1/0e03c01c210bb50296da1d838d5780a2eb2a07e1c2f2bf50533ad6a8b798/apache_airflow_core-3.4.1-py3-none-any.whl',
+      '4559a86cb0de1725abbe5edf32c19407ce5fdcf4f2dea262007e65e705ca474f',
+      ['airflow/ui/dist/*', 'airflow/api_fastapi/*.yaml'],
+    ]],
     /* The page is a template of Jinja2, with the address of the server and what a plugin adds, which is nothing. */
     site: (of, site) => {
       cpSync(join(of, 'airflow/ui/dist'), join(site, 'static'), { recursive: true });
@@ -82,6 +92,35 @@ const APPS = {
     endpoints: (of) => ['core_api/openapi/v2-rest-api-generated.yaml', 'core_api/openapi/_private_ui.yaml']
       .flatMap((file) => ofOpenApi(join(of, 'airflow/api_fastapi', file))),
     api: /^\/(api|ui)\//,
+  },
+  /* Vue, with a file for each view; the archives of its app and of its specification are two. */
+  directus: {
+    archives: [
+      ['https://registry.npmjs.org/@directus/app/-/app-19.3.0.tgz', '2fc7892f3c6a3572d4a32d8c20971567c012cb6be6a191fcbe14083092347859'],
+      ['https://registry.npmjs.org/@directus/specs/-/specs-16.0.1.tgz', '866c9dfaaf839b4be828ebd3ad7e122d83d61a34199563d7b2049b1a97cce1b4'],
+    ],
+    page: '/admin/',
+    site: (of, site) => {
+      cpSync(join(of, 'app-19.3.0/package/dist'), join(site, 'admin'), { recursive: true });
+      const page = join(site, 'admin/index.html');
+      writeFileSync(page, readFileSync(page, 'utf8').replace('<base />', '<base href="/admin/" />'));
+    },
+    endpoints: (of) => ofJson(join(of, 'specs-16.0.1/package/dist/openapi.json')),
+    api: /^\/(?!admin\/)/,
+  },
+  /* Vue of another making, whose API is a class of the client that its server's description was made into. */
+  nocodb: {
+    archives: [
+      ['https://registry.npmjs.org/nc-lib-gui/-/nc-lib-gui-0.301.3.tgz', '70357247a2fa347a7b4b658d71f65c5067f7a671dffb9eeb10f8fda5848064a6'],
+      ['https://registry.npmjs.org/nocodb-sdk/-/nocodb-sdk-0.301.3.tgz', '05463a315f7b44335306b1ea8f0601beee1936ca9a2fcac6d9adeb5a002610be'],
+    ],
+    page: '/dashboard/',
+    site: (of, site) => cpSync(join(of, 'nc-lib-gui-0.301.3/package/lib/dist'), join(site, 'dashboard'), { recursive: true }),
+    endpoints: (of) => {
+      const text = readFileSync(join(of, 'nocodb-sdk-0.301.3/package/build/module/lib/Api.js'), 'utf8');
+      return [...text.matchAll(/@request ([A-Z]+):(\S+)/g)].map(([, method, path]) => [method, path]);
+    },
+    api: /^\/(?!dashboard\/)/,
   },
 };
 
@@ -100,15 +139,20 @@ function prepared(name, dir) {
   const fresh = join(dir, `${name}.new`);
   rmSync(fresh, { recursive: true, force: true });
   mkdirSync(join(fresh, 'archive'), { recursive: true });
-  const file = join(fresh, basename(app.archive));
-  const curl = spawnSync('curl', ['-sSfL', '--retry', '3', '-o', file, app.archive], { stdio: 'inherit' });
-  if (curl.status !== 0) die(`${app.archive} did not come`);
-  const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
-  if (digest !== app.sha256) die(`${app.archive} has the SHA-256 ${digest}, and not ${app.sha256}`);
-  const unzip = spawnSync('unzip', ['-q', file, ...app.parts, '-d', join(fresh, 'archive')], { stdio: 'inherit' });
-  if (unzip.status !== 0) die(`${file} was not unpacked`);
+  for (const [address, sha256, parts] of app.archives) {
+    const file = join(fresh, basename(address));
+    const curl = spawnSync('curl', ['-sSfL', '--retry', '3', '-o', file, address], { stdio: 'inherit' });
+    if (curl.status !== 0) die(`${address} did not come`);
+    const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
+    if (digest !== sha256) die(`${address} has the SHA-256 ${digest}, and not ${sha256}`);
+    /* npm calls the directory in each of its archives the same, so each has one of its own. */
+    const into = join(fresh, 'archive', file.endsWith('.tgz') ? basename(file, '.tgz') : '');
+    mkdirSync(into, { recursive: true });
+    const [program, given] = file.endsWith('.tgz') ? ['tar', ['-xzf', file, '-C', into]] : ['unzip', ['-q', file, ...parts, '-d', into]];
+    if (spawnSync(program, given, { stdio: 'inherit' }).status !== 0) die(`${file} was not unpacked`);
+    rmSync(file);
+  }
   app.site(join(fresh, 'archive'), join(fresh, 'site'));
-  rmSync(file);
   renameSync(fresh, own);
   return own;
 }
@@ -241,9 +285,10 @@ for (const name of names) {
   const all = endpoints.map((of) => [of.join(' '), spelledAt(of, scripts)]);
   const spelled = new Map(all.filter(([, places]) => places.length));
   const said = join(own, 'said.txt');
-  const sources = { href: `${ORIGIN}/`, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: '/', search: '', hash: '' };
+  const page = app.page ?? '/';
+  const sources = { href: ORIGIN + page, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: page, search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
-  const run = spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, 'index.html'), ...given,
+  const run = spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
     'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
   const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
