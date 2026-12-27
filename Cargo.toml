@@ -109,7 +109,14 @@ lto = "fat"
 # which was two thirds of each program; CARGO_PROFILE_DEV_DEBUG=line-tables-only gives a backtrace its lines.
 [profile.dev]
 debug = false
-opt-level = 1
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.raster]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
 
 # For a corpus (renderer/js/examples/test262.rs): fast, with every assert, and a panic ends one test and not the run.
 [profile.corpus]
