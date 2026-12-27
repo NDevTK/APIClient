@@ -301,7 +301,7 @@ impl Places {
 }
 
 impl Eye for Places {
-    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) -> Option<Unit> {
         let style = unit.own_shown(laid).style.as_deref();
         let edges = || Edges::of(laid, unit);
         let cut = style.filter(|_| unit.part.is_none());
@@ -317,7 +317,7 @@ impl Eye for Places {
         Some(Unit { clip, ..unit })
     }
 
-    fn block(&mut self, laid: Laid<'_>, unit: Unit) {
+    fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
         self.sticks |= unit.style(laid).position == Position::Sticky;
         // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
         let content = &laid.contents.get(unit.of).content;

@@ -59,6 +59,7 @@ macro_rules! cases {
 }
 
 cases! {
+    attachments within 1,
     bars,
     // Chrome 159 blends one of them, `color-burn`, in floating point, and steps stand for the curves of its gradients here.
     blends within 1,
