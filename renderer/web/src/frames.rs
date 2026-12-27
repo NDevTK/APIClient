@@ -27,6 +27,7 @@ use crate::member::{Built, attribute, does, web};
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::script;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
@@ -626,7 +627,10 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
             let aim = aim_of(interpreter, mem, element);
             let r = history::request(interpreter, mem, to, &aim);
             if image::is_lazy(interpreter, mem, element) {
-                mem.edit(r).element = element;
+                // What its container says by now is what it is asked for with, whenever that is.
+                let policy = script::policy_attribute(interpreter, mem, element);
+                let of = mem.edit(r);
+                (of.element, of.policy) = (element, policy);
                 is_there(interpreter, mem, frame);
                 cancel(interpreter, mem, frame);
                 mem.edit(frame).request = r;
