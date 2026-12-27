@@ -776,6 +776,21 @@ fn each_instruction_on_vectors_does_what_it_does_in_chrome() {
 }
 
 #[test]
+fn an_exception_goes_through_webassembly_as_in_chrome() {
+    check("wasm-exceptions");
+}
+
+#[test]
+fn no_instruction_catches_a_stack_that_is_too_deep_as_in_chrome() {
+    check_in("wasm-too-deep", &[MODES[0]]);
+}
+
+#[test]
+fn a_tag_and_an_exception_are_as_a_script_makes_them_in_chrome() {
+    check("wasm-tag");
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }

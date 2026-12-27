@@ -1,6 +1,10 @@
 //! WebAssembly §4.6 Instructions: the instructions of the functions of one instance, from one rest to the next.
 
-use super::{Activation, Compiled, Function, Global, Instance, MOST_PAGES, Memory, PAGE, Table};
+use super::thrown::catch;
+use super::{
+    Activation, Compiled, Exception, Function, Global, Instance, MOST_PAGES, Memory, PAGE, Table,
+    Tag,
+};
 use crate::store::Store;
 use renderer_base::Work;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -33,6 +37,8 @@ pub enum Rest {
     /// The results stand in the first registers.
     Returned,
     Trap(Trap),
+    /// No function of the activation catches it.
+    Throws(Ref<Exception>),
     /// The calls are too deep.
     Deep,
 }
@@ -518,11 +524,13 @@ pub fn run(
         base: given.base[1],
     };
     let spent = given.spent;
+    let mut thrown = Some(given.thrown).filter(|v| *v != Value::HOLE);
     let Instance {
         module: id,
         tables,
         memories,
         globals,
+        tags,
         dropped,
         ..
     } = *mem.get(instance);
@@ -550,6 +558,48 @@ pub fn run(
         // Calls and returns make no branch that `within` would rest at.
         if at.left <= 0 {
             break Rest::Work;
+        }
+        if let Some(exception) = thrown.map(Exception::at) {
+            let by = at.pc as u32 - 1;
+            // A frame whose last act is the call is none any more.
+            let is_over = matches!(
+                function.ops[by as usize].what,
+                What::TailCall | What::TailCallIndirect
+            );
+            let (caught, asked) = match is_over {
+                true => (None, 0),
+                false => catch(mem, (function, by), tags, exception),
+            };
+            at.left -= 1 + i64::from(asked / 4);
+            if let Some(caught) = caught {
+                let of = mem.get(exception);
+                let (numbers, values) = (of.numbers, of.references);
+                for (i, number) in (0..).zip(numbers.iter(mem)) {
+                    r[usize::from(caught.at[0]) + i] = number;
+                }
+                for i in 0..values.len() {
+                    let v = values.get(mem, i).expect("inside the list");
+                    references.set(mem, caught.at[1] + i as u16, v);
+                }
+                if let Some(into) = caught.exception {
+                    references.set(mem, into, Exception::value(exception));
+                }
+                at.left -= i64::from(numbers.len() + values.len());
+                at.pc = caught.to as usize;
+                thrown = None;
+                continue;
+            }
+            let Some(waits) = frames.back(mem) else {
+                break Rest::Throws(exception);
+            };
+            (running, function) = (waits.function, code(waits.function));
+            [base, references.base] = waits.base;
+            if base < frames.held {
+                frames.load(mem, base, function.registers[0]);
+            }
+            r = frames.of(base);
+            at.pc = waits.next as usize;
+            continue;
         }
         match within(mem, function, r, bytes, globals, &mut at) {
             Stop::Work => break Rest::Work,
@@ -695,6 +745,29 @@ pub fn run(
                 (of, None) => leaves!(of),
             },
             What::Trap => break Rest::Trap(Trap::Unreachable),
+            What::Throw => {
+                let tag = tags.get(mem, op.k as u32).expect("validation saw it");
+                let tag = Tag::at(tag);
+                let params = Tag::params(mem, store, tag);
+                let row = params.iter().filter(|of| of.is_reference()).count() as u16;
+                let numbers = params.iter().filter(|of| !of.is_reference());
+                let numbers = numbers.map(|of| of.width() as usize).sum::<usize>();
+                at.left -= params.len() as i64;
+                let from = usize::from(op.a);
+                let numbers = r[from..from + numbers].iter().copied();
+                let numbers = List::default().extend(mem, numbers);
+                let values: Vec<_> = (0..row).map(|i| references.get(mem, op.c + i)).collect();
+                let values = List::default().extend(mem, values);
+                let exception = Exception::new(mem, tag, numbers, values);
+                thrown = Some(Exception::value(exception));
+            }
+            What::ThrowReference => {
+                let v = references.get(mem, op.b);
+                if v == Value::NULL {
+                    break Rest::Trap(Trap::NullException);
+                }
+                thrown = Some(v);
+            }
             What::MemoryGrow => {
                 let memory = memories.get(mem, 0).expect("validation saw it");
                 let by = r[usize::from(op.b)] as u32;
@@ -885,6 +958,7 @@ pub fn run(
     let of = mem.edit(activation);
     (of.numbers, of.calls, of.references) = (numbers, calls, references.row);
     of.base = [base, references.base];
+    of.thrown = thrown.unwrap_or(Value::HOLE);
     (of.function, of.next, of.done) = (running, at.pc as u32, done);
     of.spent = (spent % u64::from(PER_UNIT)) as u32;
     rest

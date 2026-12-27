@@ -84,6 +84,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<wasm::Table>(),
     Kind::of::<wasm::Global>(),
     Kind::of::<wasm::Activation>(),
+    Kind::of::<wasm::Tag>(),
+    Kind::of::<wasm::Exception>(),
 ];
 
 /// A heap of the records of this crate, of so many bytes at most.

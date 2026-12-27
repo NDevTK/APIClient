@@ -1,0 +1,34 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+// WebAssembly JavaScript Interface §5.7 "Tags" and §5.9 "Exceptions".
+const t = f => { try { print(f, "=>", String(f())); } catch (error) { print(f, "!", error.constructor.name, error.message); } };
+const shown = (name, o, keys) => { for (const key of keys) { const d = Object.getOwnPropertyDescriptor(o, key), f = d.value ?? d.get; print(name, String(key), typeof f === "function" ? f.name + "/" + f.length + ("prototype" in f) + (d.set?.length ?? "") : typeof f + f, +!!d.writable, +d.enumerable, +d.configurable); } };
+const W=WebAssembly;
+// Those of the JavaScript promise integration are not here yet.
+print(Reflect.ownKeys(W).map(String).filter(key => !/uspend|promising/.test(key)).sort());
+for (const n of ['Tag','Exception']) { shown(n,W[n],Reflect.ownKeys(W[n])); shown(n+'.prototype',W[n].prototype,Reflect.ownKeys(W[n].prototype)); print(Object.getPrototypeOf(W[n].prototype)===Object.prototype, Object.getPrototypeOf(W[n].prototype)===Error.prototype, Object.getPrototypeOf(W[n])===Function.prototype,Object.getPrototypeOf(W[n])===Error); }
+print(W.JSTag, W.JSTag instanceof W.Tag, JSON.stringify(Object.getOwnPropertyDescriptor(W,'JSTag')));
+const tag=(...p)=>new W.Tag({parameters:p}), T=tag('i32','externref'), T2=tag();
+for (const f of [()=>W.Tag(),()=>new W.Tag(),()=>new W.Tag({}),()=>new W.Tag({parameters:1}),()=>new W.Tag({parameters:['x']}),()=>new W.Tag({parameters:[]}),()=>new W.Tag({parameters:{length:1,0:'i32'}}),()=>new W.Tag({parameters:new Set(['i32'])}),()=>new W.Tag({parameters:['v128']}),()=>new W.Tag({parameters:Array(1001).fill('i32')}),
+ ()=>W.Exception(),()=>new W.Exception(),()=>new W.Exception(1),()=>new W.Exception(T),()=>new W.Exception(T,1),()=>new W.Exception(T,[1]),()=>new W.Exception(T,[1,2,3]),()=>new W.Exception(T,[1,{}]),()=>new W.Exception(T,new Set([1,2])),()=>new W.Exception(tag('v128'),[1]),()=>new W.Exception(tag('i64'),[1]),()=>new W.Exception(tag('i64'),[1n]).getArg(tag('i64'),0),()=>new W.Exception(T2,[]),()=>new W.Exception(T2),()=>new W.Exception(W.JSTag,[1]),
+ ()=>new W.Exception(T,[1.7,'a']).getArg(T,0),()=>new W.Exception(T,[1.7,'a']).getArg(T,1),()=>new W.Exception(T,[1,2]).getArg(T,2),()=>new W.Exception(T,[1,2]).getArg(T,-1),()=>new W.Exception(T,[1,2]).getArg(T2,0),()=>new W.Exception(T,[1,2]).getArg(1,0),()=>new W.Exception(T,[1,2]).getArg(T),()=>new W.Exception(T,[1,2]).getArg(),()=>new W.Exception(T,[1,2]).is(T),()=>new W.Exception(T,[1,2]).is(T2),()=>new W.Exception(T,[1,2]).is(),()=>W.Exception.prototype.is.call({},T),()=>W.Exception.prototype.getArg.call({},T,0),
+ ()=>new W.Exception(T,[1,2]).stack,()=>typeof new W.Exception(T,[1,2],{traceStack:true}).stack,()=>new W.Exception(T,[1,2],{traceStack:true}).stack.split('\n')[0],()=>new W.Exception(T,[1,2],{traceStack:0}).stack,()=>new W.Exception(T,[1,2],1).stack,()=>Reflect.ownKeys(new W.Exception(T,[1,2],{traceStack:true})),()=>Reflect.ownKeys(new W.Exception(T,[1,2])),()=>new W.Exception(T,[1,2]) instanceof Error,()=>Object.prototype.toString.call(new W.Exception(T,[1,2])),()=>new W.Exception(T,[1,2]).message,()=>Reflect.ownKeys(T),()=>Error.isError(new W.Exception(T,[1,2])),()=>structuredClone(T),()=>structuredClone(new W.Exception(T,[1,2])),()=>W.Tag.prototype.type]) t(f);
+const seen = [], watched = (name, o) => new Proxy(o, { get(target, key, receiver) { seen.push(name + String(key)); return Reflect.get(target, key, receiver); } });
+new W.Tag(watched("type ", { parameters: watched("parameter ", [{ toString() { seen.push("text"); return "i32"; } }, "f64"]) }));
+new W.Exception(T, watched("value ", [{ valueOf() { seen.push("number"); return 1; } }, 2]), watched("option ", { traceStack: false }));
+new W.Exception(T, [1, 2]).getArg(T, { valueOf() { seen.push("index"); return 1; } });
+print(seen);
+const E = new W.Exception(tag("i64", "f32", "f64", "anyfunc"), [2n ** 64n - 5n, 0.1, 0.1, null]);
+for (const f of [
+  () => new W.Exception(tag("exnref"), [null]), () => new W.Exception(tag("exnref"), [1]), () => tag("exnref", "noexnref"), () => tag("anyref"), () => tag("eqref"), () => tag("funcref"), () => tag("I32"), () => tag(undefined), () => tag("anyfunc"),
+  () => new W.Exception(tag("anyfunc"), [1]), () => new W.Exception(tag("i32"), [Symbol()]), () => new W.Exception(tag("i32"), [1n]), () => new W.Exception(tag("externref"), [undefined]).getArg(1), () => new W.Tag({ parameters: "ab" }), () => new W.Tag({ parameters: { length: -1 } }), () => new W.Tag({ parameters: { length: "x" } }), () => new W.Tag(1), () => new W.Tag(null),
+  () => new W.Tag(() => 1), () => new W.Exception(T, () => 1), () => new W.Exception(T, [1, 2], null).stack, () => new W.Exception(T, "ab"), () => new W.Exception(T, { length: 2, 0: 4, 1: 5 }).getArg(T, 1), () => W.Exception.prototype.stack, () => Object.getOwnPropertyDescriptor(W.Exception.prototype, "stack").get.call({}),
+  () => JSON.stringify(Object.entries(Object.getOwnPropertyDescriptor(new W.Exception(T, [1, 2], { traceStack: true }), "stack")).map(([key, v]) => [key, typeof v])),
+  () => Object.getPrototypeOf(new (class A extends W.Exception { })(T, [1, 2])).constructor.name, () => Object.getPrototypeOf(new (class B extends W.Tag { })({ parameters: [] })).constructor.name, () => new W.Exception(T, [1, 2]).getArg(T, 1.9), () => new W.Exception(T, [1, 2]).getArg(T, 2 ** 32), () => new W.Exception(T, [1, 2]).getArg(T, NaN), () => new W.Exception(T, [1, 2]).getArg(T, 1n),
+  () => { try { throw new W.Exception(T, [1, 2]); } catch (error) { return error.is(T); } }, () => new W.Exception(T2, { length: 0 }).is(T2), () => W.JSTag === W.JSTag, () => { W.JSTag = 1; return W.JSTag; }, () => new W.Exception(T, [1, 2]).is(W.JSTag),
+]) t(f);
+const could = f => { try { f(); return 1; } catch { return 0; } };
+for (const of of ["i32", "v128", "anyfunc", "funcref", "externref", "anyref", "eqref", "i31ref", "structref", "arrayref", "exnref", "nullref", "nullfuncref", "nullexternref", "nullexnref", "stringref", "i8"])
+  print(of, could(() => tag(of)), could(() => new W.Global({ value: of })), could(() => new W.Table({ element: of, initial: 1 })), could(() => new W.Global({ value: of }, null)), could(() => new W.Global({ value: of }, 1)), could(() => new W.Table({ element: of, initial: 1 }, null)));
+</script>
