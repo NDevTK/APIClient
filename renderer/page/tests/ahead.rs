@@ -30,7 +30,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
             }
             Rest::Waits { requests, .. } if requests > open.len() as u32 => {
                 let part = parts.next().map(|part| Value::name(store.name(part).0));
-                pages.feed(&mut world, part);
+                pages.feed(&mut world, 0, part);
             }
             Rest::Ask(of) => {
                 let sent = pages.sent(&world, of);
@@ -43,7 +43,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
             }
             Rest::Waits { .. } if parts.len() > 0 => {
                 let part = parts.next().expect("another");
-                pages.feed(&mut world, Some(Value::name(store.name(part).0)));
+                pages.feed(&mut world, 0, Some(Value::name(store.name(part).0)));
             }
             // A frame, in which a lazy image is near, comes before the server's next answer.
             Rest::Waits {

@@ -6,7 +6,7 @@ use crate::ports::{self, Goes, Port};
 use crate::visit::LONGEST;
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
-/// A window by its number on one channel: `OWN` for that of the renderer's page, another below `OTHERS` for one whose container is in the
+/// A window by its number on one channel: `OWN` for that of the renderer's first document, another below `OTHERS` for one whose container is in the
 /// renderer, which gave it that number, and one from `OTHERS` on for any other, whose number the zone gave.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Navigable(pub u32);
@@ -14,6 +14,11 @@ pub struct Navigable(pub u32);
 impl Navigable {
     pub const OWN: Navigable = Navigable(0);
     pub const OTHERS: u32 = 1 << 31;
+
+    /// Whether the renderer gave it, for a frame of one of its documents.
+    pub fn is_contained_here(self) -> bool {
+        self != Navigable::OWN && self.0 < Navigable::OTHERS
+    }
 }
 
 impl Field for Navigable {

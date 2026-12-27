@@ -17,7 +17,7 @@ use renderer_js::closures::Closure;
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
 use renderer_js::object::ObjectValue;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
@@ -28,7 +28,6 @@ pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
-pub use renderer_web::outside::Around;
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
@@ -37,6 +36,7 @@ pub use renderer_web::request::{
     Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
+pub use renderer_web::root::Around;
 use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
@@ -63,9 +63,10 @@ record! {
         runs: u16,
         gap: u16,
         path: Ref<Path>,
-        /// The page's own.
-        document: Ref<Node>,
+        /// The outermost of its documents whose container, if it has one, is in another renderer: the first of those that are there. Its window's
+        /// realm is that of the last where none is.
         top: Ref<Frame>,
+        realm: Ref<Realm>,
         /// The one whose task the stack is.
         here: Ref<Frame>,
         /// The one whose parser reads what the script on top of the stack writes, which may be of another.
@@ -255,10 +256,10 @@ pub struct Asked {
 pub enum Leaves {
     /// To what this request brings ([`Pages::sent`], [`Pages::parts`]), as [`Pages::aim`] says.
     To(Asked),
-    /// To its own address once more.
-    Reload,
-    /// To the entry of the session history that is so many on, and of another document.
-    Go(i32),
+    /// The document of this number, as [`Sent::document`] has it, to its own address once more.
+    Reload(u32),
+    /// The same to the entry of the session history that is so many on, and of another document.
+    Go(u32, i32),
 }
 
 /// What came of a request.
@@ -345,50 +346,74 @@ impl<'s> Pages<'s> {
     /// Opens a page in an empty world.
     pub fn open(&mut self, world: &mut World, visit: &Visit<'_>) {
         let path = self.interpreter.path(&mut world.mem);
-        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, visit);
-        self.load(world, path, document);
+        renderer_web::open(&mut self.interpreter, &mut world.mem, visit);
+        let top = frames::top(&self.interpreter, &world.mem);
+        loading::begin(&mut self.interpreter, &mut world.mem, top);
+        self.stands(world, path, top);
     }
 
-    /// The document that a javascript: address came to takes the place of the page's.
-    fn renew(&mut self, world: &mut World, text: Value) {
+    /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
+    /// [`Sent::document`]. Its text comes as that of the first, with [`Pages::feed`], and a picture is there at once. Nothing where that window is
+    /// gone.
+    pub fn joins(&mut self, world: &mut World, [window, number]: [u32; 2], visit: &Visit<'_>) {
+        self.at_top(world, |interpreter, mem| {
+            if let Some(frame) = others::find(interpreter, mem, window) {
+                visit::joins(interpreter, mem, (frame, number), visit);
+            }
+        });
+        if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
+            self.feed_all(world, number, visit, "");
+        }
+        self.waits_again(world);
+    }
+
+    /// The document that a javascript: address came to takes the place of the one of this frame, whose container is not here.
+    fn renew(&mut self, world: &mut World, frame: Ref<Frame>, text: Value) {
         let path = Self::path(world);
-        let document = javascript::renew(&mut self.interpreter, &mut world.mem);
-        self.load(world, path, document);
-        self.feed(world, Some(text));
-        self.feed(world, None);
+        let is_alone = frames::roots(&self.interpreter, &world.mem) == [frame];
+        javascript::renew(&mut self.interpreter, &mut world.mem, is_alone);
+        if is_alone {
+            self.stands(world, path, frame);
+        }
+        for text in [Some(text), None] {
+            self.feeds(world, frame, text);
+        }
         let restore = web(self.store).restore;
         self.begin(world, Runs::Jobs, restore, &operands([]));
     }
 
-    /// Begins to load a document.
-    fn load(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
-        let top = frames::top(&self.interpreter, &world.mem);
-        loading::begin(&mut self.interpreter, &mut world.mem, top);
-        let of = world.mem.edit(top);
-        (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
-        (of.deferred, of.phase) = (0.0, Phase::Parses as u32);
-        self.stands(world, path, document);
+    /// The document of this number, 0 for the first and another for one of [`Pages::joins`], gets the next piece of its text, which is a parser's
+    /// or, of a type that is no markup, what the browser puts into its own; or, for none, it had the last. A page whose parsers have read what
+    /// there is rests with [`Rest::Waits`] until then. What comes behind a script's `document.open()`, or for a document that is gone, is nobody's.
+    pub fn feed(&mut self, world: &mut World, number: u32, text: Option<Value>) {
+        self.interpreter.stand(&world.mem, Self::own_path(world));
+        let mut all = frames::roots(&self.interpreter, &world.mem).into_iter();
+        let frame = all.find(|frame| world.mem.get(*frame).shown == number);
+        if let Some(frame) = frame {
+            self.feeds(world, frame, text);
+        }
+        self.waits_again(world);
     }
 
-    /// The page's document gets the next piece of its text, which is a parser's or, of a type that is no markup, what the browser puts into its
-    /// own; or, for none, it had the last. A page whose parser has read what there is rests with [`Rest::Waits`] until then. What comes behind
-    /// a script's `document.open()` is nobody's.
-    pub fn feed(&mut self, world: &mut World, text: Option<Value>) {
-        self.at_top(world, |interpreter, mem| {
-            let top = frames::top(interpreter, mem);
+    fn feeds(&mut self, world: &mut World, frame: Ref<Frame>, text: Option<Value>) {
+        let realm = world.mem.get(frame).realm;
+        self.at(world, realm, |interpreter, mem| {
             if mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
                 return;
             }
             match text {
-                Some(text) => loading::feed(interpreter, mem, top, text),
-                None => loading::close(interpreter, mem, top),
+                Some(text) => loading::feed(interpreter, mem, frame, text),
+                None => loading::close(interpreter, mem, frame),
             }
         });
-        self.waits_again(world);
     }
 
     /// The same of all that the visit opened: its text, or its file where it is a picture.
     pub fn feed_visit(&mut self, world: &mut World, visit: &Visit<'_>, markup: &str) {
+        self.feed_all(world, 0, visit, markup);
+    }
+
+    fn feed_all(&mut self, world: &mut World, number: u32, visit: &Visit<'_>, markup: &str) {
         let whole = if loading::Comes::of(visit.kind) == Some(loading::Comes::Picture) {
             let reply = Reply {
                 body: visit.file.to_vec(),
@@ -398,19 +423,30 @@ impl<'s> Pages<'s> {
         } else {
             Value::name(self.store.name(markup).0)
         };
-        self.feed(world, Some(whole));
-        self.feed(world, None);
+        self.feed(world, number, Some(whole));
+        self.feed(world, number, None);
     }
 
-    /// The world is that of the page with this document.
-    fn stands(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
-        let top = frames::top(&self.interpreter, &world.mem);
+    /// The world is that of the page with the document of this frame.
+    fn stands(&mut self, world: &mut World, path: Ref<Path>, top: Ref<Frame>) {
+        let realm = world.mem.get(top).realm;
         let (page, new) = world.mem.make::<Page>(0);
-        (new.path, new.document) = (path, document);
+        (new.path, new.realm) = (path, realm);
         (new.top, new.here, new.into) = (top, top, top);
         new.title = Value::name(Name::EMPTY.0);
         new.icon = Value::HOLE;
         world.set_anchor(page);
+    }
+
+    /// The first of the page's documents, or the last that there was.
+    pub(crate) fn realm(world: &World) -> Ref<Realm> {
+        let page = world.mem.get(world.anchor::<Page>());
+        frames::realm_here(&world.mem, page.top).unwrap_or(page.realm)
+    }
+
+    pub(crate) fn document(world: &World) -> Ref<Node> {
+        let window = window::of_realm(&world.mem, Self::realm(world));
+        world.mem.get(window).document
     }
 
     /// Does this in the window of the page's own document, whichever one the page rests in.
@@ -419,9 +455,18 @@ impl<'s> Pages<'s> {
         world: &mut World,
         run: impl FnOnce(&mut Interpreter<'s>, &mut Mem) -> R,
     ) -> R {
+        let realm = Self::realm(world);
+        self.at(world, realm, run)
+    }
+
+    fn at<R>(
+        &mut self,
+        world: &mut World,
+        realm: Ref<Realm>,
+        run: impl FnOnce(&mut Interpreter<'s>, &mut Mem) -> R,
+    ) -> R {
         self.interpreter.stand(&world.mem, Self::own_path(world));
-        let top = world.mem.get(world.anchor::<Page>()).top;
-        let (home, realm) = (self.interpreter.realm, world.mem.get(top).realm);
+        let home = self.interpreter.realm;
         self.interpreter.enter_realm(&mut world.mem, realm);
         let result = run(&mut self.interpreter, &mut world.mem);
         self.interpreter.enter_realm(&mut world.mem, home);
@@ -493,9 +538,9 @@ impl<'s> Pages<'s> {
         let mut all = std::mem::take(&mut thread(&mut self.interpreter).happened);
         // A title and an icon are those of the page's own document.
         let own = |what| Noted { document: 0, what };
-        let page = world.anchor::<Page>();
+        let (page, document) = (world.anchor::<Page>(), Self::document(world));
         let of = world.mem.get(page);
-        let (document, before, icon) = (of.document, of.title, of.icon);
+        let (before, icon) = (of.title, of.icon);
         let changes = Changes::count(&world.mem, document);
         let is_other = of.titled_at != changes;
         let is_new = || Self::is_head_new(&world.mem, document, of.titled_at);
@@ -626,7 +671,7 @@ impl<'s> Pages<'s> {
 
     /// The person clicks the element there, as [`Rest::Acts`] says once it is laid out. Whether one stands there.
     pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
-        let document = world.mem.get(world.anchor::<Page>()).document;
+        let document = Self::document(world);
         let Some(r) = person::at_place(&world.mem, document, place) else {
             return false;
         };
@@ -788,11 +833,8 @@ impl<'s> Pages<'s> {
 
     /// How many exceptions were reported that no listener canceled.
     pub fn thrown(world: &World) -> u32 {
-        let realm = world
-            .mem
-            .get(world.mem.get(world.anchor::<Page>()).top)
-            .realm;
-        world.mem.get(window::of_realm(&world.mem, realm)).thrown
+        let window = window::of_realm(&world.mem, Self::realm(world));
+        world.mem.get(window).thrown
     }
 
     /// What scripts threw that nothing caught and no listener canceled since this was asked last, on whatever path.
@@ -822,12 +864,10 @@ impl<'s> Pages<'s> {
                     _ => Rest::Ask(asked),
                 };
             }
-            let left =
-                |interpreter: &mut Interpreter<'s>, mem: &mut Mem| tasks::left(interpreter, mem);
-            if let Some(delta) = self.at_top(world, left) {
+            if let Some((document, delta)) = tasks::left(&self.interpreter, &mut world.mem) {
                 return Rest::Leaves(match delta {
-                    0 => Leaves::Reload,
-                    delta => Leaves::Go(delta),
+                    0 => Leaves::Reload(document),
+                    delta => Leaves::Go(document, delta),
                 });
             }
             let is_page = world.stack.agent() == 0 && !self.has_workers(world);
@@ -968,8 +1008,14 @@ impl<'s> Pages<'s> {
             debug_assert_eq!(went, Went::On, "a script that ended is run or left out");
             return None;
         }
-        let top = world.mem.get(page).top;
+        let roots = frames::roots(&self.interpreter, &world.mem);
+        // Nobody sees any of the page.
+        let Some(top) = roots.first().copied() else {
+            return Some(Rest::Done);
+        };
         self.enter(world, top);
+        let of = world.mem.edit(page);
+        (of.top, of.realm) = (top, self.interpreter.realm);
         let leaving = std::mem::take(&mut world.mem.edit(page).leaving);
         if leaving != 0 {
             let (runs, machine) = if leaving == Leaving::Asks as u32 {
@@ -981,7 +1027,7 @@ impl<'s> Pages<'s> {
             return None;
         }
         frames::sweep(&mut self.interpreter, &mut world.mem);
-        let mut all = vec![top];
+        let mut all = roots;
         all.extend(frames::all(&self.interpreter, &world.mem));
         // One without a realm is a window that nothing asked for.
         all.retain(|frame| !world.mem.get(*frame).realm.is_none());
@@ -1365,8 +1411,8 @@ impl<'s> Pages<'s> {
                 if world.mem.get(page).runs == Runs::Address as u16 && text != Value::UNDEFINED =>
             {
                 let here = world.mem.get(page).here;
-                if here == world.mem.get(page).top {
-                    self.renew(world, text);
+                if world.mem.get(here).element.is_none() {
+                    self.renew(world, here, text);
                 } else {
                     let (interpreter, mem) = (&mut self.interpreter, &mut world.mem);
                     let address = window::visited_value(interpreter, mem, "location.href");

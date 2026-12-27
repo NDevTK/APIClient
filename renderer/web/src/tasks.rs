@@ -9,7 +9,7 @@ use crate::document;
 use crate::event;
 use crate::fonts;
 use crate::fragment::Why;
-use crate::frames;
+use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
@@ -808,17 +808,22 @@ pub fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: i32) {
     mem.edit(r).leaves = leaves;
 }
 
-/// The first of those that nobody was told of, which now is.
-pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<i32> {
-    let r = of(interpreter, mem);
+/// The first of those that nobody was told of, which now is, with the number of its document.
+pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<(u32, i32)> {
+    let mut all = frames::roots(interpreter, mem).into_iter();
+    let found = all.find_map(|frame| {
+        let Frame { realm, shown, .. } = *mem.get(frame);
+        let r = mem.get(window::of_realm(mem, realm)).tasks;
+        Some((shown, r, mem.get(r).leaves.get(mem, 0)?))
+    });
+    let (document, r, first) = found?;
     let leaves = mem.get(r).leaves;
-    let first = leaves.get(mem, 0)?;
     let rest: Vec<Value> = (1..leaves.len())
         .filter_map(|i| leaves.get(mem, i))
         .collect();
     let rest = List::default().extend(mem, rest);
     mem.edit(r).leaves = rest;
-    first.as_int()
+    Some((document, first.as_int()?))
 }
 
 /// The next request that nobody was told of, which now is.
