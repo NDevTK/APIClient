@@ -1232,7 +1232,7 @@ const PLACES: usize = 4096;
 const fn first_place(name: &[u8]) -> usize {
     const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
     let long = name.len();
-    let end = if long > 8 { long - 8 } else { 0 };
+    let end = long.saturating_sub(8);
     let middle = word(name, long / 2);
     let mixed = word(name, 0).wrapping_mul(MIX) ^ word(name, end).rotate_left(29);
     let mixed = (mixed ^ middle.wrapping_mul(MIX) ^ long as u64).wrapping_mul(MIX);

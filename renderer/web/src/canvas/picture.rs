@@ -665,7 +665,8 @@ impl Maker {
         let outlines = glyphs.iter().filter_map(|glyph| match &line {
             None => set.outline(&glyph.face, glyph.glyph, glyph.at),
             Some(line) => set.lined(&glyph.face, glyph.glyph, glyph.at, |path| {
-                line.outline(path, &whole)
+                let more = set.more(&glyph.face);
+                line.wider(more).outline(path, &whole)
             }),
         });
         let shapes = outlines.map(|path| Shape::Path(path, Rule::NonZero));

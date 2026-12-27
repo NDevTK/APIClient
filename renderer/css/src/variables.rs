@@ -3,6 +3,7 @@
 //! Residual. Not covered: `if()` and functions that a page defines, which make a value invalid. The next diff builds them on the pieces
 //! here. Absence shows as: a declaration with one of them has no effect.
 
+use crate::keywords::Keyword;
 use crate::parser::{Span, Text as Read};
 use crate::registered::Syntax;
 use crate::token::{Kind as TokenKind, Source};
@@ -123,12 +124,35 @@ enum Kind {
     Typed(Syntax),
 }
 
+/// What is known of a custom property.
+pub enum Known {
+    /// None where it has no value.
+    Value(Option<Arc<Text>>),
+    /// It is found first.
+    Waits,
+}
+
 /// What the values of an element are put together from beside their own text.
 pub struct Sources<'a> {
-    /// The value of a custom property.
-    pub variable: &'a dyn Fn(Name) -> Option<Arc<Text>>,
+    pub variable: &'a dyn Fn(Name) -> Known,
     /// The text of an attribute of the element, by its name.
     pub attribute: &'a dyn Fn(Name) -> Option<Text>,
+}
+
+/// How far a value is put together.
+#[derive(Default)]
+pub struct Putting {
+    to: Vec<u16>,
+    /// The next piece.
+    at: usize,
+    is_invalid: bool,
+}
+
+pub enum Put {
+    /// It goes on once this custom property is known.
+    Asks(Name),
+    /// The text with all put in, or none where it is invalid at computed-value time.
+    Done(Option<Text>),
 }
 
 /// A value that holds a substitution, cut into pieces.
@@ -159,10 +183,17 @@ impl Cut {
         })
     }
 
-    /// The text with all put in, or none where it is invalid at computed-value time.
-    pub fn substituted(&self, store: &Store, from: &Sources<'_>) -> Option<Text> {
+    /// Goes on. The names behind one that is invalid are asked for all the same, since they may be in a cycle with this. `is_in_cycle`: it is
+    /// known to be, and as in Chrome 159 no fallback behind that counts any more.
+    pub fn step(
+        &self,
+        store: &Store,
+        from: &Sources<'_>,
+        own: &mut Putting,
+        is_in_cycle: bool,
+    ) -> Put {
+        let Putting { to, at, is_invalid } = own;
         let own: Vec<u16> = self.text.units().collect();
-        let mut to: Vec<u16> = Vec::new();
         // Behind what was put in a token begins, and before it one ends.
         let mut put = |units: &[u16]| {
             let joins = to
@@ -175,37 +206,44 @@ impl Cut {
             to.extend(units);
             to.len() <= MOST
         };
-        let mut at = 0;
-        while let Some(piece) = self.pieces.get(at) {
-            at += 1;
+        while let Some(piece) = self.pieces.get(*at) {
+            *at += 1;
             let (value, fallback) = match piece {
                 Piece::Units(range) => {
-                    if !put(&own[range.start as usize..range.end as usize]) {
-                        return None;
-                    }
+                    *is_invalid |= !put(&own[range.start as usize..range.end as usize]);
                     continue;
                 }
-                Piece::Variable(name, fallback) => ((from.variable)(*name), fallback),
+                Piece::Variable(name, fallback) => match (from.variable)(*name) {
+                    Known::Value(value) => (value, fallback),
+                    Known::Waits => {
+                        *at -= 1;
+                        return Put::Asks(*name);
+                    }
+                },
                 Piece::Environment(name, fallback) => (environment(store, *name), fallback),
                 Piece::Attribute(name, kind, fallback) => {
                     let text = (from.attribute)(*name);
                     let value = attribute(store, kind, text, fallback.is_some());
                     (value.map(Arc::new), fallback)
                 }
-                Piece::Unbuilt => return None,
+                Piece::Unbuilt => {
+                    *is_invalid = true;
+                    continue;
+                }
             };
             match (value, fallback) {
                 (Some(value), behind) => {
-                    if !put(&value.units().collect::<Vec<_>>()) {
-                        return None;
-                    }
-                    at = behind.map_or(at, |behind| behind as usize);
+                    *is_invalid |= !put(&value.units().collect::<Vec<_>>());
+                    *at = behind.map_or(*at, |behind| behind as usize);
+                }
+                (None, Some(behind)) if is_in_cycle => {
+                    (*is_invalid, *at) = (true, *behind as usize);
                 }
                 (None, Some(_)) => {}
-                (None, None) => return None,
+                (None, None) => *is_invalid = true,
             }
         }
-        Some(Text::from_units(&to))
+        Put::Done((!*is_invalid).then(|| Text::from_units(to)))
     }
 }
 
@@ -395,4 +433,30 @@ fn attribute(store: &Store, kind: &Kind, text: Option<Text>, has_fallback: bool)
 /// The whole of a text that is read again.
 pub fn whole<U: Unit>(text: Read<'_, U>) -> Span {
     text.trimmed(0..text.end())
+}
+
+/// The CSS-wide keyword that a text comes to once all is put in, if it is one and nothing else.
+pub fn wide(text: &Text) -> Option<Keyword> {
+    fn read<U: Unit>(units: &[U]) -> Option<Keyword> {
+        let mut tokens = Tokens::default();
+        let read = tokens.step(units, &mut Work::new(u32::MAX));
+        assert!(read, "a text of 2^32 units");
+        let text = Read {
+            source: Source { units },
+            tokens: &tokens.list,
+        };
+        let own = whole(text);
+        let token = text.get(own.start).filter(|_| own.len() == 1)?;
+        let is_word = token.kind == TokenKind::Ident;
+        is_word.then(|| crate::keywords::wide(&text.source.name_text(token).to_string()))?
+    }
+    // Most values begin with something else.
+    let space = |unit: &u16| matches!(unit, 0x20 | 0x09 | 0x0A | 0x0C | 0x0D);
+    let first = text.units().find(|unit| !space(unit))?;
+    let may_be = |unit: u8| b"iurIUR\\/".contains(&unit);
+    u8::try_from(first).is_ok_and(may_be).then_some(())?;
+    match text {
+        Text::Latin1(units) => read(&units[..]),
+        Text::Units(units) => read(&units[..]),
+    }
 }

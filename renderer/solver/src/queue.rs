@@ -13,6 +13,7 @@ use crate::tally::{Stage, Tally};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
 use renderer_js::store::Name;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
@@ -179,8 +180,8 @@ impl Yield {
 /// Among those of an arm: how far the path is from the first, or how often the attack had its turns, and the number.
 type Place = (u32, u64);
 
-/// Those of a function: how far each is from the first, when it came, and its number.
-type Paths = BTreeSet<(u32, u64, u64)>;
+/// Those of a function: how far each is from the first, when it came, the last first, and its number.
+type Paths = BTreeSet<(u32, Reverse<u64>, u64)>;
 
 /// How many acts, and what for.
 type Of = (usize, Kind);
@@ -237,18 +238,18 @@ enum Next {
 }
 
 impl Lane {
-    fn put_call(&mut self, number: u64, item: Item, arm: Arm, stage: Stage) {
+    fn put_call(&mut self, number: u64, item: Item, arm: Arm, of: (usize, u32)) {
         let rank = item.rank();
         // One path goes on to where it ends or asks, and none for ever.
         let rounds = u32::BITS - (rank.turns / CALL).leading_zeros();
-        let came = rank.came.expect("it was put here");
+        // Of those that were led to as many, that whose question was asked last: where a path threw, what it was asked just before says more of
+        // that than what it was asked first.
+        let came = Reverse(rank.came.expect("it was put here"));
         let place = (rank.led + rounds, came, number);
-        self.take_stage(arm);
-        self.calls.entry(stage).or_default().insert(arm);
-        let (at, paths) = self.by_call.entry(arm).or_insert((stage, BTreeSet::new()));
-        *at = stage;
-        paths.insert(place);
+        let new = || (Stage::of(of.0, false, of.1), BTreeSet::new());
+        self.by_call.entry(arm).or_insert_with(new).1.insert(place);
         self.waiting.insert(number, item);
+        self.moves(arm, of);
     }
 
     /// The function stands nowhere among the others.
@@ -263,10 +264,12 @@ impl Lane {
         }
     }
 
-    /// The function stands here now, if a path here has a call of it.
-    fn moves(&mut self, arm: Arm, stage: Stage) {
+    /// The function has its place by its kind and its turns and by the first of its paths, if one here has a call of it.
+    fn moves(&mut self, arm: Arm, (kind, turns): (usize, u32)) {
         self.take_stage(arm);
-        if let Some((at, _)) = self.by_call.get_mut(&arm) {
+        if let Some((at, paths)) = self.by_call.get_mut(&arm) {
+            let is_led = paths.first().is_some_and(|(led, ..)| *led > 0);
+            let stage = Stage::of(kind, is_led, turns);
             *at = stage;
             self.calls.entry(stage).or_default().insert(arm);
         }
@@ -386,11 +389,10 @@ impl Queue {
 
     /// The call of this arm is made for that reason from now on.
     pub fn is_of_kind(&mut self, arm: Arm, kind: usize) {
-        let (at, turns) = self.calls.entry(arm).or_insert((kind, 0));
-        *at = kind;
-        let stage = Stage::of(kind, *turns);
+        let of = self.calls.entry(arm).or_insert((kind, 0));
+        of.0 = kind;
         for lane in self.lanes.values_mut() {
-            lane.moves(arm, stage);
+            lane.moves(arm, *of);
         }
     }
 
@@ -420,7 +422,7 @@ impl Queue {
         let waiting = lane.calls.iter();
         let waiting = waiting.map(|(stage, all)| (*stage, all.first().copied()));
         let next = self.next_call.filter(is_next);
-        let next = next.map(|kind| (Stage::of(kind, 0), None));
+        let next = next.map(|kind| (Stage::of(kind, false, 0), None));
         // Of two of which the same is said, the one that is further.
         let next = waiting.chain(next).max_by(|(a, _), (b, _)| {
             let [one, other] = [a, b].map(|stage| self.tally.value(*stage));
@@ -441,11 +443,10 @@ impl Queue {
 
     /// A path with the call has a turn.
     pub fn counts_turn(&mut self, arm: Arm) {
-        let (kind, turns) = self.calls.get_mut(&arm).expect("it asked for nothing yet");
-        *turns += 1;
-        let stage = Stage::of(*kind, *turns);
+        let of = self.calls.get_mut(&arm).expect("it asked for nothing yet");
+        of.1 += 1;
         for lane in self.lanes.values_mut() {
-            lane.moves(arm, stage);
+            lane.moves(arm, *of);
         }
     }
 
@@ -518,8 +519,7 @@ impl Queue {
         }
         match (of.1, item.rank().call) {
             (Kind::Call, Some(arm)) => {
-                let (kind, turns) = self.calls[&arm];
-                lane.put_call(number, item, arm, Stage::of(kind, turns));
+                lane.put_call(number, item, arm, self.calls[&arm]);
             }
             _ => lane.put(number, item, &self.served),
         }
@@ -580,7 +580,7 @@ impl Queue {
     pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
         for lane in self.lanes.values_mut().rev() {
             let mut all: Vec<_> = lane.waiting.iter_mut().collect();
-            all.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(**number));
+            all.sort_unstable_by_key(|(number, _)| Reverse(**number));
             for (_, item) in all {
                 item.let_go();
                 if has_room() {

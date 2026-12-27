@@ -175,7 +175,7 @@ impl Shown {
             damage.add(old.clip);
             damage.add(new.clip);
         }
-        let opacity = |of: &Frame, at: usize| of.layers[at].opacity.clone();
+        let opacity = |of: &Frame, at: usize| of.layers[at].opacity;
         let is_other = |tile: &Tile| {
             let at = tile.layer as usize;
             opacity(old, at) != opacity(frame, at)
