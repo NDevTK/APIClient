@@ -135,7 +135,7 @@ pub fn rules(laid: Laid<'_>, unit: Unit, gaps: &mut BTreeSet<&'static str>) -> V
                 ends(row, column, winner, false),
             ];
             let sign = |of: LayoutUnit| if is_turned { -of } else { of };
-            sides[0] = sides[0] - sign(more[0]);
+            sides[0] -= sign(more[0]);
             sides[1] += sign(more[1]);
             let bottom = y - half + winner.width;
             put(winner, [sides[0], y - half], [sides[1], bottom], false);

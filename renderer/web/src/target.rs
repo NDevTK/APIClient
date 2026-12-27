@@ -13,6 +13,7 @@ use crate::member::{Built, NEW, does, steps, thread, web};
 use crate::module;
 use crate::platform;
 use crate::rendering;
+use crate::sensors;
 use crate::tasks;
 use crate::tree::PIECE;
 use crate::window;
@@ -271,6 +272,9 @@ pub fn noted(
         mem.edit(frames).heeds_wheels = 1;
     }
     let is_window = target == interpreter.intrinsic(mem, Intrinsic::Global);
+    if is_window {
+        sensors::heeds(interpreter, mem, target, kind);
+    }
     if is_window || kind != interpreter.store.name("message") {
         thread(interpreter).listens.push(kind);
     }

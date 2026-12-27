@@ -14,7 +14,7 @@ use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::Tree;
+use renderer_dom::{Tree, raised};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -70,6 +70,8 @@ pub struct Found {
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
     /// it is in the tree.
     away: HashMap<ShownId, Placed, Seeded>,
+    /// Those of the top layer, the box of each.
+    top: Vec<(ShownId, BoxId)>,
 }
 
 /// As in its `Unit`.
@@ -244,7 +246,7 @@ impl Walk {
         let kids = &unit.shown(laid).kids;
         // cssom-view-1 §4 "scrolled": what is in it stands so much higher and more to the left.
         let by = match style.scrolls() {
-            true => (laid.scrolled)(unit.shown(laid).of),
+            true => laid.gone(unit.shown(laid).of, style, fragment),
             false => Point::default(),
         };
         let origin = [0, 1].map(|axis: usize| unit.at[axis] - by[axis]);
@@ -306,7 +308,8 @@ impl Walk {
                     let kid = inside(found, *of, *fragment, kid, *by);
                     let style = kid.style(laid);
                     // Not to what floats or is out of the flow.
-                    let is_in_flow = !style.is_floating() && !style.is_out_of_flow();
+                    let is_in_flow =
+                        !style.is_floating() && !style.is_out_of_flow() && !style.is_marker;
                     let decoration = decoration.filter(|_| is_in_flow);
                     (Unit { decoration, ..kid }, Of::Child(group))
                 }));
@@ -380,6 +383,17 @@ impl Walk {
         if matches!(of, Of::Own(_)) {
             return Some(group);
         }
+        // One of the top layer is painted behind all else: see `Order::new`.
+        if unit.style(laid).is_top {
+            let contents = &mut self.context.groups[group as usize].contents;
+            if let Of::Item(_, lines, item) = of {
+                let Contents::Lines(lines) = &mut contents[lines as usize] else {
+                    unreachable!("the box is in lines");
+                };
+                lines.atomics.push((item, Atomic::Elsewhere));
+            }
+            return None;
+        }
         let position = unit.style(laid).position;
         let style = unit.shown(laid).style.as_deref();
         let is_positioned = position != Position::Static;
@@ -429,10 +443,7 @@ impl Found {
         (clip, within): (Option<u32>, Within),
     ) {
         for away in all {
-            let shown = away.way.steps().fold(shown, |shown, step| {
-                let next = laid.boxes.shown(shown).kids[step as usize];
-                next.expect("a box says what it shows")
-            });
+            let shown = laid.boxes.shown_at(shown, &away.way);
             let (corner, is_still) = origin(away);
             // Such a one is in the space of the window, whose corner is that of its port.
             let within = match is_still {
@@ -450,6 +461,9 @@ impl Found {
                 is_still,
             };
             self.away.insert(shown, placed);
+            if away.is_top {
+                self.top.push((shown, away.id));
+            }
         }
     }
 
@@ -499,6 +513,9 @@ pub trait Eye {
     /// seen.
     fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
 
+    /// All that is in it was shown. The unit as `enter` gave it.
+    fn leave(&mut self, _: Laid<'_>, _: Unit) {}
+
     /// A box, before the lines in it. What it shows itself may have a clip of its own, which joins those that were found.
     fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
@@ -521,12 +538,16 @@ pub struct PieceOf<'a> {
 /// What is next, one box or one piece of a line at a time.
 enum Task {
     Walk(Box<Walk>),
+    /// The stacking context of a box ends.
+    Leave(Box<Unit>),
     /// The blocks of a group from the one to before the other.
     Blocks(Rc<Context>, u32, Range<usize>),
     Floats(Rc<Context>, u32, usize),
     /// Of a group the box with lines, the line and the piece.
     Lines(Rc<Context>, u32, [usize; 3]),
     Positioned(Rc<Context>, Range<usize>),
+    /// One of the top layer.
+    Top(Unit),
 }
 
 /// Goes through a page's boxes in the order in which they are painted, and rests between any two.
@@ -569,6 +590,29 @@ impl Order {
             let origin = |away: &Away| (Point::default(), away.is_fixed);
             let around = (None, root.within);
             found.hold(laid, root.shown, &laid.run.away, origin, around);
+            // css-position-4 §3: each is a stacking context over all before it, in no clip and no space but that of the window. The box that
+            // was made second is that of the backdrop.
+            let document = laid.mem.get(root.shown(laid).of).owner();
+            for r in raised::top(laid.mem, document).into_iter().rev() {
+                let mut boxes: Vec<_> = found.top.iter().filter(|(of, _)| of.of == r).collect();
+                boxes.sort_by_key(|(of, _)| of.part);
+                for (shown, of) in boxes {
+                    let placed = found.away[shown];
+                    tasks.push(Task::Top(Unit {
+                        of: *of,
+                        fragment: placed.fragment,
+                        shown: *shown,
+                        at: placed.at,
+                        clip: placed.clip,
+                        decoration: None,
+                        space: Space {
+                            transform: found.still.filter(|_| placed.is_still),
+                            group: None,
+                        },
+                        within: placed.within,
+                    }));
+                }
+            }
             tasks.push(Task::Walk(Box::new(Walk::new(root))));
         }
         Order { found, tasks }
@@ -589,6 +633,7 @@ impl Order {
                 None => self.tasks.push(Task::Walk(walk)),
                 Some(context) => self.begin(context.into()),
             },
+            Task::Leave(unit) => eye.leave(laid, *unit),
             Task::Blocks(context, group, mut range) => {
                 let Some(block) = range.next() else {
                     return;
@@ -598,6 +643,11 @@ impl Order {
                 match unit {
                     Block::Own(unit) => eye.block(laid, &mut self.found, unit),
                     Block::Rules(unit) => eye.rules(laid, unit),
+                }
+            }
+            Task::Top(unit) => {
+                if let Some(unit) = self.enter(laid, unit, eye) {
+                    self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
                 }
             }
             Task::Floats(context, group, float) => {
@@ -620,6 +670,7 @@ impl Order {
                         let Some(unit) = self.enter(laid, unit, eye) else {
                             return;
                         };
+                        self.tasks.push(Task::Leave(Box::new(unit)));
                         self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
                     }
                 }

@@ -275,6 +275,7 @@ impl Resolver {
             place: &|| (0, 0),
             kind: match name.0 {
                 Element::Before | Element::After => ElementKind::Generated,
+                Element::Backdrop => ElementKind::Backdrop,
                 _ => ElementKind::Plain,
             },
         };

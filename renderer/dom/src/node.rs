@@ -11,6 +11,7 @@ use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
 use crate::pointed::Pointed;
+use crate::raised::{Layers, Raised};
 use crate::ranges;
 use crate::shadow::{self, Root, Slot};
 use renderer_content::store::Name;
@@ -47,6 +48,10 @@ record! {
                 custom: Ref<Custom>,
         /// DOM §4.2.2.1: what it is as a slot.
         slot: Ref<Slot>,
+        /// See `raised`.
+        raised: Ref<Raised>,
+        /// HTML §2.6.1 "explicitly set attr-element": by turns the name of an attribute and the element that a script gave for it.
+        named: List<Value>,
     }
 }
 
@@ -86,6 +91,8 @@ record! {
         focus: Ref<Focus>,
         /// See `pointed`.
         pointed: Ref<Pointed>,
+        /// See `raised`.
+        layers: Ref<Layers>,
         /// See `fragment`.
         target: Ref<Node>,
         start: Ref<Node>,
@@ -101,7 +108,8 @@ record! {
         count: u32,
         /// How many of the changes were of children, attributes or text.
         tree: u32,
-        gap2: u32,
+        /// A bit for each place of the row whose change was of nothing but what the node's own style has beside the rules.
+        styled: u32,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
         row: [Value],
@@ -110,6 +118,10 @@ record! {
 
 /// Changes a document remembers: the record fills its block, so a world copies one block for them however many it makes.
 const REMEMBERED: usize = 29;
+const _: () = assert!(
+    REMEMBERED <= u32::BITS as usize,
+    "`Changes::styled` has a bit for each"
+);
 
 /// DOM §4.4 Interface Node, nodeType.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -694,6 +706,52 @@ pub(crate) fn set_pointed(mem: &mut Mem, document: Ref<Node>, pointed: Ref<Point
     mem.edit(of).pointed = pointed;
 }
 
+/// What the document has for `raised`, or none.
+pub(crate) fn layers(mem: &Mem, document: Ref<Node>) -> Ref<Layers> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).layers
+}
+
+pub(crate) fn set_layers(mem: &mut Mem, document: Ref<Node>, layers: Ref<Layers>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).layers = layers;
+}
+
+/// What the element has for `raised`, or none.
+pub(crate) fn raised(mem: &Mem, r: Ref<Node>) -> Ref<Raised> {
+    extra(mem, r).map_or(Ref::NONE, |extra| extra.raised)
+}
+
+pub(crate) fn set_raised(mem: &mut Mem, r: Ref<Node>, raised: Ref<Raised>) {
+    extra_mut(mem, r).raised = raised;
+}
+
+/// The element that a script gave for an attribute, as `popoverTargetElement` does.
+pub fn named(mem: &Mem, r: Ref<Node>, name: Name) -> Option<Ref<Node>> {
+    let all = extra(mem, r)?.named;
+    let place = (0..all.len())
+        .step_by(2)
+        .find(|i| all.get(mem, *i) == Some(Value::name(name.0)))?;
+    all.get(mem, place + 1).map(of_value)
+}
+
+/// Has it give the element, or none.
+pub fn set_named(mem: &mut Mem, r: Ref<Node>, name: Name, to: Ref<Node>) {
+    let all = extra(mem, r).map_or(List::default(), |extra| extra.named);
+    let cells: Vec<Value> = all.iter(mem).collect();
+    let others = cells
+        .chunks(2)
+        .filter(|pair| pair[0] != Value::name(name.0));
+    let mut rest: Vec<Value> = others.flatten().copied().collect();
+    if !to.is_none() {
+        rest.extend([Value::name(name.0), value(to)]);
+    }
+    if rest.len() != cells.len() || !to.is_none() {
+        let rest = List::default().extend(mem, rest);
+        extra_mut(mem, r).named = rest;
+    }
+}
+
 /// What the document has for `fragment`: the node, wherever it is now, or none.
 pub(crate) fn target(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
@@ -1260,6 +1318,16 @@ impl Changes {
         changes.count = changes.count.wrapping_add(1);
         let at = changes.count as usize % changes.row.len();
         changes.row[at] = value(r);
+        changes.styled &= !(1 << at);
+    }
+
+    /// The last change, which was of `r`, was of its `style` attribute or of its animations alone: no selector may see it but by the name of
+    /// that attribute.
+    pub fn is_of_style(mem: &mut Mem, r: Ref<Node>) {
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        let at = changes.count as usize % changes.row.len();
+        debug_assert_eq!(changes.row[at], value(r), "it was the last");
+        changes.styled |= 1 << at;
     }
 
     /// Notes that the children, the attributes or the text of `r` changed.
@@ -1281,12 +1349,18 @@ impl Changes {
 
     /// The nodes changed since the change number `seen`, the last one first, or none where more changed than are remembered.
     pub fn since(mem: &Mem, document: Ref<Node>, seen: u32) -> Option<Vec<Ref<Node>>> {
+        let told = Changes::told(mem, document, seen)?;
+        Some(told.into_iter().map(|(r, _)| r).collect())
+    }
+
+    /// The same, each with whether it was of the node's own style alone: see `is_of_style`.
+    pub fn told(mem: &Mem, document: Ref<Node>, seen: u32) -> Option<Vec<(Ref<Node>, bool)>> {
         let changes = mem.get(Changes::of(mem, document));
         let behind = changes.count.wrapping_sub(seen);
         (behind as usize <= changes.row.len()).then(|| {
             (0..behind)
                 .map(|i| changes.count.wrapping_sub(i) as usize % changes.row.len())
-                .map(|at| of_value(changes.row[at]))
+                .map(|at| (of_value(changes.row[at]), changes.styled & 1 << at != 0))
                 .collect()
         })
     }

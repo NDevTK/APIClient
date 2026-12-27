@@ -1,0 +1,53 @@
+<!doctype html><style>
+@counter-style n { system: symbolic; symbols: x; suffix: ""; }
+@counter-style p { system: cyclic; symbols: xx; prefix: "xxx"; suffix: "x"; }
+body { font: 10px/12px Ahem; margin: 0; width: 600px; }
+i, b, u { font: inherit; }
+.i, .i ol, .i ul { list-style-position: inside; }
+.n, .n li { list-style-type: n; }
+.c > * { counter-increment: c; }
+.c i::before { content: counter(c, n); }
+.s i::before { content: counters(s, "xx", n); }
+.s div { counter-reset: s 1; }
+.s p { counter-increment: s 2; margin: 0; }
+.q b::before { content: open-quote; }
+.q b::after { content: close-quote; }
+.e::before { content: "xx x" } .e::after { content: "" } .f::before { padding: 1px }
+.l::before { content: counter(list-item, n) }
+.w { quotes: "xx" "xxx" "xxxx" "xxxxx"; }
+.m li::marker { content: "xx" counter(list-item, n); font-size: 20px }
+.o li::marker { content: none }
+.a1::before { content: counter(a, n) }
+.a2::before { content: counter(b, n) }
+.z::before { counter-increment: z 2; content: counter(z, n) }
+.z::after { counter-increment: z; content: "x" counter(z, n) "x" / "aloud" }
+.big li::marker { font-size: 60px }
+</style>
+<ol class="i n"><li><i>x</i><li><i>x</i><li value=5><i>x</i><li><i>x</i><li style="display:block"><i>x</i><li><i>x</i><li value=-2><i>x</i><li value="3x"><i>x</i></ol>
+<ol class="i n" start=4><li><i>x</i><ol><li><i>x</i><li><i>x</i></ol><li><i>x</i></ol>
+<ol class="i n" reversed><li><i>x</i><li><i>x</i><ol><li><i>x</i></ol><li><i>x</i></ol>
+<ol class="i n" reversed start=7><li><i>x</i><li value=2><i>x</i><li><i>x</i></ol>
+<ol class="i n" style="counter-reset: list-item 8"><li><i>x</i><li style="counter-increment: list-item 2"><i>x</i><li style="counter-set: list-item 3"><i>x</i></ol>
+<ul class=i><li><i>x</i><li style="list-style-type:circle"><i>x</i><li style="list-style-type:square"><i>x</i><li style="list-style-type:disclosure-open"><i>x</i>
+<li style="list-style-type:disclosure-closed; font-size: 23px"><i>x</i><li style="font-size: 23px"><i>x</i><li style="font-size:0"><i>x</i><li> <i>x</i><li><p>x</p></ul>
+<ul class=i><li style="list-style-type:'xxxx'"><i>x</i><li style="list-style-type:none"><i>x</i><li style="list-style-type:p"><i>x</i><li style="list-style-type:symbols(cyclic 'xx' 'xxx')"><i>x</i>
+<li style="list-style-type:nothing"><i>x</i><li style="list-style-type:upper-roman"><i>x</i><li style="list-style-type:lower-alpha"><i>x</i></ul>
+<ul class="i m"><li><i>x</i><li><i>x</i></ul><ul class="i o"><li><i>x</i></ul>
+<div class="i n"><span style="display:inline list-item"><i>x</i></span><div style="display:list-item"><i>x</i></div><div style="display:list-item"><i>x</i></div></div>
+<ul class="i n" style="counter-reset: list-item 4"><li><i>x</i></ul><ul class="i n"><li value=4><i class=l>x</i><li><i class=l>x</i></ul><p><i class=l>x</i></p>
+<ul class=c><li><i>x</i><li><i>x</i></ul>
+<div class=c><p><i>x</i><p><i>x</i><span><i>x</i></span><p style="display:none"><p><i>x</i><img width=3 height=3><i>x</i></div>
+<div class=s><p><i>x</i></p><div><p><i>x</i></p><p><i>x</i></p><div><p><i>x</i></p></div><p><i>x</i></p></div><p><i>x</i></p></div>
+<div style="counter-reset: a 1 b"><p style="counter-increment: a 1 a 2 b -3"></p><i class=a1>x</i><i class=a2>x</i><p style="counter-set: b 4"></p><i class=a2>x</i></div>
+<p><i class=z>x</i> <i class=z>x</i> <i class=z>x</i></p>
+<p class=q><b>x<b>x<b>x</b></b></b> <b>x</b></p>
+<p class="q w"><b>x<b>x<b>x</b></b></b> <b>x</b> <b style="quotes:none">x</b> <q>x<q>x</q></q></p>
+<ul><li><li><p></p><li><div style="height:5px"></div><li>x<li><p>x</p><li style="padding:3px;border:2px solid"><i>x</i></ul>
+<ul style="font-size:40px;line-height:50px"><li><div style="font-size:10px;line-height:12px"><i>x</i></div><li><i style="font-size:10px;line-height:12px">x</i><li style="font-size:10px;line-height:12px"><i>x</i></ul>
+<ul style="font-size:40px;line-height:50px"><li style="line-height:12px;font-size:10px">x<br>x<li><ul style="font-size:10px;line-height:12px"><li>x</ul><li><p style="display:inline-block;font-size:10px;line-height:12px">x</p><p>x</p></ul>
+<ol class=big><li>x<li><div>x</div><div>x</div><li></ol>
+<ol dir=rtl><li><i>x</i></ol>
+<div style="display:flex"><ul><li>x<li>x</ul><ol class=i><li>x<li>xx</ol></div>
+<ul><li style="margin:7px 0 0"><li style="margin:7px 0 0"><p></p><li>x</ul><ul class="i n"><li> <i>x</i><li>
+ <i>x</i></ul>
+<p><i class=e>x</i> <i class="e f">x<u class=e>x<br>x</u></i></p>

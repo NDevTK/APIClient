@@ -53,11 +53,11 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
     }
     loop {
         let (shown, style) = (laid.boxes.shown(at.shown), &laid.contents.get(at.of).style);
+        let fragment = laid.layouter.get(at.fragment);
         if style.scrolls() {
-            let by = (laid.scrolled)(shown.of);
+            let by = laid.gone(shown.of, style, fragment);
             at.point = [0, 1].map(|axis: usize| at.point[axis] + by[axis].pixels());
         }
-        let fragment = laid.layouter.get(at.fragment);
         let within = |of: &BoxId, kid: usize, by: Point, fragment: FragmentId| At {
             of: *of,
             fragment,
@@ -72,6 +72,7 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
                     let (fragment, style) = ((*fragment)?, &laid.contents.get(*of).style);
                     let is_one = !style.is_floating()
                         && !style.is_out_of_flow()
+                        && !style.is_marker
                         && !laid.layouter.get(fragment).size[1].is_zero();
                     is_one.then(|| within(of, kid, *by, fragment))
                 });
@@ -124,9 +125,11 @@ fn beside(laid: Laid<'_>, shown: ShownId, is_behind: bool) -> Caret {
 /// The piece next to the point, and which side of it. Nothing is beside a space that the end of a line took, nor beside what breaks a line
 /// that has something else.
 fn nearest<'a>(inline: &Inline, lines: &'a [Line], [x, y]: [f64; 2]) -> Option<(&'a Piece, Side)> {
+    // What stands beside the lines is none of their text.
+    let is_aside = |piece: &Piece| matches!(inline.items[piece.item as usize], Item::Aside(_));
     let is_one = |piece: &&Piece| match piece.shows {
         Shows::Text(start, end) => start != end,
-        shows => matches!(shows, Shows::Box(_)),
+        shows => matches!(shows, Shows::Box(_)) && !is_aside(piece),
     };
     let has_one = |line: &&Line| line.pieces.iter().any(|piece| is_one(&piece));
     let first = lines.iter().find(has_one)?;

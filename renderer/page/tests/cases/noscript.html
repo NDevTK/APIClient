@@ -1,0 +1,6 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}#b{display:block!important}#c{display:flex}</style><body><div id=r>x<noscript id=a><b>t</b></noscript><noscript id=b>u</noscript><noscript id=c>v</noscript>y</div><p id=n>z</p>
+<script>/*print*/
+for (const e of document.querySelectorAll("noscript")) print(e.id, getComputedStyle(e).display, e.getClientRects().length, e.offsetHeight, JSON.stringify(e.textContent));
+print(r.getBoundingClientRect().height, n.getBoundingClientRect().top, JSON.stringify(r.innerText));
+</script>

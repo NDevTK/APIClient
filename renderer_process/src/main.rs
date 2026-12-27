@@ -8,6 +8,7 @@ mod layers;
 mod raster;
 mod records;
 mod requests;
+mod vectors;
 mod visit;
 
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
@@ -98,16 +99,14 @@ fn say_did(requests: &mut Requests, page: Number, told: Told) {
 fn run(
     from: &Receiver<ToRenderer>,
     draw: Option<&Sender<Draws>>,
-    files: &Arc<Files>,
-    most: usize,
+    (files, faces): (&Arc<Files>, &Shared),
+    most: u64,
 ) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
     let mut running: VecDeque<Number> = VecDeque::new();
     let mut requests = Requests::new(files.clone());
-    // One for all documents: which font the machine has is the same for each path of each.
-    let faces = Shared::default();
     loop {
         let is_painting = documents.values().any(Document::is_painting);
         let next = if running.is_empty() && !is_painting {
@@ -120,8 +119,10 @@ fn run(
                 document,
                 paths,
                 work,
+                memory,
             }) => {
-                let was = documents.insert(document, Document::new(paths, work, most));
+                let memory = most.min(memory) as usize;
+                let was = documents.insert(document, Document::new(paths, work, memory));
                 assert!(was.is_none(), "{document:?} was committed twice");
             }
             Some(ToRenderer::Opens {
@@ -139,14 +140,20 @@ fn run(
             }) => {
                 let of = documents.get_mut(&document);
                 of.expect("it was committed")
-                    .body(&store, (&faces, files), &bytes, last);
+                    .body(&store, (faces, files), &bytes, last);
                 if last {
                     running.push_back(document);
                 }
             }
-            Some(ToRenderer::Solve { document, work, at }) => {
+            Some(ToRenderer::Solve {
+                document,
+                work,
+                memory,
+                at,
+            }) => {
+                let memory = most.min(memory) as usize;
                 let of = documents.get_mut(&document);
-                of.expect("it was committed").solve(work, at);
+                of.expect("it was committed").solve(work, memory, at);
                 running.push_back(document);
             }
             Some(ToRenderer::Input {
@@ -238,6 +245,7 @@ fn run(
                         waits,
                         at,
                         inputs: of.inputs,
+                        memory: renderer_solver::taken() as u64,
                     });
                 }
             }
@@ -258,7 +266,9 @@ fn main() {
     let memory = locked.region();
     let (to, from) = channel();
     let (up, is_up) = channel();
-    let files = Arc::new(Files::new(memory.is_some()));
+    // One for all documents: which font the machine has is the same for each path of each.
+    let faces = Shared::default();
+    let files = Arc::new(Files::new(memory.is_some(), faces.clone()));
     let mut draw = None;
     let mut threads: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
     if let Some(memory) = memory {
@@ -278,7 +288,7 @@ fn main() {
         });
         is_up.recv().expect("the thread starts");
     }
-    let most = usize::try_from(locked.memory()).expect("a machine of 64 bits");
+    let most = locked.memory();
     locked.seal();
-    run(&from, draw.as_ref(), &files, most)
+    run(&from, draw.as_ref(), (&files, &faces), most)
 }

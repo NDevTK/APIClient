@@ -68,6 +68,8 @@ record! {
         pub queries: Ref<Map>,
         /// HTML §2.5.7 "lazy load intersection observer": the `Request`s of the images and frames that are asked for where they come near.
         pub lazy: List<Value>,
+        /// The dialogs that were closed, whose `close` the next frame fires.
+        closes: List<Value>,
         /// How often something was scrolled, which no change of the document says, and how many turns of the person's wheel had their say.
         pub scrolled: u32,
         pub wheels: u32,
@@ -174,6 +176,14 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     }
 }
 
+/// Has the next frame fire `close` at a dialog.
+pub fn closes(interpreter: &Interpreter<'_>, mem: &mut Mem, dialog: Ref<Node>) {
+    let r = of(interpreter, mem);
+    let all = mem.get(r).closes.push(mem, Value::object(dialog));
+    mem.edit(r).closes = all;
+    ask(interpreter, mem);
+}
+
 /// The request is sent once its element is near what the window shows: HTML §2.5.7 "start intersection-observing a lazy loading element".
 pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = of(interpreter, mem);
@@ -278,6 +288,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const COMES_NEAR: i32 = 16;
     const ANCHORS: i32 = 17;
     const ANCHORED: i32 = 18;
+    const CLOSES: i32 = 19;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -326,12 +337,23 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 let given = [Value::object(target), Value::TRUE];
                 s.run(web(s.interpreter.store).show, given, GOT, ANCHORED)
             }
-            None => s.to(BEGINS),
+            None => s.to(CLOSES),
         },
         ANCHORED => {
             let is_loaded = tasks::is_loaded(s.interpreter, s.mem);
             set_anchored(s.interpreter, s.mem, !is_loaded);
-            s.to(BEGINS)
+            s.to(CLOSES)
+        }
+        CLOSES => {
+            let closes = s.mem.get(all).closes;
+            let Some(first) = closes.get(s.mem, 0) else {
+                return s.to(BEGINS);
+            };
+            let rest: Vec<Value> = closes.iter(s.mem).skip(1).collect();
+            let rest = List::default().extend(s.mem, rest);
+            s.mem.edit(all).closes = rest;
+            let kind = Value::name(s.interpreter.store.name("close").0);
+            s.run(web(s.interpreter.store).fire, [first, kind], GOT, CLOSES)
         }
         BEGINS => {
             let of = s.mem.edit(all);

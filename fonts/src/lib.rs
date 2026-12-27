@@ -119,6 +119,11 @@ impl Face {
         })
     }
 
+    /// Whether it is a variable font with this axis.
+    pub fn has_axis(&self, tag: [u8; 4]) -> bool {
+        variations::has(&self.tables, tag)
+    }
+
     /// The font at these values of its axes, of which the last of a tag counts. An axis that is not among them is at its default.
     pub fn instance(&self, axes: &[([u8; 4], f32)]) -> Face {
         Face {

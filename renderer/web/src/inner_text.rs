@@ -346,7 +346,8 @@ impl Shown<'_> {
         let own = (self.style)(r);
         let of = |name| word(&own, name);
         let display = of("display");
-        if display == "none" || is(&["noscript", "script", "style"]) && display == "inline" {
+        if display == "none" || is(&["noscript"]) || is(&["script", "style"]) && display == "inline"
+        {
             return;
         }
         if is(&["br"]) {

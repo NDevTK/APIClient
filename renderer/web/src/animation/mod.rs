@@ -380,7 +380,7 @@ fn relist(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
             _ => continue,
         }
         if r != document {
-            Changes::note(mem, r);
+            moves(mem, r);
         }
         list.sort_by(|a, b| compare(interpreter.store, mem, *a, *b));
         let list = List::default().extend(mem, list);
@@ -439,6 +439,12 @@ fn remove_replaced(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     }
 }
 
+/// What animations make of the element is another.
+fn moves(mem: &mut Mem, element: Ref<Node>) {
+    Changes::note(mem, element);
+    Changes::is_of_style(mem, element);
+}
+
 /// Puts the animations of an element, and all of the document, in the order that they have by now.
 fn order_again(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>) {
     let document = window::document(interpreter, mem);
@@ -448,7 +454,7 @@ fn order_again(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<No
         let list = List::default().extend(mem, list);
         keep(interpreter, mem, r, KEPT, list);
     }
-    Changes::note(mem, element);
+    moves(mem, element);
 }
 
 /// Has the style of its element be made again if the animation makes another of it than when it was asked last.
@@ -462,7 +468,7 @@ fn note(interpreter: &Interpreter<'_>, mem: &mut Mem, animation: Value) {
     if cell(mem, animation, of::SHOWN) != progress {
         set(mem, animation, of::SHOWN, progress);
         if let Some(r) = target(mem, animation) {
-            Changes::note(mem, r);
+            moves(mem, r);
         }
     }
 }

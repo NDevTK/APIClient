@@ -1,5 +1,6 @@
 //! DOM §3 Aborting ongoing activities.
 
+use crate::close_watcher;
 use crate::event;
 use crate::exception;
 use crate::given::Given;
@@ -24,8 +25,9 @@ record! {
         /// "Abort reason", a hole while it is not aborted.
         reason: Value,
         /// "Abort algorithms": by turns the list a listener is taken out of, and the listener.
-                removes: List<Value>,
-        /// The same of streams, `Row`s of tasks for `streams::run`, and promises that are rejected with the reason.
+        removes: List<Value>,
+        /// The same of streams, `Row`s of tasks for `streams::run`, promises that are rejected with the reason, and each CloseWatcher that is
+        /// destroyed.
         does: List<Value>,
         sources: List<Value>,
         dependents: List<Value>,
@@ -192,40 +194,59 @@ fn cells(mem: &Mem, list: List<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
-/// "Create a dependent abort signal".
 fn any(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let given = call.mem.get(Row::at(call.given(0))).cells;
     let signals = cells(call.mem, given);
-    let state = |mem: &Mem, v: Value| of(mem, v.as_object().expect("it was converted"));
-    for signal in &signals {
-        let reason = call.mem.get(state(call.mem, *signal)).reason;
-        if reason != Value::HOLE {
-            return Ok(Value::object(make(call.interpreter, call.mem, reason)));
-        }
+    Ok(dependent(call.interpreter, call.mem, &signals))
+}
+
+fn state(mem: &Mem, signal: Value) -> Ref<Signal> {
+    of(mem, signal.as_object().expect("it was converted"))
+}
+
+/// "Create a dependent abort signal" of these signals.
+pub fn dependent(interpreter: &mut Interpreter<'_>, mem: &mut Mem, signals: &[Value]) -> Value {
+    if let Some(reason) = signals.iter().find_map(|signal| reason_of(mem, *signal)) {
+        return Value::object(make(interpreter, mem, reason));
     }
-    let new = Value::object(make(call.interpreter, call.mem, Value::HOLE));
+    let new = Value::object(make(interpreter, mem, Value::HOLE));
     let mut sources = Vec::new();
     for signal in signals {
-        let of = call.mem.get(state(call.mem, signal));
+        let of = mem.get(state(mem, *signal));
         if of.depends == 0 {
-            sources.push(signal);
+            sources.push(*signal);
         } else {
-            sources.extend(cells(call.mem, of.sources));
+            sources.extend(cells(mem, of.sources));
         }
     }
     for (i, source) in sources.iter().enumerate() {
         if sources[..i].contains(source) {
             continue;
         }
-        let r = state(call.mem, *source);
-        let dependents = call.mem.get(r).dependents.push(call.mem, new);
-        call.mem.edit(r).dependents = dependents;
+        let r = state(mem, *source);
+        let dependents = mem.get(r).dependents.push(mem, new);
+        mem.edit(r).dependents = dependents;
     }
-    let sources = List::default().extend(call.mem, sources);
-    let r = state(call.mem, new);
-    let of = call.mem.edit(r);
+    let sources = List::default().extend(mem, sources);
+    let r = state(mem, new);
+    let of = mem.edit(r);
     (of.depends, of.sources) = (1, sources);
-    Ok(new)
+    new
+}
+
+/// Has the dependent signal, if the value is one, hang on nothing any more: nobody would hear of its abort.
+pub fn lets_go(mem: &mut Mem, signal: Value) {
+    let Some(r) = signal.as_object().map(|r| of(mem, r)) else {
+        return;
+    };
+    for source in cells(mem, mem.get(r).sources) {
+        let source = state(mem, source);
+        let left = cells(mem, mem.get(source).dependents).into_iter();
+        let left: Vec<Value> = left.filter(|of| *of != signal).collect();
+        let left = List::default().extend(mem, left);
+        mem.edit(source).dependents = left;
+    }
+    mem.edit(r).sources = List::default();
 }
 
 /// "Signal abort" on the signal in `A` with the reason in `B`, or none.
@@ -264,6 +285,13 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
     let does = s.mem.get(signal).does;
     if let Some(tasks) = does.get(s.mem, 0) {
         does_not(s.mem, object.as_object().expect("a signal"), tasks);
+        if let Some(r) = tasks
+            .as_object()
+            .filter(|r| s.mem.get(*r).is(Class::Platform))
+        {
+            close_watcher::destroys(s.interpreter, s.mem, r);
+            return s.to(1);
+        }
         if let Some(promise) = tasks.as_object() {
             if !promise::is_pending(s.mem, tasks) {
                 return s.to(1);

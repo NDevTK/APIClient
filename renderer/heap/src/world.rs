@@ -53,6 +53,12 @@ impl Heap {
         self.arena.taken()
     }
 
+    /// Another ceiling than it was made with. Where it is below what the worlds take, `has_room` says so, and no world is to step before some
+    /// went.
+    pub fn limit(&self, ceiling: usize) {
+        self.arena.limit(ceiling);
+    }
+
     /// Whether there is memory for another step of each world that runs. Where there is none after `Mem::full` made a world
     /// rest and `World::collect` traced it, worlds have to go before any goes on, or the instance ends and says so.
     pub fn has_room(&self) -> bool {

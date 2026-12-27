@@ -9,6 +9,7 @@
 use crate::breaks::opportunities;
 use crate::floats::{Floats, Mark};
 use crate::fragment::{Fragment, FragmentId, Line, Piece, Point, Shows};
+use crate::lists;
 use crate::store::One;
 use crate::style::{
     BOTTOM, BoxStyle, Collapse, Family, LEFT, Length, LineHeight, RIGHT, Side, TOP, TextAlign,
@@ -125,12 +126,24 @@ pub struct Measured {
 impl Measured {
     pub fn new(inline: &Inline, faces: &mut dyn Faces) -> Measured {
         let mut advances = Vec::with_capacity(inline.units.len());
+        let mut place = 0;
         for item in &inline.items {
-            if let Item::Text(start, end, style) = item {
-                advances.resize(*start as usize, 0.0);
-                let units = &inline.units[*start as usize..*end as usize];
-                faces.advances(style, units, &mut advances);
-                debug_assert_eq!(advances.len(), *end as usize, "each unit has one");
+            match item {
+                Item::Text(start, end, style) => {
+                    advances.resize(*start as usize, 0.0);
+                    let units = &inline.units[*start as usize..*end as usize];
+                    faces.advances(style, units, &mut advances);
+                    debug_assert_eq!(advances.len(), *end as usize, "each unit has one");
+                    place = *end as usize;
+                }
+                Item::Mark(mark, style) => {
+                    let width = lists::width(*mark, faces.metrics(style), style.font.size.get());
+                    advances.resize(place, 0.0);
+                    advances.push(width.float());
+                    place += 1;
+                }
+                Item::Atomic(_) | Item::Block(_) | Item::Break(_) => place += 1,
+                Item::Open(..) | Item::Close | Item::Aside(_) => {}
             }
         }
         advances.resize(inline.units.len(), 0.0);
@@ -525,7 +538,9 @@ impl Breaker<'_> {
                         width: LayoutUnit::ZERO,
                     });
                     let is_known = beside.placed.iter().any(|(own, _)| *own == item);
-                    if let Some(own) = self.boxes[item].as_ref().filter(|_| !is_known) {
+                    let own = self.boxes[item].as_ref();
+                    let own = own.filter(|own| own.style.is_floating() && !is_known);
+                    if let Some(own) = own {
                         // §9.5: beside what the line has already where there is room, and else below the line.
                         let below = beside.floats.below(own.style.clear);
                         let is_first = !is_filled && !has_edge;
@@ -571,8 +586,11 @@ impl Breaker<'_> {
                     });
                     return ((item + 1, place + 1), self.width);
                 }
-                Item::Atomic(_) => {
-                    let width = self.wide(item);
+                Item::Atomic(_) | Item::Mark(..) => {
+                    let width = match next {
+                        Item::Mark(..) => self.measured.width(place..place + 1),
+                        _ => self.wide(item),
+                    };
                     if may_end {
                         stop = Some(here);
                     }
@@ -818,6 +836,10 @@ pub fn intrinsic(
                 line += whole - own;
                 place += 1;
             }
+            Item::Mark(..) => {
+                put(measured.width(place as u32..place as u32 + 1));
+                place += 1;
+            }
             Item::Block(_) => {
                 let [own, whole] = boxes[at].expect("it is measured first");
                 (least, most) = (least.max(own), most.max(whole).max(line + beside));
@@ -944,7 +966,7 @@ impl<'a> Placing<'a, '_> {
         };
         let is_shown = |raw: &Raw| match &items[raw.item as usize] {
             Item::Text(..) => raw.units.0 < raw.units.1,
-            Item::Atomic(_) | Item::Block(_) | Item::Break(_) => true,
+            Item::Atomic(_) | Item::Block(_) | Item::Break(_) | Item::Mark(..) => true,
             Item::Open(..) => has_edge(raw.item, LEFT),
             Item::Close => has_edge(raw.units.0, RIGHT),
             Item::Aside(_) => false,
@@ -990,7 +1012,7 @@ impl<'a> Placing<'a, '_> {
                     let margin = margin.map_or(LayoutUnit::ZERO, |m| m.get(self.breaker.width));
                     piece.size[0] = part.left + shift - margin - piece.at[0];
                 }
-                Item::Text(..) | Item::Break(_) => {
+                Item::Text(..) | Item::Break(_) | Item::Mark(..) => {
                     let level = levels.last_mut().expect("the line's own is always there");
                     if !level.is_counted && is_shown(part) {
                         level.is_counted = true;

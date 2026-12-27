@@ -457,6 +457,7 @@ mod tests {
                     Paths::All
                 },
                 work: 1,
+                memory: u64::MAX,
             });
             conversation.say(&ToRenderer::Opens {
                 document: Document(number),
@@ -610,6 +611,7 @@ mod tests {
             waits: Waits::Nothing,
             at: 0,
             inputs: 0,
+            memory: 0,
         }
     }
 
@@ -713,6 +715,7 @@ mod tests {
                     waits: Waits::Nothing,
                     at: 0,
                     inputs: 1,
+                    memory: 0,
                 }],
                 Broken::Order(Document(1)),
             ),

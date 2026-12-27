@@ -174,7 +174,12 @@ impl<'s> Document<'s> {
     }
 
     /// The document at rest goes on for as much work, so many milliseconds after the page began.
-    pub fn solve(&mut self, work: u32, at: u32) {
+    ///
+    /// Its paths may take `memory` bytes from now on. A person's visit has one path, which is not to be made again.
+    pub fn solve(&mut self, work: u32, memory: usize, at: u32) {
+        if self.paths == Paths::All {
+            self.solver().limit(memory);
+        }
         self.solver().clock(at.into());
         self.work = work;
         self.runs = true;

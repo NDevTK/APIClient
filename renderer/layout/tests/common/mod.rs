@@ -8,6 +8,7 @@ use page::{Page, Plain};
 use renderer_base::Work;
 use renderer_css::cascade::Origin;
 use renderer_css::compute::Environment;
+use renderer_css::counter_style::CounterStyles;
 use renderer_css::media::Machine;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::{Maker, Resolver};
@@ -227,6 +228,10 @@ impl Source for Styled<'_> {
 
     fn faces(&self) -> &Arc<PageFaces> {
         &self.faces
+    }
+
+    fn counters(&self) -> &CounterStyles {
+        &self.rules.document().counters
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {

@@ -1,25 +1,50 @@
 //! The images that the visit was answered with: their files, which the drawing thread makes pixels of when it draws them first.
 //!
-//! Residual. Not covered: AVIF, SVG, ICO and BMP, of which the element fires `error`; `image-orientation: none`; and an animation, whose
-//! first picture stands. The next diffs build: the decoders of host/images for them, an SVG as a document of its own, and
-//! the frames of an animation as moments of the page's clock. Absence shows as: an empty place where Chrome has a logo.
+//! Residual. Not covered: AVIF, ICO and BMP, of which the element fires `error`; `image-orientation: none`; and an animation, whose first
+//! picture stands. The next diffs build: the decoders of host/images for them, and the frames of an animation as moments of the page's clock.
+//! Absence shows as: an empty place where Chrome has a picture.
 
+use crate::vectors;
 use apiclient_images::{Decode, Goal, Image, Step};
 use raster::Pixel;
 use raster::image::Pixels;
+use raster::list::List;
+use renderer_faces::Shared;
+use renderer_page::ImageFile;
+use renderer_page::drawing::Drawings;
 use renderer_solver::Images;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+/// What an image is made of.
+#[derive(Clone)]
+enum File {
+    Coded(Arc<[u8]>),
+    Svg(Arc<[u8]>),
+}
 
 /// Each once, the first of them the image that is called 1.
 #[derive(Default)]
 struct Kept {
-    names: HashMap<Arc<[u8]>, u32>,
-    all: Vec<Arc<[u8]>>,
+    /// By their bytes and whether they are an SVG.
+    names: HashMap<(Arc<[u8]>, bool), u32>,
+    all: Vec<File>,
 }
 
-/// The files, where the page is drawn, and nothing where it is not.
-pub struct Files(Option<Mutex<Kept>>);
+impl Kept {
+    fn put(&mut self, file: File) -> u32 {
+        self.all.push(file);
+        u32::try_from(self.all.len()).expect("files that are in memory")
+    }
+}
+
+/// The files, which are kept where the page is drawn alone.
+pub struct Files {
+    kept: Option<Mutex<Kept>>,
+    faces: Shared,
+    /// What reads an SVG, once there is one.
+    drawings: OnceLock<Drawings>,
+}
 
 /// Work of one step of a decode, which nothing waits behind here.
 const STEP: usize = 1 << 20;
@@ -87,35 +112,76 @@ fn pixels(file: Arc<[u8]>) -> Option<Pixels> {
 }
 
 impl Files {
-    pub fn new(is_drawn: bool) -> Files {
-        Files(is_drawn.then(Mutex::default))
+    pub fn new(is_drawn: bool, faces: Shared) -> Files {
+        Files {
+            kept: is_drawn.then(Mutex::default),
+            faces,
+            drawings: OnceLock::new(),
+        }
     }
 
     fn kept(&self) -> Option<MutexGuard<'_, Kept>> {
-        let kept = self.0.as_ref()?.lock();
+        let kept = self.kept.as_ref()?.lock();
         Some(kept.unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The size of an image, and its number from now on. None for bytes that are none.
-    pub fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
-        let file: Arc<[u8]> = file.into();
-        let size = size(&file)?;
-        let Some(mut kept) = self.kept() else {
-            return Some((size, 0));
-        };
-        if let Some(name) = kept.names.get(&file) {
-            return Some((size, *name));
-        }
-        kept.all.push(file.clone());
-        let name = u32::try_from(kept.all.len()).expect("files that are in memory");
-        kept.names.insert(file, name);
-        Some((size, name))
+    fn drawings(&self) -> &Drawings {
+        self.drawings
+            .get_or_init(|| Drawings::new(self.faces.clone()))
     }
 
-    pub fn pixels(&self, name: u32) -> Option<Pixels> {
+    /// The image of a file, which has a number from now on. None for bytes that are none.
+    pub fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
+        let file: Arc<[u8]> = file.into();
+        let image = match is_svg {
+            true => self.drawings().image(&file)?,
+            false => ImageFile::of(size(&file)?, 0),
+        };
+        let Some(mut kept) = self.kept() else {
+            return Some(image);
+        };
+        let key = (file.clone(), is_svg);
+        let known = kept.names.get(&key).copied();
+        let name = known.unwrap_or_else(|| {
+            let name = kept.put(if is_svg {
+                File::Svg(file)
+            } else {
+                File::Coded(file)
+            });
+            kept.names.insert(key, name);
+            name
+        });
+        Some(ImageFile { name, ..image })
+    }
+
+    fn get(&self, name: u32) -> Option<File> {
         let at = (name as usize).checked_sub(1)?;
-        let file = self.kept()?.all.get(at)?.clone();
-        pixels(file)
+        self.kept()?.all.get(at).cloned()
+    }
+
+    pub fn is_vector(&self, name: u32) -> bool {
+        matches!(self.get(name), Some(File::Svg(_)))
+    }
+
+    /// What an SVG shows in a size.
+    pub fn draw(&self, name: u32, size: [f32; 2]) -> Option<List> {
+        let Some(File::Svg(file)) = self.get(name) else {
+            return None;
+        };
+        self.drawings().draw(&file, size)
+    }
+
+    /// Those of an SVG are as many as it is large by itself, for a canvas: `Vectors` draws what a page shows of one.
+    pub fn pixels(&self, name: u32) -> Option<Pixels> {
+        match self.get(name)? {
+            File::Coded(file) => pixels(file),
+            File::Svg(file) => {
+                let size = self.drawings().image(&file)?.size;
+                let size = size.map(|side| (side.round() as i32).max(1));
+                let list = self.draw(name, size.map(|side| side as f32))?;
+                Some(vectors::pixels(&list, size))
+            }
+        }
     }
 }
 
@@ -123,8 +189,8 @@ impl Files {
 pub struct Asked(pub Arc<Files>);
 
 impl Images for Asked {
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
-        self.0.read(file)
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
+        self.0.read(file, is_svg)
     }
 
     fn pixels(&self, image: u32) -> Option<Pixels> {

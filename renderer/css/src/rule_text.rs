@@ -48,7 +48,7 @@ fn put(text: &str, to: &mut Vec<u16>) {
 }
 
 /// Reads units by their tokens, in one piece.
-fn tokenized<U: Unit, R>(units: &[U], read: impl FnOnce(Text<'_, U>) -> R) -> R {
+pub(crate) fn tokenized<U: Unit, R>(units: &[U], read: impl FnOnce(Text<'_, U>) -> R) -> R {
     let mut tokens = Tokens::default();
     let done = tokens.step(units, &mut Work::new(u32::MAX));
     assert!(done, "a text of 2^32 units");

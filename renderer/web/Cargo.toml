@@ -19,6 +19,7 @@ renderer-css.workspace = true
 renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-html.workspace = true
+renderer-xml.workspace = true
 renderer-idl.workspace = true
 renderer-js.workspace = true
 renderer-layout.workspace = true

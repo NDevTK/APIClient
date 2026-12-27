@@ -100,7 +100,12 @@ impl Heard {
             return false;
         };
         let work = WORK;
-        self.renderer.say(&ToRenderer::Solve { document, work, at });
+        self.renderer.say(&ToRenderer::Solve {
+            document,
+            work,
+            memory: u64::MAX,
+            at,
+        });
         true
     }
 
@@ -131,7 +136,8 @@ impl Heard {
             name: Str::new(name).expect("a short name"),
             ..opens(address)
         };
-        self.renderer.open(Document(number), WORK, &opens, bytes);
+        self.renderer
+            .open(Document(number), (WORK, u64::MAX), &opens, bytes);
     }
 
     /// Closes the channel. A renderer ends by itself then.
@@ -615,7 +621,7 @@ fn a_visit_finds_what_another_left() {
     };
     heard
         .renderer
-        .open(Document(1), WORK, &before, FIRST.as_bytes());
+        .open(Document(1), (WORK, u64::MAX), &before, FIRST.as_bytes());
     let first = solve(&mut heard, 1);
     assert_eq!(first.gaps, Vec::<String>::new());
     let states = first.did.iter().filter_map(|(_, did)| match did {
@@ -700,7 +706,7 @@ fn a_visit_finds_what_another_left() {
     };
     heard
         .renderer
-        .open(Document(2), WORK, &found, SECOND.as_bytes());
+        .open(Document(2), (WORK, u64::MAX), &found, SECOND.as_bytes());
     let second = solve(&mut heard, 2);
     let title = title("https://b.test/,c=1,l,s,8,3,700,600,1600,true");
     let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
@@ -797,6 +803,7 @@ fn stand_in(mode: &str) -> ! {
             waits: Waits::Nothing,
             at: 0,
             inputs: 0,
+            memory: 0,
         })
     };
     let part = |long: Long| {
@@ -1027,6 +1034,7 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
             document: Document(2),
             paths: Paths::All,
             work: WORK,
+            memory: u64::MAX,
         });
         heard.renderer.say(&ToRenderer::Opens {
             document: Document(2),

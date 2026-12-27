@@ -18,7 +18,9 @@ pub mod canvas;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
+mod close_watcher;
 pub mod collection;
+mod command;
 pub mod computed;
 pub mod control;
 pub mod convert;
@@ -27,8 +29,10 @@ pub mod cookie_store;
 pub mod crypto;
 pub mod css;
 pub mod custom_elements;
+pub mod data_transfer;
 pub mod details;
 pub mod devices;
+mod dialog;
 mod direction;
 pub mod document;
 pub mod element;
@@ -86,6 +90,7 @@ mod player;
 pub mod plugins;
 mod pointer;
 pub mod policy;
+mod popover;
 pub mod range;
 pub mod reflect;
 pub mod refresh;
@@ -100,6 +105,7 @@ pub mod script;
 pub mod search_params;
 pub mod select;
 pub mod selection;
+mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
@@ -117,7 +123,9 @@ pub mod tables;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
+mod toggling;
 pub mod tokens;
+mod touch;
 pub mod traversal;
 pub mod tree;
 mod typing;
@@ -148,6 +156,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<data_transfer::Transfer>(),
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
@@ -229,8 +238,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CanvasRenderingContext2D, canvas::CONTEXT),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::CloseWatcher, &[close_watcher::CLOSE_WATCHER]),
     (Home::Comment, &[character_data::COMMENT]),
-        (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::DataTransfer, &[data_transfer::TRANSFER]),
+    (Home::DataTransferItem, &[data_transfer::ITEM]),
+    (Home::DataTransferItemList, &[data_transfer::LIST]),
+    (Home::DeviceMotionEvent, &[event::NEW_ONE, sensors::MOTION]),
+    (Home::DeviceMotionEventAcceleration, &[sensors::ACCELERATION]),
+    (Home::DeviceMotionEventRotationRate, &[sensors::ROTATION]),
+    (Home::DeviceOrientationEvent, &[event::NEW_ONE, sensors::ORIENTATION]),
     (Home::CookieChangeEvent, &[event::NEW_ONE]),
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
@@ -385,17 +402,19 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLAnchorElement, &[hyperlink::LINK, hyperlink::TEXT]),
     (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
-    (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
+    (Home::HTMLButtonElement, &[forms::BUTTON, command::BUTTON, validity::CONTROL]),
     (Home::HTMLCanvasElement, &[canvas::ELEMENT]),
     (Home::HTMLAllCollection, &[collection::HTML_ALL_COLLECTION]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
+    (Home::HTMLDialogElement, &[dialog::DIALOG_ELEMENT]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML, popover::ELEMENT]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
-    (Home::HTMLIFrameElement, &[frames::CONTAINER]),
+    (Home::HTMLFrameElement, &[frames::CONTENT]),
+    (Home::HTMLIFrameElement, &[frames::CONTAINER, frames::CONTENT]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLAudioElement, &[player::AUDIO]),
     (Home::HTMLMediaElement, &[player::MEMBERS]),
@@ -524,12 +543,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TaskController, &[scheduler::CONTROLLER]),
     (Home::TaskPriorityChangeEvent, &[event::NEW_ONE]),
     (Home::TaskSignal, &[scheduler::SIGNAL]),
+    (Home::TextEvent, &[event::TEXT]),
     (Home::TextMetrics, &[canvas::METRICS]),
     (Home::Text, &[character_data::TEXT, shadow::SLOTTABLE]),
     (Home::TextDecoder, &[encoding::DECODER]),
     (Home::TextDecoderStream, &[streams::DECODER]),
     (Home::TextEncoder, &[encoding::ENCODER]),
     (Home::TextEncoderStream, &[streams::ENCODER]),
+    (Home::Touch, &[touch::TOUCH]),
+    (Home::TouchEvent, &[event::NEW_ONE, touch::EVENT]),
+    (Home::TouchList, &[touch::LIST]),
     (Home::TransformStream, &[streams::TRANSFORM]),
     (Home::TransformStreamDefaultController, &[streams::TRANSFORM_CONTROLLER]),
     (Home::TreeWalker, &[traversal::WALKER]),
