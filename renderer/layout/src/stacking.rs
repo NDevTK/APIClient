@@ -60,7 +60,7 @@ const CHANGES: [&str; 11] = [
 ];
 
 /// Whether `will-change` names one that `is` one of these.
-fn will_change(store: &Store, style: &Style, is: impl Fn(&str) -> bool) -> bool {
+pub fn will_change(store: &Store, style: &Style, is: impl Fn(&str) -> bool) -> bool {
     let named = |item: &Item| match item {
         Item::Ident(name) => is(&store.text(*name).to_string().to_ascii_lowercase()),
         _ => false,

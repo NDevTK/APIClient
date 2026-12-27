@@ -33,7 +33,7 @@ impl Tile {
     }
 
     /// What it has of an area that lies in its own.
-    pub(crate) fn part(self, area: Area) -> Tile {
+    pub fn part(self, area: Area) -> Tile {
         if area == self.area {
             return self;
         }
