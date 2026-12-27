@@ -1,0 +1,543 @@
+//! The host against a renderer that says what it may not, or what crosses an answer. This program stands in the renderer's place beside the host's own
+//! and its network process: the page's address says which lie the visit's renderer tells. A lie ends that renderer and nothing else, and what
+//! crossed changes nothing. The renderer's next request shows the one, and the host's record of its end the other.
+
+// The others that use it need more of it.
+#[allow(dead_code)]
+#[path = "hosts.rs"]
+mod hosts;
+
+use apiclient_messages::records::Long;
+use apiclient_messages::sockets::Says;
+use apiclient_messages::streams::Wants;
+use apiclient_messages::visit::{Did, Opens, Target};
+use apiclient_messages::{
+    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
+    Reader, Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
+};
+use apiclient_sandbox::{Channel, Role, lockdown};
+use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+const PAGE: Document = Document(1);
+
+/// What a renderer does in a row.
+enum Act {
+    Asks(Box<ToHost>),
+    /// It waits for the last message of the answer to this request.
+    Hears(u32),
+    /// Its process ends.
+    Ends,
+}
+
+use Act::{Asks, Ends, Hears};
+
+fn asks(message: ToHost) -> Act {
+    Asks(Box::new(message))
+}
+
+/// An address of the test's server, or of another origin there.
+fn ask(request: u32, address: &str) -> ToHost {
+    ToHost::Ask {
+        document: PAGE,
+        client: Client::Itself,
+        request: Request(request),
+        way: Way {
+            forced: false,
+            pinned: false,
+        },
+        at: 0,
+        method: Str::new("GET").expect("short"),
+        address: Str::new(address).expect("short"),
+        mode: Mode::NoCors,
+        credentials: Credentials::Omit,
+        cache: Cache::NoStore,
+        redirect: Redirect::Follow,
+        destination: Destination::Image,
+        by: None,
+        policy: Policy::Unstated,
+        is_prefetch: false,
+        frame: None,
+        integrity: Str::new("").expect("short"),
+        headers: 0,
+        bytes: None,
+        wants: Wants::Whole,
+    }
+}
+
+/// The same as another kind of request.
+fn with(mut message: ToHost, does: impl FnOnce(&mut ToHost)) -> ToHost {
+    does(&mut message);
+    message
+}
+
+fn for_frame(message: ToHost) -> ToHost {
+    with(message, |message| {
+        if let ToHost::Ask {
+            destination,
+            mode,
+            frame,
+            ..
+        } = message
+        {
+            let empty = || Str::new("").expect("short");
+            (*destination, *mode) = (Destination::Frame, Mode::Navigate);
+            *frame = Some(FrameOf {
+                name: empty(),
+                sandbox: None,
+                allow: Str::new("").expect("short"),
+                policy: Str::new("").expect("short"),
+                replaces: true,
+            });
+        }
+    })
+}
+
+fn for_socket(message: ToHost) -> ToHost {
+    with(message, |message| {
+        if let ToHost::Ask {
+            destination, mode, ..
+        } = message
+        {
+            (*destination, *mode) = (Destination::Socket, Mode::WebSocket);
+        }
+    })
+}
+
+fn for_script(message: ToHost) -> ToHost {
+    with(message, |message| {
+        if let ToHost::Ask {
+            destination,
+            mode,
+            wants,
+            ..
+        } = message
+        {
+            (*destination, *mode) = (Destination::None, Mode::Cors);
+            *wants = Wants::Pieces;
+        }
+    })
+}
+
+fn cancel(request: u32) -> Act {
+    let request = Request(request);
+    asks(ToHost::Cancel { request })
+}
+
+fn taken(request: u32, bytes: u32) -> Act {
+    let request = Request(request);
+    asks(ToHost::Taken { request, bytes })
+}
+
+fn says(request: u32, says: Says) -> Act {
+    let request = Request(request);
+    asks(ToHost::Socket { request, says })
+}
+
+fn piece() -> Says {
+    Says::Piece {
+        is_text: true,
+        bytes: Bytes::new(*b"abc").expect("short"),
+        last: true,
+    }
+}
+
+struct Lie {
+    what: &'static str,
+    /// Whether the renderer goes on behind it. Of a solver's, whether the visit does.
+    goes_on: bool,
+    /// Whether the page's solver tells it.
+    is_solvers: bool,
+    acts: Vec<Act>,
+}
+
+/// What stands before the first `Hears` goes in one write, so the host reads it at once. `own`: the origin of the page.
+fn lies(own: &str) -> Vec<Lie> {
+    let own = |path: &str| format!("{own}/{path}");
+    let far = "http://far.test/";
+    let socket = |request| asks(for_socket(ask(request, "ws://a.test/")));
+    let of_visits = [
+        ("nothing", true, vec![]),
+        (
+            "gives up a frame that is elsewhere",
+            true,
+            vec![asks(for_frame(ask(1, far))), cancel(1)],
+        ),
+        (
+            "gives up what was answered",
+            true,
+            vec![asks(ask(1, &own("a"))), Hears(1), cancel(1)],
+        ),
+        (
+            "gives up twice",
+            true,
+            vec![asks(ask(1, &own("a"))), cancel(1), cancel(1)],
+        ),
+        ("gives up what it never asked", false, vec![cancel(7)]),
+        (
+            "leaves a number out",
+            false,
+            vec![asks(ask(2, &own("behind")))],
+        ),
+        (
+            "gives up a socket as a request",
+            false,
+            vec![socket(1), cancel(1)],
+        ),
+        (
+            "gives up a frame that it does not show",
+            false,
+            vec![asks(ToHost::FrameGone {
+                document: PAGE,
+                request: Request(1),
+            })],
+        ),
+        ("takes what it never asked", false, vec![taken(3, 1)]),
+        (
+            "takes before anything came",
+            false,
+            vec![asks(for_script(ask(1, &own("slow")))), taken(1, 1)],
+        ),
+        (
+            "takes more than came",
+            false,
+            vec![
+                asks(for_script(ask(1, &own("slow")))),
+                Hears(0),
+                taken(1, 1 << 20),
+            ],
+        ),
+        (
+            "takes behind the end",
+            true,
+            vec![asks(for_script(ask(1, &own("a")))), Hears(1), taken(1, 3)],
+        ),
+        (
+            "speaks on a socket that it never asked for",
+            false,
+            vec![says(9, piece())],
+        ),
+        (
+            "speaks before the socket is open",
+            false,
+            vec![socket(1), says(1, piece())],
+        ),
+        (
+            "reads what no socket said",
+            false,
+            vec![socket(1), says(1, Says::Read { bytes: 1 })],
+        ),
+        (
+            "drops a socket twice",
+            true,
+            vec![socket(1), says(1, Says::Drops), says(1, Says::Drops)],
+        ),
+        (
+            "says that another brought it",
+            false,
+            vec![asks(with(ask(1, &own("behind")), |message| {
+                if let ToHost::Ask { by, .. } = message {
+                    *by = Some(Request(5));
+                }
+            }))],
+        ),
+        (
+            "goes on behind a lie",
+            false,
+            vec![
+                asks(with(ask(1, &own("a")), |message| {
+                    if let ToHost::Ask { method, .. } = message {
+                        *method = Str::new("CONNECT").expect("short");
+                    }
+                })),
+                asks(ask(2, &own("behind"))),
+                cancel(2),
+            ],
+        ),
+        (
+            "asks for what no server has",
+            false,
+            vec![asks(ask(1, "ftp://a.test/")), asks(ask(2, &own("behind")))],
+        ),
+        (
+            "asks a host with an escape in its name",
+            true,
+            vec![asks(ask(1, "http://a*b.test/")), Hears(1)],
+        ),
+    ];
+    let of_solvers = [(
+        "is gone while a request of it waits for the visit's",
+        vec![asks(ask(1, &own("unasked"))), Ends],
+    )];
+    let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
+        what,
+        goes_on,
+        is_solvers: false,
+        acts,
+    });
+    let of_solvers = of_solvers.into_iter().map(|(what, acts)| Lie {
+        what,
+        goes_on: true,
+        is_solvers: true,
+        acts,
+    });
+    of_visits.chain(of_solvers).collect()
+}
+
+/// The renderer's side.
+fn renderer() -> ! {
+    let mut locked = lockdown(Role::Renderer, &[]);
+    let mut channel = locked.channel();
+    let _sealed = locked.seal();
+    let mut reader = Reader::default();
+    let mut opens = Vec::new();
+    let mut is_visits = false;
+    while !next(&mut channel, &mut reader, |message| match message {
+        ToRenderer::Commit { paths, .. } => {
+            is_visits = *paths == Paths::Visit;
+            false
+        }
+        ToRenderer::Opens { bytes, last, .. } => {
+            opens.extend_from_slice(bytes);
+            *last
+        }
+        _ => false,
+    }) {}
+    let opens = Opens::of(&opens).expect("the zone says how the page opens");
+    let address = opens.address.to_string();
+    if let Some(to) = CIRCLES.iter().find(|(from, _)| address.ends_with(from)) {
+        goes_round(&mut channel, reader, &address, to.1, is_visits);
+    }
+    let (own, place) = address
+        .split_once("/?")
+        .expect("the page's address has a query");
+    let place: usize = place.parse().expect("the place of a lie");
+    let lie = lies(own).swap_remove(place);
+    let acts = match lie.is_solvers == is_visits {
+        // The one that tells no lie: the visit asks for something once the other is gone, at a later moment of the page.
+        true => vec![asks(ask(1, &format!("{own}/later"))), Hears(1)],
+        false => lie.acts,
+    };
+    let mut last = 0;
+    let mut said = Vec::new();
+    for act in acts {
+        match act {
+            Asks(message) => {
+                if let ToHost::Ask { request, .. } = &*message {
+                    last = request.0;
+                }
+                said.extend(frame(&*message));
+            }
+            Ends => {
+                channel.write_all(&said).expect("the zone hears");
+                std::process::exit(0);
+            }
+            Hears(request) => {
+                channel.write_all(&said).expect("the zone hears");
+                said.clear();
+                while !next(&mut channel, &mut reader, |message| match message {
+                    ToRenderer::Ended { request: of, .. } => of.0 == request,
+                    ToRenderer::Stream {
+                        request: of, comes, ..
+                    } => {
+                        use apiclient_messages::streams::Comes;
+                        match comes {
+                            Comes::Bytes { .. } => request == 0,
+                            Comes::Ends { .. } => of.0 == request,
+                            Comes::Head => false,
+                        }
+                    }
+                    _ => false,
+                }) {}
+            }
+        }
+    }
+    let after = with(ask(last + 1, &format!("{own}/after")), |message| {
+        if let ToHost::Ask { at, .. } = message {
+            *at = 100;
+        }
+    });
+    said.extend(frame(&after));
+    // Where it lied, the zone may be gone by now.
+    let _ = channel.write_all(&said);
+    loop {
+        next(&mut channel, &mut reader, |_| false);
+    }
+}
+
+/// Reads until this is so of a message, or until what came is all read.
+fn next(
+    channel: &mut Channel,
+    reader: &mut Reader<ToRenderer>,
+    mut is_it: impl FnMut(&ToRenderer) -> bool,
+) -> bool {
+    while let Some(message) = reader.take().expect("the zone sends messages") {
+        if is_it(&message) {
+            return true;
+        }
+    }
+    let mut bytes = [0; 4096];
+    let count = channel.read(&mut bytes).unwrap_or(0);
+    if count == 0 {
+        std::process::exit(0);
+    }
+    reader.push(&bytes[..count]);
+    false
+}
+
+/// The answer to each request.
+fn answer(asked: &Asked) -> Sends {
+    if asked.path == "/later" {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let length = if asked.path == "/slow" { 9 } else { 3 };
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";
+    Sends {
+        bytes: format!("{head}{length}\r\n\r\nabc").into(),
+        closes: false,
+    }
+}
+
+/// Runs a host at the page of a lie. Why it is not as it should be.
+fn run(programs: &Programs, place: usize, lie: &Lie) -> Result<(), String> {
+    let server: Server = Arc::new(answer);
+    let has = Has {
+        solver: lie.is_solvers,
+        ..Has::default()
+    };
+    let path = format!("/?{place}");
+    let mut host = Host::start(programs, &place.to_string(), server, &path, has);
+    loop {
+        match host.next(Duration::from_secs(60)) {
+            None => return Err(host.states("nothing came of it".to_owned())),
+            Some(Seen::Asked(path)) if path == "/behind" => {
+                return Err("what stands behind the lie was asked for".to_owned());
+            }
+            Some(Seen::Asked(path)) if path == "/after" => {
+                if !lie.goes_on {
+                    return Err("the renderer goes on".to_owned());
+                }
+                // It has a moment for what the lie still does to it.
+                while let Some(seen) = host.next(Duration::from_millis(200)) {
+                    if let Seen::Ended(status) = seen {
+                        return host.is_well(status);
+                    }
+                }
+                return host.stop();
+            }
+            Some(Seen::Said(line)) if line.contains("@PAGEGONE") && lie.goes_on => {
+                return Err(line);
+            }
+            Some(Seen::Ended(status)) => {
+                return match lie.goes_on {
+                    true => Err(host.states(format!("the host ended with {status}"))),
+                    false => host.is_well(status),
+                };
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// Pages that lead to one another without an end: that loads itself again, and that has another document each time.
+const CIRCLES: [(&str, &str); 4] = [
+    ("/again", "/again"),
+    ("/changes", "/changes"),
+    ("/there", "/back"),
+    ("/back", "/there"),
+];
+
+/// The visit of one goes to the next, and its solver works for ever.
+fn goes_round(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    address: &str,
+    to: &str,
+    is_visits: bool,
+) -> ! {
+    if is_visits {
+        let own = address.rsplit_once('/').expect("it has a path").0;
+        let short = |text: &str| Str::new(text).expect("it is short");
+        let did = Did::Leaves {
+            to: Target {
+                method: Str::new("GET").expect("it is short"),
+                address: short(&format!("{own}{to}")),
+                headers: List::new(Vec::new()).expect("it is short"),
+                body: None,
+                replaces: false,
+                window: short(""),
+                policy: Str::new("").expect("it is short"),
+                is_download: false,
+            },
+        };
+        let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+        let part = ToHost::Part {
+            document: PAGE,
+            bytes: Bytes::new(bytes).expect("it is short"),
+            last: true,
+        };
+        channel.write_all(&frame(&part)).expect("the zone hears");
+    }
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// Pages that lead to one another have no more solvers than documents, however often one is loaded.
+fn has_one_solver(programs: &Programs, path: &str) -> Result<(), String> {
+    // Solvers begin when the machine has time for them.
+    const FOR: Duration = Duration::from_secs(3);
+    let has = Has {
+        solver: true,
+        ..Has::default()
+    };
+    let loads = AtomicUsize::new(0);
+    let server: Server = Arc::new(move |asked: &Asked| {
+        let is_other = asked.path == "/changes";
+        let load = loads.fetch_add(usize::from(is_other), Ordering::Relaxed);
+        let body = format!("<p>{load}");
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";
+        Sends {
+            bytes: format!("{head}{}\r\n\r\n{body}", body.len()).into(),
+            closes: false,
+        }
+    });
+    let mut host = Host::start(programs, &path[1..], server, path, has);
+    let (mut loads, began) = (0, Instant::now());
+    while began.elapsed() < FOR {
+        match host.next(Duration::from_secs(60)) {
+            Some(Seen::Asked(_)) => loads += 1,
+            Some(Seen::Said(_)) => {}
+            seen => return Err(host.states(format!("{seen:?} behind {loads} loads"))),
+        }
+    }
+    let live = programs.renderers().unwrap_or(0);
+    host.stop()?;
+    // A visit, two solvers, and what still ends.
+    (loads > 20 && live <= 6)
+        .then_some(())
+        .ok_or(format!("{path}: {live} renderers behind {loads} loads"))
+}
+
+fn main() {
+    if is_renderer() {
+        renderer();
+    }
+    let programs = Programs::new(env!("CARGO_BIN_EXE_apiclient-host"));
+    let lies: Vec<_> = lies("").into_iter().enumerate().collect();
+    let mut failed = all(3, &lies, |(place, lie)| {
+        let result = run(&programs, *place, lie);
+        result.map_err(|why| format!("{}: {why}", lie.what))
+    });
+    // One behind the other, since their renderers are counted.
+    failed.extend(all(1, &CIRCLES[..3], |(path, _)| {
+        has_one_solver(&programs, path)
+    }));
+    failed.iter().for_each(|why| println!("FAIL {why}"));
+    println!("{} lies, {} failed", lies.len(), failed.len());
+    drop(programs);
+    assert!(failed.is_empty());
+}

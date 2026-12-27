@@ -639,16 +639,16 @@ impl Layouter {
                 };
             }
             let at = shifted(item.style, at, spaces[number]);
-            state.reach = state.reach.with(at, fragment.extent());
+            state.reaches(at, fragment.extent());
             places[item.at] = (at, Some(id));
         }
         // §5.3 Scrollable Grid Overflow: the padding stands behind the tracks, not behind items that go out of them.
         if let (Some(first), Some(last)) = (across.first(), across.last()) {
-            state.across = corner[0]
-                + match is_rtl {
-                    true => width - first.from,
-                    false => last.to,
-                };
+            let ends = match is_rtl {
+                true => [width - last.to, width - first.from],
+                false => [first.from, last.to],
+            };
+            state.goes(ends.map(|end| corner[0] + end));
         }
         state.end = down.last().map(|last| corner[1] + last.to);
         // §10.2: a child that is out of the flow stands as if it were alone in the content box, or in Chrome 159 in what holds it if

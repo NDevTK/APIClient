@@ -1,9 +1,9 @@
 //! HTML §2.7 Safe passing of structured data. A value goes from a script to the same world, so what StructuredSerialize reads is
 //! made at once: the two halves see the same objects in the same order, and nothing runs between them that could tell.
 
-use crate::exception;
 use crate::member::web;
 use crate::platform;
+use crate::{canvas, exception};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::bytes::{Bytes, Window};
@@ -275,6 +275,12 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             (new, Some(Filling::Properties), Value::HOLE)
         }
         Class::Buffer => return buffer(s, seen, r).map(Value::object),
+        // WebAssembly Web API §3 Serialization, of a module that stays in its agent cluster.
+        Class::WasmModule => {
+            let above = intrinsic(s, Intrinsic::WasmModulePrototype);
+            let new = s.interpreter.object_of(s.mem, class, above, &[own(s)]);
+            (new, None, Value::HOLE)
+        }
         Class::TypedArray | Class::DataView => {
             let window = Window::of(s.mem, r);
             let window = Window {
@@ -309,13 +315,23 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             let new = platform::make(s.interpreter, s.mem, Home::DOMException, state);
             (new, None, Value::HOLE)
         }
+        Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::ImageBitmap) => {
+            let Some(new) = canvas::same_bitmap(s.interpreter, s.mem, r) else {
+                return Err(refuse_by(s, canvas::GONE));
+            };
+            (new, None, Value::HOLE)
+        }
         _ => {
             let what = match platform::interface_of(store, s.mem, r) {
                 Some(Home::Window) => "#<Window>".to_owned(),
                 Some(Home::MessagePort) => {
                     let why = "A MessagePort could not be cloned because it was not transferred.";
-                    let context = s.at(B).as_int().expect("the member's context");
-                    return Err(exception::next_of(s, context, "DataCloneError", why));
+                    return Err(refuse_by(s, why));
+                }
+                Some(Home::OffscreenCanvas) => {
+                    let why =
+                        "An OffscreenCanvas could not be cloned because it was not transferred.";
+                    return Err(refuse_by(s, why));
                 }
                 Some(home) => format!("{} object", home.interface().name),
                 None => s.show(v),
@@ -345,9 +361,8 @@ fn buffer(s: &mut Step<'_, '_>, seen: Ref<Map>, r: Ref<Object>) -> Result<Ref<Ob
     let old = Bytes::at(s.mem, r);
     let of = s.mem.get(old);
     if of.is_detached() {
-        let context = s.at(B).as_int().expect("the member's context");
         let why = "An ArrayBuffer is detached and could not be cloned.";
-        return Err(exception::next_of(s, context, "DataCloneError", why));
+        return Err(refuse_by(s, why));
     }
     let (length, most) = (of.length(), of.is_resizable().then_some(of.most));
     let new = Bytes::of(s.mem, length, most);
@@ -360,13 +375,12 @@ fn buffer(s: &mut Step<'_, '_>, seen: Ref<Map>, r: Ref<Object>) -> Result<Ref<Ob
 }
 
 fn refuse(s: &mut Step<'_, '_>, what: &str) -> Next {
+    refuse_by(s, &format!("{what} could not be cloned."))
+}
+
+fn refuse_by(s: &mut Step<'_, '_>, why: &str) -> Next {
     let context = s.at(B).as_int().expect("the member's context");
-    exception::next_of(
-        s,
-        context,
-        "DataCloneError",
-        &format!("{what} could not be cloned."),
-    )
+    exception::next_of(s, context, "DataCloneError", why)
 }
 
 /// Runs `clone` on the value for the member whose function stands in `A`, with the copy in the cell `into`.

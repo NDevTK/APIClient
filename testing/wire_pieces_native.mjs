@@ -1,5 +1,5 @@
 // Replies that a page reads as they come, against real Chrome's over HTTP/1.1: one loopback server serves a page that reads bodies sent piece
-// by piece with fetch() and XMLHttpRequest, gives some up, leaves long ones unread and asks for others again. Chrome loads it headed from
+// by piece with fetch() and XMLHttpRequest, gives some up, leaves long ones unread, asks for others again and follows redirects or not. Chrome loads it headed from
 // a fresh profile, then apiclient-host --seed on the same port, and what is compared is what the page saw, what each asked for a second time,
 // which connections were closed before their bodies were at an end, and which long bodies the server could send whole.
 //
@@ -25,6 +25,12 @@ await gets("reads", "/pieces?reads", reads);
 await gets("again", "/pieces?reads", reads);
 await gets("text", "/pieces?text&type=text/plain", async (r, says) => says(await r.text()));
 await gets("zipped", "/zipped", reads);
+const locked = (r) => { try { r.body.getReader(); return "free"; } catch (e) { return e.name; } };
+await gets("a stream behind text()", "/pieces?behind", async (r, says) => { const text = r.text(); says(locked(r), r.bodyUsed); says(await text); });
+await gets("a stream behind json()", "/pieces?json", async (r, says) => { const json = r.json(); says(locked(r)); says(await json.catch((e) => e.name)); });
+for (const redirect of ["follow", "manual", "error"]) for (const mode of ["cors", "no-cors", "same-origin"])
+  for (const to of ["/moved", "/moved?nowhere", other + "/moved", other + "/moved?nowhere"])
+    await gets([redirect, mode, to.replace(other, "other")], to, async (r, says) => says(r.redirected, r.url.replace(location.port, ""), r.body === null, [...r.headers].length, await r.text()), { redirect, mode });
 await gets("another's", other + "/pieces?cors", reads);
 await gets("another's, unread", other + "/pieces?opaque", async (r, says) => says(r.body, await r.text()), { mode: "no-cors" });
 await wait(400);
@@ -74,6 +80,11 @@ const server = createServer(async (req, res) => {
   let isOver = false;
   res.on('close', () => { if (!isOver) closed.push(req.url); });
   const head = { 'content-type': searchParams.get('type') ?? 'text/x-a', 'cache-control': searchParams.get('store') ?? 'max-age=100', 'access-control-allow-origin': '*' };
+  if (pathname === '/moved') {
+    isOver = true;
+    res.writeHead(302, { ...head, ...!searchParams.has('nowhere') && { location: '/pieces?moved' } });
+    return res.end('moved');
+  }
   if (pathname === '/long') {
     res.writeHead(200, { ...head, 'content-length': LONG });
     res.end(Buffer.alloc(LONG, 'a'), () => { isOver = true; whole.push(req.url); });

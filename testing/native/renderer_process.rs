@@ -449,6 +449,47 @@ fn two_documents_are_solved_beside_each_other() {
 }
 
 /// A document larger than one message crosses in pieces, cut inside of a character too.
+/// A frame that is sent elsewhere gives up the request before, whose answer crosses that: the document that it names in another renderer hears
+/// that no frame shows it, and the page goes on.
+fn a_frame_that_is_given_up_is_nobody_s() {
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
+    let page = b"<!doctype html><iframe src='http://far.test/a'></iframe>
+        <script>document.querySelector('iframe').src = 'http://far.test/b'; setTimeout(() => {}, 1e5)</script>";
+    heard.commit(1, "http://a.test/", "", page);
+    let (mut asked, mut gone, mut is_cancelled) = (Vec::new(), Vec::new(), false);
+    let mut is_over = false;
+    loop {
+        match heard.next() {
+            Event::Asked(of) => asked.push(of),
+            Event::Said(ToHost::Cancel { request }) => {
+                assert_eq!(request, asked[0].request, "the first is given up");
+                is_cancelled = true;
+            }
+            Event::Said(ToHost::FrameGone { request, .. }) => gone.push(request),
+            // At rest, so that what the first answer comes to stands alone.
+            Event::Said(ToHost::Resting { .. }) if is_cancelled && asked.len() == 2 => {
+                for of in std::mem::take(&mut asked) {
+                    heard.renderer.answer(&of, Answer::Elsewhere, 5);
+                    let (request, took) = (of.request, 0);
+                    let loaded = ToRenderer::FrameLoaded { request, took };
+                    heard.renderer.say(&loaded);
+                }
+                is_over = true;
+            }
+            event if heard.gives_font(&event) => {}
+            event if heard.gives_time(&event) => {}
+            Event::Broke(broken) => panic!("{broken:?}"),
+            Event::Ended(exit) => panic!("it ended: {exit:?}"),
+            _ => {}
+        }
+        if is_over && !gone.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(gone, [Request(1)]);
+    heard.end();
+}
+
 fn a_long_document_is_whole() {
     let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     let long = "\u{20AC}".repeat(ToRenderer::BODY);
@@ -988,6 +1029,7 @@ fn stand_in(mode: &str) -> ! {
                 steps: List::new(Vec::new()).expect("short"),
                 request: None,
                 not_asked: false,
+                policies: List::new(Vec::new()).expect("short"),
             },
         }),
         mode => panic!("no stand-in is {mode}"),
@@ -1083,6 +1125,47 @@ fn a_page_is_drawn_where_it_is_wanted() {
         (frame.number, pixels),
         (5, vec![BLUE, BLUE, BLUE, BLUE, GREEN])
     );
+    heard.end();
+}
+
+/// A tile that shows nothing of what changed is not drawn again, and what is below a dialog is as it was.
+fn what_stands_still_is_drawn_once() {
+    const PAGE: &[u8] = b"<!doctype html><style>
+        html { background: linear-gradient(90deg, #f00 50%, #00f 0) fixed }
+        div { position: absolute; top: 0; left: 0; height: 700px }
+        #ground { width: 1200px; backdrop-filter: blur(4px) invert(1) }
+        #dialog { width: 100px; height: 100px; background: #0a0 }</style>
+        <div id=ground></div><div id=dialog></div>
+        <script>setTimeout(() => dialog.style.left = '1000px', 5000)</script>";
+    const GREEN: Option<[u8; 3]> = Some([0, 170, 0]);
+    let [red, blue] = [Some([0, 255, 255]), Some([255, 255, 0])];
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
+    heard.commit(1, "http://a.test/", "", PAGE);
+    let part = || Part {
+        left: 0,
+        top: 0,
+        right: 1280,
+        bottom: 720,
+    };
+    heard.renderer.say(&ToRenderer::Shown {
+        document: Document(1),
+        frame: 0,
+        wants: Wanted {
+            seen: part(),
+            all: part(),
+        },
+    });
+    let places = [[50, 50], [300, 50], [1050, 50], [1050, 600]];
+    let (before, pixels) = drawn(&mut heard, &places);
+    assert_eq!(pixels, [GREEN, red, blue, blue]);
+    let (frame, pixels) = drawn(&mut heard, &places);
+    assert_eq!(pixels, [red, red, GREEN, blue]);
+    let place = |frame: &Frame, [x, y]: [u32; 2]| {
+        let is_there = |tile: &&Tile| [tile.column, tile.row] == [x / TILE, y / TILE];
+        frame.tiles.iter().find(is_there).map(|tile| tile.place)
+    };
+    let is_kept = places.map(|at| place(&before, at) == place(&frame, at));
+    assert_eq!(is_kept, [false, true, false, true]);
     heard.end();
 }
 
@@ -1253,7 +1336,7 @@ fn a_crash_is_stated() {
         panic!("no crash was stated: {crashed:?}");
     };
     assert!(
-        what.contains("main.rs") && what.contains("it was committed"),
+        what.contains("lib.rs") && what.contains("it was committed"),
         "{what:?}"
     );
     assert_eq!(exit, abort_exit());
@@ -1271,11 +1354,13 @@ fn main() {
     rows_are_as_stated();
     two_documents_are_solved_beside_each_other();
     a_long_document_is_whole();
+    a_frame_that_is_given_up_is_nobody_s();
     requests_are_asked_and_answered();
     each_destination_crosses();
     a_size_waits_for_its_font();
     a_visit_finds_what_another_left();
     a_page_is_drawn_where_it_is_wanted();
+    what_stands_still_is_drawn_once();
     a_renderer_that_breaks_the_conversation_is_ended();
     no_renderer_fills_or_holds_the_zone();
     a_crash_is_stated();

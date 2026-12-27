@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:200px;position:relative}.l{float:left}.r{float:right}i,b{font:inherit}.b{break-inside:avoid}h2{margin:0;font:inherit;column-span:all}p{margin:0}p,b,span{white-space:pre}</style><body><div id=r></div>
+<script>/*print*/
+const num = (n) => +n.toFixed(3);
+const all = (e, b, out) => { for (const k of e.childNodes) { let q; if (k.nodeType === 3) { if (!k.data.trim()) continue; const g = document.createRange(); g.selectNodeContents(k); q = g.getClientRects(); out.push("'" + [...q].map((q) => [q.x - b.x, q.y - b.y, q.width].map(num).join(",")).join(" ") + "'"); } else { q = k.getClientRects(); out.push(k.localName + " " + [...q].map((q) => [q.x - b.x, q.y - b.y, q.width, q.height].map(num).join(",")).join(" ")); all(k, b, out); } } return out; };
+const t = (css, kids) => {
+  const d = document.createElement("div"); d.className = "g"; d.style.cssText = css; d.innerHTML = kids; r.append(d);
+  const b = d.getBoundingClientRect(); print( num(b.width), num(b.height), "|", all(d, b, []).join("; "), "|", d.scrollWidth, d.scrollHeight); d.remove();
+};
+// The style of the container and what is in it: where each box and each text is.
+const cases = [
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;height:90px\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;border:3px solid;border-width:2px 0 3px\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p>y</p><p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;height:30px\">a\nb\nc\nd\ne\nf</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;column-fill:auto;height:50px\">a\nb\nc\nd\ne\nf</p><p>z</p>"],
+  ["columns:2;column-gap:10px", "<p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk</p>"],
+  ["columns:2;column-gap:10px", "<p style=\"columns:2;column-gap:4px\">a\nb\nc</p><p style=\"columns:2;column-gap:4px\">d\ne\nf\ng\nh</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\n<span style=\"display:block\">e\nf\ng\nh</span>i\nj\nk</p><p>z</p>"],
+  ["columns:3;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px\">a\nb\nc<h2>H</h2>d\ne\nf\ng\nh\ni\nj</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;padding:5px 0\">a\nb\nc\nd\ne\nf\ng\nh</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;height:15px\">a\nb\nc\nd\ne\nf\ng\nh</p><p>z</p>"],
+  ["columns:2;column-gap:10px;height:50px;column-fill:auto", "<p style=\"columns:2;column-gap:4px\"><b style=\"display:block;columns:2;column-gap:2px\">a\nb\nc\nd\ne\nf\ng\nh</b></p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<div style=\"columns:2;column-gap:4px;white-space:pre\">a\nb\nc\nd<h2>H\nI</h2>e\nf\ng\nh\ni\nj</div><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<div style=\"columns:2;column-gap:4px;white-space:pre\">a\nb<h2>H\nI</h2>e\nf\ng\nh\ni\nj</div><p>z</p>"],
+  ["columns:5;column-gap:10px;height:25px;column-fill:auto", "<p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\nr</p><p>z</p>"],
+  ["columns:5;column-gap:10px;height:25px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;column-fill:auto\">a\nb\nc\nd\ne\nf\ng\nh\ni\nj</p><p>z</p>"],
+  ["columns:5;column-gap:10px;height:25px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;column-fill:auto\">a\nb\nc\nd\ne</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;position:relative\">a\nb\nc\nd\ne\nf\ng\nh<b style=\"position:absolute\">X</b>\ni<b style=\"position:absolute;bottom:0;left:0\">Y</b></p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto;direction:rtl", "<p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\ne\nf\ng\nh\ni</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px;overflow:hidden\">a\nb\nc\nd\ne\nf\ng\nh\ni</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<p style=\"columns:2;column-gap:4px\">a\n<b style=\"display:inline-block;width:8px;height:50px\"></b>\nc\nd\ne\nf</p><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<div style=\"columns:2;column-gap:4px\"><p style=\"height:20px\">a</p><p style=\"height:20px\">b</p><p style=\"height:20px;break-inside:avoid\">c</p><p style=\"height:20px;break-inside:avoid\">d</p><p style=\"height:20px;break-inside:avoid\">e</p><p style=\"height:60px\">f</p></div><p>z</p>"],
+  ["columns:4;column-gap:10px;height:35px;column-fill:auto", "<div style=\"columns:2;column-gap:4px\"><p>a</p><p style=\"break-before:column\">b</p><p style=\"break-before:column\">c</p><p>d</p></div><p>z</p>"],
+  ["columns:3;column-gap:10px", "<p>v\nw\nx</p><p style=\"columns:2;column-gap:4px\">a\nb\nc\nd\ne\nf\ng\nh\ni</p><p>z\ny</p>"],
+];
+for (const [css, kids] of cases) t(css, kids);
+// What changes: the container, what is in it, and how it breaks.
+{
+  const d = document.createElement("div"); d.className = "g"; d.innerHTML = "<div id=c style='columns:2;column-gap:20px'><p>xxxx xxxx xxxx</p><p id=p>xxxx xxxx xxxx</p></div>"; r.append(d);
+  const say = (what) => { const b = d.getBoundingClientRect(); print(what, "=>", num(b.height), "|", all(d, b, []).join("; ")); };
+  say("two"); c.style.columnCount = 3; say("three"); c.style.width = "100px"; say("narrow"); c.style.columns = "40px"; say("by width"); c.style.columns = ""; c.style.columnGap = ""; c.style.width = ""; say("none"); c.style.columns = "2"; say("a gap of its own");
+  p.append(" xxxx xxxx xxxx xxxx"); say("more text"); p.style.breakInside = "avoid"; say("whole"); p.style.breakInside = ""; p.style.breakBefore = "column"; say("before"); p.style.breakBefore = ""; p.style.columnSpan = "all"; say("across"); p.remove(); say("one box");
+  c.innerHTML = "<p>xxxx xxxx xxxx xxxx</p><p>xx <a id=a>xx xxxx x xxx</a> x</p>";
+  // Where something is seen from a point, and which text is there.
+  for (const [x, y] of [[5, 5], [5, 15], [5, 35], [150, 5], [150, 25], [105, 5], [195, 25], [130, 38], [150, 60]]) {
+    const at = document.elementFromPoint(x, y), of = document.caretPositionFromPoint(x, y);
+    print(x, y, at?.id || at?.localName, of?.offsetNode.nodeName, of?.offsetNode.data?.slice(0, of.offset));
+  }
+  print(a.offsetLeft, a.offsetTop, a.offsetWidth, a.offsetHeight, a.parentNode.offsetLeft, a.parentNode.offsetTop, a.parentNode.offsetWidth, a.parentNode.offsetHeight, a.parentNode.clientHeight);
+  const g = document.createRange(); g.setStart(a.firstChild, 1); g.setEnd(a.firstChild, 9); print([...g.getClientRects()].map((q) => [q.x, q.y, q.width].map(num).join(",")).join(" "));
+  d.remove();
+}
+</script>

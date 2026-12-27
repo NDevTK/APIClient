@@ -159,6 +159,7 @@ pub fn laid_out<R>(
         style: &style,
         style_in: &style_in,
         scrolled: &|_| Default::default(),
+        base: Default::default(),
         is_resting: false,
     };
     let elements = page.elements();
@@ -195,6 +196,7 @@ impl Styled<'_> {
         let window = Window {
             size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
             overflow: boxes.window,
+            is_rtl: boxes.is_rtl,
             ..Window::default()
         };
         let mut run = Run::new(boxes.root.expect("the root has a box"), window);
@@ -266,6 +268,18 @@ impl Source for Styled<'_> {
             .resolver
             .pseudo(&mut self.maker, self.rules, of, element, (pseudo, 0));
         Some(style)
+    }
+
+    fn has_letter(&mut self, element: Ref<Node>) -> bool {
+        self.resolver.has_pseudo(element, Pseudo::FirstLetter)
+    }
+
+    fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        let none = Selectors::default();
+        let of = self.page.matching(&none, self.plain);
+        let name = (Pseudo::FirstLetter, 0);
+        self.resolver
+            .pseudo_in(&mut self.maker, self.rules, of, (element, around), name)
     }
 
     fn faces(&self) -> &Arc<PageFaces> {

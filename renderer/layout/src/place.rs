@@ -4,11 +4,11 @@
 //! Absence shows as: a `span` with `position: sticky` that scrolls out of sight.
 
 use crate::flow::{Layouter, Run};
-use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
+use crate::fragment::{Away, Extent, Fragment, Parts, Piece, Point, Shows};
 use crate::lines::Units;
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
-use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path};
+use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path, letter};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
@@ -46,6 +46,8 @@ pub struct Laid<'a> {
     pub style_in: &'a StyleIn<'a>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
     pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
+    /// How much further right and down all of it stands than on the page: the left end of a page that goes to the left is the picture's.
+    pub base: Point,
     /// Places are asked for as if nothing were scrolled, but for how far a box that sticks was moved by it.
     pub is_resting: bool,
 }
@@ -53,6 +55,7 @@ pub struct Laid<'a> {
 /// An element's own box.
 #[derive(Clone, Copy)]
 pub struct Own<'a> {
+    pub id: BoxId,
     pub area: Area,
     pub style: &'a BoxStyle,
     pub fragment: &'a Fragment,
@@ -78,12 +81,17 @@ impl Within {
     pub fn child(self, style: &BoxStyle, own: &Fragment, origin: Point, by: Point) -> Within {
         let ([start, size], scrolls) = (inner(style, own), style.scrolls());
         // css-position-3 §2.1: of a box that scrolls it is all that it scrolls.
-        let end = [RIGHT, BOTTOM].map(|side| own.padding[side]);
-        let area = |axis: usize| own.inside[axis] - end[axis] - start[axis];
-        let whole = [0, 1].map(|axis: usize| match scrolls {
-            true => size[axis].max(area(axis)),
-            false => size[axis],
-        });
+        let whole = match scrolls {
+            true => {
+                let area = own.area(style);
+                let [from, to] =
+                    [[LEFT, TOP], [RIGHT, BOTTOM]].map(|sides| sides.map(|side| own.padding[side]));
+                let first = [0, 1].map(|axis: usize| start[axis].min(area.from[axis] + from[axis]));
+                let last = |axis: usize| (start[axis] + size[axis]).max(area.to[axis] - to[axis]);
+                [first, [0, 1].map(|axis: usize| last(axis) - first[axis])]
+            }
+            false => [start, size],
+        };
         Within {
             port: if scrolls {
                 [moved(moved(origin, by), start), size]
@@ -93,7 +101,7 @@ impl Within {
             block: if style.is_anonymous {
                 self.block
             } else {
-                [moved(origin, start), whole]
+                [moved(origin, whole[0]), whole[1]]
             },
         }
     }
@@ -131,12 +139,33 @@ impl Within {
     }
 }
 
+/// cssom-view-1 §3 "scrolling area": how far what is in a box goes at the least and at the most, in whole pixels, by its padding box without
+/// its bars. It is less than nothing where the content goes to the left or upwards.
+pub fn scrolls_to(area: Extent, start: Point, size: Point) -> [Point; 2] {
+    let over = |axis: usize| {
+        let whole = area.to[axis] - area.from[axis];
+        (whole.round() - size[axis].round()).or_zero()
+    };
+    let zero = LayoutUnit::ZERO;
+    let is_turned = |axis: usize| area.from[axis] < start[axis];
+    [
+        [0, 1].map(|axis: usize| {
+            if is_turned(axis) {
+                zero - over(axis)
+            } else {
+                zero
+            }
+        }),
+        [0, 1].map(|axis: usize| if is_turned(axis) { zero } else { over(axis) }),
+    ]
+}
+
 /// The content box of a box, from the corner of its border.
 fn inner(style: &BoxStyle, own: &Fragment) -> Area {
-    let start = [LEFT, TOP].map(|side| style.border[side] + own.padding[side]);
-    let end = [RIGHT, BOTTOM].map(|side| style.border[side] + own.padding[side]);
-    let size = |axis: usize| own.size[axis] - start[axis] - end[axis] - own.bars[axis];
-    [start, [size(0), size(1)].map(LayoutUnit::or_zero)]
+    let [corner, port] = own.port(style);
+    let [start, end] = [[LEFT, TOP], [RIGHT, BOTTOM]].map(|of| of.map(|side| own.padding[side]));
+    let size = |axis: usize| (port[axis] - start[axis] - end[axis]).or_zero();
+    [moved(corner, start), [size(0), size(1)]]
 }
 
 /// The transform of a box on the way from the page to one in it.
@@ -187,12 +216,15 @@ enum Inside {
     Own(Ref<Node>, (u32, u32)),
 }
 
-/// The text that a node in lines is of, its items there, and the pieces whose areas were found.
+/// The text that a node in lines is of, its items there without a first letter that floats, and the pieces whose areas were found.
 struct Texts<'a> {
     of: &'a Inline,
     items: (u32, u32),
     pieces: Vec<&'a Piece>,
 }
+
+/// A text with its areas and what moves them, and its `text_places`.
+type Placed<'a> = (Vec<Area>, Vec<Stage>, Texts<'a>, Vec<u32>);
 
 /// How many units stand in the lines before each unit of a node's text, and behind its last, by its items there. None where it has none.
 pub fn text_places(
@@ -202,6 +234,38 @@ pub fn text_places(
     items: Range<u32>,
 ) -> Option<Vec<u32>> {
     let items = &inline.items[items.start as usize..items.end as usize];
+    let is_text = |item: &&Item| matches!(item, Item::Text(..));
+    let Some(Item::Text(.., style)) = items.iter().find(is_text) else {
+        return None;
+    };
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
+    let count = letter::count(items, &units, style);
+    let (letter, rest) = match count {
+        0 => (&[][..], items),
+        _ => {
+            let end = items
+                .iter()
+                .position(|of| matches!(of, Item::Close | Item::Aside(_)));
+            items.split_at(end.expect("a first letter is in a box") + 1)
+        }
+    };
+    let (own, behind) = (
+        places(letter, &units[..count]),
+        places(rest, &units[count..]),
+    );
+    let mut own = own.unwrap_or_else(|| vec![behind.as_ref().map_or(0, |all| all[0]); count + 1]);
+    match behind {
+        Some(behind) => {
+            own.truncate(count);
+            own.extend(behind);
+        }
+        None => own.extend(vec![own[count]; units.len() - count]),
+    }
+    Some(own)
+}
+
+/// The same of a part of the text whose items are these.
+fn places(items: &[Item], units: &[u16]) -> Option<Vec<u32>> {
     let texts = items.iter().filter_map(|item| match item {
         Item::Text(start, end, style) => Some((*start, *end, style)),
         _ => None,
@@ -210,10 +274,9 @@ pub fn text_places(
     let is_break = |item: &&Item| matches!(item, Item::Break(_));
     let breaks = items.iter().filter(is_break).count() as u32;
     let count = texts.map(|(start, end, _)| end - start).sum::<u32>() + breaks;
-    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     // Those before its first text are breaks.
     let begins = first - items.iter().take_while(is_break).count() as u32;
-    let places = tree::places(&units, style, count).into_iter();
+    let places = tree::places(units, style, count).into_iter();
     Some(places.map(|at| begins + at).collect())
 }
 
@@ -343,13 +406,17 @@ impl<'a> Laid<'a> {
         advances: Advances<'_>,
     ) -> Vec<Rect> {
         let (mut full, mut touched) = (Vec::new(), Vec::new());
-        for found in self.finds(r, None) {
+        // Behind the letter a range does not touch it.
+        let own = self.floating_letter(r);
+        let own = own.filter(|(.., places)| from < to && (from as usize) + 1 < places.len());
+        let finds = self.finds(r, None).map_while(|found| {
             let Found::Inline(areas, stages, texts) = found else {
-                return Vec::new();
+                return None;
             };
-            let Some(places) = text_places(self, r, texts.of, texts.items.0..texts.items.1) else {
-                return Vec::new();
-            };
+            let places = text_places(self, r, texts.of, self.boxes.items(r)?)?;
+            Some((areas, stages, texts, places))
+        });
+        for (areas, stages, texts, places) in own.into_iter().chain(finds) {
             let place = |at: u32| places[(at as usize).min(places.len() - 1)];
             let (from, to) = (place(from), place(to));
             let rect = |area: Area| match stages.is_empty() || self.is_resting {
@@ -404,6 +471,39 @@ impl<'a> Laid<'a> {
             true => touched,
             false => full,
         }
+    }
+
+    /// The first letter of a text where that floats, as `Found::Inline` and `text_places` have what is in the lines.
+    fn floating_letter(self, r: Ref<Node>) -> Option<Placed<'a>> {
+        let first = self.boxes.items(r).map(|items| items.start);
+        let found = self.finds(r, first.map(|at| (at, at + 1))).next()?;
+        let Found::Box(own, stages) = found else {
+            return None;
+        };
+        let units = text::units(self.store, self.mem, self.mem.get(r).data());
+        // Of a text of punctuation alone it is all.
+        let count = match letter::begins(&units, false) {
+            letter::Begins::Letter(count) => count,
+            _ => units.len(),
+        };
+        let content = self.content(own.id, own.fragment);
+        let (Parts::Lines(lines), Content::Lines(of)) = (&own.fragment.parts, content) else {
+            unreachable!("the box of a letter has lines");
+        };
+        let pieces: Vec<&Piece> = lines.iter().flat_map(|line| &line.pieces).collect();
+        let areas = pieces.iter();
+        let areas = areas.map(|piece| [moved(own.area[0], piece.at), piece.size]);
+        let texts = Texts {
+            of,
+            items: (0, of.items.len() as u32),
+            pieces: pieces.clone(),
+        };
+        Some((
+            areas.collect(),
+            stages,
+            texts,
+            places(&of.items, &units[..count])?,
+        ))
     }
 
     /// What an inline box has in its lines, in their order.
@@ -502,6 +602,7 @@ impl<'a> Laid<'a> {
         let corner = self.window(away, document);
         let fragment = self.layouter.get(away.fragment);
         Some(Own {
+            id: away.id,
             area: [moved(corner, away.at), fragment.size],
             style: &self.contents.get(away.id).style,
             fragment,
@@ -576,12 +677,12 @@ impl<'a> Laid<'a> {
         let mut way = self.boxes.way(r)?;
         way.pop();
         let root = self.layouter.get(self.run.fragment());
-        let corner = self.run.corner(self.contents, root);
+        let corner = moved(self.base, self.run.corner(self.contents, root));
         let mut stand = Stand {
             id: self.boxes.root?,
             fragment: root,
             at: corner,
-            around: [Point::default(), self.run.room()],
+            around: self.run.port(),
             by: corner,
             within: self.outside(self.mem.get(r).owner()),
             depth: 0,
@@ -597,13 +698,17 @@ impl<'a> Laid<'a> {
             let Some((first, last)) = place.items else {
                 continue;
             };
-            let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
             let (Parts::Lines(lines), Content::Lines(inline)) = (
                 &stand.fragment.parts,
                 self.content(stand.id, stand.fragment),
             ) else {
                 unreachable!("an item is of lines");
             };
+            // A text is where its lines are, and not where its first letter floats.
+            let has_letter = matches!(inline.items[first as usize], Item::Aside(_));
+            let is_text = left == 0 && self.mem.get(r).is_a(Kind::Text);
+            let first = first + u32::from(has_letter && is_text);
+            let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
             let pieces = lines.iter().flat_map(|line| &line.pieces);
             let mut pieces = pieces
                 .filter(|piece| (first..last).contains(&piece.item))
@@ -648,6 +753,7 @@ impl<'a> Laid<'a> {
         }
         stages.truncate(stand.depth);
         let own = Own {
+            id: stand.id,
             area: [stand.at, stand.fragment.size],
             style: &self.contents.get(stand.id).style,
             fragment: stand.fragment,
@@ -661,20 +767,16 @@ impl<'a> Laid<'a> {
     /// How far what is in a box that scrolls is moved: no further than there is anything, whatever a script or a person left it at.
     pub fn gone(self, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> Point {
         let at = (self.scrolled)(of);
-        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(start, end)| {
-            let axis = usize::from(start == TOP);
-            let borders = style.border[start] + style.border[end];
-            let size = fragment.size[axis] - borders - fragment.bars[axis];
-            let area = (fragment.inside[axis] - style.border[start]).max(size.or_zero());
-            at[axis].min((area.round() - size.or_zero().round()).or_zero())
-        })
+        let ([_, size], area) = (fragment.port(style), fragment.area(style));
+        let [first, last] = scrolls_to(area, fragment.port(style)[0], size);
+        [0, 1].map(|axis: usize| at[axis].max(first[axis]).min(last[axis]))
     }
 
     /// From where one that the window holds stands on the page: css-position-3 §2.1, what is fixed goes with the window.
     pub fn window(self, away: &Away, document: Ref<Node>) -> Point {
         match away.is_fixed && !self.is_resting {
-            true => (self.scrolled)(document),
-            false => Point::default(),
+            true => self.window_at(document),
+            false => self.base,
         }
     }
 
@@ -711,9 +813,15 @@ impl<'a> Laid<'a> {
         })
     }
 
+    /// Where the window's corner is.
+    fn window_at(self, document: Ref<Node>) -> Point {
+        moved(self.base, (self.scrolled)(document))
+    }
+
     /// For a box that is in no other.
     pub fn outside(self, document: Ref<Node>) -> Within {
-        let window = [(self.scrolled)(document), self.run.room()];
+        let [start, room] = self.run.port();
+        let window = [moved(self.window_at(document), start), room];
         Within {
             port: window,
             block: window,

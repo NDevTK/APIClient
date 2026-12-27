@@ -20,6 +20,7 @@ mod sources;
 mod stand;
 mod step;
 mod table;
+mod tally;
 mod trail;
 mod uncalled;
 mod units;

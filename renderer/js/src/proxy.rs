@@ -10,7 +10,9 @@ use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate;
 use crate::property::{Descriptor, Key};
+use crate::spot::Sort;
 use crate::store::Name;
+use crate::unknown;
 use renderer_heap::{List, Ref, Value};
 
 /// The cell of the machine with the trap, and then with what it returned.
@@ -403,7 +405,9 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         }
         5 => {
             let v = s.at(MORE);
-            if !crate::text::is_text(v) && v.as_symbol().is_none() {
+            let is_open =
+                unknown::known(s.mem, v).is_none() && unknown::sort(s.mem, v) == Some(Sort::Text);
+            if !crate::text::is_text(v) && v.as_symbol().is_none() && !is_open {
                 let v = s.show(v);
                 return s.type_error(&format!("{v} is not a valid property name"));
             }

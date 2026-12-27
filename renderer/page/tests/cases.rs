@@ -684,6 +684,11 @@ fn replies_are_read_as_they_come_as_in_chrome() {
 }
 
 #[test]
+fn webassembly_is_as_in_chrome() {
+    check("wasm");
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }
@@ -1229,6 +1234,26 @@ fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
 }
 
 #[test]
+fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
+    check("svg-length-units");
+}
+
+#[test]
+fn documents_without_a_window_are_as_in_chrome() {
+    check("unshown-documents");
+}
+
+#[test]
+fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
+    check("prefixed");
+}
+
+#[test]
+fn boxes_whose_text_goes_from_the_right_scroll_as_in_chrome() {
+    check("rtl-scroll");
+}
+
+#[test]
 fn documents_that_are_no_html_are_as_in_chrome() {
     check("documents");
 }
@@ -1388,4 +1413,34 @@ fn what_takes_no_part_in_a_table_is_a_box_as_in_chrome() {
 #[test]
 fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
     check("odd-values");
+}
+
+#[test]
+fn a_box_before_the_content_is_laid_out_as_in_chrome() {
+    check("pseudo-boxes");
+}
+
+#[test]
+fn a_canvas_that_is_no_element_does_what_it_does_in_chrome() {
+    check("offscreen");
+}
+
+#[test]
+fn a_canvas_shows_what_is_drawn_elsewhere_as_in_chrome() {
+    check("offscreen-control");
+}
+
+#[test]
+fn the_first_letter_of_a_text_is_that_of_chrome() {
+    check("first-letter");
+}
+
+#[test]
+fn columns_in_columns_break_where_they_do_in_chrome() {
+    check("columns-nested");
+}
+
+#[test]
+fn an_item_fits_in_its_line_as_in_chrome() {
+    check("flex-lines");
 }

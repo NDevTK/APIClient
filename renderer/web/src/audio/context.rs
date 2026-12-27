@@ -133,7 +133,8 @@ fn decodes(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         true => ("DataCloneError", "Cannot decode detached ArrayBuffer"),
         false => ("EncodingError", "Unable to decode audio data"),
     };
-    if !call.mem.get(bytes).is_detached() {
+    let of = call.mem.get(bytes);
+    if !of.is_detached() && !of.is_memory() {
         Bytes::take(call.mem, bytes);
     }
     let error = exception::object(call.interpreter, call.mem, name, why);

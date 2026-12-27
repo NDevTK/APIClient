@@ -307,7 +307,7 @@ impl Places {
             // As in Chrome 159 the spacing before a row that begins a column is cut off, as a margin is.
             let next = page.end(above);
             let is_out = if is_first {
-                page.at + y >= page.height
+                page.at + y >= page.high(ZERO)
             } else {
                 y > next && next > above
             };
@@ -318,14 +318,14 @@ impl Places {
                 place = page.next(y);
             }
             if place != y {
-                let from = match (is_first, is_out) {
-                    (true, _) => page.at + y,
-                    (false, true) => page.height,
-                    (false, false) => page.within(y),
+                let (at, over) = match (is_first, is_out) {
+                    (true, _) => (ZERO, page.at + y + height - page.high(ZERO)),
+                    (false, true) => (above, height),
+                    (false, false) => (y, page.over(y, height)),
                 };
-                broken.broke.lacks(from + height - page.height);
+                broken.broke.lacks(page, at, over);
                 broken.broke.is_pushed |= row == 0 && !page.is_first;
-                broken.broke.is_bad |= is_first;
+                broken.broke.breaks(page, at, is_first);
                 by += place - y;
             }
             (*top, *end) = (*top + by, *end + by);
@@ -679,7 +679,7 @@ impl Layouter {
                     let fragment = fragment.expect("it is laid out");
                     let own = self.get(fragment);
                     let place = [
-                        left_of(style, own.size[0], own_width),
+                        left_of(style, own.size[0], own_width, is_rtl),
                         *top + own.before.sum(),
                     ];
                     *top = place[1] + own.size[1] + own.behind.sum();
@@ -713,7 +713,7 @@ impl Layouter {
         }
         for (at, id) in &kids {
             let fragment = self.get(id.expect("each part has a fragment"));
-            state.reach = state.reach.with(*at, fragment.extent());
+            state.reaches(*at, fragment.extent());
         }
         self.leave_parts(contents, state, table, &kids, is_rtl);
         state.kids = kids;

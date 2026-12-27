@@ -9,7 +9,7 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 record! {
     /// The bytes of a buffer, eight to a word.
     pub struct Bytes = 32 {
-        /// 1 once they were given to another buffer, 2 where the length may change.
+        /// 1 once they were given to another buffer, 2 where the length may change, 4 for those of a memory of WebAssembly.
         flags: u16,
         length: u32,
         /// The most it may be made.
@@ -24,6 +24,7 @@ record! {
 
 const DETACHED: u16 = 1;
 const RESIZABLE: u16 = 2;
+const MEMORY: u16 = 4;
 
 /// Bytes a buffer may have.
 ///
@@ -48,6 +49,47 @@ impl Bytes {
         let (r, new) = mem.make::<Bytes>(0);
         (new.length, new.most, new.words) = (length, length, words);
         r
+    }
+
+    /// The zeros of a memory of WebAssembly, with room for so many words, which it grows in.
+    pub fn of_memory(mem: &mut Mem, length: u32, room: u32) -> Ref<Bytes> {
+        let words = List::with_room(mem, room).lengthened(length.div_ceil(8));
+        let (r, new) = mem.make::<Bytes>(0);
+        (new.flags, new.length, new.most, new.words) = (MEMORY, length, length, words);
+        new.said = Value::HOLE;
+        r
+    }
+
+    /// The same bytes with zeros behind them, which `r` has no longer.
+    pub fn lengthened(mem: &mut Mem, r: Ref<Bytes>, length: u32) -> Ref<Bytes> {
+        let old = mem.get(r);
+        debug_assert!(old.is_memory(), "only a memory has room of its own");
+        let (flags, words) = (old.flags, old.words.lengthened(length.div_ceil(8)));
+        let (new, of) = mem.make::<Bytes>(0);
+        (of.flags, of.length, of.most, of.words) = (flags, length, length, words);
+        of.said = Value::HOLE;
+        Bytes::detach(mem, r);
+        new
+    }
+
+    /// The same bytes with zeros behind them, in their place.
+    pub fn lengthen(mem: &mut Mem, r: Ref<Bytes>, length: u32) {
+        let words = mem.get(r).words.lengthened(length.div_ceil(8));
+        let of = mem.edit(r);
+        (of.words, of.length) = (words, length);
+    }
+
+    /// Whether the length may change, up to `most`.
+    pub fn be_resizable(mem: &mut Mem, r: Ref<Bytes>, most: Option<u32>) {
+        let of = mem.edit(r);
+        of.most = most.unwrap_or(of.length);
+        of.flags = of.flags & !RESIZABLE | if most.is_some() { RESIZABLE } else { 0 };
+    }
+
+    /// Whether they are a memory of WebAssembly, whose buffer nobody but that detaches: the [[ArrayBufferDetachKey]] of WebAssembly JavaScript
+    /// Interface §5.3 "Memories".
+    pub fn is_memory(&self) -> bool {
+        self.flags & MEMORY != 0
     }
 
     /// Eight bytes to a word, the lowest first.
@@ -121,6 +163,37 @@ impl Bytes {
         }
     }
 
+    /// A row of them, which lies inside.
+    pub fn row(mem: &Mem, r: Ref<Bytes>, from: u32, count: u32) -> Vec<u8> {
+        let words = mem.get(r).words;
+        let (mut at, end) = (u64::from(from), u64::from(from) + u64::from(count));
+        let mut row = Vec::with_capacity(count as usize);
+        while at + 8 <= end {
+            row.extend(words.load::<8>(mem, at).to_le_bytes());
+            at += 8;
+        }
+        row.extend((at..end).map(|at| words.load::<1>(mem, at) as u8));
+        row
+    }
+
+    /// Writes a row of them, which lies inside.
+    pub fn set_row(mem: &mut Mem, r: Ref<Bytes>, from: u32, row: &[u8]) {
+        if mem.get(r).said != Value::HOLE {
+            mem.edit(r).said = Value::HOLE;
+        }
+        let words = mem.get(r).words;
+        let mut at = u64::from(from);
+        let (whole, rest) = row.as_chunks::<8>();
+        for word in whole {
+            words.store::<8>(mem, at, u64::from_le_bytes(*word));
+            at += 8;
+        }
+        for byte in rest {
+            words.store::<1>(mem, at, (*byte).into());
+            at += 1;
+        }
+    }
+
     /// `size` bytes, at most eight, as a number.
     #[inline]
     pub fn read(mem: &Mem, r: Ref<Bytes>, at: u32, size: u32) -> u64 {
@@ -185,7 +258,9 @@ impl Bytes {
             i += size;
         }
         let of = mem.get(from);
-        if of.said != Value::HOLE && count == of.length && count == mem.get(into).length {
+        let is_whole = count == of.length && count == mem.get(into).length;
+        // Instructions of WebAssembly write to a memory and tell nobody.
+        if of.said != Value::HOLE && is_whole && !mem.get(into).is_memory() {
             let said = of.said;
             mem.edit(into).said = said;
         }

@@ -197,10 +197,17 @@ pub fn status_of(s: &mut Step<'_, '_>, r: Ref<Response>, read: i32) -> Result<Va
     Err(s.run(Machine::ReadSource, [source, status], OWN, read))
 }
 
-/// Has a machine read the text of a reply into the cell where it is a source that no script has read yet: `was_read` takes it from there.
-pub fn asks(s: &mut Step<'_, '_>, r: Ref<Response>, into: usize, then: i32) -> Option<Next> {
+/// Has a machine read the text that this body of a reply spells into the cell where it is a source that no script has read yet: `was_read`
+/// takes it from there.
+pub fn asks(
+    s: &mut Step<'_, '_>,
+    r: Ref<Response>,
+    body: Value,
+    into: usize,
+    then: i32,
+) -> Option<Next> {
     let of = s.mem.get(r);
-    let (source, body) = (of.source, of.body);
+    let source = of.source;
     if !s.interpreter.asks_sources || source == Value::HOLE || of.text != Value::HOLE {
         return None;
     }
@@ -397,9 +404,19 @@ pub fn filtered(mem: &mut Mem, r: Ref<Response>) {
     let headers = Headers::new(mem, Guard::Immutable, List::default());
     let empty = Value::name(Name::EMPTY.0);
     let of = mem.edit(r);
-    (of.status, of.status_text, of.url) = (0, empty, empty);
+    (of.status, of.status_text) = (0, empty);
+    // An "opaque-redirect filtered response" has its URL list.
+    if of.kind == Filter::Opaque as u16 {
+        of.url = empty;
+    }
     of.status_read = Value::int(0);
     (of.headers, of.body, of.redirected) = (headers, Value::NULL, 0);
+}
+
+/// The response that a value is, if it is one.
+pub fn response_of(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> Option<Ref<Response>> {
+    let r = v.as_object()?;
+    platform::implements(interpreter.store, mem, r, Home::Response).then(|| response(mem, r))
 }
 
 /// The response that an object stands for.
@@ -529,7 +546,7 @@ impl Whose {
         }
     }
 
-    fn body(self, mem: &Mem) -> Value {
+    pub fn body(self, mem: &Mem) -> Value {
         match self {
             Whose::Request(r) => mem.get(r).body,
             Whose::Response(r) => mem.get(r).body,
@@ -601,6 +618,8 @@ pub const BUFFER: i32 = 2;
 pub const BYTES: i32 = 3;
 const BLOB: i32 = 4;
 const FORM: i32 = 5;
+/// A module of WebAssembly: in the place of the type stands what `wasm::compiles` is given behind the bytes.
+const MODULE: i32 = 6;
 
 fn rejected(s: &mut Step<'_, '_>, reason: Value) -> Value {
     let promise = s.interpreter.new_promise(s.mem);
@@ -608,9 +627,21 @@ fn rejected(s: &mut Step<'_, '_>, reason: Value) -> Value {
     promise
 }
 
-/// §5.3 "consume body": a promise, and the task that settles it once all of the body is there.
+/// §5.3 "consume body" of the body that `this` has.
 fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
     let whose = Whose::of(s.interpreter, s.mem, s.this_node());
+    let kind = whose.kind(s.interpreter.store, s.mem);
+    let promise = s.interpreter.new_promise(s.mem);
+    consume_of(s, whose, how, kind, promise)
+}
+
+/// Has `wasm::compiles` settle the promise with the module that the body of a response is, once all of that is there.
+pub fn compiles(s: &mut Step<'_, '_>, r: Ref<Response>, promise: Value, with: Value) -> Next {
+    consume_of(s, Whose::Response(r), MODULE, with, promise)
+}
+
+/// A promise, and the task that settles it once all of the body is there.
+fn consume_of(s: &mut Step<'_, '_>, whose: Whose, how: i32, kind: Value, promise: Value) -> Next {
     let mut body = whose.body(s.mem);
     // The text of a reply is a source, which the task reads.
     let mut text = match whose {
@@ -631,10 +662,7 @@ fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
             text = None;
             match stream::take(s, stream) {
                 Some(bytes) => body = bytes,
-                None => {
-                    let kind = whose.kind(s.interpreter.store, s.mem);
-                    return stream::reads(s, stream, how, kind);
-                }
+                None => return stream::reads(s, stream, how, kind, promise),
             }
         }
         if let Some(reason) = whose.reason(s.mem) {
@@ -642,10 +670,10 @@ fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
         }
         whose.uses(s.mem);
     }
-    let kind = whose.kind(s.interpreter.store, s.mem);
-    let promise = s.interpreter.new_promise(s.mem);
     let consumed = web(s.interpreter.store).consumed;
-    let given = [promise, text.unwrap_or(body), Value::int(how), kind];
+    // The response has a stream in place of it by then if a script asks for one.
+    let (given, kind) = text.map_or((body, kind), |response| (response, body));
+    let given = [promise, given, Value::int(how), kind];
     coming::then(s.interpreter, s.mem, body, consumed, given);
     Next::Return(promise)
 }
@@ -705,7 +733,7 @@ pub fn settles(
 }
 
 /// The task behind `reads`: the promise; the bytes or null, a body that came, or the reply whose text is asked for; what they are read as; and
-/// their type.
+/// their type, or the body of that reply.
 pub fn consumed(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const THREW: i32 = 2;
@@ -719,10 +747,10 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         let (given, store) = (s.at(B), s.interpreter.store);
         let mut body = given;
         if let Some(r) = of_value(s.mem, given) {
-            if let Some(next) = asks(s, r, OWN, SOURCE) {
+            body = s.at(D);
+            if let Some(next) = asks(s, r, body, OWN, SOURCE) {
                 return next;
             }
-            body = s.mem.get(r).body;
             if let Some(text) = read_text(s.mem, r) {
                 let how = s.at(C).as_int().expect("how a body is read");
                 (s.frame[B], s.frame[C]) = (text, Value::int(how | IS_READ));
@@ -749,6 +777,10 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let (promise, what) = match s.stage() {
+        0 if s.at(C) == Value::int(MODULE) => {
+            let machine = web(s.interpreter.store).compiles_wasm;
+            return s.run_last(machine, [s.at(A), s.at(B), s.at(D)]);
+        }
         0 if s.at(C) == Value::int(BLOB) => {
             let bytes = match s.at(B) {
                 Value::NULL => Value::name(Name::EMPTY.0),

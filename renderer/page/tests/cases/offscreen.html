@@ -1,0 +1,156 @@
+<!doctype html><html dir=rtl><meta charset=utf-8>
+<script>/*print*/</script>
+<body style="font: italic 20px/2 serif"><canvas id=own width=40 height=30></canvas>
+<script>
+"use strict";
+const says = (name, run) => {
+  let answer;
+  try { answer = run(); } catch (error) { answer = `${error.name}: ${error.message}`; }
+  print(name, typeof answer === "object" && answer !== null ? JSON.stringify(answer) : answer);
+};
+const later = async (name, run) => {
+  let answer;
+  try { answer = await run(); } catch (error) { answer = `${error.name}: ${error.message}`; }
+  print(name, typeof answer === "object" && answer !== null ? JSON.stringify(answer) : answer);
+};
+// The pixels of an image as one row of numbers for each of its rows.
+const pixels = (source, width = source.width, height = source.height) => {
+  const c = new OffscreenCanvas(width, height).getContext("2d");
+  c.drawImage(source, 0, 0);
+  const data = c.getImageData(0, 0, width, height).data;
+  return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => [...data.slice((y * width + x) * 4, (y * width + x) * 4 + 4)].map(v => v.toString(16).padStart(2, "0")).join("")).join(" ")).join(" / ");
+};
+says("made", () => { const o = new OffscreenCanvas(0, 0); return `${o} ${o instanceof EventTarget} ${o.width} ${o.height} ${OffscreenCanvas.length} ${Object.keys(o).length}`; });
+for (const sides of [[], [1], [-1, 1], [1.7, "2"], [NaN, 1], [2 ** 40, 1], [2 ** 53, 1], [2 ** 32, 2], [70000, 1], [null, undefined], [{}, 1]]) says(`sides ${sides.map(String)}`, () => { const o = new OffscreenCanvas(...sides); return [o.width, o.height]; });
+says("called", () => OffscreenCanvas(1, 1));
+says("no constructor", () => new OffscreenCanvasRenderingContext2D());
+says("no bitmap of it", () => new ImageBitmap());
+const o = new OffscreenCanvas(4, 2), c = o.getContext("2d");
+says("context", () => `${c} ${c.canvas === o} ${o.getContext("2d") === c} ${c instanceof CanvasRenderingContext2D} ${o.getContext("bitmaprenderer")}`);
+for (const kind of ["experimental-webgl", "", "2D", undefined]) says(`kind ${kind}`, () => new OffscreenCanvas(1, 1).getContext(kind));
+says("settings", () => c.getContextAttributes());
+says("settings given", () => new OffscreenCanvas(1, 1).getContext("2d", { alpha: false, willReadFrequently: true }).getContextAttributes());
+for (const name of ["font", "direction", "textAlign", "textBaseline", "fillStyle", "lang", "letterSpacing"]) print(name, c[name]);
+for (const font of ["2em Ahem", "20px Ahem", "inherit", "nothing"]) { c.font = "10px Ahem"; c.font = font; print(font, "|", c.font); }
+c.fillStyle = "currentColor"; print(c.fillStyle);
+c.font = "10px Ahem";
+says("measured", () => { const m = c.measureText("abcd"); return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.fontBoundingBoxAscent, m.fontBoundingBoxDescent]; });
+document.documentElement.dir = "ltr";
+says("measured then", () => { const m = c.measureText("abcd"); return [m.actualBoundingBoxLeft, m.actualBoundingBoxRight]; });
+says("measured of a new one", () => { const n = new OffscreenCanvas(1, 1).getContext("2d"); n.font = "10px Ahem"; const m = n.measureText("abcd"); return [m.actualBoundingBoxLeft, m.actualBoundingBoxRight]; });
+c.direction = "rtl"; says("rtl", () => c.measureText("abcd").actualBoundingBoxLeft); c.direction = "ltr";
+c.fillStyle = "red"; c.fillRect(1, 0, 2, 1); c.fillStyle = "rgba(0, 0, 255, .5)"; c.fillRect(0, 1, 1, 1);
+print("drawn", pixels(o));
+says("read", () => [...c.getImageData(0, 0, 2, 1).data]);
+c.save(); c.translate(1, 0);
+says("a new side", () => { o.width = 3; return `${o.width} ${c.getTransform().e} ${c.fillStyle} ${pixels(o)}`; });
+says("the same side", () => { c.fillStyle = "lime"; c.fillRect(0, 0, 1, 1); const was = pixels(o); o.height = 2; return `${was} then ${pixels(o)} ${c.fillStyle}`; });
+says("a wrong side", () => { o.width = -1; });
+c.fillStyle = "lime"; c.fillRect(0, 0, 2, 1);
+// What a bitmap has of it.
+let b;
+says("to a bitmap", () => { b = o.transferToImageBitmap(); return `${b} ${b.width}x${b.height} ${pixels(b)} left ${pixels(o)} ${c.fillStyle}`; });
+says("without a context", () => new OffscreenCanvas(1, 1).transferToImageBitmap());
+says("without pixels", () => { const e = new OffscreenCanvas(0, 3); e.getContext("2d"); const b = e.transferToImageBitmap(); return [b.width, b.height]; });
+says("without alpha", () => {
+  const e = new OffscreenCanvas(5, 1), c = e.getContext("2d", { alpha: false }), all = [pixels(e)];
+  c.fillStyle = "rgba(255, 0, 0, .5)"; c.fillRect(0, 0, 1, 1); c.fillStyle = "white"; c.fillRect(1, 0, 4, 1); c.clearRect(1, 0, 1, 1);
+  c.globalCompositeOperation = "destination-out"; c.fillStyle = "rgba(0, 0, 0, .25)"; c.fillRect(2, 0, 1, 1); c.globalCompositeOperation = "multiply"; c.fillRect(3, 0, 1, 1);
+  all.push(pixels(e), [...c.getImageData(1, 0, 1, 1).data]); const b = e.transferToImageBitmap(); all.push(pixels(b), pixels(e)); c.clearRect(0, 0, 5, 1); all.push(pixels(e)); e.width = 1; all.push(pixels(e));
+  return all;
+});
+says("drawn as a pattern", () => { const e = new OffscreenCanvas(4, 1).getContext("2d"); e.fillStyle = e.createPattern(b, "repeat"); e.fillRect(0, 0, 4, 1); return pixels(e.canvas); });
+says("into a page's", () => { const c = own.getContext("2d"); c.drawImage(o, 0, 0); c.drawImage(b, 1, 1, 2, 2); return pixels(own, 4, 4); });
+says("drawn empty", () => own.getContext("2d").drawImage(new OffscreenCanvas(0, 0), 0, 0));
+says("closed", () => { b.close(); b.close(); return `${b.width} ${b.height}`; });
+says("drawn closed", () => own.getContext("2d").drawImage(b, 0, 0));
+says("handlers", () => { const seen = []; o.oncontextlost = e => seen.push(e.type); o.dispatchEvent(new Event("contextlost")); return `${seen} ${o.oncontextrestored}`; });
+const filled = (width, height, paint) => { const c = new OffscreenCanvas(width, height).getContext("2d"); for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { c.fillStyle = `rgb(${x * 60}, ${y * 60}, 200)`; c.fillRect(x, y, 1, 1); } return c.canvas; };
+(async () => {
+  await later("a file", async () => { const f = await filled(2, 2).convertToBlob(); return `${f} ${f.type} ${f.size > 50} ${[...new Uint8Array(await f.arrayBuffer()).slice(0, 8)]}`; });
+  await later("a file of another kind", async () => (await filled(1, 1).convertToBlob({ type: "image/x-none" })).type);
+  await later("a file of nothing", () => new OffscreenCanvas(0, 1).convertToBlob());
+  await later("a file of none", async () => (await new OffscreenCanvas(1, 1).convertToBlob()).type);
+  await later("a file, wrong", () => filled(1, 1).convertToBlob(5));
+  // createImageBitmap()
+  const source = filled(4, 3);
+  await later("no source", () => createImageBitmap());
+  await later("a whole", async () => { const b = await createImageBitmap(source); return `${b} ${pixels(b)}`; });
+  await later("of a bitmap", async () => pixels(await createImageBitmap(await createImageBitmap(source))));
+  await later("a part", async () => pixels(await createImageBitmap(source, 1, 1, 2, 2)));
+  await later("a part beyond", async () => pixels(await createImageBitmap(source, -1, 2, 3, 2)));
+  await later("a part back", async () => pixels(await createImageBitmap(source, 3, 2, -2, -1)));
+  await later("a part of nothing", () => createImageBitmap(source, 0, 0, 0, 1));
+  await later("turned", async () => pixels(await createImageBitmap(source, { imageOrientation: "flipY" })));
+  await later("a part turned", async () => pixels(await createImageBitmap(source, 0, 0, 2, 2, { imageOrientation: "flipY" })));
+  await later("resized", async () => pixels(await createImageBitmap(source, { resizeWidth: 8, resizeHeight: 6, resizeQuality: "pixelated" })));
+  await later("resized by one", async () => { const b = await createImageBitmap(source, { resizeWidth: 8 }); return [b.width, b.height]; });
+  await later("resized by the other", async () => { const b = await createImageBitmap(source, 0, 0, 2, 3, { resizeHeight: 5 }); return [b.width, b.height]; });
+  await later("resized to nothing", () => createImageBitmap(source, { resizeWidth: 0 }));
+  await later("a wrong option", () => createImageBitmap(source, { imageOrientation: "none" }));
+  await later("of pixels", async () => pixels(await createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 128]), 2, 1))));
+  await later("of a canvas", async () => { const b = await createImageBitmap(own); return [b.width, b.height]; });
+  await later("of an empty canvas", () => createImageBitmap(new OffscreenCanvas(0, 4)));
+  await later("of a file", async () => { const b = await createImageBitmap(await source.convertToBlob()); return [b.width, b.height]; });
+  await later("of a part of a file", async () => { const b = await createImageBitmap(await source.convertToBlob(), 1, 0, 2, 1); return [b.width, b.height]; });
+  await later("of a new image", () => createImageBitmap(new Image()));
+  const image = new Image(); image.src = own.toDataURL();
+  await later("of an image that comes", () => createImageBitmap(image));
+  await image.decode();
+  await later("of an image", async () => { const b = await createImageBitmap(image); return [b.width, b.height]; });
+  await later("of a closed one", async () => { const b = await createImageBitmap(source); b.close(); return createImageBitmap(b); });
+  // ImageBitmapRenderingContext
+  const shown = new OffscreenCanvas(2, 2), r = shown.getContext("bitmaprenderer");
+  says("a renderer", () => `${r} ${r.canvas === shown} ${shown.getContext("2d")} ${shown.getContext("bitmaprenderer") === r} ${pixels(shown)}`);
+  const given = await createImageBitmap(source);
+  says("given", () => { const answer = r.transferFromImageBitmap(given); return `${answer} ${given.width} ${shown.width}x${shown.height} ${pixels(shown, 4, 3)}`; });
+  says("given again", () => r.transferFromImageBitmap(given));
+  says("given nothing", () => { r.transferFromImageBitmap(null); return `${shown.width}x${shown.height} ${pixels(shown)}`; });
+  const page = document.createElement("canvas");
+  says("a page's renderer", () => { const r = page.getContext("bitmaprenderer"); return `${r} ${r.canvas === page} ${page.getContext("2d")}`; });
+  const next = await createImageBitmap(source);
+  says("a page's, given", () => { page.getContext("bitmaprenderer").transferFromImageBitmap(next); return `${page.width}x${page.height} ${pixels(page, 4, 3)} ${page.toDataURL().length > 50}`; });
+  // Clones and transfers.
+  says("a clone of a canvas", () => structuredClone(o));
+  says("a transfer with a context", () => structuredClone(o, { transfer: [o] }));
+  says("a transfer", () => { const e = new OffscreenCanvas(5, 6), n = structuredClone(e, { transfer: [e] }); return `${n} ${n.width}x${n.height} was ${e.width}x${e.height}`; });
+  const gone = new OffscreenCanvas(5, 6); structuredClone(gone, { transfer: [gone] });
+  says("of one that went: a context", () => gone.getContext("2d"));
+  says("of one that went: a bitmap", () => gone.transferToImageBitmap());
+  says("of one that went: a side", () => { gone.width = 3; return gone.width; });
+  says("of one that went: again", () => structuredClone(gone, { transfer: [gone] }));
+  says("of one that went: drawn", () => own.getContext("2d").drawImage(gone, 0, 0));
+  await later("of one that went: a file", () => gone.convertToBlob());
+  const one = await createImageBitmap(source);
+  says("a clone of a bitmap", () => { const n = structuredClone({ one }).one; return `${n} ${n !== one} ${one.width} ${pixels(n) === pixels(one)}`; });
+  says("a transfer of a bitmap", () => { const n = structuredClone(one, { transfer: [one] }); return `${n.width} was ${one.width} ${pixels(n)}`; });
+  says("a transfer of a closed one", () => structuredClone(one, { transfer: [one] }));
+  says("a clone of a closed one", () => structuredClone(one));
+  says("twice", () => { const e = new OffscreenCanvas(1, 1); structuredClone(e, { transfer: [e, e] }); });
+  says("a clone of a context", () => structuredClone(c));
+  // In a worker.
+  const worker = new Worker(URL.createObjectURL(new Blob([`const fonts = self.fonts; onmessage = async e => {
+    const says = (name, run) => { try { postMessage(name + " " + run()); } catch (e) { postMessage(name + " " + e.name + ": " + e.message); } };
+    const c = e.data.canvas.getContext("2d");
+    says("there", () => [typeof HTMLCanvasElement, typeof OffscreenCanvas, typeof CanvasRenderingContext2D, typeof OffscreenCanvasRenderingContext2D, typeof ImageBitmap, typeof createImageBitmap, typeof Path2D, typeof TextMetrics]);
+    says("canvas", () => c.canvas === e.data.canvas && c.canvas.width);
+    c.drawImage(e.data.bitmap, 0, 0); c.fillStyle = "red"; c.fillRect(0, 0, 1, 1);
+    says("pixels", () => [...c.getImageData(0, 0, 2, 1).data]);
+    c.font = "20px sans-serif"; says("text", () => c.font + " " + (c.measureText("a word").width > 20) + " " + c.direction);
+    says("fonts", () => [fonts, fonts.size, fonts.status, fonts === self.fonts]);
+    const face = new FontFace("none", "url(none.woff2)"); fonts.add(face); face.load().catch(e => postMessage("face " + e.name));
+    says("fonts then", () => [fonts.size, fonts.status]); await fonts.ready; says("fonts ready", () => [fonts.status, face.status]);
+    const file = await c.canvas.convertToBlob(); says("file", () => file.type);
+    const b = c.canvas.transferToImageBitmap(); postMessage(b, [b]);
+    says("sent", () => b.width);
+  };`])));
+  const heard = [];
+  await new Promise(done => {
+    worker.onmessage = e => { if (typeof e.data === "string") { print("worker:", e.data); if (e.data.startsWith("sent")) done(); } else print("worker's bitmap", pixels(e.data)); };
+    const canvas = new OffscreenCanvas(3, 1);
+    createImageBitmap(source).then(bitmap => { worker.postMessage({ canvas, bitmap }, [canvas, bitmap]); print("sent", bitmap.width, canvas.width); });
+  });
+  worker.terminate();
+  print("done");
+})();
+</script>

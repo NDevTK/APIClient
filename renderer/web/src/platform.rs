@@ -67,8 +67,6 @@ pub fn make(
 }
 
 /// Web IDL §3.7.6 Attributes: gives an object of the interface the members that are [LegacyUnforgeable].
-///
-/// Residual: of the documents the page's own has them. One that a script makes finds no `location`, where it is to be null.
 pub fn unforgeable(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, home: Home) {
     let store: &Store = interpreter.store;
     for (of, object, names) in &web(store).unforgeable {
@@ -137,6 +135,11 @@ pub fn home(mem: &Mem, r: Ref<Object>) -> Option<Home> {
     let object = mem.get(r);
     debug_assert!(object.is(Class::Platform), "asked of an object of the web");
     Some(Home::number(object.own_cell(HOME).as_int()? as usize))
+}
+
+/// Whether any object is one of this interface, which is none of the nodes'.
+pub fn is_made_as(mem: &Mem, r: Ref<Object>, of: Home) -> bool {
+    mem.get(r).is(Class::Platform) && home(mem, r) == Some(of)
 }
 
 /// What an object that is no node keeps for its interface.

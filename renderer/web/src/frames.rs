@@ -17,6 +17,7 @@ use crate::body;
 use crate::boxes::{self, View, content_size};
 use crate::element::change;
 use crate::given::Given;
+use crate::headers::Headers;
 use crate::history;
 use crate::image;
 use crate::javascript;
@@ -26,6 +27,7 @@ use crate::member::{Built, attribute, does, web};
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Happened};
@@ -75,6 +77,8 @@ record! {
         pub xml: Ref<Xml>,
         /// The essence of the type of the document that it shows, or that comes with the next task. A hole for `text/html`.
         kind: Value,
+        /// Those of the reply that brought it, or none.
+        headers: Ref<Headers>,
         /// HTML §4.12.1.1 "pending parsing-blocking script".
         pub blocks: Ref<Request>,
         /// The script element whose end tag the parser met, while the microtasks before it run.
@@ -135,6 +139,19 @@ pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
     let (r, new) = mem.make::<Frame>(0);
     (new.realm, new.shown) = (realm, shown);
     r
+}
+
+/// HTML §15.3.2 "The page", the attribute `scrolling`: whether the window of the realm that runs may have bars.
+pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let element = mem.get(current(interpreter, mem)).element;
+    let said = element
+        .some()
+        .and_then(|element| attribute_of(interpreter, mem, element, "scrolling"));
+    said.is_none_or(|said| {
+        let said = text::whole(interpreter.store, mem, said).to_string();
+        let words = ["no", "off", "noscroll"];
+        !words.iter().any(|word| said.eq_ignore_ascii_case(word))
+    })
 }
 
 /// The window around a frame.
@@ -569,6 +586,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
     process(interpreter, mem, frame, goal);
 }
 
+/// HTML §7.3.2.1 "an iframe srcdoc document": whether the document of the realm that runs is one.
+pub fn is_srcdoc(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let address = window::visited_value(interpreter, mem, "location.href");
+    text::whole(interpreter.store, mem, address).to_string() == "about:srcdoc"
+}
+
 fn about_srcdoc(interpreter: &Interpreter<'_>) -> Value {
     Value::name(interpreter.store.name("about:srcdoc").0)
 }
@@ -727,7 +750,7 @@ fn show(
 ) {
     let of = mem.edit(frame);
     (of.comes, of.is_far) = (number, of.is_far & !COMES);
-    of.kind = Value::HOLE;
+    (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
     let machine = web(interpreter.store).frame_shows;
     let encoding = Value::int(encoding.number().into());
     tasks::queue(
@@ -917,6 +940,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
     show(interpreter, mem, frame, (to, text, encoding), number);
     set_kind(store, mem, frame, kind);
+    mem.edit(frame).headers = body::headers(mem, reply);
 }
 
 /// Another document takes the place of the one that the frame shows, with this text for its parser.
@@ -927,7 +951,8 @@ pub fn commit(
     address: Value,
     text: Value,
 ) {
-    mem.edit(frame).kind = Value::HOLE;
+    let of = mem.edit(frame);
+    (of.kind, of.headers) = (Value::HOLE, Ref::NONE);
     comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
     loading::feed(interpreter, mem, frame, text);
 }
@@ -957,6 +982,9 @@ fn comes_in(
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
         node::set_encoding(mem, document, encoding);
+        if let Some(headers) = mem.get(frame).headers.some() {
+            security_policy::of_reply(interpreter, mem, headers);
+        }
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);
         (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
@@ -970,8 +998,7 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let frame = current(interpreter, mem);
     let element = mem.get(frame).element;
     let address = window::visited_value(interpreter, mem, "location.href");
-    let whole = text::whole(interpreter.store, mem, address).to_string();
-    if whole == "about:srcdoc"
+    if is_srcdoc(interpreter, mem)
         && let Some(text) = attribute_of(interpreter, mem, element, "srcdoc")
     {
         return process(interpreter, mem, frame, Goal::Text(text));

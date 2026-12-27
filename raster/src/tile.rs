@@ -9,6 +9,7 @@ use crate::path::Area;
 use crate::repeat;
 use crate::rows::Sink;
 use crate::shadow;
+use crate::spare;
 use crate::tiled;
 use std::ops::Range;
 
@@ -23,12 +24,18 @@ pub struct Tile {
     pub pixels: Vec<Pixel>,
 }
 
+impl Drop for Tile {
+    fn drop(&mut self) {
+        spare::give(std::mem::take(&mut self.pixels));
+    }
+}
+
 impl Tile {
     pub fn new(area: Area) -> Tile {
         let count = area.width().max(0) as usize * area.height().max(0) as usize;
         Tile {
             area,
-            pixels: vec![[0; 4]; count],
+            pixels: spare::clear(count),
         }
     }
 
@@ -42,11 +49,17 @@ impl Tile {
 
     /// A copy of what it has of an area that lies in its own.
     pub fn piece(&self, area: Area) -> Tile {
-        let rows = (area.top..area.bottom).map(|y| self.within(y, area.left, area.right));
-        Tile {
-            area,
-            pixels: rows.flat_map(|row| &self.pixels[row]).copied().collect(),
+        let mut to = Tile::new(area);
+        let rows = to.pixels.chunks_exact_mut(area.width().max(1) as usize);
+        for (y, row) in (area.top..).zip(rows) {
+            row.copy_from_slice(&self.pixels[self.within(y, area.left, area.right)]);
         }
+        to
+    }
+
+    /// Its pixels, which are gone from it.
+    pub fn take(mut self) -> Vec<Pixel> {
+        std::mem::take(&mut self.pixels)
     }
 
     /// Lays this picture on another of the same area with an alpha, as SkBlendARGB32 does.

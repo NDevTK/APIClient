@@ -1,5 +1,6 @@
 //! HTML §9.3 Cross-document messaging of a window to itself, §9.4 Channel messaging, and structuredClone().
 
+use crate::canvas;
 use crate::clone;
 use crate::event;
 use crate::exception;
@@ -272,8 +273,8 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
     /// The ports of the message, a `Row`.
     const PORTS: usize = OWN;
     const COPY: usize = OWN + 1;
-    /// A `Row` of the buffers that are transferred, each with the new one, which has the bytes once the value is copied.
-    const BUFFERS: usize = OWN + 2;
+    /// A `Row` of the buffers and the canvases that are transferred, each with the new one, which has what it holds once the value is copied.
+    const MOVED: usize = OWN + 2;
     let to = s.mem.get(s.row(C)).cells;
     let to = [KIND, CONTEXT, FROM, TARGET, SOURCE, ORIGIN]
         .map(|i| to.get(s.mem, i).expect("each cell of where it goes"));
@@ -287,7 +288,7 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
             list => s.mem.get(Row::at(list)).cells,
         };
         let (mut pairs, mut ports) = (Vec::new(), Vec::new());
-        let mut buffers = Vec::new();
+        let mut moved = Vec::new();
         for i in 0..list.len() {
             let old = list.get(s.mem, i).expect("inside the list");
             let r = old.as_object().expect("it was converted to one");
@@ -298,15 +299,35 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
                     format!("{what} is a duplicate of an earlier ArrayBuffer.")
                 } else if s.mem.get(Bytes::at(s.mem, r)).is_detached() {
                     format!("{what} is already detached.")
+                } else if s.mem.get(Bytes::at(s.mem, r)).is_memory() {
+                    // Chrome throws no DataCloneError here.
+                    let why = format!("{what} is not detachable and could not be transferred.");
+                    let why = web(store).refusal(context, &why);
+                    return s.type_error(&why);
                 } else {
                     let new = s.interpreter.new_buffer(s.mem, 0);
                     pairs.push((r, new));
-                    buffers.extend([old, Value::object(new)]);
+                    moved.extend([old, Value::object(new)]);
                     continue;
                 };
                 return fails(s, &why);
             }
-            if platform::interface_of(store, s.mem, r) != Some(Home::MessagePort) {
+            let home = platform::interface_of(store, s.mem, r);
+            if let Some(home @ (Home::ImageBitmap | Home::OffscreenCanvas)) = home {
+                let name = home.interface().name;
+                if pairs.iter().any(|(old, _)| *old == r) {
+                    let why = format!("{name} at index {i} is a duplicate of an earlier {name}.");
+                    return fails(s, &why);
+                }
+                if let Some((error, why)) = canvas::stays(s.interpreter, s.mem, r) {
+                    return exception::next_of(s, context, error, why);
+                }
+                let new = canvas::stands_for(s.interpreter, s.mem, r);
+                pairs.push((r, new));
+                moved.extend([old, Value::object(new)]);
+                continue;
+            }
+            if home != Some(Home::MessagePort) {
                 let why = format!("Value at index {i} does not have a transferable type.");
                 return fails(s, &why);
             }
@@ -336,17 +357,21 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         let ports = List::default().extend(s.mem, ports);
         let ports = Row::value(Row::of(s.mem, ports));
         s.set(PORTS, ports);
-        let buffers = List::default().extend(s.mem, buffers);
-        let buffers = Row::value(Row::of(s.mem, buffers));
-        s.set(BUFFERS, buffers);
+        let moved = List::default().extend(s.mem, moved);
+        let moved = Row::value(Row::of(s.mem, moved));
+        s.set(MOVED, moved);
         let seen = clone::standing(s, &pairs);
         let given = [s.at(A), to[CONTEXT as usize], seen];
         return s.run(web(s.interpreter.store).clone, given, COPY, 1);
     }
-    let buffers = s.mem.get(s.row(BUFFERS)).cells;
-    for i in (0..buffers.len()).step_by(2) {
-        let [old, new] = [i, i + 1].map(|i| buffers.get(s.mem, i).and_then(ObjectValue::as_object));
-        let (old, new) = (old.expect("a buffer"), new.expect("a buffer"));
+    let moved = s.mem.get(s.row(MOVED)).cells;
+    for i in (0..moved.len()).step_by(2) {
+        let [old, new] = [i, i + 1].map(|i| moved.get(s.mem, i).and_then(ObjectValue::as_object));
+        let (old, new) = (old.expect("what goes"), new.expect("what it becomes"));
+        if buffer_of(s.mem, Value::object(old)).is_none() {
+            canvas::moves(s.mem, old, new);
+            continue;
+        }
         let bytes = Bytes::take(s.mem, Bytes::at(s.mem, old));
         Bytes::put(s.mem, new, bytes);
     }

@@ -45,7 +45,7 @@ pub use renderer_web::visit::{
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
     body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
-    person, rendering, reopen, scan, svg_load, target, visit, window, xml_markup,
+    person, rendering, reopen, scan, security_policy, svg_load, target, visit, window, xml_markup,
 };
 use renderer_xml::Parser as Xml;
 use std::sync::Arc;
@@ -621,7 +621,7 @@ impl<'s> Pages<'s> {
     }
 
     /// Calls a function of the page, of whose arguments, so many as it takes, the source of this name says what they are:
-    /// `renderer_web::uncalled`.
+    /// `renderer_web::uncalled`. What the page was about to do waits until [`Pages::takes_aside`].
     pub fn call(&mut self, world: &mut World, of: &Closure, source: Name) {
         let machine = web(self.store).calls;
         let given = [
@@ -631,9 +631,30 @@ impl<'s> Pages<'s> {
             Value::int(of.takes(self.store)),
         ];
         self.at_top(world, |interpreter, mem| {
+            tasks::sets_aside(interpreter, mem);
             tasks::queue(interpreter, mem, machine, given)
         });
         self.waits_again(world);
+    }
+
+    /// The page goes on with what it was about to do before such a call.
+    pub fn takes_aside(&mut self, world: &mut World) {
+        self.at_top(world, |interpreter, mem| {
+            tasks::takes_up(interpreter, mem);
+        });
+        self.waits_again(world);
+    }
+
+    /// Whether nothing of what such a call led to waits for its turn in the page's own window.
+    pub fn is_behind_call(&mut self, world: &mut World) -> bool {
+        self.at_top(world, |interpreter, mem| {
+            tasks::place(interpreter, mem).is_none()
+        })
+    }
+
+    /// Whether the function that was called so gave a promise that is not settled.
+    pub fn owes_result(&mut self, world: &mut World) -> bool {
+        self.at_top(world, |interpreter, mem| tasks::is_owed(interpreter, mem))
     }
 
     /// The texts of what the page asks for, which say where their units came from.
@@ -732,6 +753,12 @@ impl<'s> Pages<'s> {
             .mem
             .get(world.mem.get(world.anchor::<Page>()).top)
             .parser
+    }
+
+    /// The Content Security Policies that hold in the document whose script rests, or in the worker: the text of each that is enforced and
+    /// forbids something, in the order in which they came.
+    pub fn policies(&self, world: &World) -> Vec<String> {
+        security_policy::narrowing(&self.interpreter, &world.mem)
     }
 
     /// How many exceptions were reported that no listener canceled.

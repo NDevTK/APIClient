@@ -913,8 +913,28 @@ mod tests {
             } else {
                 vec![]
             },
+            policies: Vec::new(),
             attack: Vec::new(),
         }))
+    }
+
+    /// One on a page whose policy nothing applied is no proof: it is listed behind those that are, and not counted among them.
+    #[test]
+    fn a_finding_under_a_policy_is_not_proven() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
+        let Row::Finding(mut under) = finding_row(1, None, false) else {
+            unreachable!()
+        };
+        under.policies = vec!["script-src 'self'".to_owned()];
+        feed.upsert(Row::Finding(under));
+        feed.upsert(finding_row(2, None, false));
+        l.fold(&feed);
+        let v = l.view(&feed, &[]);
+        assert_eq!(l.count(Section::Proven), (1, 1));
+        let headings = [&v.rows[0].main[..], &v.rows[2].main];
+        assert_eq!(headings, ["Proven", "Under a policy"]);
+        assert!(v.rows[3].sub.contains("not proven under the page's policy"));
+        assert!(!v.rows[1].sub.contains("not proven"));
     }
 
     /// Proven findings stand first, the ones that rest on a claim about the server after the others.

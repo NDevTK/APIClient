@@ -6,7 +6,8 @@ use raster::list::Shape;
 use raster::path::Rect;
 use raster::scroll_bar::{self, Range};
 use renderer_layout::fragment::{Fragment, Point};
-use renderer_layout::style::{BOTTOM, BoxStyle, LEFT, RIGHT, TOP};
+use renderer_layout::place::{Area, scrolls_to};
+use renderer_layout::style::BoxStyle;
 use renderer_layout::unit::LayoutUnit;
 
 /// `at`: the corner of the border box, and `scrolled`: how far what is in it was.
@@ -16,41 +17,63 @@ pub fn shapes(
     at: Point,
     scrolled: Point,
 ) -> Vec<(Shape, Color)> {
-    let bars = fragment.bars;
-    if bars.iter().all(|bar| bar.is_zero()) {
-        return Vec::new();
+    let ([start, room], goes) = (fragment.port(own), fragment.area(own));
+    let [first, _] = scrolls_to(goes, start, room);
+    let axes = |of: &dyn Fn(usize) -> LayoutUnit| [of(0), of(1)];
+    Seen {
+        port: [axes(&|axis| at[axis] + start[axis]), room],
+        whole: axes(&|axis| goes.to[axis] - goes.from[axis]),
+        at: axes(&|axis| scrolled[axis] - first[axis]),
+        bars: fragment.bars,
+        is_left: fragment.is_bar_left,
     }
-    let start = [own.border[LEFT], own.border[TOP]];
-    let end = [own.border[RIGHT], own.border[BOTTOM]];
-    let room = [0, 1].map(|axis| {
-        let within = fragment.size[axis] - start[axis] - end[axis];
-        (within - bars[axis]).or_zero()
-    });
-    let corner = [0, 1].map(|axis| at[axis] + start[axis]);
-    let range = |axis: usize| Range {
-        seen: room[axis].float(),
-        whole: room[axis].max(fragment.inside[axis] - start[axis]).float(),
-        at: scrolled[axis].float(),
-    };
-    let mut all = Vec::new();
-    let mut put = |axis: usize| {
-        // The bar at the right side goes along the other axis than its width.
-        let along = 1 - axis;
-        let (mut place, mut size) = (corner, room);
-        place[axis] = corner[axis] + room[axis];
-        size[axis] = bars[axis];
-        size[along] = room[along];
-        let area = pixels(place, size);
-        if !bars[axis].is_zero() {
-            all.extend(scroll_bar::shapes(area, along == 1, range(along)));
+    .shapes()
+}
+
+/// What a box or a window shows of what is in it.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    /// Where, without the bars.
+    pub port: Area,
+    /// How large all of it is, and how far from its beginning the part is that is seen.
+    pub whole: Point,
+    pub at: Point,
+    /// The width of the bar at the side and the height of that below, and whether the first is at the left.
+    pub bars: Point,
+    pub is_left: bool,
+}
+
+impl Seen {
+    pub fn shapes(&self) -> Vec<(Shape, Color)> {
+        let Seen {
+            port: [corner, room],
+            bars,
+            ..
+        } = *self;
+        let range = |axis: usize| Range {
+            seen: room[axis].float(),
+            whole: self.whole[axis].float(),
+            at: self.at[axis].float(),
+        };
+        // Where the bar and the corner stand that are at the side.
+        let beside = match self.is_left {
+            true => corner[0] - bars[0],
+            false => corner[0] + room[0],
+        };
+        let below = corner[1] + room[1];
+        let mut all = Vec::new();
+        if !bars[0].is_zero() {
+            let area = pixels([beside, corner[1]], [bars[0], room[1]]);
+            all.extend(scroll_bar::shapes(area, true, range(1)));
         }
-    };
-    put(0);
-    put(1);
-    if bars.iter().all(|bar| *bar > LayoutUnit::ZERO) {
-        let place = [0, 1].map(|axis| corner[axis] + room[axis]);
-        let area: Rect = pixels(place, bars);
-        all.push((Shape::Rect(area), scroll_bar::TRACK));
+        if !bars[1].is_zero() {
+            let area = pixels([corner[0], below], [room[0], bars[1]]);
+            all.extend(scroll_bar::shapes(area, false, range(0)));
+        }
+        if bars.iter().all(|bar| *bar > LayoutUnit::ZERO) {
+            let area: Rect = pixels([beside, below], bars);
+            all.push((Shape::Rect(area), scroll_bar::TRACK));
+        }
+        all
     }
-    all
 }

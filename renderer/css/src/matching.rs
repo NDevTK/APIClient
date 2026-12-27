@@ -238,7 +238,7 @@ impl Matching<'_> {
         if !self.html {
             return own == written;
         }
-        if element.is_in_html(self.store) {
+        if element.is_html() {
             return own == low;
         }
         self.is_folded(own, low)
@@ -252,7 +252,7 @@ impl Matching<'_> {
 
     fn is_tag(self, element: QName, tag: Name) -> bool {
         let own = element.local_name(self.store);
-        own == tag || self.html && !element.is_in_html(self.store) && self.is_folded(own, tag)
+        own == tag || self.html && !element.is_html() && self.is_folded(own, tag)
     }
 
     fn is_in(self, name: QName, space: &Prefix) -> bool {
@@ -267,7 +267,7 @@ impl Matching<'_> {
     /// §6 Attribute selectors.
     fn has_attribute(self, r: Ref<Node>, of: &Attribute) -> bool {
         let element = self.mem.get(r).name();
-        let in_html = self.html && element.is_in_html(self.store);
+        let in_html = self.html && element.is_html();
         let is = |name: QName| {
             if matches!(of.space, Prefix::Implied(_) | Prefix::None) && name.space() == Space::None
             {

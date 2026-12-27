@@ -30,6 +30,7 @@ pub const TABS: [(Tab, &str); 4] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
     Proven,
+    Unproven,
     Requests,
     Pages,
     Undetermined,
@@ -57,6 +58,10 @@ pub struct Heading {
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
+        Section::Unproven => (
+            "Under a policy",
+            "each ran here, where nothing applied the page's Content Security Policy: Chrome may block it",
+        ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (

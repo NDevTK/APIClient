@@ -13,7 +13,6 @@ use renderer_layout::fragment::Parts;
 use renderer_layout::order::Unit;
 use renderer_layout::place::Laid;
 use renderer_layout::unit::LayoutUnit;
-use std::collections::BTreeSet;
 
 const RULE: [&str; 3] = [
     "column-rule-width",
@@ -22,12 +21,7 @@ const RULE: [&str; 3] = [
 ];
 
 /// One in the middle between any two columns that are there, as high as they are.
-pub fn rules(
-    laid: Laid<'_>,
-    unit: Unit,
-    style: &Style,
-    gaps: &mut BTreeSet<&'static str>,
-) -> Vec<(Shape, Color)> {
+pub fn rules(laid: Laid<'_>, unit: Unit, style: &Style) -> Vec<(Shape, Color)> {
     let mut found = Vec::new();
     let Some(thick) = wide(style, RULE) else {
         return found;
@@ -55,8 +49,8 @@ pub fn rules(
             let corner = [unit.at[0] + at[0] + middle - half, unit.at[1] + at[1]];
             let area = pixels(corner, [half + half, row.size[1]]);
             let width = area.right - area.left;
-            let borders = Borders::alone(style, RULE, true, width, gaps);
-            found.extend(borders.shapes(Rounded::square(area), gaps).shapes);
+            let borders = Borders::alone(style, RULE, true, width);
+            found.extend(borders.shapes(Rounded::square(area)).alone());
         }
     }
     found

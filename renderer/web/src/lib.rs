@@ -111,6 +111,7 @@ pub mod scan;
 pub mod scheduler;
 pub mod script;
 pub mod search_params;
+pub mod security_policy;
 pub mod select;
 pub mod selection;
 mod sensors;
@@ -127,6 +128,7 @@ pub mod stylesheet;
 pub mod submission;
 mod subtle;
 pub mod svg;
+pub mod svg_length;
 pub mod svg_load;
 pub mod tables;
 pub mod target;
@@ -145,6 +147,7 @@ pub mod url_record;
 pub mod validity;
 pub mod view;
 pub mod visit;
+pub mod wasm;
 pub mod web_socket;
 pub mod window;
 pub mod worker;
@@ -203,6 +206,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
+    Kind::of::<security_policy::Policy>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -268,6 +272,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::GainNode, &[audio::node::GAIN]),
     (Home::IIRFilterNode, &[audio::node::IIR]),
     (Home::OfflineAudioContext, &[audio::context::OFFLINE]),
+(Home::OffscreenCanvas, &[canvas::OFFSCREEN]),
+    (Home::OffscreenCanvasRenderingContext2D, canvas::CONTEXT),
     (Home::OscillatorNode, &[audio::node::OSCILLATOR]),
     (Home::PannerNode, &[audio::node::PANNER]),
     (Home::PeriodicWave, &[audio::context::WAVE]),
@@ -358,7 +364,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
     (Home::DedicatedWorkerGlobalScope, &[worker::DEDICATED]),
     (Home::Worker, &[worker::WORKER]),
-    (Home::WorkerGlobalScope, &[worker::GLOBAL]),
+    (Home::WorkerGlobalScope, &[worker::GLOBAL, fonts::SOURCE]),
     (Home::WorkerLocation, &[]),
     (Home::WorkerNavigator, &[]),
     (Home::DOMStringList, &[indexed_db::members::STRINGS]),
@@ -391,7 +397,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 browser::DOCUMENT,
                 html_element::DOCUMENT,
                 range::DOCUMENT,
-                fonts::DOCUMENT,
+                fonts::SOURCE,
                 player::DOCUMENT,
                 policy::DOCUMENT,
         selection::DOCUMENT,
@@ -502,7 +508,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
-        (Home::ImageData, &[canvas::IMAGE_DATA]),
+        (Home::ImageBitmap, &[canvas::BITMAP]),
+    (Home::ImageBitmapRenderingContext, &[canvas::RENDERER]),
+    (Home::ImageData, &[canvas::IMAGE_DATA]),
     (Home::InputEvent, &[event::NEW_ONE, keyboard::INPUT]),
     (Home::IntersectionObserver, &[intersection::OBSERVER]),
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
@@ -635,6 +643,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
+        canvas::CREATES,
         crypto::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,

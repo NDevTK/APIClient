@@ -43,6 +43,21 @@ requests. `connections_native` compares over how many connections they go. `wire
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of replies as
 they come, and `wire_scripts_native` what its modules and its workers ask for and see. `testing/ci/wire_beside_chrome.sh` runs these seven, as each night does in `.github/workflows/wpt.yml`.
 
+## The host against who it cannot trust
+
+A page, its renderer and its servers can end a renderer and nothing else. Three tests hold the whole host to that, each with programs of its own in
+the renderer's place (`testing/native/hosts.rs`): `lying_renderer` tells the lies that are written down in it, `changed_words` changes what our own
+renderer says by a seed, and `every_answer` crosses the requests of a page with the answers of a server. The last two take `--seed`, and
+`changed_words` `--seconds` and, for one run, the `--changes` that it stated:
+
+```
+cargo build --workspace --bins
+cargo test -p apiclient-host --test every_answer -- --seed 2
+cargo test -p apiclient-renderer-process --test changed_words -- --seed 1000 --seconds 60
+```
+
+`.github/workflows/hostile.yml` runs other seeds each night. What they find is mended and written down in `lying_renderer`.
+
 ## Real sites
 
 `testing/sites.mjs` opens each site of `testing/sites.json`, or those it is given, once for a minute, and writes a table: the endpoints that

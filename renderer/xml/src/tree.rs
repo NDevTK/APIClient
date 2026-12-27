@@ -140,7 +140,8 @@ impl Reader<'_> {
         for [uri, prefix, local, value] in attributes {
             pairs.extend([self.name(*uri, *prefix, *local).value(), *value]);
         }
-        let name = self.name(uri, prefix, local);
+        let written = self.name(uri, prefix, local);
+        let (name, _) = written.apart(self.store);
         let flags = match (is_script(name), self.is_shown) {
             (true, true) => node_flag::NOT_ASYNC,
             // Nothing runs it, now or later: HTML §8.5.1 parseFromString().
@@ -150,7 +151,7 @@ impl Reader<'_> {
         self.walked += 1 + pairs.len() as u64;
         let own = Attributes::of(self.mem, &pairs, List::default(), false);
         let document = self.owner();
-        let new = node::element(self.store, self.mem, document, name, own, flags);
+        let new = node::element(self.store, self.mem, document, written, own, flags);
         if self.waits_for(new, name) {
             (self.held, self.held_into) = (new, self.current);
             self.stopped = Some(Rest::Custom);

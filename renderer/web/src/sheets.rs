@@ -27,6 +27,7 @@ use renderer_css::keyframes;
 use renderer_css::matching::Matching;
 use renderer_css::media::Media;
 use renderer_css::motion;
+use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::recalc::{Moved, Past};
 use renderer_css::resolver::{Maker, Resolver};
@@ -974,6 +975,13 @@ impl Styled {
         resolver.follow(&mut maker, &self.scopes, of, work)
     }
 
+    /// See `Resolver::length`.
+    pub fn length(&self, answers: &Answers<'_>, element: Ref<Node>, unit: Unit) -> Option<f64> {
+        self.whole_style(answers, element, None);
+        let (resolver, maker) = (held(&self.resolver), held(&self.maker));
+        resolver.length(&maker, self.matching(answers), element, unit)
+    }
+
     /// See `Resolver::over`.
     pub fn over(&self, answers: &Answers<'_>, r: Ref<Node>, text: Text) -> Option<Arc<Style>> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
@@ -1096,6 +1104,23 @@ impl Styled {
             }
             _ => style,
         }
+    }
+
+    /// Whether a rule is about the `::first-letter` of an element that has its style.
+    pub fn has_letter(&self, element: Ref<Node>) -> bool {
+        held(&self.resolver).has_pseudo(element, Pseudo::FirstLetter)
+    }
+
+    /// The style of that, whose text is in an element that has the other style.
+    pub fn letter(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        around: &Arc<Style>,
+    ) -> Arc<Style> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let (of, name) = (self.matching(answers), (Pseudo::FirstLetter, 0));
+        resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
     }
 
     /// See `Resolver::within`.

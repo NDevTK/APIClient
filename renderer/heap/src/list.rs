@@ -262,3 +262,57 @@ impl<T: Item> List<T> {
         list
     }
 }
+
+/// Bytes, eight to a word, the lowest first.
+impl List<u64> {
+    /// The list with so many words, those behind its end zeros, where it has room for them. Nothing was ever cut off it.
+    #[must_use]
+    pub fn lengthened(self, len: u32) -> List<u64> {
+        assert!(
+            self.len <= len && len <= self.room,
+            "a list is lengthened to {len} words with room for {}",
+            self.room
+        );
+        List { len, ..self }
+    }
+
+    /// `N` bytes, at most eight, from the byte `at` on, as a number. They are inside the list.
+    #[inline(always)]
+    pub fn load<const N: usize>(self, mem: &Mem, at: u64) -> u64 {
+        let (index, shift) = (self.word_of::<N>(at), (at % 8 * 8) as u32);
+        let mut bits = mem.far_word(self.place, index) >> shift;
+        if shift as usize + N * 8 > 64 {
+            bits |= mem.far_word(self.place, index + 1) << (64 - shift);
+        }
+        bits & Self::bits_of::<N>()
+    }
+
+    /// Writes the lowest `N` bytes of the number there.
+    #[inline(always)]
+    pub fn store<const N: usize>(self, mem: &mut Mem, at: u64, bits: u64) {
+        let (index, shift) = (self.word_of::<N>(at), (at % 8 * 8) as u32);
+        let mask = Self::bits_of::<N>();
+        mem.set_far_bits(self.place, index, mask << shift, bits << shift);
+        if shift as usize + N * 8 > 64 {
+            mem.set_far_bits(
+                self.place,
+                index + 1,
+                mask >> (64 - shift),
+                bits >> (64 - shift),
+            );
+        }
+    }
+
+    #[inline(always)]
+    fn word_of<const N: usize>(self, at: u64) -> u32 {
+        assert!(
+            (at + N as u64).div_ceil(8) <= u64::from(self.len),
+            "bytes behind a list's end"
+        );
+        (at / 8) as u32
+    }
+
+    const fn bits_of<const N: usize>() -> u64 {
+        u64::MAX >> (64 - N * 8)
+    }
+}

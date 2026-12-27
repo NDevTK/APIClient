@@ -5,7 +5,7 @@
 //! empty.
 
 use crate::background::{self, Ground, Kind, Layer, has_mask};
-use crate::bars;
+use crate::bars::{self, Seen};
 use crate::border;
 use crate::columns;
 use crate::control;
@@ -22,7 +22,7 @@ use crate::svg::{self, Canvas};
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
-use raster::list::{self, Item, List, Paint, Shape};
+use raster::list::{self, Item, List, Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Rect, Rule};
@@ -124,21 +124,39 @@ impl Hole {
 }
 
 impl Painted {
-    /// Lays what other documents show into the holes that they are of, in the order of those, each with how far it is scrolled.
-    pub fn fill(&mut self, filled: Vec<(Hole, Painted, [u32; 2])>) {
+    /// Lays what other documents show into the holes that they are of, in the order of those, each with what its window shows of it: the
+    /// port is from the corner of the hole.
+    pub fn fill(&mut self, filled: Vec<(Hole, Painted, Seen)>) {
         let list = &mut self.list;
         let mut own = std::mem::take(&mut list.items).into_iter();
         let mut done = 0;
-        for (hole, inner, scrolled) in filled {
+        for (hole, mut inner, mut seen) in filled {
             list.items.extend(own.by_ref().take(hole.before - done));
             done = hole.before;
             self.gaps.extend(inner.gaps);
             let Hole { place, area, .. } = hole;
             let (space, clip) = place;
-            let [x, y] = scrolled.map(|by| by as f32);
-            let matrix = Matrix::shift(area.left - x, area.top - y);
+            let ([start, size], at) = (seen.port, seen.at);
+            let from = [0, 1].map(|axis: usize| (at[axis] + start[axis]).float());
+            if let Some(still) = inner.still {
+                // It stands still in this window, and not in that of the page.
+                inner.list.transforms[still as usize].matrix = Matrix::shift(from[0], from[1]);
+            }
+            let corner = [area.left, area.top].map(LayoutUnit::of);
+            seen.port[0] = [0, 1].map(|axis: usize| corner[axis] + start[axis]);
+            let port = pixels(seen.port[0], size);
+            let matrix = Matrix::shift(area.left - at[0].float(), area.top - at[1].float());
             let place = (space.transform, clip, space.group);
-            list.lay(inner.list, place, Shape::Rect(area), matrix);
+            list.lay(inner.list, place, Shape::Rect(port), matrix);
+            let bars = seen.shapes().into_iter();
+            list.items.extend(bars.map(|(shape, color)| Item {
+                transform: space.transform,
+                clip,
+                group: space.group,
+                shape,
+                paint: Paint::Color(color),
+                mode: Mode::SrcOver,
+            }));
         }
         list.items.extend(own);
     }
@@ -199,6 +217,16 @@ impl Canvas for Drawing {
             transform,
             ..within
         }
+    }
+
+    fn scale(&self, within: Space) -> f32 {
+        let own = |at: Option<u32>| at.filter(|at| at & OWN != 0).map(|at| (at & !OWN) as usize);
+        let all =
+            std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
+        let matrix = all.fold(Matrix::IDENTITY, |inner, at| {
+            self.transforms[at].matrix.after(&inner)
+        });
+        pen_scale(&matrix)
     }
 
     fn clipped(&mut self, within: Space, clip: Option<u32>, shape: Shape) -> Option<u32> {
@@ -394,7 +422,7 @@ impl Painter {
         let clip = |clip: &Clip| {
             let (own, fragment) = (clip.of.style(page.laid), clip.of.fragment(page.laid));
             let size = fragment.size;
-            // css-overflow-3 §3.2: the edge of the padding box, round where the border is, or of the content box.
+            // css-overflow-3 §3.2: the edge of the padding box without its scroll bars, round where the border is, or of the content box.
             let area = pixels(clip.of.at, size);
             let outer = match &clip.of.shown(page.laid).style {
                 Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
@@ -402,7 +430,10 @@ impl Painter {
             };
             let edges = [0, 1, 2, 3].map(|side| match clip.is_of_content {
                 true => own.border[side] + fragment.padding[side],
-                false => own.border[side],
+                false => {
+                    let [[left, top], [wide, high]] = fragment.port(own);
+                    [top, size[0] - left - wide, size[1] - top - high, left][side]
+                }
             });
             list::Clip {
                 parent: settled(clip.parent, order.found.clips.len()),
@@ -493,7 +524,7 @@ impl Eye for Hand<'_> {
 
     fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
         let place_in = (unit.space, unit.clip);
-        for (shape, color) in table::rules(laid, unit, &mut self.drawing.painted.gaps) {
+        for (shape, color) in table::rules(laid, unit) {
             self.drawing.put(place_in, shape, color);
         }
     }
@@ -909,6 +940,7 @@ impl Drawing {
         let laid = page.laid;
         let fragment = laid.layouter.get(laid.run.fragment());
         let corner = laid.run.corner(laid.contents, fragment);
+        let corner = [0, 1].map(|axis: usize| laid.base[axis] + corner[axis]);
         let ground = Ground {
             area: Rounded::square(pixels(corner, fragment.size)),
             border: border::widths(style),
@@ -990,12 +1022,12 @@ impl Drawing {
             self.put(place_in, shape, color);
         }
         if own.columns.is_some() {
-            for (shape, color) in columns::rules(laid, unit, style, &mut self.painted.gaps) {
+            for (shape, color) in columns::rules(laid, unit, style) {
                 self.put(place_in, shape, color);
             }
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
-            let scrolled = (laid.scrolled)(shown.of);
+            let scrolled = laid.gone(shown.of, unit.style(laid), fragment);
             for (shape, color) in bars::shapes(unit.style(laid), fragment, unit.at, scrolled) {
                 self.put(place_in, shape, color);
             }
@@ -1131,7 +1163,7 @@ impl Drawing {
         // Collapsed ones are the table's to paint.
         let borders = match border {
             Some(_) => border::Borders::default(),
-            None => border::Borders::of(style, ends, &mut self.painted.gaps),
+            None => border::Borders::of(style, ends),
         };
         let ground = background(style).filter(|_| !is_canvas && !area.rect.is_empty());
         let whole = Ground {
@@ -1171,15 +1203,31 @@ impl Drawing {
         {
             self.put_with(clip, shape, paint);
         }
-        let drawn = borders.shapes(area, &mut self.painted.gaps);
+        let drawn = borders.shapes(area);
         let (space, within) = clip;
-        let within = match drawn.clip {
-            Some(shape) => self.clipped(space, within, shape),
-            None => within,
-        };
-        for (shape, color) in drawn.shapes {
-            self.put((space, within), shape, color);
+        let within = self.cut_to(space, within, drawn.clips);
+        // The layer of a group is around those of the groups before it.
+        let mut spaces = vec![space; drawn.groups.len()];
+        let mut around = space;
+        for (at, group) in drawn.groups.iter().enumerate().rev() {
+            if let Some(opacity) = group.layer {
+                around = self.faded(around, within, opacity);
+                self.isolate(around.group);
+            }
+            spaces[at] = around;
         }
+        for (space, group) in spaces.into_iter().zip(drawn.groups) {
+            for fill in group.fills {
+                let within = self.cut_to(space, within, fill.clips);
+                self.put((space, within), fill.shape, fill.color);
+            }
+        }
+    }
+
+    /// The clip that is all of these in the one that is there.
+    fn cut_to(&mut self, space: Space, within: Option<u32>, clips: Vec<Shape>) -> Option<u32> {
+        let all = clips.into_iter();
+        all.fold(within, |within, shape| self.clipped(space, within, shape))
     }
 
     fn paint_piece(

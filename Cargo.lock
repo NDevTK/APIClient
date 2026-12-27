@@ -151,6 +151,7 @@ version = "0.0.0"
 dependencies = [
  "apiclient-images",
  "apiclient-messages",
+ "apiclient-net-stack",
  "apiclient-renderer",
  "apiclient-sandbox",
  "encoding",
@@ -390,6 +391,13 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "crypto"
 version = "0.0.0"
+
+[[package]]
+name = "csp"
+version = "0.0.0"
+dependencies = [
+ "url",
+]
 
 [[package]]
 name = "ctor"
@@ -1340,6 +1348,7 @@ dependencies = [
  "renderer-heap",
  "renderer-locale",
  "renderer-regexp",
+ "renderer-wasm",
  "unicode",
 ]
 
@@ -1447,12 +1456,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-wasm"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+]
+
+[[package]]
 name = "renderer-web"
 version = "0.0.0"
 dependencies = [
  "audio",
  "cookies",
  "crypto",
+ "csp",
  "encoding",
  "fonts",
  "math",

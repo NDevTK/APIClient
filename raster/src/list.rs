@@ -1,5 +1,11 @@
 //! Display lists: what is drawn, in its order, each item with its place in the trees of transforms and of clips.
 
+mod below;
+mod changes;
+
+pub use below::Below;
+pub use changes::Changes;
+
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
 use crate::filter::{self, Backdrop, Filters};
@@ -383,8 +389,8 @@ impl<L: Deref<Target = List>> Picture<L> {
     /// Residual. Not covered: a backdrop on both sides of a line between two squares, each of which is drawn by itself. The next diff builds:
     /// the squares of an area drawn item by item. Absence shows as: an edge in what is blurred each 16384 pixels.
     fn draw_parts(&self, items: Range<usize>, tile: &mut Tile, is_cover: bool) {
-        for (area, origin) in squares(self.area, tile.area) {
-            self.draw_square(items.clone(), (area, origin), tile, is_cover);
+        for square in squares(self.area, tile.area) {
+            self.draw_square(items.clone(), square, tile, (is_cover, Vec::new()));
         }
     }
 
@@ -410,13 +416,13 @@ impl<L: Deref<Target = List>> Picture<L> {
         made.fold(area, |area, made| made.needs(area))
     }
 
-    /// Draws a part of the picture with the origin of its coordinates here.
+    /// Draws a part of the picture with the origin of its coordinates here. `open`: the groups that are begun.
     fn draw_square(
         &self,
         numbers: Range<usize>,
         (area, origin): (Area, [i32; 2]),
         tile: &mut Tile,
-        is_cover: bool,
+        (is_cover, open): (bool, Vec<(u32, Tile)>),
     ) {
         let [x, y] = origin;
         let shift = Matrix::shift(-x as f32, -y as f32);
@@ -431,7 +437,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             filters: &self.filters,
             backdrops: &self.backdrops,
             is_cover,
-            open: Vec::new(),
+            open,
             tile,
             region: &region,
             origin,
@@ -571,7 +577,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             });
             let shape = Shape::Rect(of.tile);
             draw_alone((&shape, of.motif.plain()), &matrix, &self.album, &mut tile);
-            let pixels = Arc::new(Pixels::multiplied(size, tile.pixels));
+            let pixels = Arc::new(Pixels::multiplied(size, tile.take()));
             *own = Some(Again::Pixels(size, pixels.clone()));
             pixels
         })
@@ -686,10 +692,11 @@ impl Behind {
         }
         let mut picture = match below {
             Some(below) => self.made.behind(below, area, self.bounds),
-            None => Tile {
-                area,
-                pixels: vec![[255; 4]; area.width() as usize * area.height() as usize],
-            },
+            None => {
+                let mut white = Tile::new(area);
+                white.pixels.fill([255; 4]);
+                white
+            }
         };
         let [x, y] = origin;
         let matrix = Matrix::shift(-x as f32, -y as f32).after(&self.matrix);

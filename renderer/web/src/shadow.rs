@@ -115,7 +115,7 @@ fn refused(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<&'static str> {
     let local = name.local_name(store);
     let is_custom = is_custom_name(store, local);
     let text = store.text(local).to_string();
-    if !name.is_in_html(store) || !is_custom && !HOSTS.contains(&text.as_str()) {
+    if !name.is_html() || !is_custom && !HOSTS.contains(&text.as_str()) {
         return Some("This element does not support attachShadow");
     }
     let is = custom::is(mem, r);

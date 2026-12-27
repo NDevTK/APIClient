@@ -1,0 +1,13 @@
+# Content Security Policy Level 3: what a policy says, and what it blocks. The renderer takes it by path for what a document does, and the
+# zone may for an address behind a redirect, which only the zone sees, so that both read a policy the same. It depends on `url` alone.
+[package]
+name = "csp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+url.workspace = true

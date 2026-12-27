@@ -1,0 +1,33 @@
+# Google Chrome for Testing 159.0.8154.112
+[object HTMLDivElement] H:DIV H:DIV div h http://www.w3.org/1999/xhtml
+[object HTMLDivElement] H:DIV H:DIV div h http://www.w3.org/1999/xhtml [object HTMLDivElement] H:DIV H:DIV div h http://www.w3.org/1999/xhtml
+<h:div></h:div> <h:div xmlns:h="http://www.w3.org/1999/xhtml"></h:div> true false
+[object HTMLUnknownElement] H:A H:A A h http://www.w3.org/1999/xhtml
+[object HTMLUnknownElement] H:A H:A A h http://www.w3.org/1999/xhtml [object HTMLUnknownElement] H:A H:A A h http://www.w3.org/1999/xhtml
+<h:A></h:A> <h:A xmlns:h="http://www.w3.org/1999/xhtml"></h:A> true false
+[object SVGRectElement] s:rect s:rect rect s http://www.w3.org/2000/svg
+[object SVGRectElement] s:rect s:rect rect s http://www.w3.org/2000/svg [object SVGRectElement] s:rect s:rect rect s http://www.w3.org/2000/svg
+<s:rect></s:rect> <s:rect xmlns:s="http://www.w3.org/2000/svg"/> true false
+[object MathMLElement] m:math m:math math m http://www.w3.org/1998/Math/MathML
+[object MathMLElement] m:math m:math math m http://www.w3.org/1998/Math/MathML [object MathMLElement] m:math m:math math m http://www.w3.org/1998/Math/MathML
+<m:math></m:math> <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"/> true false
+[object HTMLElement] H:NO-SUCH H:NO-SUCH no-such h http://www.w3.org/1999/xhtml
+[object HTMLElement] H:NO-SUCH H:NO-SUCH no-such h http://www.w3.org/1999/xhtml [object HTMLElement] H:NO-SUCH H:NO-SUCH no-such h http://www.w3.org/1999/xhtml
+<h:no-such></h:no-such> <h:no-such xmlns:h="http://www.w3.org/1999/xhtml"></h:no-such> true false
+[object Element] x:div x:div div x urn:x
+[object Element] x:div x:div div x urn:x [object Element] x:div x:div div x urn:x
+<x:div></x:div> <x:div xmlns:x="urn:x"/> true false
+[object HTMLDivElement] DIV DIV div  http://www.w3.org/1999/xhtml
+[object HTMLDivElement] DIV DIV div  http://www.w3.org/1999/xhtml [object HTMLDivElement] DIV DIV div  http://www.w3.org/1999/xhtml
+<div></div> <div xmlns="http://www.w3.org/1999/xhtml"></div> true true
+rgb(1, 2, 3) 700 40
+2 0 1 1
+a prefixed script runs h
+x:b
+constructed null own-one
+[object HTMLElement] Q:OWN-ONE Q:OWN-ONE own-one q http://www.w3.org/1999/xhtml http://www.w3.org/1999/xhtml x
+[object HTMLHtmlElement] h:html h:html html h http://www.w3.org/1999/xhtml application/xhtml+xml null
+[object HTMLBodyElement] h:body h:body body h http://www.w3.org/1999/xhtml <h:html xmlns:h="http://www.w3.org/1999/xhtml"><h:body><h:p>one</h:p><h:br /></h:body></h:html> one
+<h:p xmlns:h="http://www.w3.org/1999/xhtml">one</h:p><h:br xmlns:h="http://www.w3.org/1999/xhtml" />
+of HTML h:script
+of SVG s:script [object SVGRectElement] rgb(4, 5, 6) 20 [object SVGSVGElement]
