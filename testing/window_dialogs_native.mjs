@@ -1,6 +1,7 @@
 // What a page asks the person in its window, with no screen: apiclient-host --scripted-window answers alert(), confirm() and prompt() by the
 // buttons and by keys, those of a frame of another origin too, and leaves a page that asks without end in each way that there is, without an
-// answer. What the pages say to the server is what their scripts got; how Chrome 159 has it is in host/src/page_dialog.rs.
+// answer. A page that wants the person to be asked before it is left has the zone ask, once they did something in it, and a script that does
+// not end holds nobody. What the pages say to the server is what their scripts got; how Chrome 159 has it is in host/src/page_dialog.rs.
 // `--pictures <dir>` keeps what the window showed, as PPM files.
 //
 //   node testing/window_dialogs_native.mjs --host <apiclient-host> [--pictures <dir>] [--log <file>]
@@ -19,13 +20,15 @@ const PAGES = {
 onclick = () => says(String(all.shift()()));`],
   around: ['00c800', `document.body.insertAdjacentHTML('beforeend', '<iframe src="http://localhost:PORT/inner" style="position:absolute;left:0;top:100px;width:300px;height:300px;border:0"></iframe>')`],
   inner: ['0000c8', `onclick = () => says(String(confirm('of a frame')));`],
-  endless: ['c8c800', `onclick = () => { for (let i = 0; ; i++) { const is = confirm('again ' + i); if (i < 3) says(i + ' ' + is); } };`],
+  endless: ['c8c800', `onclick = () => { for (let i = 0; ; i++) { const is = confirm('again ' + i); if (i < 3 && !location.hash) says(i + ' ' + is); } };`],
   alerts: ['c800c8', `onclick = () => { alert('stays'); says('goes on'); };`],
   plain: ['00c8c8', ''],
   picks: ['404040', `document.body.insertAdjacentHTML('beforeend', '<select style="position:absolute;left:600px;top:540px;width:200px;height:30px;background:#123456">' + '<option>one'.repeat(8) + '</select>');
 onmousedown = () => { onmousedown = null; setTimeout(() => alert('over it'), 1500); };`],
   // The list of its select.
   list: ['123456', ''],
+  guard: ['505050', `onbeforeunload = () => { navigator.sendBeacon('/is guard asked ' + confirm('not shown')); return 'x'; }; onclick = (e) => { if (e.clientX < 300) location = '/plain'; };`],
+  spins: ['a0a0a0', `onbeforeunload = () => 'x'; onclick = () => { for (;;); };`],
 };
 const asked = [], said = [];
 let port;
@@ -81,7 +84,7 @@ step('asks again', ok(1), 'endless', true);
 step('and is left for another tab', [...control(letter('t')), 'wait 300', ...go(`127.0.0.1:${port}/plain`).slice(3)], 'plain');
 step('asks once more before the person', tab(0, 2), 'endless', true);
 step('and is closed', control(letter('w')), 'plain');
-step('another one', [...go(`127.0.0.1:${port}/endless`), 'wait 900', ...page], 'endless', true);
+step('another one', [...go(`127.0.0.1:${port}/endless#x`), 'wait 900', ...page], 'endless', true);
 step('is loaded again', [...RELOAD, 'wait 900'], 'endless');
 step('asks', page, 'endless', true);
 step('and is left by an address', go(`127.0.0.1:${port}/alerts`), 'alerts');
@@ -93,10 +96,23 @@ step('and is over', ENTER, 'alerts');
 step('a list that is open', [...go(`127.0.0.1:${port}/picks`), 'wait 900', ...click(700, TOP + 555)], 'list');
 step('is closed by a dialog', ['wait 900'], 'picks', true);
 step('and does not come back', ENTER, 'picks');
-lines.push('wait 500', ...control(letter('w')), 'wait 300', ...control(letter('w')), 'wait 60000');
+step('a page that is not to be left', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...RELOAD], 'guard');
+step('asks once the person did something in it', [...page, ...RELOAD], 'guard', true);
+step('stays by Cancel', cancel(1), 'guard');
+step('asks before its own way to another', click(100, TOP + 650), 'guard', true);
+step('stays by Escape', ESCAPE, 'guard');
+step('asks before an address', go(`127.0.0.1:${port}/plain`), 'guard', true);
+step('and is left by its button', ok(1), 'plain');
+step('asks before its tab closes', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...page, ...control(letter('w'))], 'guard', true);
+step('and is left where the person says it twice', control(letter('w')), '');
+step('asks before the window closes', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...page, 'wait 300', 'close'], 'guard', true);
+step('and stays there', cancel(1), 'guard');
+step('a page whose script does not end', [...go(`127.0.0.1:${port}/spins`), 'wait 900', ENTER, 'wait 900', ...page], 'spins');
+step('is left without its answer', go(`127.0.0.1:${port}/guard`), 'guard');
+lines.push(...page, 'wait 300', 'close', 'wait 900', 'close', 'wait 20000');
 const script = join(dir, 'script');
 writeFileSync(script, lines.flat().join('\n') + '\n');
-const last = await hostSession(args, `http://127.0.0.1:${port}/asks`, { done: () => false, ms: 120000, extra: ['--scripted-window', script] });
+const last = await hostSession(args, `http://127.0.0.1:${port}/asks`, { done: () => false, ms: 180000, extra: ['--scripted-window', script] });
 server.close();
 
 const seen = rows.map(([what, file, page, asks]) => {
@@ -110,9 +126,10 @@ const seen = rows.map(([what, file, page, asks]) => {
   return [what, found === wanted, `${found || color}, and it is to be ${wanted || 'none'}`];
 });
 rmSync(dir, { recursive: true, force: true });
-const wanted = ['asks undefined', 'asks true', 'asks false', 'asks ab', 'asks null', 'asks y', 'asks true', 'asks task', 'inner true', 'endless 0 true', 'endless 1 false', 'endless 2 false', 'alerts goes on'];
+const wanted = ['asks undefined', 'asks true', 'asks false', 'asks ab', 'asks null', 'asks y', 'asks true', 'asks task', 'inner true', 'endless 0 true', 'endless 1 false', 'endless 2 false', 'alerts goes on',
+  ...Array(8).fill('guard asked false')];
 seen.push(['what the scripts got', JSON.stringify(said) === JSON.stringify(wanted), said.join(', ')]);
-seen.push(['what was asked for', asked.join() === 'asks,around,inner,endless,plain,endless,endless,alerts,picks', asked.join(', ')]);
-seen.push(['the window closes with the last tab', /@PROFILERELEASED/.test(last.text) && last.code === '0', `status ${last.code}`]);
+seen.push(['what was asked for', asked.join() === 'asks,around,inner,endless,plain,endless,endless,alerts,picks,guard,guard,plain,guard,guard,spins,guard', asked.join(', ')]);
+seen.push(['the window closes once the person says it twice', /@PROFILERELEASED/.test(last.text) && last.code === '0', `status ${last.code}`]);
 if (args.log) writeFileSync(args.log, last.text);
 report(seen, last);

@@ -436,23 +436,37 @@ fn a_page_is_asked_before_it_goes() {
     let run = |script: &str| {
         let store = renderer_page::asked_store();
         let mut pages = Pages::new(&store);
+        pages.notes = true;
         let mut world = World::new(&renderer_page::heap(1 << 30));
         pages.open(&mut world, &plain(&sources));
         feed(&mut world, &store, script);
-        let mut asks = None;
+        // Nobody is asked before they did something in the page.
+        let mut asks = Vec::new();
         loop {
             match pages.run(&mut world, &mut Work::new(1 << 20)) {
-                Rest::Done => pages.asks_to_leave(&mut world),
-                Rest::MayLeave(is_asked) => {
-                    asks = Some(is_asked);
-                    pages.hides(&mut world);
+                Rest::Done => {
+                    let said = pages.happened(&mut world).into_iter();
+                    asks.extend(said.filter_map(|of| match of.what {
+                        Happened::MayLeave(is_asked) => Some(is_asked),
+                        _ => None,
+                    }));
+                    if asks.len() == 2 {
+                        pages.hides(&mut world);
+                        continue;
+                    }
+                    if asks.len() == 1 {
+                        pages.interpreter.printed.clear();
+                        pages.changed(&mut world, &Changed::Touched);
+                    }
+                    pages.changed(&mut world, &Changed::AsksToLeave(0));
                 }
                 Rest::Left => break,
                 rest => goes_on(&store, &mut world, rest),
             }
         }
         assert_eq!(pages.run(&mut world, &mut Work::new(1 << 20)), Rest::Left);
-        (asks, std::mem::take(&mut pages.interpreter.printed))
+        assert!(!asks[0]);
+        (asks[1], std::mem::take(&mut pages.interpreter.printed))
     };
     let hears = "<script>['beforeunload', 'pagehide', 'unload'].forEach(function (kind) { addEventListener(kind, function (event) { print(kind, event.target === document, event.constructor.name, event.cancelable, event.returnValue === '', document.visibilityState); Promise.resolve().then(function () { print('a job'); }); }); });
         document.addEventListener('visibilitychange', function () { print('visibilitychange', document.visibilityState, document.hidden); });";
@@ -466,7 +480,7 @@ fn a_page_is_asked_before_it_goes() {
     let (asks, printed) = run(&format!("{hears}</script>"));
     assert_eq!(
         (asks, &printed[..]),
-        (Some(false), &expected.map(str::to_owned)[..])
+        (false, &expected.map(str::to_owned)[..])
     );
     for (script, expected) in [
         ("onbeforeunload = function () { return 'text'; }", true),
@@ -486,10 +500,19 @@ fn a_page_is_asked_before_it_goes() {
             false,
         ),
         ("onbeforeunload = function () { throw 1; }", false),
+        (
+            "document.documentElement.append(document.createElement('iframe')); frames[0].onbeforeunload = function () { return 'x'; }",
+            true,
+        ),
+        // Nothing is said by a dialog then.
+        (
+            "onbeforeunload = function () { return confirm('?') ? 'x' : undefined; }",
+            false,
+        ),
     ] {
         assert_eq!(
             run(&format!("<script>{script}</script>")).0,
-            Some(expected),
+            expected,
             "{script}"
         );
     }

@@ -1716,6 +1716,16 @@ impl Solving {
         })
     }
 
+    /// Another document is to take the place of the page, or none: its documents and those in its frames are asked whether they want the person to be
+    /// asked before. Those that will say it.
+    pub fn asks_to_leave(&mut self, id: PageId) -> BTreeSet<Root> {
+        let of = self.pages.iter().filter(|(_, page)| page.top == id);
+        let inner = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let all: Vec<Root> = [(id, DOCUMENT)].into_iter().chain(inner).collect();
+        let tells = |root: &Root| self.tells(root.0, root.1, Input::AsksToLeave);
+        all.into_iter().filter(tells).collect()
+    }
+
     /// The person said OK to the dialog of this number, with what they wrote, or did not.
     pub fn answers(&mut self, page: PageId, number: u32, answer: Option<&str>) {
         let text = Str::new(answer.unwrap_or_default());

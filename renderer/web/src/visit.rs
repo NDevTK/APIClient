@@ -289,6 +289,8 @@ pub enum Happened {
         said: String,
         first: String,
     },
+    /// The answer to `Changed::AsksToLeave`: whether the person is to be asked first.
+    MayLeave(bool),
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
     Stored {
         kind: Kind,
@@ -426,6 +428,8 @@ pub enum Changed<'a> {
     },
     /// Nobody shows it.
     PickerRefused(u32),
+    /// Another document is to take the place of the one of this window, which is asked whether it wants the person to be asked before that: `unload`.
+    AsksToLeave(u32),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
@@ -481,6 +485,10 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => picker::is_shown(interpreter, mem, number, (window, document), size),
         Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
         Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
+        Changed::AsksToLeave(window) => at_root(interpreter, mem, window, |interpreter, mem| {
+            let own = frames::value(frames::current(interpreter, mem));
+            tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
+        }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             let own = frames::value(frames::current(interpreter, mem));
             tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
