@@ -17,6 +17,7 @@ use renderer_js::text;
 use renderer_page::Asked;
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// What two requests have in common that are one record: their texts, but for what stands in the place of a source.
@@ -127,6 +128,21 @@ struct Named<'w> {
     whole: HashSet<Name>,
     /// Whether one of the values in JSON is not there.
     lacks: bool,
+    /// Where each source that is a value in JSON stands in the one that has it: a text may have thousands of them, and each fact about it.
+    inside: HashMap<Name, Option<Rc<Inside>>>,
+}
+
+/// Where a value in JSON stands in what the page read.
+struct Inside {
+    source: Name,
+    path: String,
+    value: Range<u32>,
+    /// Whether the units between its quotes are those of the text that it is.
+    is_plain: bool,
+    /// Whether the JSON was computed of what the source holds.
+    is_made: bool,
+    is_given: bool,
+    is_absent: bool,
 }
 
 /// A stretch of a source that the page read, and the value in JSON that it is.
@@ -160,35 +176,25 @@ impl Named<'_> {
     }
 
     /// Where the stretch stands in what the page read.
-    fn read(&self, of: &Stretch) -> Read {
+    fn read(&mut self, of: &Stretch) -> Read {
         let (mut of, mut path) = (of.clone(), None);
         let (mut is_built, mut is_absent) = (false, false);
-        while let Some(within) = self.way.source(of.source).and_then(|of| of.within.clone()) {
-            // A value of JSON that was computed is all that is known of where it is from.
-            let Some(source) = within.sources().next() else {
-                break;
-            };
-            is_built |= !self.is_given(&within);
-            let json = self.way.made(&within.steps).unwrap_or_default();
-            let value = json::at(&json, &within.pointer);
-            is_absent |= value.is_none();
-            let value = value.unwrap_or(0..0);
-            let text = self.way.source(of.source).map_or(0, |of| of.held.len());
-            let is_text = json.get(value.start) == Some(&u16::from(b'"'));
-            let value = value.start as u32..value.end as u32;
+        while let Some(inside) = self.inside(of.source) {
+            is_built |= !inside.is_given;
+            is_absent |= inside.is_absent;
             // A string without escapes has the units themselves between its quotes.
-            of.units = if is_text && value.len() == text + 2 && of.kept != Kept::Made {
-                let begin = value.start + 1;
+            of.units = if inside.is_plain && of.kept != Kept::Made {
+                let begin = inside.value.start + 1;
                 begin + of.units.start..begin + of.units.end
             } else {
                 of.kept = of.kept.max(Kept::Decoded);
-                value
+                inside.value.clone()
             };
-            if within.steps.len() > 1 {
+            if inside.is_made {
                 of.kept = of.kept.max(Kept::Decoded);
             }
-            of.source = source;
-            path = path.or(Some(within.pointer.clone()));
+            of.source = inside.source;
+            path = path.or_else(|| Some(inside.path.clone()));
         }
         Read {
             of,
@@ -196,6 +202,36 @@ impl Named<'_> {
             is_built,
             is_absent,
         }
+    }
+
+    /// `None` for a source that the page read itself, and for a value of JSON that was computed of none, which is all that is known of
+    /// where it is from.
+    fn inside(&mut self, name: Name) -> Option<Rc<Inside>> {
+        if let Some(known) = self.inside.get(&name) {
+            return known.clone();
+        }
+        let find = || {
+            let of = self.way.source(name)?;
+            let within = of.within.as_ref()?;
+            let source = within.sources().next()?;
+            let json = self.way.made(&within.steps).unwrap_or_default();
+            let value = json::at(&json, &within.pointer);
+            let is_absent = value.is_none();
+            let value = value.unwrap_or(0..0);
+            let is_text = json.get(value.start) == Some(&u16::from(b'"'));
+            Some(Rc::new(Inside {
+                source,
+                path: within.pointer.clone(),
+                is_plain: is_text && value.len() == of.held.len() + 2,
+                value: value.start as u32..value.end as u32,
+                is_made: within.steps.len() > 1,
+                is_given: self.is_given(within),
+                is_absent,
+            }))
+        };
+        let inside = find();
+        self.inside.insert(name, inside.clone());
+        inside
     }
 
     /// Whether the visit has the value too, or the page compared it with this one.
@@ -435,6 +471,7 @@ impl Explorer<'_> {
             names: Vec::new(),
             whole: HashSet::new(),
             lacks: false,
+            inside: HashMap::new(),
         };
         let mut runs = |v: Value| named.runs(made[&v].clone());
         let (method, address) = (runs(parts.method), runs(parts.address));

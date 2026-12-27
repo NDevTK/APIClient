@@ -202,10 +202,8 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             if primitive.as_symbol().is_some() {
                 return Err(refuse(s, "[object Symbol]"));
             }
-            let above = s.interpreter.prototype_of_primitive(s.mem, primitive);
-            let above = above.expect("neither undefined nor null");
-            let new = s.interpreter.object_of(s.mem, class, above, &[primitive]);
-            (new, None, Value::HOLE)
+            let new = s.interpreter.wrap(s.mem, primitive);
+            (new.expect("neither undefined nor null"), None, Value::HOLE)
         }
         Class::Date => {
             let (time, above) = (own(s), intrinsic(s, Intrinsic::DatePrototype));

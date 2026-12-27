@@ -1,11 +1,13 @@
 //! What layout gives: where the parts of a box are, each from the corner of the box's own border. It is written once, and boxes that are
 //! alike in one space have one (docs/renderer-design.md §15).
 
+use crate::columns::page::Broke;
 use crate::floats::Float;
 use crate::grid::Drawn;
+use crate::lines::Units;
 use crate::place::Area;
 use crate::store::BoxId;
-use crate::style::{BoxStyle, Holds, Position, Sides, TextStyle};
+use crate::style::{BoxStyle, Holds, Position, Sides};
 use crate::tree::InnerSize;
 use crate::unit::LayoutUnit;
 use std::sync::Arc;
@@ -117,6 +119,9 @@ pub struct Fragment {
     pub drawn: Option<Arc<Drawn>>,
     /// Of a container for size queries: what was made of it for its size.
     pub grown: Option<Grown>,
+    /// Of a box that columns cut, what part this one is.
+    pub cut: Option<Cut>,
+    pub broke: Broke,
 }
 
 /// The box of a container with what is in it, and the size that its content box has: see `Content::Later`.
@@ -124,6 +129,13 @@ pub struct Fragment {
 pub struct Grown {
     pub id: BoxId,
     pub size: InnerSize,
+}
+
+/// css-break-3 §5.4 `box-decoration-break: slice`: how much of a box is in the columns before, and how high all of it is together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cut {
+    pub above: LayoutUnit,
+    pub whole: LayoutUnit,
 }
 
 impl Fragment {
@@ -154,6 +166,8 @@ impl Fragment {
             seen: Vec::new(),
             drawn: None,
             grown: None,
+            cut: None,
+            broke: Broke::default(),
         }
     }
 
@@ -174,12 +188,35 @@ impl Fragment {
         (!is_flat).then_some(whole)
     }
 
-    /// The boxes in it, none where it has lines.
+    /// The boxes in one that is not cut, none where it has lines.
     pub(crate) fn kids(&self) -> &[(Point, Option<FragmentId>)] {
         match &self.parts {
             Parts::Blocks(kids) => kids,
-            Parts::Lines(_) => &[],
+            _ => &[],
         }
+    }
+
+    /// The box in it that is the first, or so much further, with its number among the children of the box.
+    pub(crate) fn kid(&self, at: usize) -> Option<(u32, Point, Option<FragmentId>)> {
+        match &self.parts {
+            Parts::Blocks(kids) => kids.get(at).map(|(by, id)| (at as u32, *by, *id)),
+            Parts::Some(kids) => kids.get(at).copied(),
+            Parts::Lines(_) | Parts::Columns(_) => None,
+        }
+    }
+
+    /// All of these.
+    pub fn numbered(&self) -> impl Iterator<Item = (u32, Point, Option<FragmentId>)> + '_ {
+        (0..).map_while(|at| self.kid(at))
+    }
+
+    /// The one of a number, or none if it is not in this part of its box.
+    pub(crate) fn kid_of(&self, number: u32) -> Option<(Point, Option<FragmentId>)> {
+        let at = match &self.parts {
+            Parts::Some(kids) => kids.binary_search_by_key(&number, |kid| kid.0).ok()?,
+            _ => number as usize,
+        };
+        self.kid(at).map(|(_, by, id)| (by, id))
     }
 }
 
@@ -242,15 +279,9 @@ pub struct Loose {
 }
 
 impl Loose {
-    /// For a child of a number that would begin at a place, in a text that begins at its left or its right.
-    pub(crate) fn new(
-        step: u32,
-        id: BoxId,
-        style: &BoxStyle,
-        text: &TextStyle,
-        at: Point,
-    ) -> Loose {
-        let across = if text.is_rtl { Edge::End } else { Edge::Start };
+    /// For a child of a number that would begin at a place, its left or its right edge there.
+    pub(crate) fn new(step: u32, id: BoxId, style: &BoxStyle, is_rtl: bool, at: Point) -> Loose {
+        let across = if is_rtl { Edge::End } else { Edge::Start };
         Loose {
             way: Way::default().behind(step),
             id,
@@ -320,10 +351,24 @@ pub struct Away {
     pub fragment: FragmentId,
 }
 
+impl Away {
+    /// The same in another place.
+    pub(crate) fn moved(&self, by: Point) -> Away {
+        Away {
+            at: [self.at[0] + by[0], self.at[1] + by[1]],
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Parts {
     /// Each with its place. One that is out of the flow has none here: see `Fragment::away`.
     Blocks(Vec<(Point, Option<FragmentId>)>),
+    /// Those that a part of a box has of its children, each with its number.
+    Some(Vec<(u32, Point, Option<FragmentId>)>),
+    /// The parts of the box itself, one in each column.
+    Columns(Vec<(Point, FragmentId)>),
     Lines(Vec<Line>),
 }
 
@@ -335,25 +380,57 @@ pub struct Line {
     pub baseline: LayoutUnit,
     /// From where to where it is filled, before anything in it is moved by `position: relative`.
     pub span: [LayoutUnit; 2],
+    /// From where to where it goes without the spaces that hang behind its end, where there are any: nothing around it reaches out for
+    /// those.
+    pub shown: Option<[LayoutUnit; 2]>,
+    /// How its paragraph goes.
+    pub is_rtl: bool,
     pub pieces: Vec<Piece>,
 }
 
 /// What a line has of an item.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Piece {
     /// The item's number.
     pub item: u32,
     pub at: Point,
     pub size: Point,
     pub shows: Shows,
+    /// Of a text or a box its level: UAX #9. One that is odd goes from the right.
+    pub level: u8,
+}
+
+impl Piece {
+    pub fn is_rtl(&self) -> bool {
+        self.level & 1 == 1
+    }
+
+    /// Its place in the order of the text.
+    pub fn item_and_unit(&self) -> (u32, u32) {
+        match self.shows {
+            Shows::Text(start, _) => (self.item, start),
+            _ => (self.item, 0),
+        }
+    }
+
+    /// The units of the text that it shows.
+    pub fn units(&self) -> Units {
+        let Shows::Text(start, end) = self.shows else {
+            unreachable!("only a text has units");
+        };
+        Units {
+            range: start as usize..end as usize,
+            is_rtl: self.is_rtl(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shows {
     /// Units of the text from the one to before the other.
     Text(u32, u32),
-    /// A part of an inline box.
-    Inline,
+    /// A part of an inline box, and whether its left and its right edge are there.
+    Inline([bool; 2]),
     Box(FragmentId),
     /// One that is out of the flow would stand here.
     Away,

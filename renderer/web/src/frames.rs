@@ -357,7 +357,7 @@ fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
         if mem.get(r).realm == realm {
-            request::cancel(interpreter, mem, r);
+            request::orphans(interpreter, mem, r);
         }
     }
 }

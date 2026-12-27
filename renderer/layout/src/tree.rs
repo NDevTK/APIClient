@@ -11,6 +11,7 @@ mod fixup;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::fields::{self, Control, Field};
+use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
 use crate::lists;
@@ -61,6 +62,8 @@ pub enum Content {
     Table(Arc<Table>),
     /// The rows of a section, the cells of a row or the columns of a group.
     Part(Vec<BoxId>),
+    /// The strips of a multi-column container and what spans its columns, between them.
+    Columns(Vec<BoxId>),
     /// An inline formatting context: css-inline-3 §2.
     Lines(Arc<Inline>),
     Replaced(Natural),
@@ -94,7 +97,8 @@ impl Content {
             Content::Blocks(kids)
             | Content::Flex(kids)
             | Content::Grid(kids)
-            | Content::Part(kids) => Some(kids),
+            | Content::Part(kids)
+            | Content::Columns(kids) => Some(kids),
             Content::Table(table) => Some(&table.kids),
             Content::Lines(_) | Content::Replaced(_) | Content::Later(_) => None,
         }
@@ -555,17 +559,22 @@ pub struct Asking {
 
 impl Asking {
     /// Goes on. What there is of the faces of all texts, asked for at once so that they come together: behind `There::Comes` it begins
-    /// again.
+    /// again. Those of a text that was measured stay.
     pub fn step(
         &mut self,
         boxes: &Boxes,
-        contents: &Contents,
+        (contents, layouter): (&Contents, &Layouter),
         faces: &mut dyn Faces,
         work: &mut Work,
     ) -> Poll<There> {
         while let Some(id) = boxes.lines.get(self.at) {
             if work.is_done() {
                 return Poll::Pending;
+            }
+            if layouter.has_measured(*id) {
+                work.charge(1);
+                self.at += 1;
+                continue;
             }
             let node = contents.get(*id);
             let Content::Lines(inline) = &node.content else {
@@ -1574,6 +1583,9 @@ impl Builder {
                         }
                         (Content::Table(Arc::new(table)), filled.shown)
                     }
+                    false if filled.styled.own.columns.is_some() => {
+                        (Content::Columns(filled.kids), filled.shown)
+                    }
                     false if fixup::has_parts_alone(&filled.styled.own) => {
                         (Content::Part(filled.kids), filled.shown)
                     }
@@ -1589,6 +1601,7 @@ impl Builder {
                     Content::Lines(inline) => inline.items.len(),
                     Content::Blocks(kids)
                     | Content::Part(kids)
+                    | Content::Columns(kids)
                     | Content::Flex(kids)
                     | Content::Grid(kids) => kids.len(),
                     Content::Table(table) => table.kids.len(),
@@ -1742,6 +1755,7 @@ impl Builder {
             && filled.kids.is_empty()
             && !filled.is_of_items
             && !fixup::has_parts_alone(&filled.styled.own)
+            && filled.styled.own.columns.is_none()
             && filled.run.is_lines();
         let run = match is_all {
             true => std::mem::take(&mut filled.run.of),

@@ -6,6 +6,7 @@
 use crate::machine::Machine;
 use crate::matching;
 use crate::measure::{self, Measure};
+use crate::number;
 use crate::object::tag;
 use crate::operate::{self, Fault, Kind};
 use crate::realm::Realm;
@@ -138,7 +139,8 @@ pub enum Question {
 const JSON: u32 = COMPARES.len() as u32 + 1;
 const IS: u32 = JSON + 1;
 const WORD: u32 = IS + SORTS.len() as u32;
-const MATCH: u32 = WORD + 1;
+const SAID: u32 = WORD + 1;
+const MATCH: u32 = SAID + 1;
 
 /// The comparisons in the order of their numbers.
 const COMPARES: [Compare; 8] = [
@@ -314,6 +316,12 @@ pub fn sort(mem: &Mem, v: Value) -> Option<Sort> {
     }
 }
 
+/// Whether an operator on the value gives a number for sure: it is of a primitive sort, or a source, which holds a text or null.
+pub fn is_no_bigint(mem: &Mem, v: Value) -> bool {
+    let is_source = as_unknown(v).is_some_and(|r| mem.get(r).source().is_some());
+    is_source || sort(mem, v).is_some()
+}
+
 /// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself. One that need not be a text is not its own text:
 /// the path may still settle it to be something else, and a text that was made of it before stays one.
 pub fn of_text(mem: &Mem, v: Value) -> Value {
@@ -470,7 +478,7 @@ pub fn holds(mem: &Mem, v: Value) -> Holds {
 
 /// The question to ask for `question`, and whether its answer is the other one: where it is about a true or false that is
 /// itself an answer, the question behind that.
-pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
+pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) {
     if let Some(behind) = measure::behind(mem, question) {
         return behind;
     }
@@ -483,6 +491,9 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
                 _ => return (question, false),
             };
             if let Some(question) = of_word(mem, a, b).or_else(|| of_word(mem, b, a)) {
+                return (question, unequal);
+            }
+            if let Some(question) = of_number(store, mem, a, b) {
                 return (question, unequal);
             }
             match (known(mem, a), known(mem, b)) {
@@ -507,7 +518,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
         0 => Question::Truth(asked.a),
         JSON => Question::Json(asked.a),
         IS..WORD => Question::Is(asked.a, SORTS[(asked.how - IS) as usize]),
-        WORD => return (question, false),
+        WORD | SAID => return (question, false),
         MATCH.. => {
             let at = asked.b.as_int().expect("a match begins at a unit");
             Question::Match(asked.how - MATCH, asked.a, at as u32)
@@ -524,6 +535,47 @@ fn of_word(mem: &Mem, word: Value, with: Value) -> Option<Question> {
     let asked = mem.get(mem.get(as_unknown(word)?).asked.some()?);
     let sort = Sort::of_word(Name(known(mem, with)?.as_name()?))?;
     (asked.how == WORD).then_some(Question::Is(asked.a, sort))
+}
+
+/// The unknown number that a text was made of by ToString, if it was.
+pub fn number_of(mem: &Mem, text: Value) -> Option<Value> {
+    let asked = mem.get(mem.get(as_unknown(text)?).asked.some()?);
+    (asked.how == SAID).then_some(asked.a)
+}
+
+/// Says of a text that it is what ToString gives for an unknown number, so that a comparison with it asks for the number.
+pub fn is_said_of(mem: &mut Mem, text: Value, number: Value) {
+    if let Some(r) = as_unknown(text) {
+        let (asked, new) = mem.make::<Asked>(0);
+        (new.how, new.a, new.b) = (SAID, number, Value::HOLE);
+        mem.edit(r).asked = asked;
+    }
+}
+
+/// The number that a text says as ToString does, or none.
+pub fn canonical(store: &Store, mem: &Mem, text: Value) -> Option<f64> {
+    let number = number::of_text(store, mem, text);
+    let is_said = number::text(number) == text::whole(store, mem, text).to_string();
+    is_said.then_some(number)
+}
+
+/// What it asks to compare the text of an unknown number with another text: the numbers are the same, or never are.
+fn of_number(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<Question> {
+    let equal = |a, b| Question::Compare(Compare::StrictEqual, a, b);
+    let (number, other) = match (number_of(mem, a), number_of(mem, b)) {
+        (Some(a), Some(b)) if a == b => return Some(equal(Value::NULL, Value::NULL)),
+        (Some(a), Some(b)) => return Some(equal(a, b)),
+        (Some(number), None) => (number, b),
+        (None, Some(number)) => (number, a),
+        (None, None) => return None,
+    };
+    let other = known(mem, other).filter(|v| text::is_text(*v))?;
+    match canonical(store, mem, other) {
+        // No comparison finds NaN.
+        Some(other) if other.is_nan() => None,
+        Some(other) => Some(equal(number, Value::number(other))),
+        None => Some(equal(Value::NULL, Value::UNDEFINED)),
+    }
 }
 
 /// ECMAScript §13.5.3 The typeof Operator of a value that is unknown.
@@ -575,7 +627,7 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
         _ => {}
     }
     // What was asked and kept is the question behind it.
-    let (question, negated) = behind(mem, question);
+    let (question, negated) = behind(store, mem, question);
     let answer = match question.map(|v| known(mem, v)) {
         Some(known) => known.of_known(store, mem).unwrap_or(false),
         None => settled(mem, question)?,
@@ -587,7 +639,7 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
 /// unknown that remembers the question.
 #[track_caller]
 pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -> Value {
-    let (question, turned) = behind(mem, question);
+    let (question, turned) = behind(store, mem, question);
     let negated = negated != turned;
     if let Some(answer) = fixed(store, mem, question) {
         return Value::boolean(answer != negated);
@@ -620,7 +672,7 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
 #[track_caller]
 #[inline(never)]
 pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
-    let (question, negated) = behind(mem, question);
+    let (question, negated) = behind(store, mem, question);
     if let Some(answer) = fixed(store, mem, question) {
         return Some(answer != negated);
     }

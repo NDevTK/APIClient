@@ -727,6 +727,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 };
                 let (from, key) = (s.at(A), Key::from_kept(key));
                 let name = key.value(s.mem);
+                let name = unknown::known(s.mem, name).unwrap_or(name);
                 match now(s.interpreter, s.mem, names, name) {
                     Now::Is(made) => {
                         s.set(NEXT, made);

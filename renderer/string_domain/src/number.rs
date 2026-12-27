@@ -8,6 +8,7 @@
 
 use crate::test::State;
 use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 /// Every decimal of so many digits has a double of its own (IEEE 754 binary64).
 const DIGITS: u32 = 15;
@@ -20,6 +21,14 @@ pub struct Interval {
     /// Whether the ends belong to it.
     pub low_in: bool,
     pub high_in: bool,
+}
+
+impl Hash for Interval {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // The two zeros are equal.
+        let bits = |end: f64| (end + 0.0).to_bits();
+        (bits(self.low), bits(self.high), self.low_in, self.high_in).hash(state);
+    }
 }
 
 /// The digits of a finite bound's magnitude: before the point, without leading zeros, and behind it.

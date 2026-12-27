@@ -7,7 +7,7 @@
 
 use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
-use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
+use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
@@ -17,7 +17,7 @@ use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
-use crate::trail::Trail;
+use crate::trail::{self, Trail};
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
@@ -27,8 +27,8 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
-use renderer_page::source::source as source_of;
-use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Visit};
+use renderer_page::source::{Class, source as source_of};
+use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -172,11 +172,20 @@ pub(crate) struct Seek {
     /// What the plan's source holds, with the parts that were found.
     held: Text,
     /// What is sought where the plan's text is not found, the last first.
-    otherwise: Vec<Plan>,
+    otherwise: Otherwise,
     /// The path that goes back, and the arm whose answers are sought.
     of: Rc<Way>,
     arm: Rc<Way>,
     aim: Aim,
+}
+
+/// What is left to be sought for a fact: plans for one of its sources, the last first, and the sources that none was made for yet. A text
+/// that is made of all of a reply has thousands.
+#[derive(Default)]
+struct Otherwise {
+    plans: Vec<Plan>,
+    sources: Vec<Name>,
+    last: Option<Fact>,
 }
 
 pub(crate) enum Item {
@@ -271,8 +280,19 @@ const ACTS: [&str; 34] = [
     "wheel",
 ];
 
+/// How many steps along the trails of paths each unit of work pays for, and how many are free.
+const STEPS: u64 = 8;
+const FREE_STEPS: u64 = 100_000;
+
 /// How many turns the visit has for one of all other paths until its page stands: docs/scheduler-policy.md.
 const BEFORE_IT_STANDS: u32 = 15;
+
+/// The wall between a page that is apart and who opens it.
+///
+/// Residual. Not covered: a page that has it in a frame, where the policy does not count. The next diff builds: a run of the page as a frame
+/// of the attacker's, with the cookies and the storage of a third party, where its headers let it be one. Absence shows as: this text
+/// beside a page that another site can frame.
+const APART: &str = "Cross-Origin-Opener-Policy keeps from another site that opens the page, and none was tried that has it in a frame";
 
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
@@ -305,6 +325,12 @@ pub enum Did {
     /// In its document.
     Here(Noted),
     Left(Left),
+    /// With the socket of the request of this number: a message, or a reason, of these bytes.
+    Says {
+        number: u32,
+        says: Says,
+        bytes: Vec<u8>,
+    },
 }
 
 /// What came of the other answers.
@@ -362,8 +388,14 @@ pub struct Explorer<'s> {
     /// Whether somebody could do something on the visit's page once it was loaded.
     pub(crate) has_stood: bool,
     spent: u64,
+    /// The work of all turns, and how far trails were walked in them.
+    worked: u64,
+    walked: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
+    /// See `Visit::is_apart`, and whether the page reads the name of its window.
+    pub(crate) is_apart: bool,
+    reads_name: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
@@ -374,6 +406,8 @@ pub struct Explorer<'s> {
     pub(crate) reached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
+    /// How often something came.
+    heard: u32,
     pub ended: Vec<End>,
     pub counts: Counts,
     /// How many functions of the page some path called.
@@ -461,13 +495,18 @@ impl<'s> Explorer<'s> {
             brought: 0,
             has_stood: false,
             spent: 0,
+            worked: 0,
+            walked: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
+            is_apart: visit.is_apart,
+            reads_name: false,
             has_posted: false,
             has_clicked: false,
             unreached: BTreeSet::new(),
             reached: BTreeSet::new(),
             outside: Vec::new(),
+            heard: 0,
             ended: Vec::new(),
             counts: Counts::default(),
             called: 0,
@@ -504,6 +543,7 @@ impl<'s> Explorer<'s> {
     /// are any.
     pub fn hears(&mut self) -> bool {
         self.picture_hears();
+        self.heard = self.heard.wrapping_add(1);
         let waiting = std::mem::take(&mut self.outside);
         let is_heard = !waiting.is_empty();
         for path in waiting {
@@ -525,6 +565,7 @@ impl<'s> Explorer<'s> {
             let kind = self.store.text(*kind).to_string();
             let waits = |what| format!("{what} had no turn yet, and the page hears it");
             match &kind[..] {
+                "message" if self.is_apart => Some(format!("{APART}: a message to the page")),
                 "message" => (!self.has_posted).then(|| waits("a message of another page")),
                 kind if CLICKS.contains(&kind) => {
                     (!self.has_clicked).then(|| waits("a click of the person"))
@@ -536,7 +577,9 @@ impl<'s> Explorer<'s> {
                 }),
             }
         });
-        let events: BTreeSet<String> = events.collect();
+        let name = (self.is_apart && self.reads_name)
+            .then(|| format!("{APART}: the name of the page's window"));
+        let events: BTreeSet<String> = events.chain(name).collect();
         let unreached = self.unreached.difference(&self.reached).map(|on| {
             format!("a click does something at {on}, and neither a pointer nor the keys come to it")
         });
@@ -622,6 +665,7 @@ impl<'s> Explorer<'s> {
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         self.spent = work.charged();
+        self.checks_walks();
         if !self.had_visit {
             self.queue.charge(self.price());
         }
@@ -640,6 +684,19 @@ impl<'s> Explorer<'s> {
             (None, Some(seek)) => Waits::Again(seek.aim.led),
             (None, None) => Waits::Nothing,
         }
+    }
+
+    /// What is done at each question of a path walks none of its trails, or the path does the square of its length. Walks of a whole
+    /// path are for where one begins, ends or is told of, and each unit of work pays for some steps of these.
+    fn checks_walks(&mut self) {
+        self.worked += self.spent;
+        self.walked += trail::walked();
+        debug_assert!(
+            self.walked <= FREE_STEPS + STEPS * self.worked,
+            "paths were walked {} steps in {} units of work: something goes through all of a path at each question",
+            self.walked,
+            self.worked
+        );
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
@@ -669,7 +726,7 @@ impl<'s> Explorer<'s> {
             aim,
             ..
         } = &mut *seek;
-        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim));
+        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim, work));
         match search.step(work) {
             // The arm does not wait for its text: it goes on without an example, and once more if one is found.
             Answer::More => {
@@ -703,7 +760,10 @@ impl<'s> Explorer<'s> {
             }
             Answer::None | Answer::Unproven => {}
         }
-        match seek.otherwise.pop() {
+        let next = seek.otherwise.sources.last();
+        let next = next.and_then(|of| seek.arm.source(*of));
+        work.charge(next.map_or(0, |of| of.facts.len().into()));
+        match self.next_plan(&mut seek.otherwise, &seek.arm) {
             // Behind a text that led astray there may be none, and another beside it.
             None if !seek.aim.led.is_multiple_of(2) && seek.aim.first.is_some() => {
                 let first = seek.aim.first.take().expect("just seen");
@@ -748,7 +808,7 @@ impl<'s> Explorer<'s> {
             search: None,
             plan,
             held,
-            otherwise: Vec::new(),
+            otherwise: Otherwise::default(),
             of,
             arm,
             aim,
@@ -825,7 +885,8 @@ impl<'s> Explorer<'s> {
         way.reads(Source {
             held,
             facts: self.texts(source),
-            asked: 0,
+            asked: RefCell::default(),
+            digest: 0,
             read,
             ..known.clone()
         });
@@ -869,6 +930,7 @@ impl<'s> Explorer<'s> {
         let mut here = self.stand(stand, u32::MAX, Trail::default(), None);
         let mut work = Work::new(1 << 16);
         let comes = loop {
+            self.rests_where_due(&here);
             match self.pages.run(&mut self.world, &mut work) {
                 Rest::Full | Rest::Script(Script::Full) => {
                     self.world.collect();
@@ -935,6 +997,11 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
+                Rest::Between => {
+                    if self.acts(&mut here, false) == Next::Lost {
+                        break false;
+                    }
+                }
                 Rest::Done if self.acts(&mut here, true) == Next::Done => {}
                 _ => break false,
             }
@@ -971,6 +1038,7 @@ impl<'s> Explorer<'s> {
             aim,
             rank: Rank::default(),
             brings: false,
+            looked: 0,
         }
     }
 
@@ -1007,6 +1075,7 @@ impl<'s> Explorer<'s> {
             aim,
             mut rank,
             brings,
+            ..
         } = here;
         rank.brought = brings;
         // One that is led to an arm is there for that until it came.
@@ -1074,6 +1143,7 @@ impl<'s> Explorer<'s> {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             self.pages.frame = is_visit && self.shows_more(here.way.work);
+            self.rests_between(&here);
             let rest = self.pages.run(&mut self.world, work);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
@@ -1106,6 +1176,10 @@ impl<'s> Explorer<'s> {
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                     self.assumes(&mut here);
                     let root = self.leave();
+                    // It rested since it saw what it needs, which may have come by now: it looks once more before it waits.
+                    if std::mem::replace(&mut here.way.heard, self.heard) != self.heard {
+                        return self.queues(Self::rested(root, here, work));
+                    }
                     return self.outside.push(*Self::rested(root, here, work));
                 }
                 Rest::Script(Script::Missing(code)) => {
@@ -1205,6 +1279,14 @@ impl<'s> Explorer<'s> {
                     here.way.stood += 1;
                 }
                 Rest::Frame => self.visit_shows(here.way.work),
+                Rest::Between => match self.acts(&mut here, false) {
+                    Next::Done => {}
+                    Next::Lost => return self.loses(here),
+                    Next::Nothing => {
+                        here.looked = self.pages.begun(&self.world) + 1;
+                        self.invites(&mut here, Stands::Between);
+                    }
+                },
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
@@ -1279,7 +1361,7 @@ impl<'s> Explorer<'s> {
         let stands = if is_over {
             Stands::Over
         } else {
-            Stands::Awaits
+            Stands::Between
         };
         self.invites(&mut here, stands);
         if is_over {
@@ -1343,17 +1425,29 @@ impl<'s> Explorer<'s> {
             None => text::whole(self.store, &self.world.mem, example),
         };
         let visit = text::whole(self.store, &self.world.mem, example);
-        let class = source_of(&self.store.text(source).to_string()).class;
+        let class = self.class_of(source);
         here.way.reads(Source {
             name: source,
             held,
             visit,
             class,
             facts: self.texts(source),
-            asked: 0,
+            asked: RefCell::default(),
+            digest: 0,
             read,
             within: None,
         });
+    }
+
+    /// Whether the attacker sets the source, who has no hold on the window of a page that is apart.
+    fn class_of(&mut self, source: Name) -> Class {
+        let name = self.store.text(source).to_string();
+        let is_name = name == "window.name";
+        self.reads_name |= is_name;
+        match self.is_apart && is_name {
+            true => Class::Other,
+            false => source_of(&name).class,
+        }
     }
 
     /// The program of the pattern that all texts of a source match, if not every text is one.
@@ -1394,7 +1488,7 @@ impl<'s> Explorer<'s> {
             yes: true,
             given: false,
             holds: Holds::ForEvery,
-            steps: vec![Step::Of(source)],
+            steps: [Step::Of(source)].into(),
             number: None,
             pattern: None,
             held: Vec::new(),
@@ -1448,7 +1542,8 @@ impl<'s> Explorer<'s> {
         if here.others.get(number).is_some_and(|other| *other != place) {
             here.from = here.from.min(number);
         }
-        let fact = |yes| match said(self.store, &self.world.mem, question, yes) {
+        let mut outside = Outside::default();
+        let mut fact = |yes| match said(self.store, &self.world.mem, question, yes, &mut outside) {
             Said::Fact(fact) => Some(Learned::Text(fact)),
             Said::Value(wanted) => Some(Learned::Value(wanted)),
             Said::Nothing | Said::Untold => None,
@@ -1464,6 +1559,12 @@ impl<'s> Explorer<'s> {
         }
         let answer = likely.unwrap_or(true);
         let (mine, other) = (fact(answer), fact(!answer));
+        // The first plan of the other side asks it.
+        if let Some(Learned::Text(fact)) = &other
+            && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))
+        {
+            source.asked(&here.way.sources);
+        }
         // Both are about the same values.
         for held in other.iter().flat_map(Learned::held) {
             here.way.know(held);
@@ -1562,6 +1663,19 @@ impl<'s> Explorer<'s> {
         }
     }
 
+    fn next_plan(&self, left: &mut Otherwise, arm: &Way) -> Option<Plan> {
+        loop {
+            if let Some(plan) = left.plans.pop() {
+                return Some(plan);
+            }
+            let source = left.sources.pop()?;
+            let last = left.last.as_ref().expect("the sources are of a fact");
+            let plans = Plan::of(last, source, &arm.sources).into_iter();
+            left.plans = plans.flat_map(|plan| self.wished(plan)).collect();
+            left.plans.reverse();
+        }
+    }
+
     /// Seeks a text that leads the path `from` to the arm `way`, whose last fact this is, or lets the arm run with its answer
     /// given.
     pub(crate) fn seek(
@@ -1580,18 +1694,18 @@ impl<'s> Explorer<'s> {
             Some(Learned::Text(last)) => Some(last),
             None => None,
         };
-        let plans = last.map(|last| Plan::all(last, &way.sources));
-        let mut otherwise = plans.unwrap_or_default();
+        let mut sources = last.map(Fact::each_source).unwrap_or_default();
         if aim.attack.is_some() || aim.fills.is_some() {
             let is_set = |of: &Source| of.class.is_attackers();
-            otherwise.retain(|plan| from.source(plan.source).is_some_and(is_set));
+            sources.retain(|source| from.source(*source).is_some_and(is_set));
         }
-        let mut otherwise: Vec<Plan> = otherwise
-            .into_iter()
-            .flat_map(|plan| self.wished(plan))
-            .collect();
-        otherwise.reverse();
-        let Some(plan) = otherwise.pop() else {
+        sources.reverse();
+        let mut otherwise = Otherwise {
+            plans: Vec::new(),
+            sources,
+            last: last.cloned(),
+        };
+        let Some(plan) = self.next_plan(&mut otherwise, way) else {
             self.give(&mut aim);
             return;
         };
@@ -1648,11 +1762,14 @@ fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
     }))
 }
 
-fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
-    let search = Search::new(
-        Alphabet::any(),
-        plan.questions(held, &arm.sources, &aim.tried),
-    );
+/// How many units of a text are copied for one unit of work.
+const COPIED: usize = 64;
+
+fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim, work: &mut Work) -> Search {
+    let questions = plan.questions(held, &arm.sources, &aim.tried);
+    // Each has the text once.
+    work.charge((questions.len() * (1 + held.len() / COPIED)) as u64);
+    let search = Search::new(Alphabet::any(), questions);
     match &aim.attack {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,
@@ -1681,6 +1798,8 @@ pub(crate) struct Here {
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
     pub(crate) brings: bool,
+    /// How many tasks have to have begun until it is looked at again whether somebody may do something.
+    pub(crate) looked: u32,
 }
 
 impl Here {

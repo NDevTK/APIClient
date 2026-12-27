@@ -96,6 +96,8 @@ fn stand_in(mode: &str) -> ! {
                         panic!("the broker's rows make no tunnel")
                     }
                     ToProcess::Cancel { .. } => panic!("the broker's rows give up no send"),
+                    ToProcess::Taken { .. } => panic!("the broker's rows have no body streamed"),
+                    ToProcess::Socket { .. } => panic!("the broker's rows open no WebSocket"),
                     ToProcess::Resolved { job } => assert_eq!(job, 1, "the job that asked"),
                     ToProcess::Connected { job, socket } => {
                         assert_eq!(job, 1, "the job that asked");
@@ -215,7 +217,7 @@ fn stand_in(mode: &str) -> ! {
                         name: b"x-chunks".to_vec(),
                         value: chunks.to_string().into_bytes(),
                     }],
-                    trailers: vec![],
+                    status_text: vec![],
                     body,
                 };
                 chunks = 0;
@@ -276,9 +278,12 @@ fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
         c.set_nonblocking(false).expect("a blocking connection");
         c.set_read_timeout(Some(Duration::from_secs(5)))
             .expect("a read timeout");
-        c.take(4)
-            .read_to_end(&mut read)
-            .expect("the stand-in's bytes");
+        // One that the zone made for nobody may still stand, and says nothing.
+        match c.take(4).read_to_end(&mut read) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            r => drop(r.expect("the stand-in's bytes")),
+        }
     }
     (done.into_iter().next().expect("one answer").1, read)
 }

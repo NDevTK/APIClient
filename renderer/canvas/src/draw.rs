@@ -140,6 +140,7 @@ impl Drawing {
             opacity: 1.0,
             begins_below: false,
             is_light: false,
+            filters: None,
             mode: look.mode,
             clip: look.clip,
         });

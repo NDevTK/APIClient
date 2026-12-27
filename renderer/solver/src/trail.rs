@@ -1,5 +1,6 @@
 //! What a path gathers as it goes on. A fork's two sides share what both have.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// A list that grows at its end, the last first.
@@ -15,6 +16,15 @@ struct Node<T> {
     far: Trail<T>,
     /// How many stand before it.
     at: u32,
+}
+
+thread_local! {
+    static WALKED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many steps the trails of this thread were walked since this was asked last, in a build with checks.
+pub(crate) fn walked() -> u64 {
+    WALKED.take()
 }
 
 impl<T> Default for Trail<T> {
@@ -77,6 +87,9 @@ impl<T> Trail<T> {
         let mut at = self;
         std::iter::from_fn(move || {
             let node = at.0.as_deref()?;
+            if cfg!(debug_assertions) {
+                WALKED.set(WALKED.get() + 1);
+            }
             at = &node.before;
             Some(&node.value)
         })

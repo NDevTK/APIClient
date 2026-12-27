@@ -1,6 +1,7 @@
 //! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
+use crate::columns::style::{Breaks, ColumnStyle};
 use crate::counters::{self, Says};
 use crate::features;
 use crate::fragment::{Extent, Point};
@@ -317,6 +318,9 @@ pub struct BoxStyle {
     pub grid: Option<Arc<Grid>>,
     /// Of a table and its parts.
     pub table: Option<Arc<TableStyle>>,
+    /// Of a multi-column container.
+    pub columns: Option<Arc<ColumnStyle>>,
+    pub breaks: Breaks,
     pub item: ItemStyle,
 }
 
@@ -455,7 +459,7 @@ pub enum LineHeight {
     Of(LayoutUnit),
 }
 
-/// What a text is laid out by, all of it inherited.
+/// What a text is laid out by, nearly all of it inherited.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TextStyle {
     pub font: Font,
@@ -467,12 +471,16 @@ pub struct TextStyle {
     pub align: TextAlign,
     pub indent: Length,
     pub is_rtl: bool,
+    /// `unicode-bidi`, which is that of the box alone and not inherited.
+    pub bidi: &'static str,
     pub tab_size: LineHeight,
     pub transform: Vec<&'static str>,
     pub word_break: &'static str,
     /// `overflow-wrap`: `normal`, `break-word` or `anywhere`.
     pub overflow_wrap: &'static str,
     pub line_break: &'static str,
+    /// css-break-3 §3.3 `orphans` and `widows`.
+    pub kept: [u32; 2],
 }
 
 /// What a face is chosen by, and its size in pixels.
@@ -606,6 +614,10 @@ impl Styles {
         }
         let mut own = BoxStyle::of(style);
         own.table_part(style);
+        // css-multicol-1 §2: a block container, which begins a formatting context then.
+        if matches!(own.inner, Inner::Flow | Inner::FlowRoot) && own.outer != Outer::None {
+            own.columns = ColumnStyle::of(style).map(Arc::new);
+        }
         own.holds = Holds::of(store, style);
         own.grid = (own.inner == Inner::Grid).then(|| Arc::new(Grid::of(store, style)));
         let lines = crate::grid::style::lines(store, style);
@@ -762,11 +774,19 @@ pub fn shows(style: &Style) -> bool {
     !is_plain || !is_clear || opacity < 1.0 || !defaults.into_iter().all(is_default)
 }
 
-/// Whether an inline box that stands in another asks for one of that: it stands off its baseline, or has another size of letters.
+/// Whether an inline box that stands in another asks for one of that: it stands off its baseline, has another size of letters or a
+/// margin.
 pub fn asks_around(style: &Style, around: &Style) -> bool {
     let of = |name: &str| (style.named(name), around.named(name));
     let is_same = |name: &str| of(name).0 == of(name).1;
+    let has_margin = |side: &str| {
+        let margin = style.named(&format!("margin-{side}")).number();
+        margin.is_none_or(|(margin, _)| margin != 0.0)
+    };
     vertical_align(style.named("vertical-align")) != VerticalAlign::Baseline
+        || ["top", "right", "bottom", "left"]
+            .into_iter()
+            .any(has_margin)
         || !is_same("font-size")
         || !is_same("font-family")
 }
@@ -840,6 +860,8 @@ impl BoxStyle {
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
             table: None,
+            columns: None,
+            breaks: Breaks::of(style),
             item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
             source: match word(style, "baseline-source") {
@@ -913,6 +935,14 @@ impl BoxStyle {
         }
     }
 
+    /// The anonymous box around what flows through the columns of a container: css-multicol-1 §2 "column box", all of them in one.
+    pub fn strip() -> BoxStyle {
+        BoxStyle {
+            inner: Inner::FlowRoot,
+            ..BoxStyle::anonymous()
+        }
+    }
+
     pub fn part(&self) -> Option<Part> {
         match self.inner {
             Inner::Part(part) => Some(part),
@@ -953,6 +983,8 @@ impl BoxStyle {
             flex: None,
             grid: None,
             table: None,
+            columns: None,
+            breaks: Breaks::default(),
             item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
             source: Some(1),
@@ -1240,9 +1272,12 @@ impl TextStyle {
             is_rtl: word(style, "direction") == "rtl",
             tab_size: height("tab-size"),
             transform: words(style.named("text-transform")),
+            bidi: word(style, "unicode-bidi").trim_start_matches("-webkit-"),
             word_break: word(style, "word-break"),
             overflow_wrap: word(style, "overflow-wrap"),
             line_break: word(style, "line-break"),
+            kept: ["orphans", "widows"]
+                .map(|name| number(name).map_or(2, |(lines, _)| lines as u32)),
         }
     }
 }

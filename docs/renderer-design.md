@@ -222,7 +222,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Family | To the renderer | To the host |
 |---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
-| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, and the request of the style sheet that names it; `AskHeader`, `AskBytes`; `Cancel` |
+| Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, and the request of the style sheet that names it; `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
@@ -416,6 +416,10 @@ a point, is charged by the question.
   world find it again. A size that was tried last need not be the one that stayed: at the end each container is looked at from the
   outer ones in, and where the two differ its content is made for the one it has. That ends, because the size does not come from
   what is in it. A scroll bar is the one way it could: one that came in a layout stays until that layout is done.
+- **Columns.** What flows through columns is laid out once as one strip, as if they stood below each other: each box is asked with how
+  high a column is and how far down in one it begins, so what has no room goes to the next, and a balanced row is asked again with
+  higher columns until all have room. The strip is then cut: each column has a fragment of every box that is in it, and a box that
+  lies in one column as a whole keeps the one that it had.
 - **Lengths** are whole numbers of 1/64 of a pixel, as in Chrome, since `getBoundingClientRect` shows them. Rounding is Chrome's,
   measured at each algorithm.
 - **Layout is a step machine** like a parser: a box deeper in is a frame of the world's stack, and it rests where a style asks for

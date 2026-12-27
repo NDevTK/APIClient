@@ -1,9 +1,11 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
 use crate::requests::{Asked, Asking};
+use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, LAYERS, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step};
+use apiclient_messages::streams::Comes;
 use apiclient_messages::{
     Destination, Document, End, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -86,6 +88,10 @@ pub struct Conversation {
     open: HashMap<Request, Open>,
     /// Those whose documents its frames show from other renderers, by the documents that asked.
     far: HashMap<Request, Document>,
+    /// The sockets that it asked for.
+    sockets: HashMap<Request, Socket>,
+    /// The answers that come in pieces, each with how many of its bytes were told and not taken.
+    streams: HashMap<Request, (Document, usize)>,
     /// The number of its last question about fonts, those that have no answer yet, and the files it was given and has not asked for.
     last_ask: u32,
     asks: HashSet<u32>,
@@ -135,6 +141,9 @@ impl Conversation {
             }
             ToRenderer::Ended { request, end, .. } => {
                 let open = self.open.remove(request).expect("it has its answer");
+                if let Some(socket) = self.sockets.get_mut(request) {
+                    socket.ends();
+                }
                 match (end, open.comes) {
                     (End::Whole, Some(document)) => {
                         let page = self.page(open.document);
@@ -150,6 +159,30 @@ impl Conversation {
             }
             // It may be gone by what the renderer said meanwhile.
             ToRenderer::FrameLoaded { .. } => return,
+            ToRenderer::Socket { request, hears, .. } => {
+                self.open.remove(request);
+                let socket = self.sockets.get_mut(request);
+                socket.expect("it was asked for").say(hears);
+                return;
+            }
+            ToRenderer::Stream { request, comes, .. } => {
+                let last = self.streams.get_mut(request);
+                match comes {
+                    Comes::Head => {
+                        let open = self.open.remove(request).expect("it has its answer");
+                        self.streams.insert(*request, (open.document, 0));
+                    }
+                    Comes::Bytes { bytes } => {
+                        last.expect("its head was told").1 += bytes.len();
+                    }
+                    Comes::Ends { .. } => {
+                        let had_head = self.streams.remove(request).is_some();
+                        let was_open = self.open.remove(request).is_some();
+                        assert!(had_head != was_open, "{message:?}");
+                    }
+                }
+                return;
+            }
             ToRenderer::Face { ask, font } => {
                 assert!(self.asks.remove(ask), "the question {ask} has its answer");
                 if let Some(font) = font {
@@ -247,6 +280,9 @@ impl Conversation {
             ToHost::AskBytes { .. }
             | ToHost::Resting { .. }
             | ToHost::Drawn { .. }
+            | ToHost::Socket { .. }
+            | ToHost::Cancel { .. }
+            | ToHost::Taken { .. }
             | ToHost::FrameGone { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
@@ -288,6 +324,9 @@ impl Conversation {
                         return Err(Broken::Request(request));
                     }
                     self.last = request;
+                    if *destination == Destination::Socket {
+                        self.sockets.insert(request, Socket::new(document));
+                    }
                     let open = Open {
                         document,
                         is_frames,
@@ -324,6 +363,38 @@ impl Conversation {
                     if self.far.remove(&request) != Some(document) {
                         return Err(Broken::Request(request));
                     }
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                // At rest as well: a message that waited for room goes on.
+                ToHost::Socket { request, ref says } => {
+                    let of = self.sockets.get(&request).map(Socket::document);
+                    self.judge_paths(of.ok_or(Broken::Request(request))?, Paths::Visit)?;
+                    let socket = self.sockets.get_mut(&request).expect("just seen");
+                    let is_heard = socket.hear(says).ok_or(Broken::Request(request))?;
+                    return Ok(is_heard.then(|| Heard::Said(Box::new(message))));
+                }
+                // What it says of one that has its last word crossed that.
+                ToHost::Cancel { request } => {
+                    if request > self.last || self.sockets.contains_key(&request) {
+                        return Err(Broken::Request(request));
+                    }
+                    let open = self.open.get(&request).map(|open| open.document);
+                    let stream = || self.streams.get(&request).map(|(document, _)| *document);
+                    let Some(document) = open.or_else(stream) else {
+                        return Ok(None);
+                    };
+                    self.judge_paths(document, Paths::Visit)?;
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                ToHost::Taken { request, bytes } => {
+                    let Some((document, untaken)) = self.streams.get_mut(&request) else {
+                        let was = request <= self.last && !self.open.contains_key(&request);
+                        return was.then_some(None).ok_or(Broken::Request(request));
+                    };
+                    let left = untaken.checked_sub(bytes as usize);
+                    *untaken = left.ok_or(Broken::Request(request))?;
+                    let document = *document;
+                    self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
@@ -446,6 +517,8 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::picture::Area;
+    use apiclient_messages::sockets::{Hears, Says};
+    use apiclient_messages::streams::Ends;
     use apiclient_messages::{
         Bytes, Cache, Credentials, Destination, End, FrameOf, List, Mode, On, Redirect, Str, Waits,
         Way,
@@ -618,6 +691,7 @@ mod tests {
             at: 0,
             inputs: 0,
             memory: 0,
+            done: 0,
         }
     }
 
@@ -704,6 +778,140 @@ mod tests {
         assert_eq!(conversation.hear(&said(4)).1, Err(Broken::Frame(4)));
     }
 
+    /// What is told of an answer in pieces is taken once, and one that its page gives up may have ended meanwhile.
+    #[test]
+    fn an_answer_in_pieces_is_taken_and_given_up() {
+        let request = Request(1);
+        let begun = || {
+            let mut conversation = conversation();
+            let asked = conversation.hear(&frame(&ask(1, 1, 0, None)));
+            assert_eq!((asked.0.len(), asked.1), (1, Ok(())));
+            for comes in [
+                Comes::Head,
+                Comes::Bytes {
+                    bytes: Bytes::new(vec![0; 10]).unwrap(),
+                },
+            ] {
+                conversation.say(&ToRenderer::Stream {
+                    request,
+                    took: 0,
+                    comes,
+                });
+            }
+            conversation
+        };
+        let taken = |bytes| frame(&ToHost::Taken { request, bytes });
+        let wrong = Err(Broken::Request(request));
+        let mut stream = begun();
+        assert_eq!(stream.hear(&taken(4)).0.len(), 1);
+        assert_eq!(stream.hear(&taken(7)).1, wrong);
+        let mut stream = begun();
+        let cancel = frame(&ToHost::Cancel { request });
+        assert_eq!(stream.hear(&cancel).0.len(), 1);
+        stream.say(&ToRenderer::Stream {
+            request,
+            took: 0,
+            comes: Comes::Ends { how: Ends::Failed },
+        });
+        assert_eq!(
+            stream.hear(&[cancel, taken(6)].concat()),
+            (Vec::new(), Ok(()))
+        );
+        let request = Request(2);
+        let cancel = frame(&ToHost::Cancel { request });
+        assert_eq!(stream.hear(&cancel).1, Err(Broken::Request(request)));
+    }
+
+    /// A page has room for its messages, says nothing to a socket that is not open, and is let speak to one that ended meanwhile.
+    #[test]
+    fn a_socket_is_spoken_on_within_its_room() {
+        let opens = |document| match ask(document, document, 0, None) {
+            ToHost::Ask {
+                document,
+                request,
+                way,
+                at,
+                method,
+                address,
+                credentials,
+                cache,
+                redirect,
+                sheet,
+                is_prefetch,
+                frame,
+                integrity,
+                headers,
+                bytes,
+                ..
+            } => ToHost::Ask {
+                document,
+                request,
+                way,
+                at,
+                method,
+                address,
+                mode: Mode::WebSocket,
+                credentials,
+                cache,
+                redirect,
+                destination: Destination::Socket,
+                sheet,
+                is_prefetch,
+                frame,
+                integrity,
+                headers,
+                bytes,
+            },
+            _ => unreachable!("it is one"),
+        };
+        let says = |request, says| ToHost::Socket {
+            request: Request(request),
+            says,
+        };
+        let piece = |request, count| {
+            let piece = Says::Piece {
+                is_text: false,
+                bytes: Bytes::new(vec![0; count]).unwrap(),
+                last: true,
+            };
+            says(request, piece)
+        };
+        let begun = || {
+            let mut conversation = conversation();
+            let asked = [frame(&opens(1)), frame(&opens(2))].concat();
+            assert_eq!(conversation.hear(&asked).1, Ok(()));
+            conversation
+        };
+        let hears = |hears| ToRenderer::Socket {
+            request: Request(1),
+            took: 0,
+            hears,
+        };
+        let opened = || {
+            hears(Hears::Opened {
+                protocol: Str::new("").unwrap(),
+                extensions: Str::new("").unwrap(),
+            })
+        };
+        let wrong = Err(Broken::Request(Request(1)));
+        assert_eq!(begun().hear(&frame(&piece(1, 1))).1, wrong);
+        let other = begun().hear(&frame(&says(2, Says::Drops))).1;
+        assert_eq!(other, Err(Broken::Paths(Document(2))));
+        let mut socket = begun();
+        socket.say(&opened());
+        for _ in 0..2 {
+            assert_eq!(socket.hear(&frame(&piece(1, 48 * 1024))).0.len(), 1);
+        }
+        socket.say(&hears(Hears::Read { bytes: 48 * 1024 }));
+        assert_eq!(socket.hear(&frame(&piece(1, 48 * 1024))).1, Ok(()));
+        assert_eq!(socket.hear(&frame(&piece(1, 48 * 1024))).1, wrong);
+        let mut socket = begun();
+        socket.say(&opened());
+        socket.say(&hears(Hears::Failed));
+        let late = [frame(&piece(1, 9)), frame(&says(1, Says::Drops))].concat();
+        assert_eq!(socket.hear(&late), (Vec::new(), Ok(())));
+    }
+
     #[test]
     fn what_a_renderer_may_not_say_breaks_the_conversation() {
         let request = |number| Broken::Request(Request(number));
@@ -722,6 +930,7 @@ mod tests {
                     at: 0,
                     inputs: 1,
                     memory: 0,
+                    done: 0,
                 }],
                 Broken::Order(Document(1)),
             ),

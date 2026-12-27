@@ -1,6 +1,7 @@
 //! What a path knows of the sources it has read.
 
 use crate::fact::{Fact, Held};
+use crate::plan::Asked;
 use crate::table::Table;
 use crate::trail::Trail;
 use crate::way::Way;
@@ -31,8 +32,10 @@ pub(crate) struct Source {
     pub class: Class,
     /// What the path was asked of that. A fact about two sources is in the list of each.
     pub facts: Trail<Rc<Fact>>,
+    /// See `Source::asked`.
+    pub asked: RefCell<Asked>,
     /// A digest of what it was asked and answered, in order.
-    pub asked: u64,
+    pub digest: u64,
     pub read: Rc<Read>,
     /// The value in JSON that it is, for one that no page reads: what it holds is a part of what others do.
     pub within: Option<Rc<Held>>,
@@ -68,18 +71,10 @@ impl Sources {
         self.all.set(at, Rc::new(source));
     }
 
-    /// The path was asked something of it: its facts and their digest are what they were and that.
-    pub fn learn(&mut self, name: Name, facts: impl FnOnce(&Source) -> (Trail<Rc<Fact>>, u64)) {
-        let Some(source) = self.get(name) else {
-            return;
-        };
-        let (facts, asked) = facts(source);
-        let source = Source {
-            facts,
-            asked,
-            ..source.clone()
-        };
-        let at = *self.at.get(name.0).expect("just seen");
+    /// The path was asked something of it, and what it knows of it is this now.
+    pub fn learn(&mut self, source: Source) {
+        let name = source.name;
+        let at = *self.at.get(name.0).expect("it was read");
         self.all.set(at, Rc::new(source));
     }
 

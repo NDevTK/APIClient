@@ -4,15 +4,16 @@
 
 mod conversation;
 mod requests;
+mod sockets;
 
 pub use conversation::{Broken, Conversation, Heard};
-pub use requests::{Answer, Asked, Reply};
+pub use requests::{Answer, Asked, Comes, Reply};
 
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Content, Opens};
-use apiclient_messages::{Bytes, Document, Paths, ToHost, ToRenderer, frame};
+use apiclient_messages::{Bytes, Document, Paths, Request, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
@@ -174,6 +175,13 @@ impl Renderer {
             self.say(&message);
         }
         document
+    }
+
+    /// Tells of an answer that is wanted as it comes.
+    pub fn comes(&mut self, request: Request, comes: Comes, took: u32) {
+        for message in comes.messages(request, took) {
+            self.say(&message);
+        }
     }
 
     /// What this event of its peer says.

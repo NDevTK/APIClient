@@ -39,7 +39,7 @@ Four more read what a server is asked by a session without a window, each run as
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
-requests. `connections_native` compares over how many connections they go.
+requests. `connections_native` compares over how many connections they go. `wire_websocket_native` compares a page's WebSockets over either.
 
 ## Real sites
 
@@ -90,11 +90,20 @@ it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all i
 
 ## The web platform tests
 
-`.github/workflows/wpt.yml` runs them once a day in the release programs; the table is `ci/<revision>/wpt.md` on the `ci-results` branch
-and on the results page. A few by hand, with a WPT checkout, its `python3 wpt manifest --path <manifest>` and Chrome's own results:
+`.github/workflows/wpt.yml` runs all of them once a night in the release programs, on five machines, where the browser changed. The table
+beside Chrome's own results is `ci/<revision>/wpt.md` on the `ci-results` branch, and on the results page by area
+(`testing/wpt/areas.json`). For a change, run what it touches, by an area or by paths, on one machine:
+
+```
+gh api -X POST 'repos/{owner}/{repo}/actions/workflows/wpt.yml/dispatches' -f ref=main -f 'inputs[ref]=<revision>' -f 'inputs[what]=/css/css-multicol/'
+```
+
+Here, with a WPT checkout, its `python3 wpt manifest --path <manifest>` and Chrome's results:
 
 ```
 node testing/wpt/chrome_run.mjs <chrome.json>
 node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> /dom/nodes/ /css/css-grid/
 node testing/wpt/table.mjs <chrome.json> <chrome version> <wpt revision> <out.jsonl>
 ```
+
+Pages that are compared as pictures are among them; `--pictures <dir>` keeps the two pictures of each that fails.

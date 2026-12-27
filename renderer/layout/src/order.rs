@@ -78,7 +78,7 @@ pub struct Found {
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
     /// Of each box with such lines what in them is painted by itself.
-    apart: HashMap<ShownId, Rc<Apart>, Seeded>,
+    apart: HashMap<(ShownId, FragmentId), Rc<Apart>, Seeded>,
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
     /// it is in the tree.
     away: HashMap<ShownId, Placed, Seeded>,
@@ -309,38 +309,52 @@ impl Walk {
             ..unit
         };
         match (laid.content(unit.of, fragment), &fragment.parts) {
+            // css-break-3 §2: the parts of the box itself, one in each column.
+            (_, Parts::Columns(parts)) => {
+                let columns = parts.iter().rev().map(|(by, fragment)| Unit {
+                    fragment: *fragment,
+                    at: moved(origin, *by),
+                    decoration,
+                    ..unit
+                });
+                self.open
+                    .extend(columns.map(|column| (column, Of::Child(group))));
+            }
             (
-                content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
-                Parts::Blocks(parts),
+                content @ (Content::Blocks(_)
+                | Content::Table(_)
+                | Content::Part(_)
+                | Content::Columns(_)),
+                Parts::Blocks(_) | Parts::Some(_),
             ) => {
                 let boxes = content.kids().expect("they are boxes");
-                debug_assert_eq!(boxes.len(), parts.len(), "each box has its fragment");
                 if fragment.slots.is_some() {
                     self.open.push((unit, Of::Rules(group)));
                 }
                 let start = self.open.len();
-                let kids = boxes.iter().zip(parts).enumerate();
-                self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
-                    let kid = found.kid(laid, &around, (*of, *fragment, kid), *by);
-                    let style = kid.style(laid);
-                    // Not to what floats or is out of the flow.
-                    let is_in_flow =
-                        !style.is_floating() && !style.is_out_of_flow() && !style.is_marker;
-                    let decoration = decoration.filter(|_| is_in_flow);
-                    (Unit { decoration, ..kid }, Of::Child(group))
-                }));
+                self.open
+                    .extend(fragment.numbered().filter_map(|(kid, by, fragment)| {
+                        let of = (boxes[kid as usize], fragment, kid as usize);
+                        let kid = found.kid(laid, &around, of, by)?;
+                        let style = kid.style(laid);
+                        // Not to what floats or is out of the flow.
+                        let is_in_flow =
+                            !style.is_floating() && !style.is_out_of_flow() && !style.is_marker;
+                        let decoration = decoration.filter(|_| is_in_flow);
+                        Some((Unit { decoration, ..kid }, Of::Child(group)))
+                    }));
                 self.open[start..].reverse();
             }
-            (Content::Flex(boxes) | Content::Grid(boxes), Parts::Blocks(parts)) => {
-                debug_assert_eq!(boxes.len(), parts.len(), "each item has its fragment");
+            (Content::Flex(boxes) | Content::Grid(boxes), Parts::Blocks(_) | Parts::Some(_)) => {
                 let start = self.open.len();
-                let kids = boxes.iter().zip(parts).enumerate();
-                self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
-                    let kid = found.kid(laid, &around, (*of, *fragment, kid), *by);
-                    let is_in_flow = !kid.style(laid).is_out_of_flow();
-                    let decoration = decoration.filter(|_| is_in_flow);
-                    (Unit { decoration, ..kid }, Of::Flexed(group))
-                }));
+                self.open
+                    .extend(fragment.numbered().filter_map(|(kid, by, fragment)| {
+                        let of = (boxes[kid as usize], fragment, kid as usize);
+                        let kid = found.kid(laid, &around, of, by)?;
+                        let is_in_flow = !kid.style(laid).is_out_of_flow();
+                        let decoration = decoration.filter(|_| is_in_flow);
+                        Some((Unit { decoration, ..kid }, Of::Flexed(group)))
+                    }));
                 let kids = &mut self.open[start..];
                 kids.sort_by_key(|(kid, _)| {
                     let style = kid.style(laid);
@@ -369,7 +383,9 @@ impl Walk {
                     }
                     Some(all) => {
                         let apart = Apart { all, decorations };
-                        found.apart.insert(unit.shown, Rc::new(apart));
+                        found
+                            .apart
+                            .insert((unit.shown, unit.fragment), Rc::new(apart));
                         self.lines(laid, found, around, group);
                     }
                 }
@@ -381,9 +397,9 @@ impl Walk {
     }
 
     /// The lines of a box as far as they are of its part, or of none.
-    fn lines(&mut self, laid: Laid<'_>, found: &Found, unit: Unit, group: u32) {
+    fn lines(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit, group: u32) {
         let number = unit.part.map_or(0, |part| part.number);
-        let apart = found.apart[&unit.shown].clone();
+        let apart = found.apart[&(unit.shown, unit.fragment)].clone();
         let own = &apart.all[number as usize];
         self.context.groups[group as usize]
             .contents
@@ -424,7 +440,7 @@ impl Walk {
     fn boxes<'a>(
         &mut self,
         laid: Laid<'_>,
-        found: &Found,
+        found: &mut Found,
         unit: &Unit,
         group: u32,
         pieces: impl Iterator<Item = &'a Piece>,
@@ -444,13 +460,16 @@ impl Walk {
             let fragment = match piece.shows {
                 Shows::Box(fragment) => Some(fragment),
                 Shows::Away => None,
-                Shows::Text(..) | Shows::Inline => continue,
+                Shows::Text(..) | Shows::Inline(_) => continue,
             };
             let item = &inline.items[piece.item as usize];
             let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
                 unreachable!("a box in a line is of an item that is one");
             };
-            let mut kid = found.kid(laid, unit, (*of, fragment, piece.item as usize), piece.at);
+            let of = (*of, fragment, piece.item as usize);
+            let Some(mut kid) = found.kid(laid, unit, of, piece.at) else {
+                continue;
+            };
             // css-text-decor-3 §2.1: it ends at an inline block, and not at an image that is missing, which is none in its style.
             let style = kid.shown(laid).style.as_deref();
             if style.is_some_and(|style| is(style.named("display"), "inline")) {
@@ -463,9 +482,9 @@ impl Walk {
     }
 
     /// An inline box that is painted by itself, with all that is positioned or as a context of its own.
-    fn part(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) {
+    fn part(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
         let part = unit.part.expect("it is one");
-        let item = found.apart[&unit.shown].all[part.number as usize].item;
+        let item = found.apart[&(unit.shown, unit.fragment)].all[part.number as usize].item;
         let Item::Open(own, _) = &unit.inline(laid).items[item as usize] else {
             unreachable!("an inline box begins there");
         };
@@ -549,12 +568,12 @@ impl Walk {
 impl Found {
     /// A box in another, or in the lines of that. `around` stands where what is in it does, with the clip for that.
     fn kid(
-        &self,
+        &mut self,
         laid: Laid<'_>,
         around: &Unit,
         (of, fragment, kid): (BoxId, Option<FragmentId>, usize),
         by: Point,
-    ) -> Unit {
+    ) -> Option<Unit> {
         let shown = around.shown(laid).kids[kid].expect("a box says what it shows");
         let placed = match fragment {
             Some(fragment) => Placed {
@@ -568,9 +587,10 @@ impl Found {
                 within: around.within,
                 is_still: false,
             },
-            None => self.away[&shown],
+            // It is met in each column that has a part of what is around it.
+            None => self.away.remove(&shown)?,
         };
-        Unit {
+        Some(Unit {
             of,
             fragment: placed.fragment,
             shown,
@@ -586,7 +606,7 @@ impl Found {
             },
             within: placed.within,
             part: None,
-        }
+        })
     }
 
     /// Notes those that a box holds, or the window by the root, each from a corner of its own and with whether it stands still.
@@ -616,8 +636,9 @@ impl Found {
                 within,
                 is_still,
             };
-            self.away.insert(shown, placed);
-            if away.is_top {
+            let was = self.away.insert(shown, placed);
+            // Each part of a box that columns cut has all that the box holds.
+            if away.is_top && was.is_none() {
                 self.top.push((shown, away.id));
             }
         }
@@ -705,8 +726,8 @@ enum Task {
     /// Of a group the box with lines, the line and the piece.
     Lines(Rc<Context>, u32, [usize; 3]),
     Positioned(Rc<Context>, Range<usize>),
-    /// One of the top layer.
-    Top(Unit),
+    /// The root, or one of the top layer.
+    Context(Unit),
 }
 
 /// Goes through a page's boxes in the order in which they are painted, and rests between any two.
@@ -757,7 +778,7 @@ impl Order {
                 boxes.sort_by_key(|(of, _)| of.part);
                 for (shown, of) in boxes {
                     let placed = found.away[shown];
-                    tasks.push(Task::Top(Unit {
+                    tasks.push(Task::Context(Unit {
                         of: *of,
                         fragment: placed.fragment,
                         shown: *shown,
@@ -773,7 +794,7 @@ impl Order {
                     }));
                 }
             }
-            tasks.push(Task::Walk(Box::new(Walk::new(root))));
+            tasks.push(Task::Context(root));
         }
         Order { found, tasks }
     }
@@ -805,8 +826,9 @@ impl Order {
                     Block::Rules(unit) => eye.rules(laid, unit),
                 }
             }
-            Task::Top(unit) => {
+            Task::Context(unit) => {
                 if let Some(unit) = self.enter(laid, unit, eye) {
+                    self.tasks.push(Task::Leave(Box::new(unit)));
                     self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
                 }
             }
@@ -896,9 +918,9 @@ impl Order {
         let piece = &lines[line].pieces[piece];
         if let Shows::Box(_) | Shows::Away = piece.shows {
             let atomic = own.atomics.iter().find(|(item, _)| *item == piece.item);
-            match atomic.expect("a box in a line was walked over").1 {
-                Atomic::Group(group) => self.group(context.clone(), group),
-                Atomic::Elsewhere => {}
+            // One that is out of the flow may stand in another column.
+            if let Some((_, Atomic::Group(group))) = atomic.copied() {
+                self.group(context.clone(), group);
             }
             return;
         }

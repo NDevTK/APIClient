@@ -8,10 +8,10 @@
 //! `input`. Absence shows as: a place before or behind an `input` for a point in its text.
 
 use crate::fragment::{FragmentId, Line, Parts, Piece, Point, Shows};
+use crate::lines::is_nothing;
 use crate::order::Unit;
 use crate::place::{Advances, Laid, text_places};
 use crate::store::BoxId;
-use crate::style::TextStyle;
 use crate::tree::{Content, Inline, Item, ShownId};
 use renderer_dom::node::Node;
 use renderer_dom::ranges::index;
@@ -65,11 +65,22 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
             point: [0, 1].map(|axis: usize| at.point[axis] - by[axis].pixels()),
         };
         match (laid.content(at.of, fragment), &fragment.parts) {
-            (content, Parts::Blocks(parts)) if content.kids().is_some() => {
+            (_, Parts::Columns(columns)) => {
+                let is_before = |(by, _): &&(Point, FragmentId)| by[0].pixels() <= at.point[0];
+                let column = columns.iter().rfind(is_before);
+                let (by, id) = column.or(columns.first())?;
+                at = At {
+                    fragment: *id,
+                    point: [0, 1].map(|axis: usize| at.point[axis] - by[axis].pixels()),
+                    ..at
+                };
+            }
+            (content, Parts::Blocks(_) | Parts::Some(_)) if content.kids().is_some() => {
                 let boxes = content.kids().expect("it was asked");
-                let kids = boxes.iter().zip(parts).enumerate();
-                let kids = kids.filter_map(|(kid, (of, (by, fragment)))| {
-                    let (fragment, style) = ((*fragment)?, &laid.contents.get(*of).style);
+                let kids = fragment.numbered().filter_map(|(kid, by, fragment)| {
+                    let (kid, fragment) = (kid as usize, fragment?);
+                    let (of, by) = (&boxes[kid], &by);
+                    let style = &laid.contents.get(*of).style;
                     let is_one = !style.is_floating()
                         && !style.is_out_of_flow()
                         && !style.is_marker
@@ -91,24 +102,48 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
                 }
             }
             (Content::Lines(inline), Parts::Lines(lines)) => {
-                let (piece, side) = nearest(inline, lines, at.point)?;
-                let item = &inline.items[piece.item as usize];
-                let kid = shown.kids[piece.item as usize].expect("what is seen says how");
-                if let (Shows::Box(fragment), Item::Atomic(id)) = (piece.shows, item) {
+                let Some((row, mut place, mut side)) = nearest(inline, lines, at.point) else {
+                    return Some((shown.of, 0));
+                };
+                let shown_as =
+                    |piece: &Piece| shown.kids[piece.item as usize].expect("what is seen says how");
+                let piece = row.pieces[place];
+                if let (Shows::Box(fragment), Item::Atomic(id), Side::Near) =
+                    (piece.shows, &inline.items[piece.item as usize], side)
+                {
                     let inner = within(id, piece.item as usize, piece.at, fragment);
-                    let is_plain = !matches!(laid.contents.get(*id).content, Content::Replaced(_));
-                    if is_plain && side == Side::Near {
-                        at = inner;
-                        continue;
+                    if !matches!(laid.contents.get(*id).content, Content::Replaced(_)) {
+                        let x = inner.point[0];
+                        if (0.0..piece.size[0].pixels()).contains(&x) {
+                            at = inner;
+                            continue;
+                        }
+                        // Beside it the caret is before all that is in it or behind that.
+                        let of = laid.boxes.shown(shown_as(piece)).of;
+                        let is_behind = (x < 0.0) == row.is_rtl;
+                        let count = shadow::flat_children(laid.store, laid.mem, of).count();
+                        return Some((of, if is_behind { count as u32 } else { 0 }));
                     }
-                    let is_behind = match side {
-                        Side::Near => inner.point[0] >= piece.size[0].pixels() / 2.0,
-                        side => side == Side::End,
-                    };
-                    return Some(beside(laid, kid, is_behind));
+                    let is_behind = inner.point[0] >= piece.size[0].pixels() / 2.0;
+                    return Some(beside(laid, shown_as(piece), is_behind));
                 }
-                let of = laid.boxes.shown(kid).of;
-                return in_text(laid, of, (inline, piece), (at.point[0], side), advances);
+                let mut unit = None;
+                if let (Side::Near, Shows::Text(start, end)) = (side, piece.shows) {
+                    let found = unit_at(inline, piece, at.point[0], advances);
+                    match found == start || found == end {
+                        true => {
+                            (place, side) = row.at_edge(place, (found == start) != piece.is_rtl())
+                        }
+                        false => unit = Some(found),
+                    }
+                }
+                let piece = row.pieces[place];
+                let Shows::Text(start, end) = piece.shows else {
+                    return Some(beside(laid, shown_as(piece), side == Side::End));
+                };
+                let unit = unit.unwrap_or(if side == Side::End { end } else { start });
+                let of = laid.boxes.shown(shown_as(piece)).of;
+                return in_text(laid, of, (inline, piece), unit);
             }
             _ => return Some((shown.of, 0)),
         }
@@ -122,55 +157,150 @@ fn beside(laid: Laid<'_>, shown: ShownId, is_behind: bool) -> Caret {
     (laid.mem.get(of).parent(), at)
 }
 
-/// The piece next to the point, and which side of it. Nothing is beside a space that the end of a line took, nor beside what breaks a line
-/// that has something else.
-fn nearest<'a>(inline: &Inline, lines: &'a [Line], [x, y]: [f64; 2]) -> Option<(&'a Piece, Side)> {
-    // What stands beside the lines is none of their text.
-    let is_aside = |piece: &Piece| matches!(inline.items[piece.item as usize], Item::Aside(_));
-    let is_one = |piece: &&Piece| match piece.shows {
-        Shows::Text(start, end) => start != end,
-        shows => matches!(shows, Shows::Box(_)) && !is_aside(piece),
+/// The pieces of a line that a caret may be beside, and which one the point is next to at which side. Nothing is beside a space that the
+/// end of a line took.
+fn nearest<'a>(
+    inline: &Inline,
+    lines: &'a [Line],
+    [x, y]: [f64; 2],
+) -> Option<(Row<'a>, usize, Side)> {
+    let is_one = |piece: &&Piece| match (piece.shows, &inline.items[piece.item as usize]) {
+        (Shows::Text(start, end), _) => start != end,
+        // What stands beside the lines is none of their text.
+        (shows, item) => matches!(shows, Shows::Box(_)) && !matches!(item, Item::Aside(_)),
     };
-    let has_one = |line: &&Line| line.pieces.iter().any(|piece| is_one(&piece));
-    let first = lines.iter().find(has_one)?;
-    if y < first.top.pixels() {
-        return Some((first.pieces.iter().find(is_one)?, Side::Start));
+    let row = |line: &'a Line| {
+        let pieces: Vec<&Piece> = line.pieces.iter().filter(is_one).collect();
+        let is_rtl = line.is_rtl;
+        (!pieces.is_empty()).then_some(Row { pieces, is_rtl })
+    };
+    let place = |at: &usize, row: &Row<'_>| row.pieces[*at].item_and_unit();
+    let first = lines.iter().find_map(|line| Some((line, row(line)?)))?;
+    if y < first.0.top.pixels() {
+        let row = first.1;
+        let at = (0..row.pieces.len()).min_by_key(|at| place(at, &row))?;
+        return Some((row, at, Side::Start));
     }
-    let of = lines
+    let mut rows = lines
         .iter()
-        .filter(has_one)
-        .find(|line| y < (line.top + line.height).pixels());
-    let Some(line) = of else {
-        let last = lines.iter().rfind(has_one)?;
-        return Some((last.pieces.iter().rfind(is_one)?, Side::End));
+        .filter(|line| y < (line.top + line.height).pixels());
+    let Some(row) = rows.find_map(row) else {
+        let row = lines.iter().rev().find_map(row)?;
+        let at = (0..row.pieces.len()).max_by_key(|at| place(at, &row))?;
+        return Some((row, at, Side::End));
     };
-    let mut last = None;
-    let is_break = |piece: &Piece| matches!(inline.items[piece.item as usize], Item::Break(_));
-    for piece in line.pieces.iter().filter(is_one) {
-        if last.is_some() && is_break(piece) {
-            break;
-        }
-        last = Some((piece, Side::Near));
-        if x < (piece.at[0] + piece.size[0]).pixels() {
-            break;
-        }
-    }
-    last
+    let at = row.beside(x)?;
+    Some((row, at, Side::Near))
 }
 
-/// The place in the text that the piece is of, whose element is `of`, or beside an element that ends a line.
+/// What a caret in a line may be beside, from the left on.
+struct Row<'a> {
+    pieces: Vec<&'a Piece>,
+    is_rtl: bool,
+}
+
+impl Row<'_> {
+    /// The piece that a point is in, or else the next one in the direction of the paragraph, or the last. Of those that end or begin at one
+    /// place Chrome 159 takes the leftmost.
+    fn beside(&self, x: f64) -> Option<usize> {
+        let along = |x: f64| if self.is_rtl { -x } else { x };
+        let x = along(x);
+        let (mut behind, mut before): (Option<(f64, usize)>, Option<(f64, usize)>) = (None, None);
+        for (at, piece) in self.pieces.iter().enumerate() {
+            let ends = [piece.at[0], piece.at[0] + piece.size[0]].map(|x| along(x.pixels()));
+            let (start, end) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+            if x < start {
+                if behind.is_none_or(|(least, _)| start < least) {
+                    behind = Some((start, at));
+                }
+            } else if x < end {
+                return Some(at);
+            } else if before.is_none_or(|(most, _)| end > most) {
+                before = Some((end, at));
+            }
+        }
+        behind.or(before).map(|(_, at)| at)
+    }
+
+    /// Where texts that go one way and the other meet, two places are one to the eye. Blink's BidiAdjustment::AdjustForHitTest has the caret
+    /// at the left or the right edge of a piece be at the end of this one, or at its beginning.
+    fn at_edge(&self, at: usize, is_left: bool) -> (usize, Side) {
+        let level = |at: usize| self.pieces[at].level;
+        let is_rtl = |at: usize| level(at) & 1 == 1;
+        // What a piece has at its left and at its right.
+        let side = |at: usize, is_left: bool| match is_rtl(at) == is_left {
+            true => Side::End,
+            false => Side::Start,
+        };
+        let next = |at: usize, is_left: bool| match is_left {
+            true => at.checked_sub(1),
+            false => Some(at + 1).filter(|at| *at < self.pieces.len()),
+        };
+        let own = level(at);
+        let beside = next(at, is_left).map(level);
+        if beside == Some(own) || self.is_rtl == is_rtl(at) {
+            return (at, side(at, is_left));
+        }
+        let is_inner = beside.is_some_and(|beside| beside > own);
+        // Over what lies deeper there, or to the other end of what is as deep.
+        let way = is_left == is_inner;
+        let mut to = at;
+        while let Some(further) = next(to, way) {
+            let goes_on = match is_inner {
+                true => level(further) > own,
+                false => level(further) >= own,
+            };
+            if !goes_on {
+                break;
+            }
+            to = further;
+        }
+        match is_inner {
+            true => (to, side(to, !is_left)),
+            false => (to, side(at, !is_left)),
+        }
+    }
+}
+
+/// The unit of a text before which a point is that is so far across the line.
+fn unit_at(inline: &Inline, piece: &Piece, x: f64, advances: Advances<'_>) -> u32 {
+    let Shows::Text(start, _) = piece.shows else {
+        unreachable!("a box was looked at before");
+    };
+    let Item::Text(.., style) = &inline.items[piece.item as usize] else {
+        return start;
+    };
+    let widths = advances(style, &inline.units, piece.units());
+    // From the end that the text begins at.
+    let left = x - piece.at[0].pixels();
+    let x = match piece.is_rtl() {
+        true => widths.iter().copied().map(f64::from).sum::<f64>() - left,
+        false => left,
+    };
+    let (mut unit, mut left) = (start, 0.0);
+    let mut widths = widths.into_iter().map(f64::from).peekable();
+    while let Some(width) = widths.next() {
+        if x < left + width / 2.0 {
+            break;
+        }
+        (left, unit) = (left + width, unit + 1);
+        // What is of one character stays together.
+        while widths.peek() == Some(&0.0) && !is_nothing(inline.units[unit as usize]) {
+            widths.next();
+            unit += 1;
+        }
+    }
+    unit
+}
+
+/// The place in the text that the piece is of, whose element is `of`, before a unit, or beside an element that ends a line.
 fn in_text(
     laid: Laid<'_>,
     of: Ref<Node>,
     (inline, piece): (&Inline, &Piece),
-    (x, side): (f64, Side),
-    advances: Advances<'_>,
+    unit: u32,
 ) -> Option<Caret> {
     let mem = laid.mem;
-    let Shows::Text(start, end) = piece.shows else {
-        unreachable!("a box was looked at before");
-    };
-    let item = &inline.items[piece.item as usize];
     let items = |r: &Ref<Node>| {
         let lines = laid.lines_of(*r)?;
         let items = laid.boxes.items(*r)?;
@@ -183,30 +313,7 @@ fn in_text(
         return Some((mem.get(of).parent(), index(mem, of)));
     };
     let places = text_places(laid, r, inline, items(&r)?)?;
-    let widths = match (item, side) {
-        (Item::Text(.., style), Side::Near) => {
-            let style: &TextStyle = style;
-            advances(style, &inline.units[start as usize..end as usize])
-        }
-        _ => Vec::new(),
-    };
-    let mut place = match side {
-        Side::End => end,
-        _ => start,
-    };
-    let mut left = piece.at[0].pixels();
-    let mut widths = widths.into_iter().map(f64::from).peekable();
-    while let Some(width) = widths.next() {
-        if x < left + width / 2.0 {
-            break;
-        }
-        (left, place) = (left + width, place + 1);
-        // What is of one character stays together.
-        while widths.next_if_eq(&0.0).is_some() {
-            place += 1;
-        }
-    }
     // What was taken out before a unit is before the place too.
-    let offset = places.iter().rposition(|at| *at <= place)?;
+    let offset = places.iter().rposition(|at| *at <= unit)?;
     Some((r, offset as u32))
 }

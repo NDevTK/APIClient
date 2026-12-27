@@ -9,6 +9,8 @@ mod posted;
 mod replay;
 mod requests;
 mod rows;
+mod sockets;
+mod streams;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -16,9 +18,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
+use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::visit::{Content, Did, Input, Opens};
-use apiclient_messages::{Document, Field, On, Paths, ToHost, ToRenderer, Waits};
+use apiclient_messages::{
+    Destination, Document, Field, On, Paths, Request, ToHost, ToRenderer, Waits,
+};
 use apiclient_net::NetProcess;
+use apiclient_net::stream::FromStream;
+use apiclient_net::web_socket::FromSocket;
 use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -27,13 +34,15 @@ use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
 use url::Url;
 
-use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origin};
+use crate::fetch::{DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin};
 use crate::font_service;
 use crate::page_view::{Picture, Sees};
 
-use replay::{Has, Replay};
+use replay::{Came, Has, Replay};
 use requests::Sheet;
 use rows::{AskedFor, Solved};
+use sockets::{Socket, Sockets};
+use streams::Streams;
 
 /// The page's own document in each of its renderers.
 const DOCUMENT: Document = Document(1);
@@ -130,11 +139,13 @@ pub struct Heard {
     pub said: Vec<Said>,
     /// The requests that the zone's fetch began, for each of which `answered` is owed.
     pub owed: Vec<(FetchId, Owed)>,
+    /// Those of the visit's requests that it wants no more, whose fetches are out: `cancelled` is owed for each.
+    pub cancels: Vec<Request>,
     /// What it asks of the machine's fonts, for each of which `give_font` is owed.
     pub fonts: Vec<font_service::Asked>,
     /// Why the renderer ends that was to go on.
     pub gone: Option<Gone>,
-    /// The page has nothing left now, after so many slices of work, and had something before.
+    /// The page has nothing left now, after so much work, and had something before.
     pub done: Option<u64>,
 }
 
@@ -150,8 +161,8 @@ struct Worker {
     state: State,
     /// The zone's records of the documents that its frames have here.
     frames: HashMap<Document, DocumentRecord>,
-    /// How many slices of work it was given, and how many inputs of the person.
-    slices: u64,
+    /// How much work it did until it rested last, and how many inputs of the person it had.
+    done: u64,
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
@@ -160,7 +171,8 @@ struct Worker {
     at: u32,
     /// An answer reached it since its slice began.
     is_told: bool,
-    /// How many requests of it have no answer, and questions about fonts.
+    /// How many requests of it have no answer, and questions about fonts. A socket is one until nothing more comes of it on the visit,
+    /// and for the solver, which is done with what came so far, until it is open.
     open: usize,
     crashed: Option<String>,
 }
@@ -176,6 +188,8 @@ struct Visited {
     visit: Option<Worker>,
     solver: Option<Worker>,
     replay: Replay,
+    sockets: Sockets,
+    streams: Streams,
     /// What it did whose moment on that clock has not come, in its order.
     acts: VecDeque<(u32, Did, DocumentRecord)>,
     /// How many bytes these are.
@@ -205,6 +219,11 @@ pub struct Owed {
 }
 
 impl Owed {
+    /// Whether it is this one of that renderer.
+    pub fn is_of(&self, who: Who, request: Request) -> bool {
+        self.who == who && self.asked.request == request
+    }
+
     /// Whether the visit of this page made it.
     pub fn is_visits(&self, page: PageId) -> bool {
         self.who.page == page && self.place.is_some()
@@ -306,6 +325,11 @@ fn size(did: &Did) -> usize {
     bytes.len()
 }
 
+/// How many milliseconds have gone by since then.
+fn took(since: Instant) -> u32 {
+    u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
 /// Whether two addresses are one but for the parts from the path on.
 fn is_near(a: &Url, b: &Url) -> bool {
     let near = |url: &Url| {
@@ -328,7 +352,7 @@ impl Worker {
             renderer,
             state: State::Runs,
             frames: HashMap::new(),
-            slices: 1,
+            done: 0,
             holds: 0,
             at: 0,
             inputs: 0,
@@ -341,7 +365,6 @@ impl Worker {
 
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
-        self.slices += 1;
         self.state = State::Runs;
         self.is_told = false;
         self.renderer.say(&ToRenderer::Solve {
@@ -387,6 +410,21 @@ impl Worker {
         match document {
             DOCUMENT => page,
             document => &self.frames[&document],
+        }
+    }
+
+    /// Tells it what came of a request that has more than one answer.
+    fn hears(&mut self, request: Request, came: Came, took: u32) {
+        if self.state != State::Ends {
+            match came {
+                Came::Socket(hears) => self.renderer.say(&ToRenderer::Socket {
+                    request,
+                    took,
+                    hears,
+                }),
+                Came::Stream(comes) => self.renderer.comes(request, comes, took),
+            }
+            self.goes_on();
         }
     }
 
@@ -541,6 +579,8 @@ impl Solving {
             visit: Some(visit),
             solver,
             replay: Replay::default(),
+            sockets: Sockets::default(),
+            streams: Streams::default(),
             acts: VecDeque::new(),
             acts_size: 0,
             frames: VecDeque::new(),
@@ -697,9 +737,10 @@ impl Solving {
         }
         let solver = page.solver.as_ref();
         let is_done = solver.is_some_and(Worker::is_done);
-        let slices = solver.map(|solver| solver.slices);
-        heard.done = slices.filter(|_| is_done && !page.is_told);
+        let done = solver.map(|solver| solver.done);
+        heard.done = done.filter(|_| is_done && !page.is_told);
         page.is_told = is_done;
+        page.lets_go(zone);
         if page.visit.is_none() && page.solver.is_none() {
             self.pages.remove(&who.page);
         }
@@ -710,8 +751,17 @@ impl Solving {
     pub fn replay(&mut self, zone: &mut Zone<'_>) -> Vec<(FetchId, Owed)> {
         let mut owed = Vec::new();
         for (id, page) in &mut self.pages {
+            page.lets_go(zone);
             if page.visit.as_ref().is_none_or(Worker::is_over) {
                 page.replay.ends();
+            }
+            // Until a message comes the visit does nothing.
+            if let Some(visit) = &page.visit
+                && visit.open == page.sockets.all.len() + page.streams.of_visit()
+                && matches!(visit.state, State::Rests(_))
+                && !visit.has_more()
+            {
+                page.replay.passes(page.at(Instant::now()));
             }
             let who = Who {
                 page: *id,
@@ -726,10 +776,21 @@ impl Solving {
                             solver.answer(&asked, answer, took, &page.document);
                         }
                     }
+                    Has::More => {
+                        if let Some(solver) = &mut page.solver {
+                            solver.open -= 1;
+                        }
+                    }
                     Has::Nothing => {
                         let began = page.fetches(who, asked, None, zone);
                         owed.extend(began.expect("a request that was looked at as it came"));
                     }
+                }
+            }
+            let heard = page.replay.heard();
+            if let Some(solver) = &mut page.solver {
+                for (request, came, took) in heard {
+                    solver.hears(request, came, took);
                 }
             }
         }
@@ -737,20 +798,78 @@ impl Solving {
     }
 
     /// The fetch for a request ended.
-    pub fn answered(&mut self, owed: Owed, outcome: Outcome) {
+    pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
+            if let Outcome::Response(Response {
+                stream: Some(stream),
+                ..
+            }) = outcome
+            {
+                zone.net.drop_stream(stream);
+            }
             return;
         };
+        if owed.asked.destination == Destination::Events {
+            return page.begins(owed, outcome, zone);
+        }
         let sheet = Sheet::of(&owed.asked, &outcome);
         let place = (owed.who.is_visits, owed.asked.request.0);
         page.sheets
             .extend(sheet.clone().map(|sheet| (place, sheet)));
         let answer = requests::answer(&owed.asked, outcome);
-        let took = u32::try_from(owed.since.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let took = took(owed.since);
         if let Some(place) = owed.place {
+            if page.sockets.asked.remove(&owed.asked.request).is_some() {
+                page.sockets.is_shaken(false);
+            }
             page.replay.answered(place, answer.clone(), took, sheet);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
+    }
+
+    /// The fetch of a request that its page gave up was ended. What its server would have said to another path is not known.
+    pub fn cancelled(&mut self, owed: Owed) {
+        if let Some(page) = self.pages.get_mut(&owed.who.page) {
+            let took = took(owed.since);
+            if let Some(place) = owed.place {
+                page.replay.answered(place, Answer::Unsent, took, None);
+            }
+            page.answers(owed.who.is_visits, &owed.asked, Answer::Failed, took);
+        }
+    }
+
+    /// This came of the reply to this send, behind its head.
+    pub fn hear_stream(&mut self, send: u64, event: FromStream, zone: &mut Zone<'_>) {
+        let mut pages = self.pages.values_mut();
+        // A page that has gone has none.
+        if let Some(page) = pages.find(|page| page.streams.all.contains_key(&send)) {
+            page.streams_on(send, event, zone);
+        }
+    }
+
+    /// The handshake of a socket left, which the network process has by this id from now on.
+    pub fn opens(&mut self, owed: Owed, id: u64, zone: &mut Zone<'_>) {
+        let page = self.pages.get_mut(&owed.who.page);
+        let place = owed.place.expect("the visit alone opens one");
+        let Some(page) = page else {
+            return zone.fetch.drop_socket(zone.net, id);
+        };
+        let request = owed.asked.request;
+        let is_dropped = page.sockets.asked.remove(&request);
+        let socket = Socket::new(owed.asked, place, owed.since);
+        page.sockets.all.insert(id, socket);
+        if is_dropped.expect("it was asked for") {
+            page.drops(request, zone);
+        }
+    }
+
+    /// This came of the socket that the network process has by this id.
+    pub fn hear_socket(&mut self, id: u64, event: FromSocket) {
+        let mut pages = self.pages.values_mut();
+        // A page that has gone has none.
+        if let Some(page) = pages.find(|page| page.sockets.all.contains_key(&id)) {
+            page.hears(id, event);
+        }
     }
 
     /// The answer to what a page's renderer asked of the machine's fonts.
@@ -782,14 +901,14 @@ impl Solving {
         all.flatten().min()
     }
 
-    /// The pages whose solvers would go on with more work now, each with the slices it had.
+    /// The pages whose solvers would go on with more work now, each with the work that it did.
     pub fn ready(&self, now: Instant) -> impl Iterator<Item = (PageId, u64)> {
         let is_due = move |page: &Visited, solver: &Worker| {
             solver.has_more() && solver.moment().is_none_or(|at| at <= page.at(now))
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            is_due(page, solver).then_some((*id, solver.slices))
+            is_due(page, solver).then_some((*id, solver.done))
         })
     }
 
@@ -893,15 +1012,14 @@ impl Solving {
         solvers.filter(|(_, of)| of.state == State::Runs).count()
     }
 
-    /// Ends every renderer, and says how far each solver came: in the solver's units, what it was given but for the slice it is at.
+    /// Ends every renderer, and says how far each solver came: in the solver's units, but for the slice it is at.
     pub fn end_all(&mut self) {
         for page in self.pages.values_mut() {
             if let Some(solver) = page.solver.as_ref().filter(|of| of.state != State::Ends) {
-                let given = solver.slices - u64::from(solver.state == State::Runs);
                 let open: Vec<&str> = page.replay.open().take(8).collect();
                 eprintln!(
                     "[host] @SOLVERWORK {}",
-                    json_object!("url": &page.document.url, "units": given * u64::from(SLICE), "memory": solver.holds,
+                    json_object!("url": &page.document.url, "units": solver.done, "memory": solver.holds,
                         "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
@@ -916,6 +1034,76 @@ impl Visited {
         let page = self.document.clone();
         if let Some(worker) = self.worker(is_visits) {
             worker.answer(asked, answer, took, &page);
+        }
+    }
+
+    /// The visit wants the socket of this request no more.
+    fn drops(&mut self, request: Request, zone: &mut Zone<'_>) {
+        if let Some(is_dropped) = self.sockets.asked.get_mut(&request) {
+            *is_dropped = true;
+        }
+        let Some(id) = self.sockets.of(request) else {
+            return;
+        };
+        zone.fetch.drop_socket(zone.net, id);
+        let socket = self.sockets.all.remove(&id).expect("just seen");
+        if !socket.is_open {
+            self.sockets.is_shaken(false);
+            return self.has_none(socket, Answer::Unsent);
+        }
+        if let Some(visit) = &mut self.visit {
+            visit.open -= 1;
+        }
+    }
+
+    /// No connection came of the request of the visit that this was to be the socket of.
+    fn has_none(&mut self, socket: Socket, answer: Answer) {
+        let took = took(socket.since);
+        self.replay
+            .answered(socket.place, answer.clone(), took, None);
+        self.answers(true, &socket.asked, answer, took);
+    }
+
+    /// Lets go of the sockets and the streams of a renderer that is no more.
+    fn lets_go(&mut self, zone: &mut Zone<'_>) {
+        let is_gone = |of: &Worker| of.state == State::Ends;
+        for is_visits in [true, false] {
+            if self.worker(is_visits).as_ref().is_none_or(is_gone) {
+                let all = self.streams.take_of(is_visits);
+                all.into_iter().for_each(|send| zone.net.drop_stream(send));
+            }
+        }
+        if self.visit.as_ref().is_none_or(is_gone) {
+            for id in std::mem::take(&mut self.sockets.all).into_keys() {
+                zone.fetch.drop_socket(zone.net, id);
+            }
+        }
+    }
+
+    fn hears(&mut self, id: u64, event: FromSocket) {
+        let socket = self.sockets.all.get_mut(&id).expect("it is of this page");
+        let is_first = !std::mem::replace(&mut socket.is_open, true);
+        let all = socket.hears(event);
+        let (request, place, took) = (socket.asked.request, socket.place, took(socket.since));
+        if is_first {
+            self.sockets.is_shaken(all != [Hears::Failed]);
+        }
+        let is_over = all.last().is_some_and(Hears::is_last);
+        let over = is_over.then(|| self.sockets.all.remove(&id).expect("just seen"));
+        if let (true, Some(socket)) = (is_first, over) {
+            return self.has_none(socket, Answer::Failed);
+        }
+        if let Some(visit) = &mut self.visit {
+            visit.open -= usize::from(is_over);
+        }
+        for hears in all {
+            // How far the server is with the page's messages is the visit's alone.
+            if self.solver.is_some() && !matches!(hears, Hears::Read { .. }) {
+                self.replay.hears(place, Came::Socket(hears.clone()), took);
+            }
+            if let Some(visit) = &mut self.visit {
+                visit.hears(request, Came::Socket(hears), took);
+            }
         }
     }
 
@@ -953,6 +1141,7 @@ impl Visited {
                 at,
                 inputs,
                 memory,
+                done,
                 ..
             }) => {
                 if is_visits && let Waits::Time { at } = waits {
@@ -968,7 +1157,7 @@ impl Visited {
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.taken = inputs;
                 let has_all = inputs == worker.inputs;
-                (worker.holds, worker.at) = (memory, at);
+                (worker.holds, worker.at, worker.done) = (memory, at, done);
                 worker.rests(if has_all { waits } else { Waits::Paths });
                 if is_visits {
                     self.replay.passes(at);
@@ -977,6 +1166,28 @@ impl Visited {
             }
             Event::Said(ToHost::Drawn { frame, .. }) => {
                 self.frames.push_back(frame);
+                return None;
+            }
+            Event::Said(ToHost::Socket { request, says }) => {
+                match (says, self.sockets.of(request)) {
+                    (Says::Drops, _) => self.drops(request, zone),
+                    (says, Some(id)) => {
+                        let socket = self.sockets.all.get_mut(&id).expect("just seen");
+                        socket.does(zone.net, id, says);
+                    }
+                    // The network process ended it meanwhile, and the renderer hears that.
+                    (_, None) => {}
+                }
+                return None;
+            }
+            Event::Said(ToHost::Cancel { request }) => {
+                self.cancels(request, zone, heard);
+                return None;
+            }
+            Event::Said(ToHost::Taken { request, bytes }) => {
+                if let Some(send) = self.streams.of(request) {
+                    zone.net.stream_taken(send, bytes as usize);
+                }
                 return None;
             }
             Event::Said(ToHost::Crashed { what }) => {
@@ -1176,6 +1387,16 @@ impl Visited {
         let record = worker.record(asked.document, &self.document);
         let from = (record, self.sheet_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since)?;
+        let mut request = request;
+        if let (Destination::Socket, Some(place)) = (&asked.destination, place) {
+            let Some(delay) = self.sockets.delay(since, random()) else {
+                // Chrome's ERR_INSUFFICIENT_RESOURCES.
+                self.has_none(Socket::new(asked, place, since), Answer::Failed);
+                return Ok(None);
+            };
+            request.not_before = since + delay;
+            self.sockets.asked.insert(asked.request, false);
+        }
         let site = Some(self.top_level_site.clone());
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {

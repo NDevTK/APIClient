@@ -24,6 +24,7 @@ use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
+use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -470,6 +471,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
@@ -682,6 +684,18 @@ impl Session {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
+        for request in heard.cancels {
+            let is_it =
+                |then: &Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
+            let mut waiting = self.waiting.iter();
+            let found = waiting.find(|(_, then)| is_it(then));
+            let fetch = *found.expect("a request without an answer has its fetch").0;
+            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
+                unreachable!("it was just found");
+            };
+            self.zone.cancel(&mut self.net, fetch);
+            self.solving.cancelled(owed);
+        }
         for asked in heard.fonts {
             self.fonts.ask(who, asked);
         }
@@ -702,10 +716,10 @@ impl Session {
         for said in heard.said {
             self.keep(document.clone(), said);
         }
-        if let Some(slices) = heard.done {
+        if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "slices": slices)
+                json_object!("url": &document.url, "units": units)
             );
         }
     }
@@ -751,7 +765,8 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance))
+                                       "provenance": format!("{:?}", row.provenance),
+                                       "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
                     top_level_site: site_of_origin(&document.origin),
@@ -803,6 +818,16 @@ impl Session {
 
     /// Hands each fetch that ended to who began it.
     fn settle(&mut self) {
+        for (fetch, socket) in self.zone.take_sockets() {
+            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
+                panic!("a page alone opens a WebSocket");
+            };
+            let mut zone = solving::Zone {
+                net: &mut self.net,
+                fetch: &mut self.zone,
+            };
+            self.solving.opens(owed, socket, &mut zone);
+        }
         loop {
             let finished = self.zone.take_finished();
             if finished.is_empty() {
@@ -811,7 +836,13 @@ impl Session {
             for (fetch, outcome) in finished {
                 let then = self.waiting.remove(&fetch);
                 match then.expect("every fetch the session began waits in its table") {
-                    Then::Solving(owed) => self.solving.answered(owed, outcome),
+                    Then::Solving(owed) => {
+                        let mut zone = solving::Zone {
+                            net: &mut self.net,
+                            fetch: &mut self.zone,
+                        };
+                        self.solving.answered(owed, outcome, &mut zone);
+                    }
                     Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
                     Then::Icon(address) => self.icon.came(address, &outcome),
                     Then::PersonSend(n) => {
@@ -886,6 +917,19 @@ impl Session {
         if Some(peer) == self.net.peer_id() {
             for (send, answer) in self.net.take(event) {
                 self.zone.on_answer(&mut self.net, send, answer);
+            }
+            // Those that left are the pages' before anything comes of them.
+            self.settle();
+            for (socket, event) in self.net.take_socket_events() {
+                self.zone.on_socket(socket, &event);
+                self.solving.hear_socket(socket, event);
+            }
+            for (send, event) in self.net.take_stream_events() {
+                let mut zone = solving::Zone {
+                    net: &mut self.net,
+                    fetch: &mut self.zone,
+                };
+                self.solving.hear_stream(send, event, &mut zone);
             }
         } else {
             let who = self.solving.who(peer);
@@ -1271,7 +1315,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                     "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
                     "request": row.requests.len(), "status": status, "redirected": r.redirected,
                     "params": r.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-                    "body": r.body.is_some(),
+                    "body": r.body.is_some(), "endpoint": row.key.to_string(),
                     "operation": row.key.operation.as_ref().map(|o| o.value.clone()))
             );
         }

@@ -689,6 +689,7 @@ impl Search {
         for runner in &mut self.runners {
             let (own, others) = std::mem::take(&mut rest).split_at_mut(runner.size());
             rest = others;
+            work.charge(1);
             let on = match text {
                 Some(text) => runner.read(own, 0, text, behind),
                 None => {

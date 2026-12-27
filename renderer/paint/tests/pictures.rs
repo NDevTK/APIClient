@@ -63,9 +63,13 @@ cases! {
     // Chrome 159 blends one of them, `color-burn`, in floating point, and steps stand for the curves of its gradients here.
     blends within 1,
     borders,
+    clip_paths within 2,
     colors within 1,
+    columns,
     inline_groups,
     effects,
+    filtered_root,
+    filters within 2,
     flex,
     gradients,
     images,

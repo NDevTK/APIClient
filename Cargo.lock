@@ -1338,6 +1338,7 @@ name = "renderer-layout"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "math",
  "renderer-base",
  "renderer-content",
  "renderer-css",

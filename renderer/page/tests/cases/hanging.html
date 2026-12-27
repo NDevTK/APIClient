@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:60px;position:relative}i,b{font:inherit}.a{display:inline-block;width:15px;height:8px}.i{display:inline-block}</style><body><div id=r></div>
+<script>/*print*/
+const num = (n) => +n.toFixed(3);
+const all = (e, b, out) => { for (const k of e.childNodes) { if (k.nodeType === 3) { const g = document.createRange(); g.selectNodeContents(k); out.push("'" + [...g.getClientRects()].map((q) => [q.x - b.x, q.y - b.y, q.width].map(num).join(",")).join(" ") + "'"); } else { out.push(k.localName + " " + [...k.getClientRects()].map((q) => [q.x - b.x, q.y - b.y, q.width, q.height].map(num).join(",")).join(" ")); all(k, b, out); } } return out; };
+const t = (css, kids) => {
+  const d = document.createElement("div"); d.className = "g"; d.style.cssText = css; d.innerHTML = kids; r.append(d);
+  const b = d.getBoundingClientRect(); print(num(b.width), num(b.height), "|", all(d, b, []).join("; "), "|", d.scrollWidth, d.scrollHeight); d.remove();
+};
+const texts = ["ab cd   ef  gh ", "ab  ", "abcdef    gh", "ab  \ncd   ", "abcde   \nf", "  ab", "       a", "ab <b>cd </b>  <b> </b>ef", "ab <i class=a></i>    <i class=a></i> x", "ab   <i class=a></i>", "", "   ", "abcdefgh  i", "x\n  ab", "<b>  ab</b>", "<i class=a></i>  ab", "ab <b>cd   </b>ef", "ab cd <b></b>ef"];
+for (const css of ["white-space:pre-wrap", "white-space:pre-wrap;text-align:right", "white-space:pre-wrap;text-align:center", "white-space:break-spaces", "white-space:break-spaces;text-align:right", "white-space:pre", "white-space:pre;text-align:right", "white-space:pre-line;text-align:right", "white-space:pre-wrap;display:inline-block;width:auto", "white-space:pre-wrap;width:min-content", "white-space:break-spaces;width:min-content", "white-space:pre-wrap;overflow:hidden"])
+  for (const kids of texts) if (!/break-spaces/.test(css) || !/^ {4}|<i class=a><.i>  ab/.test(kids)) t(css, kids);
+</script>

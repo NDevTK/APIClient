@@ -2,11 +2,13 @@
 
 use crate::fact::{Fact, Step};
 use crate::sources::{Source, Sources};
+use crate::trail::Trail;
 use renderer_base::{Text, decode};
 use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
 use renderer_string_domain::{Cut, Question, Split, Stage, Test, is_counted};
+use std::cell::Ref;
 use std::rc::Rc;
 
 /// Some units of what a source holds.
@@ -39,6 +41,45 @@ enum Kind {
     Whole,
     /// The same with the facts alone that hold for every text. What the others say of another one, only the page itself shows.
     ForEvery,
+}
+
+/// What a plan has to know of all that a path was asked of a source, put together as far as one was made: a plan may be made at every
+/// question, and going through all before it would take the path the square of their count.
+#[derive(Clone)]
+pub(crate) struct Asked {
+    /// How many of the facts went into it.
+    facts: u32,
+    /// Whether each fact that says something the domain asks holds for every text.
+    every: bool,
+    /// The units that each fact is about whose answer was given to the path, the last fact first.
+    given: Trail<Part>,
+}
+
+impl Default for Asked {
+    fn default() -> Asked {
+        Asked {
+            facts: 0,
+            every: true,
+            given: Trail::default(),
+        }
+    }
+}
+
+impl Asked {
+    /// With one more fact about the source. What the sources of a path hold stays what it is.
+    fn put(&mut self, fact: &Fact, source: &Source, of: &Sources) {
+        if !fact.given && !self.every {
+            return;
+        }
+        // One that says nothing the domain asks leaves more texts, never fewer.
+        let sought = Sought::of(fact, source.name, source.whole(), &source.held, of);
+        if let Some(sought) = sought {
+            self.every &= sought.holds == Holds::ForEvery;
+            if fact.given {
+                self.given = self.given.with(sought.run);
+            }
+        }
+    }
 }
 
 /// What is sought so that a source's text has every answer of a path.
@@ -93,41 +134,24 @@ impl Plan {
         })
     }
 
-    /// What is sought for the last fact, one plan after the other: in each source it is about, the others staying as they are.
+    /// What is sought for the last fact in one of the sources it is about, one plan after the other, the others staying as they are.
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
     /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
-    pub fn all(last: &Fact, of: &Sources) -> Vec<Plan> {
-        let mut plans: Vec<Plan> = Vec::new();
-        for source in last.sources() {
-            if plans.iter().all(|plan| plan.source != source) {
-                plans.extend(Plan::of(last, source, of));
-            }
-        }
-        plans
-    }
-
-    fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
+    pub fn of(last: &Fact, name: Name, of: &Sources) -> Vec<Plan> {
         let source = source(of, name);
-        let whole = Part {
-            from: 0,
-            to: source.held.len() as u32,
-        };
+        let whole = source.whole();
         let Some(sought) = Sought::of(last, name, whole, &source.held, of) else {
             return Vec::new();
         };
         let mut parts = vec![sought.run];
         let last = sought.holds;
-        let mut all = true;
-        for fact in source.facts.iter() {
-            // One that says nothing the domain asks leaves more texts, never fewer.
-            let Some(sought) = Sought::of(fact, name, whole, &source.held, of) else {
-                continue;
-            };
-            all &= sought.holds == Holds::ForEvery;
-            let is_new = |part: &Part| part.is_apart(sought.run) && *part != sought.run;
-            if fact.given && parts.iter().all(is_new) {
-                parts.push(sought.run);
+        let asked = source.asked(of);
+        let all = asked.every;
+        for run in asked.given.iter() {
+            let is_new = |part: &Part| part.is_apart(*run) && part != run;
+            if parts.iter().all(is_new) {
+                parts.push(*run);
             }
         }
         parts.sort_by_key(|part| part.from);
@@ -232,6 +256,29 @@ impl Plan {
     }
 }
 
+impl Source {
+    /// What it was asked, with the facts that came since this was asked last. A path that goes on has it for all that part from it.
+    pub fn asked(&self, of: &Sources) -> Ref<'_, Asked> {
+        let new = self.facts.len() - self.asked.borrow().facts;
+        if new > 0 {
+            let mut asked = self.asked.borrow_mut();
+            let new: Vec<&Rc<Fact>> = self.facts.iter().take(new as usize).collect();
+            for fact in new.into_iter().rev() {
+                asked.put(fact, self, of);
+            }
+            asked.facts = self.facts.len();
+        }
+        self.asked.borrow()
+    }
+
+    fn whole(&self) -> Part {
+        Part {
+            from: 0,
+            to: self.held.len() as u32,
+        }
+    }
+}
+
 fn source(of: &Sources, name: Name) -> &Source {
     of.get(name)
         .expect("a text says it came from a source the path has read")
@@ -247,6 +294,10 @@ struct Sought {
     /// Residual: it is copied whole at each search. The diff that gives the solver's own work a machine does so at the quantum;
     /// until then a question about a text of megabytes holds the driver up for as long.
     units: Vec<u16>,
+    /// What comes before these, the innermost first, and behind them: a text that a page puts together piece by piece is copied once, at
+    /// the next step that looks at it (see `settle`).
+    front: Vec<Vec<u16>>,
+    back: Vec<u16>,
     /// Whether they spell the text, so that places in the one are none in the other.
     is_decoded: bool,
     at: u32,
@@ -262,7 +313,7 @@ impl Sought {
             Sought(Sought),
         }
         let mut made: Vec<Made> = Vec::new();
-        for step in &fact.steps {
+        for step in fact.steps.iter() {
             let next = match step {
                 // Of units that were made the fact holds for the text at hand alone, and so do they.
                 Step::Known(text) | Step::Made(text) => Made::Known(text.units().collect()),
@@ -283,6 +334,8 @@ impl Sought {
                             Holds::AtHand
                         },
                         units: held.units().collect(),
+                        front: Vec::new(),
+                        back: Vec::new(),
                         is_decoded: false,
                         at: 0,
                         run: Part {
@@ -299,11 +352,12 @@ impl Sought {
                         Made::Known(left)
                     }
                     (Made::Known(right), Made::Sought(mut sought)) => {
-                        sought.around(&[], &right);
+                        sought.back.extend(right);
                         Made::Sought(sought)
                     }
                     (Made::Sought(mut sought), Made::Known(left)) => {
-                        sought.around(&left, &[]);
+                        sought.at += left.len() as u32;
+                        sought.front.push(left);
                         Made::Sought(sought)
                     }
                     (Made::Sought(_), Made::Sought(_)) => return None,
@@ -327,7 +381,10 @@ impl Sought {
             made.push(next);
         }
         match made.pop() {
-            Some(Made::Sought(sought)) => Some(sought),
+            Some(Made::Sought(mut sought)) => {
+                sought.settle();
+                Some(sought)
+            }
             _ => None,
         }
     }
@@ -338,14 +395,21 @@ impl Sought {
         }
     }
 
-    fn around(&mut self, before: &[u16], after: &[u16]) {
-        self.units = [before, &self.units[..], after].concat();
-        self.at += before.len() as u32;
-        self.stage_around(Text::from_units(before), Text::from_units(after));
+    /// Puts what stands around the units to them.
+    fn settle(&mut self) {
+        if self.front.is_empty() && self.back.is_empty() {
+            return;
+        }
+        let before = std::mem::take(&mut self.front);
+        let before: Vec<u16> = before.into_iter().rev().flatten().collect();
+        let after = std::mem::take(&mut self.back);
+        self.units = [&before[..], &self.units[..], &after[..]].concat();
+        self.stage_around(Text::from_units(&before), Text::from_units(&after));
     }
 
     /// `None` where a search cannot count the stages.
     fn decoded(mut self, plus: bool) -> Option<Sought> {
+        self.settle();
         self.stages.push(Stage::Decode { plus });
         // Where the text at hand spells none, nothing of it says where units would be.
         self.units = decode::decoded(self.units, plus).unwrap_or_default();
@@ -354,6 +418,7 @@ impl Sought {
     }
 
     fn cut(&mut self, cutting: Cutting) {
+        self.settle();
         let (start, count) = cutting.of(&self.units);
         self.stages.push(stage(cutting));
         if !is_counted(&self.stages) {

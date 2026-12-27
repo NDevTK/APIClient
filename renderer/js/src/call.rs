@@ -515,6 +515,16 @@ impl<'s> Interpreter<'s> {
                     };
                     self.made_in(mem, thrown, call);
                 }
+                debug_assert!(
+                    made.as_ref().is_ok_and(|v| as_unknown(*v).is_some())
+                        || made.is_err()
+                        || native
+                            .gives
+                            .is_none_or(|sort| made.as_ref().is_ok_and(|v| sort.is_of(mem, *v))),
+                    "{} gives {:?} alone",
+                    native.name,
+                    native.gives
+                );
                 made.map(Some)
             }
             Run::Quick(run, ..) => Ok(run(&mut call)),
@@ -561,7 +571,17 @@ impl<'s> Interpreter<'s> {
             Some(examples) => self.example_of(mem, callee, &examples)?,
             None => Value::HOLE,
         };
-        Ok(unknown::derived(mem, &all, example))
+        let v = unknown::derived(mem, &all, example);
+        if let Some(sort) = self.native_of(mem, callee).gives {
+            unknown::always(mem, v, sort);
+        }
+        Ok(v)
+    }
+
+    fn native_of(&self, mem: &Mem, native: Ref<Object>) -> &crate::builtins::Native {
+        let number = mem.get(native).own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        self.store.tables.native(number)
     }
 
     /// What a function of a text gives for an unknown one, `this` the first of what is given, where that says more than that

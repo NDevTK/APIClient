@@ -839,7 +839,7 @@ pub fn add_entries(s: &mut Step<'_, '_>) -> Next {
         4 => s.get(s.at(ITEM), Key::Index(1), VALUE, 5),
         5 => {
             if s.at(C) == Value::HOLE {
-                return s.convert(crate::convert::Unary::Key, KEY, 6);
+                return s.become_key(KEY, 6);
             }
             s.call(s.at(C), s.at(A), &[s.at(KEY), s.at(VALUE)], VALUE, 2)
         }

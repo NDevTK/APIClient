@@ -11,7 +11,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 
 | Work | Revision | Used in | License |
 |---|---|---|---|
-| Chromium | 159.0.8154.112 | `host/fonts/src/windows.rs`'s families of a character, from `third_party/blink/renderer/platform/fonts/win/{font_fallback_win,font_cache_skia_win}.cc`, and with `macos.rs` those of the generic families, from `chrome/app/resources/locale_settings_{win,mac}.grd`; `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `renderer/paint/src`: `background.rs`'s place and size of a layer, from `third_party/blink/renderer/core/paint/box_background_paint_context.cc` and `background_image_geometry.cc`, `control.rs`'s shapes and colours, from `ui/native_theme/native_theme_base.cc`, `shadow.rs`'s order and areas, from `third_party/blink/renderer/core/paint/box_painter_base.cc`, `svg.rs`, from `core/paint/svg_{root,shape,object}_painter.cc`, `core/svg/svg_{path_builder,rect_element,ellipse_element,preserve_aspect_ratio}.cc` and `core/paint/clip_path_clipper.cc` there, and `server.rs`, from `core/layout/svg/layout_svg_resource_gradient.cc` there | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/fonts/src/windows.rs`'s families of a character, from `third_party/blink/renderer/platform/fonts/win/{font_fallback_win,font_cache_skia_win}.cc`, and with `macos.rs` those of the generic families, from `chrome/app/resources/locale_settings_{win,mac}.grd`; `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `websockets`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `renderer/paint/src`: `background.rs`'s place and size of a layer, from `third_party/blink/renderer/core/paint/box_background_paint_context.cc` and `background_image_geometry.cc`, `control.rs`'s shapes and colours, from `ui/native_theme/native_theme_base.cc`, `shadow.rs`'s order and areas, from `third_party/blink/renderer/core/paint/box_painter_base.cc`, `svg.rs`, from `core/paint/svg_{root,shape,object}_painter.cc`, `core/svg/svg_{path_builder,rect_element,ellipse_element,preserve_aspect_ratio}.cc` and `core/paint/clip_path_clipper.cc` there, and `server.rs`, from `core/layout/svg/layout_svg_resource_gradient.cc` there | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `renderer/css/src/easing.rs`'s Bézier curve beyond its ends, after `ui/gfx/geometry/cubic_bezier.cc`; `renderer/canvas/src/{path,draw}.rs` and `renderer/web/src/canvas`'s calls of a context as Skia gets them, after `third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc` and `third_party/blink/renderer/platform/graphics/path.cc`; from `third_party/blink/renderer/core`: `renderer/css/src/counter_style.rs`'s systems with an algorithm of their own and `counters.css`, from `css/counter_style.cc` and `css/predefined_counter_styles.css`, `renderer/layout/src/{counters,lists}.rs`'s scopes, numbers and places of markers, from `layout/list/{list_marker,list_item_ordinal,unpositioned_list_marker}.cc` and `css/counters_attachment_context.cc`, and `renderer/paint/src/marks.rs`, from `paint/text_fragment_painter.cc`; `renderer/layout/src/tree.rs`'s place of an image that is missing, from `html/html_image_fallback_helper.cc` there, and `renderer/paint/src/broken_image.rgba`, which is `third_party/blink/public/default_100_percent/blink/broken_image.png` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `renderer/paint/src`, from `third_party/blink/renderer/core/paint`: `border.rs`, from `box_border_painter.cc`, `box_decoration_data.cc` and `../style/border_edge.cc`, `corners.rs`, from `contoured_border_geometry.cc`, `gradient.rs`'s stops, from `../css/css_gradient_value.cc`, `decoration.rs`, from `{text_decoration_info,text_decoration_offset,decoration_line_painter,text_painter}.cc`, `paint.rs`'s group of a mask, from `css_mask_painter.cc` and `paint_property_tree_builder.cc`, and its folding of an opacity, from `cc/paint/paint_op_buffer_iterator.cc`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc`; `renderer/xml/src/{lib,tree}.rs`'s making of the tree and its page of faults, from `third_party/blink/renderer/core/xml/parser/{xml_document_parser_rs,xml_errors}.cc` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `audio/src`, from `third_party/blink/renderer/platform/audio` (its buses, filters, convolvers, samplers, compressor, panners and delays, with their loops for SSE2 and AVX) and `third_party/blink/renderer/modules/webaudio` (the handlers of the nodes, `periodic_wave_handler.cc`, `audio_param_handler.cc`, `realtime_analyser.cc`); `renderer/web/src/audio`'s limits, refusals and order, from the nodes and contexts of the second | BSD-3-Clause, and of some files BSD-2-Clause: see "Chromium `third_party/blink/renderer/platform/audio`" |
@@ -21,7 +21,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
 | emoji-segmenter | 0.4.0 | `renderer/faces/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
 | HarfBuzz | 15.0.0 | `fonts/src/shape.rs` and `fonts/src/shape`, for what the OpenType specification leaves to a shaper: the stages, the fallbacks for a font without marks or tables, and the limits, from `src/hb-ot-{map,shape}.cc`, `src/hb-ot-shape-{normalize,fallback}.cc`, `src/hb-ot-shaper-{arabic,hangul,hebrew,thai}.cc` and `src/hb-ot-layout-gsubgpos.hh`; the glyphs in `fonts/tests/shapes.txt` are its answers | Old MIT |
-| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc`; `renderer/layout/src/caret.rs`'s caret where two directions meet, from `third_party/blink/renderer/core/editing/bidi_adjustment.cc` | BSD-3-Clause |
 | skcms, as Skia carries it | Skia 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/images/src/color/{convert,curve,matrix}.rs`, whose arithmetic follows `modules/skcms/{skcms.cc,src/Transform_inl.h}`, and the sample bytes of `host/images/src/color.rs`'s `TRIED` | BSD-3-Clause |
 | fontconfig | 2.15.0 | `host/fonts/src/{face,folding,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
 | The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
@@ -85,7 +85,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-70 drafts of the CSS Working Group and other W3C groups, each
+76 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -104,6 +104,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Color Module Level 4, <https://drafts.csswg.org/css-color-4/> (fetched 2026-11-15)
 - CSS Conditional Rules Module Level 3, <https://drafts.csswg.org/css-conditional-3/> (fetched 2026-09-06)
 - CSS Conditional Rules Module Level 5, <https://drafts.csswg.org/css-conditional-5/> (fetched 2026-09-06)
+- CSS Containment Module Level 2, <https://drafts.csswg.org/css-contain-2/> (fetched 2026-12-24)
 - CSS Custom Functions and Mixins Module Level 1, <https://drafts.csswg.org/css-mixins-1/> (fetched 2026-09-07)
 - CSS Display Module Level 3, <https://drafts.csswg.org/css-display-3/> (fetched 2026-09-03)
 - CSS Display Module Level 4, <https://drafts.csswg.org/css-display-4/> (fetched 2026-12-24)
@@ -111,6 +112,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Extensions Module Level 1, <https://drafts.csswg.org/css-extensions-1/> (fetched 2026-09-07)
 - CSS Flexible Box Layout Module Level 1, <https://drafts.csswg.org/css-flexbox-1/> (fetched 2026-09-03)
 - CSS Fonts Module Level 4, <https://drafts.csswg.org/css-fonts-4/> (fetched 2026-09-03)
+- CSS Fragmentation Module Level 3, <https://drafts.csswg.org/css-break-3/> (fetched 2026-12-27)
 - CSS Grid Layout Module Level 1, <https://drafts.csswg.org/css-grid-1/> (fetched 2026-09-07)
 - CSS Grid Layout Module Level 2, <https://drafts.csswg.org/css-grid-2/> (fetched 2026-09-07)
 - CSS Images Module Level 3, <https://drafts.csswg.org/css-images-3/> (fetched 2026-09-03)
@@ -118,6 +120,8 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Inline Layout Module Level 3, <https://drafts.csswg.org/css-inline-3/> (fetched 2026-09-03)
 - CSS Lists and Counters Module Level 3, <https://drafts.csswg.org/css-lists-3/> (fetched 2026-10-03)
 - CSS Logical Properties and Values Module Level 1, <https://drafts.csswg.org/css-logical-1/> (fetched 2026-09-19)
+- CSS Masking Module Level 1, <https://drafts.csswg.org/css-masking-1/> (fetched 2026-12-24)
+- CSS Multi-column Layout Module Level 1, <https://drafts.csswg.org/css-multicol-1/> (fetched 2026-12-27)
 - CSS Nesting Module Level 1, <https://drafts.csswg.org/css-nesting-1/> (fetched 2026-09-06)
 - CSS Object Model (CSSOM), <https://drafts.csswg.org/cssom/> (fetched 2026-09-03)
 - CSS Overflow Module Level 3, <https://drafts.csswg.org/css-overflow-3/> (fetched 2026-09-03)
@@ -125,6 +129,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Positioned Layout Module Level 4, <https://drafts.csswg.org/css-position-4/> (fetched 2026-09-03)
 - CSS Properties and Values API Level 1, <https://drafts.css-houdini.org/css-properties-values-api-1/> (fetched 2026-09-06)
 - CSS Shadow Module Level 1, <https://drafts.csswg.org/css-shadow-1/> (fetched 2026-09-06)
+- CSS Shapes Module Level 1, <https://drafts.csswg.org/css-shapes-1/> (fetched 2026-12-24)
 - CSS Syntax Module Level 3, <https://drafts.csswg.org/css-syntax-3/> (fetched 2026-09-03)
 - CSS Table Module Level 3, <https://drafts.csswg.org/css-tables-3/> (fetched 2026-10-11)
 - CSS Text Module Level 3, <https://drafts.csswg.org/css-text-3/> (fetched 2026-09-03)
@@ -139,6 +144,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSSOM View Module, <https://drafts.csswg.org/cssom-view/> (fetched 2026-09-06)
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
+- Filter Effects Module Level 1, <https://drafts.csswg.org/filter-effects-1/> (fetched 2026-12-24)
 - Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)
