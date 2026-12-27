@@ -4,7 +4,7 @@
 
 use crate::hands::Hands;
 use crate::images::Files;
-use crate::layers::{Layer, Layers, Moving, layers};
+use crate::layers::{Layer, Layers, Moving, area, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Frame, Ground, HOLDS, Layer as LayerOf, Number, Scroller, Step, TILE,
@@ -195,6 +195,7 @@ impl Now {
             .then(|| Picture::with_images(Arc::new(list.clone()), all(size), art.album.clone()));
         let seen = window.map(whole);
         let of = Moving {
+            window,
             still: painted.still,
             areas: &areas,
             moving: &moving,
@@ -744,12 +745,6 @@ impl Drawing {
         let next = self.numbers.len() as u32;
         let number_of = *self.numbers.entry(own.of).or_insert(next);
         let side = |v: f32| v.max(0.0).round() as u32;
-        let area = |of: Rect| Area {
-            left: side(of.left),
-            top: side(of.top),
-            right: side(of.right),
-            bottom: side(of.bottom),
-        };
         let [left, top] = now.at_of[at].map(side);
         Scroller {
             number: number_of,

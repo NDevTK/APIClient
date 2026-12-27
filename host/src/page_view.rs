@@ -681,9 +681,10 @@ impl PageView {
         };
         let others: Vec<_> = others.areas().iter().map(|area| area.meet(room)).collect();
         let mut changed = None;
+        let fits = Drawing::layers(frame, self.area());
         let mut tiles: Vec<&Tile> = frame.tiles.iter().collect();
+        tiles.retain(|tile| fits[tile.layer as usize]);
         tiles.sort_by_key(|tile| tile.layer);
-        let mut budget = Drawing::budget(room);
         for tile in tiles {
             let backdrop = frame.backdrops.iter().find(|of| of.layer == tile.layer);
             let made = backdrop.zip(of_layer(tile.layer)).map(|(of, stand)| {
@@ -691,7 +692,7 @@ impl PageView {
                 let room = room.meet(stand.clip);
                 (self.backdrops).picture(of, stand.origin, room, (target, width), &mut changed)
             });
-            drawing.tile(tile, (target, width), made, &mut budget);
+            drawing.tile(tile, (target, width), made);
         }
         if !parts
             .iter()
