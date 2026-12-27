@@ -36,6 +36,7 @@ use crate::tree::is_connected;
 use crate::visit::{self, Happened};
 use crate::window::{self, Window};
 use crate::worker;
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_base::Work;
@@ -101,7 +102,12 @@ record! {
         told: [u32; 2],
         /// The number of its window: see `others`.
         pub number: u32,
-        gap: u32,
+        /// The `csp::sandbox::Flags` of the document that it shows, of one that is in this renderer.
+        pub flags: u32,
+        /// `document.referrer` of the document that its navigation brings, or a hole where that is what its container says.
+        referrer: Value,
+        /// The origin of what one of `others` shows, or a hole.
+        pub origin: Value,
     }
 }
 
@@ -143,6 +149,11 @@ pub fn top(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
 /// The one whose realm runs.
 pub fn current(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
     mem.get(window::window(interpreter, mem)).frame
+}
+
+/// Whether the window whose realm runs is the outermost of all.
+pub fn is_outermost(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    current(interpreter, mem) == outermost(interpreter, mem)
 }
 
 /// The number of the document whose realm runs: that which who runs the page gave with the answer that it came with, or of the document
@@ -477,13 +488,24 @@ fn begin(
     (of.realm, of.proxy) = (realm, proxy);
 }
 
-/// §7.1.5 "sandboxed scripts browsing context flag" of the document that the frame shows now: by its container, or by what is around that.
+/// §7.1.5 "determining the creation sandboxing flags" of the document that the frame shows now: by its container, and by what is around that.
 fn sandboxes(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     let element = mem.get(frame).element;
     let words = attribute_of(interpreter, mem, element, "sandbox");
     let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
-    let is_kept = words.is_some_and(|words| !allows(&words, "allow-scripts"));
-    if is_kept || !node::runs_scripts(mem, mem.get(element).owner()) {
+    let around = around(mem, frame).map_or(0, |around| mem.get(mem.get(around).frame).flags);
+    keeps(
+        interpreter,
+        mem,
+        Flags::of(words.as_deref()).with(Flags::held(around)),
+    );
+}
+
+/// The document whose realm runs has these.
+pub fn keeps(interpreter: &Interpreter<'_>, mem: &mut Mem, flags: Flags) {
+    let frame = current(interpreter, mem);
+    mem.edit(frame).flags = flags.into();
+    if !flags.runs_scripts() {
         let document = window::document(interpreter, mem);
         mem.edit(document).raise(node::flag::NO_SCRIPTS);
     }
@@ -698,6 +720,7 @@ fn about_srcdoc(interpreter: &Interpreter<'_>) -> Value {
 
 fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, goal: Goal) {
     delays(mem, frame);
+    mem.edit(frame).referrer = Value::HOLE;
     let element = mem.get(frame).element;
     match goal {
         Goal::Text(text) => {
@@ -941,15 +964,49 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
         _ => {}
     }
     sweep(interpreter, mem);
-    let others = all(interpreter, mem);
-    let mut all = [own, top(interpreter, mem)].into_iter().chain(others);
-    all.find(|frame| target_name(interpreter, mem, *frame) == name)
+    let near = all(interpreter, mem);
+    let near = [own, top(interpreter, mem)].into_iter().chain(near);
+    let mut all = near.chain(others::all(interpreter, mem));
+    all.find(|frame| others::name(interpreter, mem, *frame) == name)
 }
 
-/// §7.4.2.2 "navigate" a frame by a request that was not sent: to another document than it shows.
+/// §7.4.2.4 "allowed by sandboxing to navigate" and what Chrome 159 asks besides: whether the document whose realm runs may have this window go to
+/// the address. It may where the window or one around it is of its origin. The outermost window it may send to an address of that one's own
+/// site, or anywhere once the person did something in this document. In a sandbox the words decide for each window that is not in it.
 ///
-/// Residual. Not covered: one whose container is in another renderer. The next diff builds: the message by which the zone judges that and does
-/// it. Absence shows as: a link with the target `_top` in an embedded page that does nothing.
+/// Residual. Not covered: `location` of a window whose document is of the same origin, which goes as if that document had asked. The next diff
+/// builds: the setters that know who called them. Absence shows as: a sandboxed frame with `allow-same-origin` that has the frame beside it go.
+pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: Value) -> bool {
+    let store: &Store = interpreter.store;
+    let own = current(interpreter, mem);
+    let way = std::iter::successors(Some(frame), |at| {
+        Some(parent(interpreter, mem, *at)).filter(|above| above != at)
+    });
+    let way: Vec<Ref<Frame>> = way.collect();
+    if way.contains(&own) {
+        return true;
+    }
+    let is_top = way.len() == 1;
+    let flags = Flags::held(mem.get(own).flags);
+    if !flags.may_go_outside() {
+        return is_top && flags.may_go_top(window::is_active(interpreter, mem));
+    }
+    let text = |v| text::whole(store, mem, v).to_string();
+    let origin = text(window::origin(interpreter, mem));
+    let is_own = |at: &Ref<Frame>| {
+        let of = mem.get(*at);
+        // One that nobody else has is no other renderer's.
+        let is_same = || of.origin != Value::HOLE && text(of.origin) == origin;
+        of.is_far & FAR == 0 || origin != "null" && is_same()
+    };
+    way.iter().any(is_own)
+        || is_top
+            && (window::is_touched(interpreter, mem)
+                || outside::is_of_site(interpreter, mem, &text(to)))
+}
+
+/// §7.4.2.2 "navigate" a frame by a request that was not sent: to another document than it shows. Of one whose container is in another renderer
+/// who runs the page is asked for that.
 pub fn navigate(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -957,8 +1014,20 @@ pub fn navigate(
     r: Ref<Request>,
 ) {
     if is_outer(mem, frame) {
-        return;
+        let aim = Aim {
+            window: String::new(),
+            other: mem.get(frame).number,
+            ..Aim::of(interpreter.store, mem, r)
+        };
+        aim.give(interpreter.store, mem, r);
+        return request::ask(interpreter, mem, r);
     }
+    let own = window::window(interpreter, mem);
+    let policy = Aim::of(interpreter.store, mem, r).policy;
+    mem.edit(frame).referrer = match &policy[..] {
+        "no-referrer" => Value::name(Name::EMPTY.0),
+        _ => window::referrer_by(interpreter, mem, own),
+    };
     cancel(interpreter, mem, frame);
     delays(mem, frame);
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
@@ -989,6 +1058,39 @@ pub fn navigate(
             });
             return;
         }
+        asks(interpreter, mem, frame, r);
+    });
+}
+
+/// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
+/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other.
+///
+/// Residual. Not covered: a redirect of a document that stays in this renderer, behind which the referrer is less than `referrer`. The next
+/// diff builds: the referrer with the answer. Absence shows as: a `document.referrer` with a path where Chrome 159 has the origin alone.
+pub fn goes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    window: u32,
+    number: u32,
+    referrer: &str,
+) {
+    let mut all = all(interpreter, mem).into_iter();
+    let frame = all.find(|frame| mem.get(*frame).number == window);
+    let Some(frame) = frame.filter(|frame| is_alive(mem, *frame)) else {
+        return;
+    };
+    let around = around(mem, frame).expect("a frame that is alive has a window around it");
+    let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
+    cancel(interpreter, mem, frame);
+    delays(mem, frame);
+    mem.edit(frame).referrer = Value::name(interpreter.store.name(referrer).0);
+    within(interpreter, mem, realm, |interpreter, mem| {
+        let nowhere = Value::name(Name::EMPTY.0);
+        let aim = Aim {
+            other: number,
+            ..Aim::default()
+        };
+        let r = history::request(interpreter, mem, nowhere, &aim);
         asks(interpreter, mem, frame, r);
     });
 }
@@ -1032,19 +1134,11 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     }
 }
 
-/// HTML §7.1.5 Sandboxing: whether these words of `sandbox` have this one.
-pub fn allows(sandbox: &str, word: &str) -> bool {
-    let mut words = sandbox.split_ascii_whitespace();
-    words.any(|of| of.eq_ignore_ascii_case(word))
-}
-
-/// Whether those of the container do.
+/// Whether the words of the container give what it shows an origin of its own.
 fn is_apart(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
     let words = attribute_of(interpreter, mem, element, "sandbox");
-    words.is_some_and(|words| {
-        let words = text::whole(interpreter.store, mem, words).to_string();
-        !allows(&words, "allow-same-origin")
-    })
+    let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
+    Flags::of(words.as_deref()).is_alone()
 }
 
 /// The frame is to show the document of this number, which another renderer has, or with 0 none at all.
@@ -1186,6 +1280,10 @@ fn comes_in(
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
         node::set_encoding(mem, document, encoding);
+        let referrer = mem.get(frame).referrer;
+        if referrer != Value::HOLE {
+            window::set_referrer(interpreter, mem, referrer);
+        }
         sandboxes(interpreter, mem, frame);
         if let Some(reply) = mem.get(frame).reply.some() {
             security_policy::of_reply(interpreter, mem, reply);

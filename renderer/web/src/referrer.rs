@@ -90,6 +90,10 @@ fn of_window(mem: &Mem, window: Ref<Window>) -> &'static str {
 pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> &'static str {
     let of = mem.get(r);
     let given = match of.policy {
+        // Who navigates the frame states it, which may be a link.
+        Value::HOLE if of.purpose() == Use::Frame => {
+            return name(place(&Aim::of(interpreter.store, mem, r).policy));
+        }
         Value::HOLE => script::policy_attribute(interpreter, mem, of.element),
         given => given,
     };

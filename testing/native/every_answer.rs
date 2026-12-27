@@ -361,8 +361,8 @@ impl Of {
             name: short(""),
             sandbox: None,
             allow: short(""),
-            policy: short(""),
             replaces: true,
+            goes: 0,
         });
     }
 

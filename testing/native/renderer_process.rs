@@ -725,6 +725,7 @@ fn a_visit_finds_what_another_left() {
         window: text(""),
         policy: Str::new("").expect("short"),
         is_download: false,
+        other: None,
     };
     let expected = [
         Did::Cookie {

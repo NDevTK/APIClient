@@ -31,13 +31,16 @@ impl Field for Navigable {
 pub type Name = Str<4096>;
 
 choice! {
-    /// What became of a window. A renderer says it of those whose containers it has, and of the name of its own; and hears it of the others.
+    /// What became of a window. A renderer says it of those whose containers it has, and of the name of its own; and hears it of the others, with
+    /// the origin of what each shows.
     pub enum Change {
         /// It is there, in the document that `around` shows, with so many windows before it.
         Enters { window: Navigable, around: Navigable, place: u32, name: Name, } = 1,
         Named { window: Navigable, name: Name, } = 2,
         /// It is gone, with all that is in it.
         Leaves { window: Navigable, } = 3,
+        /// It shows a document of this origin, as a page sees it. The zone alone says it.
+        Shows { window: Navigable, origin: Str<1024>, } = 4,
     }
 }
 

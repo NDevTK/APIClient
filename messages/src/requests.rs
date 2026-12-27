@@ -65,10 +65,11 @@ record! {
         pub sandbox: Option<Str<1024>>,
         /// The `allow` attribute: Permissions Policy §9.5.
         pub allow: Str<{ 8 * 1024 }>,
-        /// The referrer policy that the element states, or empty.
-        pub policy: Str<64>,
         /// The history entry that it has takes the place of the one that was.
         pub replaces: bool,
+        /// The number of the `visit::Input::FrameGoes` that it asks for this by, or 0. The zone has the address of that, and what else is said here of
+        /// the request is nothing.
+        pub goes: u32,
     }
 }
 

@@ -83,7 +83,7 @@ first.onerror = () => {
   document.querySelector("div").innerHTML = FRAMES;
   const all = [...document.querySelectorAll("iframe")];
   all.forEach((f, i) => f.addEventListener("load", () => heard.push(i)));
-  setTimeout(() => all[4].contentWindow[0].postMessage("from above", "*"), 1000);
+  setTimeout(() => all[4].contentWindow[0].postMessage("from above", "*"), 2700);
   setTimeout(() => {
   const seen = all.map((f) => { try { return [f.contentDocument === null, f.contentWindow.closed, f.contentWindow.length].join(); } catch (e) { return e.name; } });
   fetch("/said?" + encodeURIComponent(JSON.stringify(["the page", [["heard load", heard.sort((a, b) => a - b)], ["hears", ...told.filter((of) => !of.includes("to top")).sort()], ["hears in order", ...told.filter((of) => of.includes("to top")).sort((a, b) => a.split(",")[0] < b.split(",")[0] ? -1 : a.split(",")[0] > b.split(",")[0] ? 1 : 0)], ["sees", seen], ["ancestors", location.ancestorOrigins.length]]])));
