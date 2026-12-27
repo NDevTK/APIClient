@@ -493,6 +493,9 @@ fn happened(of: Happened) -> Option<Did> {
             },
         },
         Happened::MayLeave(asks) => Did::MayLeave { asks },
+        Happened::Copies(text) => Did::Copies {
+            text: Str::new(text)?,
+        },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
         },

@@ -43,6 +43,8 @@ pub enum PersonAct {
     /// The window shows this of the page.
     Sees(Sees),
     Picker(Picked),
+    /// The text of the clipboard came, for a paste of theirs into this page, or into the field of the window's own that has the keys.
+    Pastes(Option<Root>, String),
 }
 
 /// The zone's end of the window.
@@ -68,6 +70,8 @@ pub struct Link {
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
+    /// For what of an act comes later.
+    pub later: Sender<PersonAct>,
     /// Takes the waker of the zone's thread, once there is one.
     pub waker: Sender<Waker>,
 }
@@ -143,6 +147,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     let quit = QuitWatch::new(move || {
         closer.close();
     });
+    let later = do_act.clone();
     let ui = Ui {
         quit: quit.clone(),
         told,
@@ -203,6 +208,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         }),
         quit: quit.clone(),
         acts,
+        later,
         waker: give,
     };
     let confirm = ConfirmLink {

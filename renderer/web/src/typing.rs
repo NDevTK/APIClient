@@ -28,7 +28,7 @@ pub struct Write {
 }
 
 /// Whether the person writes in the element.
-fn is_open(states: States<'_>, r: Ref<Node>) -> bool {
+pub fn is_open(states: States<'_>, r: Ref<Node>) -> bool {
     frame_selection::takes(states, r) && !states.has(r, "readonly") && !states.is_disabled(r)
 }
 
@@ -69,6 +69,20 @@ fn word(units: &[u16], at: usize, is_on: bool) -> usize {
         }
     }
     at
+}
+
+fn is_of_number(c: char) -> bool {
+    "+-.0123456789Ee".contains(c)
+}
+
+/// HTML §4.10.5.3.1 The maxlength and minlength attributes: what is written goes no further than there is room beside what stays.
+fn shorten(states: States<'_>, r: Ref<Node>, stays: usize, new: &mut Vec<u16>) {
+    let most = states
+        .text(r, "maxlength")
+        .filter(|_| !states.is_input(r, &["number"]));
+    if let Some(most) = most.and_then(|most| most.trim().parse::<usize>().ok()) {
+        new.truncate(most.saturating_sub(stays));
+    }
 }
 
 /// What the key writes in the element, or none for one that writes nothing there.
@@ -116,15 +130,11 @@ pub fn write_of(
         });
     }
     let is_number = states.is_input(r, &["number"]);
-    if is_number && !text.chars().all(|c| "+-.0123456789Ee".contains(c)) {
+    if is_number && !text.chars().all(is_of_number) {
         return None;
     }
     let mut new: Vec<u16> = text.encode_utf16().collect();
-    // HTML §4.10.5.3.1 The maxlength and minlength attributes.
-    let most = states.text(r, "maxlength").filter(|_| !is_number);
-    if let Some(most) = most.and_then(|most| most.trim().parse::<usize>().ok()) {
-        new.truncate(most.saturating_sub(units.len() - (to - from)));
-    }
+    shorten(states, r, units.len() - (to - from), &mut new);
     Some(Write {
         kind: "insertText",
         data: Some(text.to_owned()),
@@ -135,6 +145,48 @@ pub fn write_of(
 }
 
 impl Write {
+    /// What is selected in the field goes to the clipboard.
+    pub fn cut(states: States<'_>, r: Ref<Node>) -> Write {
+        let length = states.written_in(r).len() as u32;
+        let (from, to) = states.chosen(r, length);
+        Write {
+            kind: "deleteByCut",
+            data: None,
+            from: from as usize,
+            to: to as usize,
+            new: Vec::new(),
+        }
+    }
+
+    /// A text comes from there, as far as the field takes it.
+    pub fn pasted(states: States<'_>, r: Ref<Node>, given: &str) -> Write {
+        let units = states.written_in(r);
+        let (from, to) = states.chosen(r, units.len() as u32);
+        let (from, to) = (from as usize, to as usize);
+        let is_number = states.is_input(r, &["number"]);
+        let text = given.replace("\r\n", "\n").replace('\r', "\n");
+        let text = match states.is_one(r, &["textarea"]) {
+            true => text,
+            false => text.trim_end_matches('\n').replace('\n', " "),
+        };
+        let text = text.chars().filter(|c| !is_number || is_of_number(*c));
+        let mut new: Vec<u16> = text.collect::<String>().encode_utf16().collect();
+        shorten(states, r, units.len() - (to - from), &mut new);
+        Write {
+            kind: "insertFromPaste",
+            data: Some(given.to_owned()),
+            from,
+            to,
+            new,
+        }
+    }
+
+    /// Has the event for what was written say that, and not what was to be.
+    pub fn says_written(&mut self) {
+        let written = String::from_utf16_lossy(&self.new);
+        self.data = Some(written).filter(|written| !written.is_empty());
+    }
+
     pub fn is_line(&self) -> bool {
         self.kind == "insertLineBreak"
     }

@@ -13,6 +13,8 @@ pub const LONGEST: usize = 16 * 1024 * 1024;
 /// The longest name that a page gives a file, and how much of the file it says at once.
 pub const NAME: usize = 4096;
 pub const PIECE: usize = 1 << 20;
+/// The most bytes of a text that a page puts on the system's clipboard or gets from there.
+pub const CLIPBOARD: usize = 1 << 20;
 
 type Text = Str<LONGEST>;
 
@@ -417,6 +419,8 @@ choice! {
         Captures { is_held: bool, } = 40,
         /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
         Closes { window: Navigable, } = 41,
+        /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
+        Copies { text: Str<CLIPBOARD>, } = 45,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
         /// The document has the person keep a file whose bytes it has itself.

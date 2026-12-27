@@ -275,9 +275,17 @@ fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
         "click" => vec![act("press"), act("release")],
         of => vec![act(of)],
     };
-    named.map_or(Vec::new(), |(all, _)| {
+    let mut all: Vec<Vec<Changed<'_>>> = named.map_or(Vec::new(), |(all, _)| {
         all.split(';').map(&mut one).collect()
-    })
+    });
+    // Behind this key comes the text, from where the page's copies went.
+    let is_paste = |act: &Changed<'_>| matches!(act, Changed::Key(key) if key.is_down && key.keys.control && key.key == "v");
+    for at in (0..all.len()).rev() {
+        if all[at].iter().any(is_paste) {
+            all.insert(at + 1, vec![Changed::Pastes("")]);
+        }
+    }
+    all
 }
 
 /// Those that were read, of which the first is called 1.
@@ -321,11 +329,16 @@ impl Images for Files {
     }
 }
 
-/// Shows the last picker that the page asked for, as who runs the page does. Whether there was one.
-fn shows_picker(pages: &mut Pages<'_>, world: &mut World) -> bool {
+/// Does what who runs the page does for it: shows the last picker that it asked for, and has the clipboard have what it copies. Whether there
+/// was a picker.
+fn serves(pages: &mut Pages<'_>, world: &mut World, clipboard: &mut String) -> bool {
     let all = pages.happened(world).into_iter();
     let picks = |noted: Noted| match noted.what {
         Happened::Picks { number, size, .. } => Some((number, size)),
+        Happened::Copies(text) => {
+            *clipboard = text;
+            None
+        }
         _ => None,
     };
     let Some((number, size)) = all.filter_map(picks).next_back() else {
@@ -353,7 +366,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
-    pages.notes = name.starts_with("picker");
+    pages.notes = name.starts_with("picker") || name == "clipboard";
+    let mut clipboard = String::new();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -568,12 +582,17 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
-                if shows_picker(&mut pages, &mut world) {
+                if serves(&mut pages, &mut world, &mut clipboard) {
                     continue;
                 }
                 if let Some(act) = acts.next() {
                     for act in &act {
-                        pages.changed(&mut world, act);
+                        match act {
+                            Changed::Pastes(_) => {
+                                pages.changed(&mut world, &Changed::Pastes(&clipboard));
+                            }
+                            act => pages.changed(&mut world, act),
+                        }
                     }
                     continue;
                 }
@@ -1368,6 +1387,11 @@ fn a_press_of_any_button_selects_as_in_chrome() {
 #[test]
 fn a_selection_beyond_the_edge() {
     check("selection-scrolls");
+}
+
+#[test]
+fn a_text_is_copied_and_pasted_as_in_chrome() {
+    check("clipboard");
 }
 
 #[test]

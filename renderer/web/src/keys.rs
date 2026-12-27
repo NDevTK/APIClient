@@ -2,9 +2,8 @@
 //! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
 //! are Chrome 159's.
 //!
-//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition,
-//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document;
-//! and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and write nothing.
+//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition, and undoing. The next diff
+//! builds: editing commands on ranges of the document. Absence shows as: an editor whose keys are heard and write nothing.
 
 use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
@@ -142,6 +141,22 @@ impl Given {
             happened(s.interpreter, s.mem, || Happened::LeavesKey(self.act));
         }
         Next::Return(Value::UNDEFINED)
+    }
+
+    /// Whether it is a key of the commands Copy or Cut, and then whether of the second. That of Paste comes back with the text.
+    fn copies(&self) -> Option<bool> {
+        let Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        } = self.keys;
+        let key = self.key.to_ascii_lowercase();
+        match (&key[..], [control || meta, shift, alt]) {
+            ("c" | "insert", [true, false, false]) => Some(false),
+            ("x", [true, false, false]) | ("delete", [false, true, false]) => Some(true),
+            _ => None,
+        }
     }
 
     /// How far the key scrolls, in pixels of a window of this height.
@@ -301,6 +316,9 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 );
             }
             let is_far = of.keys.control || of.keys.meta;
+            if let Some(is_cut) = of.copies() {
+                return s.run_last(web(store).copies, [Value::boolean(is_cut)]);
+            }
             if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
                 return s.run_last(web(store).selects_all, [Value::object(at)]);
             }

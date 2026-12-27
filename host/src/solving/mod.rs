@@ -1238,6 +1238,12 @@ impl Solving {
         std::mem::take(&mut self.saved)
     }
 
+    /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
+    pub fn is_active(&self, page: PageId) -> bool {
+        let pressed = self.pages.get(&page).and_then(|page| page.pressed);
+        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+    }
+
     /// The page asked for another in its place.
     pub fn asks_to_go(&mut self, page: PageId) {
         if let Some(page) = self.pages.get_mut(&page) {
@@ -1445,14 +1451,28 @@ impl Solving {
             self.acts_at += 1;
             pointer.number = self.acts_at;
         }
-        let own = self.shown_with(id, document).map(|of| of.window);
-        let own = own.unwrap_or(Navigable::OWN);
         if let Input::Pointer { pointer } = &input
             && let Some(is_taken) = self.holds((id, document), pointer)
         {
             return is_taken;
         }
-        self.person_at(id, (own, document), input)
+        let own = self.shown_with(id, document).map(|of| of.window);
+        self.person_at(id, (own.unwrap_or(Navigable::OWN), document), input)
+    }
+
+    /// Which page has the document that has the focus in the tab of this one, and in which window.
+    fn focused(&self, (id, document): Root) -> (PageId, Navigable) {
+        let own = self.shown_with(id, document).map(|of| of.window);
+        let own = own.unwrap_or(Navigable::OWN);
+        let tab = self.windows.tab_of(id, own);
+        let focused = tab.and_then(|tab| self.windows.focused(tab));
+        focused.unwrap_or((id, own))
+    }
+
+    /// The person pastes a text into the document of a tab: into that which has the focus there.
+    pub fn pastes(&mut self, root: Root, text: &str) {
+        let (id, _) = self.focused(root);
+        self.does(id, |renderer, at| renderer.pastes(DOCUMENT, at, text));
     }
 
     /// A key of the person's in the tab of this document goes to the one that has the focus. `or`: what the browser does by it where no page has a use
@@ -1465,11 +1485,7 @@ impl Solving {
         let (page, is_taken) = match self.picker_with_keys(root) {
             Some((page, picker)) => (page, self.tells(page, picker, input)),
             None => {
-                let own = self.shown_with(root.0, root.1).map(|of| of.window);
-                let own = own.unwrap_or(Navigable::OWN);
-                let focused = self.windows.tab_of(root.0, own);
-                let focused = focused.and_then(|tab| self.windows.focused(tab));
-                let (page, window) = focused.unwrap_or((root.0, own));
+                let (page, window) = self.focused(root);
                 (page, self.person_at(page, (window, DOCUMENT), input))
             }
         };
