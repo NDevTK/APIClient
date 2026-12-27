@@ -12,6 +12,7 @@ workspace = true
 encoding.workspace = true
 fonts.workspace = true
 cookies.workspace = true
+csp.workspace = true
 audio.workspace = true
 math.workspace = true
 mime_sniff.workspace = true

@@ -312,7 +312,7 @@ fn is_empty(s: &Step<'_, '_>, v: Value) -> bool {
     unknown::known(s.mem, v).is_some_and(|v| text::len(s.interpreter.store, s.mem, v) == 0)
 }
 
-fn construct(s: &mut Step<'_, '_>) -> Next {
+pub fn construct(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         9 => Next::Return(s.at(OWN)),
         _ => fill(s, A, B, 9),

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    Opens, Size, Target, Window,
+    Opens, Policy, Size, Target, Window,
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
@@ -375,6 +375,7 @@ impl Session {
         match document {
             Ok(None) => self.history.stop(),
             Ok(Some(document)) => {
+                let from = self.solved.filter(|_| self.history.is_from_page());
                 self.unload();
                 // A redirect leads to an address that the state was not made for.
                 if document.record.url != entry.address {
@@ -383,7 +384,7 @@ impl Session {
                 }
                 let state = entry.state.clone();
                 self.history.finalize(entry);
-                self.solve(document, &state);
+                self.solve(document, &state, from);
             }
             Err(why) => {
                 self.unload();
@@ -423,8 +424,9 @@ impl Session {
         self.solving.is_disabled = true;
     }
 
-    /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
-    fn solve(&mut self, document: visit::Document, state: &[u8]) {
+    /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code. `from`: the page whose own act
+    /// led to it, or that is loaded again.
+    fn solve(&mut self, document: visit::Document, state: &[u8], from: Option<solving::PageId>) {
         // MIME Sniffing §4 its essence, before its parameters.
         let essence = document.computed_type.split(';').next().unwrap_or_default();
         let kind = Str::new(essence).filter(|_| Comes::of(essence).is_some());
@@ -441,6 +443,7 @@ impl Session {
                 top_level_site: site_of_origin(&document.record.origin),
                 document: document.record,
                 opens,
+                from,
                 body: document.body,
             };
             let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
@@ -470,6 +473,12 @@ impl Session {
         if let Some(view) = &mut self.view {
             view.told = window.clone();
         }
+        let policies = document.policies.iter().map(|(is_enforced, header)| {
+            Some(Policy {
+                is_enforced: *is_enforced,
+                header: Str::new(&header[..])?,
+            })
+        });
         Some(Opens {
             kind,
             referrer: Str::new(&document.referrer[..])?,
@@ -483,6 +492,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            policies: List::new(policies.collect::<Option<_>>()?)?,
             charset: charset(&document.computed_type),
             apart: document.is_apart,
             seed: solving::random(),
@@ -766,9 +776,10 @@ impl Session {
                 eprintln!(
                     "[host] @FOUND {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
-                                 "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty())
+                                 "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
+                                 "policies": row.policies.join(", "))
                 );
-                self.store.proven(*row);
+                self.store.found(*row);
             }
             solving::Said::Record(row) => {
                 eprintln!(
@@ -808,15 +819,16 @@ impl Session {
     /// Gives the solvers of the pages their next work, as many at once as there are processors beside the one that the person's
     /// page has: the page that they have before them first, and then the one that had least.
     fn give_work(&mut self) {
-        self.solving.end_done(self.solved);
+        let shown = self.solved.map(|page| self.solving.solves(page));
+        self.solving.end_done(shown);
         let room = platform::commit_room();
-        if room < RESERVE && self.solving.end_one(self.solved) {
+        let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
+        if is_short && self.solving.end_one(shown) {
             // The room comes back as the process ends.
             return;
         }
         let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
         while self.solving.running() < most {
-            let shown = self.solved;
             let next = self.solving.ready(Instant::now());
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {

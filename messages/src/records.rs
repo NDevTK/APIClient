@@ -244,6 +244,8 @@ record! {
         pub request: Option<Left>,
         /// Whether one of them is an address that the server was not asked for, which may answer another document there.
         pub not_asked: bool,
+        /// The Content Security Policies that hold where it ran and that nothing applied, as they were stated.
+        pub policies: List<Text, 1024>,
     }
 }
 
@@ -330,6 +332,7 @@ mod tests {
                 credentials: Credentials::Omit,
             }),
             not_asked: true,
+            policies: List::new(vec![text("script-src *")]).unwrap(),
         };
         let long = Long::Finding { finding };
         assert_eq!(Long::of(&long.bytes().unwrap()), Ok(long));

@@ -112,6 +112,7 @@ pub mod scan;
 pub mod scheduler;
 pub mod script;
 pub mod search_params;
+pub mod security_policy;
 pub mod select;
 pub mod selection;
 mod sensors;
@@ -148,6 +149,7 @@ pub mod url_record;
 pub mod validity;
 pub mod view;
 pub mod visit;
+pub mod wasm;
 pub mod web_socket;
 pub mod window;
 pub mod worker;
@@ -206,6 +208,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
+    Kind::of::<security_policy::Policy>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -602,6 +605,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGGeometryElement, &[svg_geometry::GEOMETRY]),
     (Home::SVGGraphicsElement, &[svg::GRAPHICS, svg_geometry::GRAPHICS]),
     (Home::SVGTextContentElement, &[svg_geometry::TEXT]),
+    (Home::SVGImageElement, &[image::IN_DRAWING]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
     (Home::SVGMarkerElement, &[svg::MARKER]),

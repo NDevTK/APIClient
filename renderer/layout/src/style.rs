@@ -638,11 +638,6 @@ impl Styles {
     }
 
     /// Reads styles from now on with these faces of the page.
-    /// The page's own faces.
-    pub fn page_faces(&self) -> &Arc<PageFaces> {
-        &self.faces.0
-    }
-
     pub fn with(&mut self, faces: &Arc<PageFaces>) {
         if !Arc::ptr_eq(&self.faces.0, faces) {
             let next = self.known.len() as u32 + 1;

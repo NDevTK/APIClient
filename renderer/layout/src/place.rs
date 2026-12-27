@@ -8,7 +8,7 @@ use crate::fragment::{Away, Extent, Fragment, Parts, Piece, Point, Shows};
 use crate::lines::Units;
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
-use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path, letter};
+use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Natural, Path, letter};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
@@ -49,6 +49,8 @@ pub struct Laid<'a> {
     /// The style that an element would have in one with this style.
     pub style_in: &'a StyleIn<'a>,
     pub drawn: Drawn,
+    /// What an `image` in a drawing shows, once it is there.
+    pub natural: &'a dyn Fn(Ref<Node>) -> Option<Natural>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
     pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
     /// How much further right and down all of it stands than on the page: the left end of a page that goes to the left is the picture's.

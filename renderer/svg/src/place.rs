@@ -4,7 +4,7 @@ use crate::figure::{Figure, moves};
 use crate::length::length;
 use crate::text::Laid;
 use crate::tree::Tree;
-use crate::view::{fitted, flat, matrix, sized, view_box};
+use crate::view::{aligned, fitted, flat, matrix, sized, view_box};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_css::style::Style;
@@ -16,6 +16,8 @@ use renderer_js::store::Name;
 use renderer_layout::fragment::Point;
 use renderer_layout::lines::Faces;
 use renderer_layout::place;
+use renderer_layout::style::Float;
+use renderer_layout::tree::Pictured;
 use renderer_layout::unit::LayoutUnit;
 use std::sync::Arc;
 
@@ -118,7 +120,7 @@ pub fn outermost(tree: &Tree<'_>, root: Ref<Node>, inner: [f32; 2]) -> Option<(M
 /// What the style of an element does to its coordinates.
 pub fn own_map(tree: &Tree<'_>, r: Ref<Node>, style: &Style, port: [f32; 2]) -> Option<Flat> {
     let figure = match tree.tag(r).as_deref() {
-        Some(tag @ ("image" | "foreignObject")) => boxed(tag, style, port).ok().map(Figure::Rect),
+        Some("image" | "foreignObject") => Some(Figure::Rect(boxed(tree, r, style, port))),
         _ => Figure::of(tree, r, style, port),
     };
     moves(style, port, figure.as_ref())
@@ -128,7 +130,7 @@ pub fn own_map(tree: &Tree<'_>, r: Ref<Node>, style: &Style, port: [f32; 2]) -> 
 pub fn foreign(laid: place::Laid<'_>, r: Ref<Node>, inner: Point) -> Option<Flat> {
     let tree = Tree { laid };
     let stands = Stands::of(&tree, r, inner.map(LayoutUnit::float))?;
-    let own = boxed("foreignObject", &stands.style, stands.around.port).ok()?;
+    let own = boxed(&tree, r, &stands.style, stands.around.port);
     let [x, y] = corner(own);
     let map = flat(&stands.matrix);
     Some(map.after(&Flat::shift([x, y].map(LayoutUnit::pixels))))
@@ -283,19 +285,64 @@ fn viewport(
     })
 }
 
-/// SVG 2 §12.1 "Overview of embedded content": the box of an `image` or a `foreignObject`.
-pub fn boxed(tag: &str, style: &Style, port: [f32; 2]) -> Result<Rect, &'static str> {
+/// SVG 2 §12.1 "Overview of embedded content": the box of an `image` or a `foreignObject`. A side that an image does not say is that of its
+/// file, as LayoutSVGImage::CalculateObjectSize has it.
+pub fn boxed(tree: &Tree<'_>, r: Ref<Node>, style: &Style, port: [f32; 2]) -> Rect {
     let of = |name: &str, whole: f32| length(style, name, whole);
     let (x, y) = (
         of("x", port[0]).unwrap_or(0.0),
         of("y", port[1]).unwrap_or(0.0),
     );
-    let (width, height) = match (of("width", port[0]), of("height", port[1])) {
-        (Some(width), Some(height)) => (width, height),
-        (width, height) if tag == "foreignObject" => (width.unwrap_or(0.0), height.unwrap_or(0.0)),
-        _ => return Err("an `image` in an SVG that does not say its size"),
+    let said = [of("width", port[0]), of("height", port[1])];
+    let said = said.map(|side| side.filter(|side| *side >= 0.0));
+    let asks = said.contains(&None) && tree.tag(r).as_deref() == Some("image");
+    let own = asks.then(|| (tree.laid.natural)(r)).flatten();
+    let own = own.filter(|own| own.shows != Pictured::Broken);
+    let [width, height] = match (said, own) {
+        ([Some(width), Some(height)], _) => [width, height],
+        (_, None) => said.map(|side| side.unwrap_or(0.0)),
+        (_, Some(own)) => {
+            let whole = own.concrete(ROOM).unwrap_or(ROOM);
+            let has_size = own.size.iter().all(Option::is_some) && !whole.contains(&0.0);
+            let ratio = own.ratio.map(Float::get);
+            let ratio = ratio.or(has_size.then(|| whole[0] / whole[1]));
+            match (said, ratio) {
+                ([Some(width), None], Some(ratio)) => [width, width / ratio],
+                ([None, Some(height)], Some(ratio)) => [height * ratio, height],
+                _ => [0, 1].map(|axis: usize| said[axis].unwrap_or(whole[axis])),
+            }
+        }
     };
-    Ok(Rect::new(x, y, x + width.max(0.0), y + height.max(0.0)))
+    Rect::new(x, y, x + width, y + height)
+}
+
+/// css-images-3 §4.3 "default object size" of what is replaced.
+const ROOM: [f32; 2] = [300.0, 150.0];
+
+/// SVG 2 §12.3 The image element, and SVGPreserveAspectRatio::TransformRect: the part of its box that a picture of this size is drawn over, and the
+/// part of that which is.
+pub fn stretched(tree: &Tree<'_>, r: Ref<Node>, to: Rect, size: [f32; 2]) -> [Rect; 2] {
+    let from = Rect::new(0.0, 0.0, size[0], size[1]);
+    let text = tree.attribute(r, "preserveAspectRatio");
+    let ([across, down], is_slice) = match aligned(&text.unwrap_or_default()) {
+        Some(aligned) => aligned,
+        None => return [to, from],
+    };
+    let room = [to.right - to.left, to.bottom - to.top];
+    let steep = size[1] / size[0];
+    let is_high = room[1] > room[0] * steep;
+    // The part of a rectangle that is so large, by its shares of what is left.
+    let part = |of: Rect, [width, height]: [f32; 2]| {
+        let left = of.left + (of.right - of.left - width) * across;
+        let top = of.top + (of.bottom - of.top - height) * down;
+        Rect::new(left, top, left + width, top + height)
+    };
+    match (is_slice, is_high) {
+        (false, true) => [part(to, [room[0], room[0] * steep]), from],
+        (false, false) => [part(to, [room[1] / steep, room[1]]), from],
+        (true, true) => [to, part(from, [room[0] * size[1] / room[1], size[1]])],
+        (true, false) => [to, part(from, [size[0], room[1] * size[0] / room[0]])],
+    }
 }
 
 /// The elements that others are in.
@@ -325,7 +372,7 @@ pub fn bounds(
             }
             // A `use` shows none.
             "foreignObject" if around.used.is_some() => continue,
-            "image" | "foreignObject" => Some(boxed(&tag, &style, around.port)?),
+            "image" | "foreignObject" => Some(boxed(tree, r, &style, around.port)),
             _ => Figure::of(tree, r, &style, around.port).map(|own| own.bounds()),
         };
         if let Some(own) = own {

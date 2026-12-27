@@ -6,6 +6,7 @@
 members = [
     "cookies",
     "crypto",
+    "csp",
     "encoding",
     "fonts",
     "host",
@@ -57,6 +58,7 @@ apiclient-zone = { path = "host/zone" }
 cookie_jar = { path = "host/modules/cookie_jar" }
 cookies = { path = "cookies" }
 crypto = { path = "crypto" }
+csp = { path = "csp" }
 encoding = { path = "encoding" }
 fetch_metadata = { path = "host/modules/fetch_metadata" }
 fonts = { path = "fonts" }
@@ -75,6 +77,7 @@ renderer-dom = { path = "renderer/dom" }
 renderer-faces = { path = "renderer/faces" }
 renderer-heap = { path = "renderer/heap" }
 renderer-html = { path = "renderer/html" }
+renderer-wasm = { path = "renderer/wasm" }
 renderer-xml = { path = "renderer/xml" }
 renderer-idl = { path = "renderer/idl" }
 renderer-js = { path = "renderer/js" }

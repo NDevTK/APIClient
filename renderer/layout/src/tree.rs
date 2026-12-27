@@ -143,12 +143,42 @@ pub struct Missing {
     pub has_source: bool,
 }
 
+/// The sides of the sign that an image is missing.
+const SIGN: i32 = 16;
+
 impl Natural {
     pub fn of(size: [Option<LayoutUnit>; 2]) -> Natural {
         Natural {
             size,
             ..Natural::default()
         }
+    }
+
+    /// The sign that an image is missing.
+    pub fn broken() -> Natural {
+        Natural {
+            shows: Pictured::Broken,
+            ..Natural::of([Some(LayoutUnit::whole(SIGN)); 2])
+        }
+    }
+
+    /// css-images-3 §4.3.1 "default sizing algorithm" of an image that no style says a size of. None for one that is as large as there is room,
+    /// whatever form that has.
+    pub fn concrete(&self, room: [f32; 2]) -> Option<[f32; 2]> {
+        let ratio = self.ratio.map(Float::get);
+        Some(
+            match (self.size.map(|side| side.map(LayoutUnit::float)), ratio) {
+                ([Some(width), Some(height)], _) => [width, height],
+                ([Some(width), None], Some(ratio)) => [width, width / ratio],
+                ([None, Some(height)], Some(ratio)) => [height * ratio, height],
+                ([None, None], Some(ratio)) if room[0] < room[1] * ratio => {
+                    [room[0], room[0] / ratio]
+                }
+                ([None, None], Some(ratio)) => [room[1] * ratio, room[1]],
+                ([None, None], None) => return None,
+                (size, None) => [0, 1].map(|axis: usize| size[axis].unwrap_or(room[axis])),
+            },
+        )
     }
 }
 
@@ -309,6 +339,8 @@ pub struct Boxes {
     named: Arc<HashSet<Ref<Node>, Seeded>>,
     /// Those with lines of text that were made since the last change.
     pub lines: Vec<BoxId>,
+    /// The page's own faces that their styles name.
+    pub faces: Arc<PageFaces>,
     /// The texts in drawings that were made since then, which stand in no lines.
     pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
@@ -390,6 +422,7 @@ impl Boxes {
             containers: Derived::new(mem.heap()),
             named: Arc::default(),
             lines: Vec::new(),
+            faces: Arc::default(),
             words: Vec::new(),
             window: [Overflow::Visible; 2],
             is_rtl: false,
@@ -958,6 +991,7 @@ impl Builder {
         // Other worlds make boxes of the same contents between two steps.
         contents.styles.with(source.faces());
         if !self.begun {
+            self.boxes.faces = source.faces().clone();
             if self.element(source, contents, self.root, work).is_pending() {
                 return Poll::Pending;
             }
@@ -1517,8 +1551,7 @@ impl Builder {
         (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
         of: Missing,
     ) {
-        /// The sides of the sign, and of the least frame that has it in it.
-        const SIGN: i32 = 16;
+        /// The sides of the least frame that has the sign in it.
         const FRAMED: i32 = 18;
         let mut own = BoxStyle::clone(&styled.own);
         let is_said = |size: &Size| *size != Size::Auto;
@@ -1555,15 +1588,11 @@ impl Builder {
                 float: if is_rtl { Side::Right } else { Side::Left },
                 ..BoxStyle::anonymous()
             };
-            let natural = Natural {
-                shows: Pictured::Broken,
-                ..Natural::of([Some(LayoutUnit::whole(SIGN)); 2])
-            };
             let own = contents.styles.own(sign);
             let sign = contents.put(BoxNode {
                 style: own,
                 text: styled.text.clone(),
-                content: Content::Replaced(natural, Vec::new()),
+                content: Content::Replaced(Natural::broken(), Vec::new()),
                 field: None,
                 span: None,
             });

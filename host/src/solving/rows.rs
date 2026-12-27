@@ -147,6 +147,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
+        policies: finding.policies.iter().map(|of| of.to_string()).collect(),
         attack,
     }
 }

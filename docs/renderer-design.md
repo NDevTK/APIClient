@@ -185,7 +185,29 @@ It needs no heap: its result is written once and found by content (section 1), a
 parser and compiler of scripts, the regular expression compiler, the automata of the string domain, the conversion of numbers and
 texts, the CSS tokenizer and the parser of a sheet. One that walks page-sized input still yields at the quantum.
 
-(The numbers 8 to 10 are free, so that what cites a later section stands.)
+## 8. WebAssembly
+
+- A module is a content of the store, found by its bytes. Its validator and its compiler are one machine (`wasm/`), which rests between two
+  instructions, and every path that asks for the module is charged what the making took, whoever made it.
+- A function is compiled to instructions over registers, sixteen bytes each, and not run from the stack form: an operand has a register by its
+  height, and one that is a local or a constant is read from there. There is no machine code: it would need `unsafe` and memory that is
+  written and run in the sandbox, and its frames would be neither copied for a fork nor parked.
+- What a path has of an instance are records (`js/src/wasm/mod.rs`): a global is one, a table a list of values, and a memory a list of words
+  whose blocks are shared until someone writes, so a fork of a page with 100 MB of memory costs what any other does. A buffer over a memory is
+  over the same words. The heap remembers the addresses of blocks that are read as bytes in a row of their own, or a hot loop over an array
+  would take the places of all other records.
+- A call from script runs an activation, a record with the registers of its frames. While a step runs they lie in a window of the thread's own
+  memory, which is filled with the frame that runs and written back where the step ends: a rest costs what the step touched, however deep
+  the calls are. A call of script or of another instance is a call of the one stack of section 3, so a fork inside an imported function is a fork.
+- Two instructions are one unit of work. A branch, a call and a return look at what is left; an instruction over many bytes or elements goes on
+  in pieces, and says in the activation how far it is.
+- Where the standard leaves the bits of a NaN open they are those that V8 gives on x86-64, on every machine.
+- An unknown that reaches a number is its example, and the path says that it assumed so (`Assumed`).
+  Residual. Not covered: questions about unknowns inside a module. The next diff builds: a second form of the loop in which a register, a
+  global and a word of memory may be unknown, entered when the first one comes in. Absence shows as: an address that a module puts
+  together without its sources.
+
+(The numbers 9 and 10 are free, so that what cites a later section stands.)
 
 ## 11. One sandbox
 
@@ -478,8 +500,8 @@ inside the trusted zone.
   so a list drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for
   all systems.
 - A glyph's coverage is kept by its face, size, glyph and quarter of a pixel, without the colour: what a text's brightness changes
-  in it is a table applied when it is blended. A tile that was drawn is kept while the next list is
-  the same, as after a scroll.
+  in it is a table applied when it is blended. A tile that was drawn is kept while no item
+  that shows in it differs in the next list, and what is below the last backdrop is kept by itself.
 - Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is
   charged.
 
@@ -487,8 +509,8 @@ inside the trusted zone.
 them, so it does what a page asks of it, within `TILES` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
 process that has the tiles and the frames of the renderers and takes over from the host where each layer is as the person scrolls, the
 filters and the laying, and hands the window one finished picture, beside which the host draws its own controls. Absence shows as: a
-toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew for each
-picture of the page.
+toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew as
+the page scrolls below it.
 
 **Fonts** are read by one crate of ours, `fonts/` beside it, which runs in a sandbox only: names and coverage for the choice of a
 face, metrics, outlines (`glyf`, `CFF`, `CFF2`) with their variations, colour glyphs, and shaping with `GSUB`, `GPOS` and `kern`.

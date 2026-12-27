@@ -268,6 +268,8 @@ pub struct Finding {
     pub request: Option<Sent>,
     /// Whether one of them is an address that the server was not asked for, which may answer another document there.
     pub not_asked: bool,
+    /// See `Pages::policies`. Nothing applied them, so a browser may block what ran.
+    pub policies: Vec<String>,
 }
 
 /// The address of the page with the parts that the sources hold.
@@ -560,6 +562,7 @@ impl Explorer<'_> {
         Some(Finding {
             sink,
             request: None,
+            policies: self.pages.policies(&self.world),
             not_asked: of.iter().any(|of| of.class == Class::Address),
             set,
             steps,

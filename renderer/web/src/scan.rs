@@ -122,6 +122,11 @@ fn wanted(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<
         }
         return (!is_lazy).then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
     }
+    if mem.get(r).name() == QName::svg(Name::IMAGE) {
+        let src = script::source_of(store, mem, r)?;
+        return (text::len(store, mem, src) > 0)
+            .then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
+    }
     if links::may_load(mem, r) {
         let of = links::ahead(interpreter, mem, r)?;
         return Some((of.purpose, of.href, of.how));

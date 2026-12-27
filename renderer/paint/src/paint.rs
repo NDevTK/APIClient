@@ -201,12 +201,52 @@ const ROOTS: [&str; 9] = [
 /// The number of a transform or a clip in `Drawing` has this bit until the others are counted.
 const OWN: u32 = 1 << 31;
 
-/// Its number behind so many others.
-fn settled(node: list::Node, others: usize) -> list::Node {
-    node.map(|at| match at & OWN {
-        0 => at,
-        _ => (at & !OWN) + others as u32,
-    })
+/// The numbers of transforms or clips in the list of a page, by which each stands behind the one that it is in. A drawing has some of its own in
+/// those of boxes, and boxes stand in drawings.
+struct Numbers {
+    /// How many are the page's, behind which the others came.
+    count: usize,
+    /// For each its new number.
+    new: Vec<u32>,
+    /// Which one comes there.
+    order: Vec<usize>,
+}
+
+impl Numbers {
+    fn new(count: usize, parents: Vec<list::Node>) -> Numbers {
+        let mut all = Numbers {
+            count,
+            new: vec![u32::MAX; parents.len()],
+            order: Vec::with_capacity(parents.len()),
+        };
+        for at in 0..parents.len() {
+            let is_open = |at: &usize| all.new[*at] == u32::MAX;
+            let up = |at: &usize| parents[*at].map(|of| all.place(of)).filter(is_open);
+            let way: Vec<usize> = std::iter::successors(Some(at).filter(is_open), up).collect();
+            for at in way.into_iter().rev() {
+                all.new[at] = all.order.len() as u32;
+                all.order.push(at);
+            }
+        }
+        all
+    }
+
+    fn place(&self, of: u32) -> usize {
+        match of & OWN {
+            0 => of as usize,
+            _ => (of & !OWN) as usize + self.count,
+        }
+    }
+
+    fn of(&self, node: list::Node) -> list::Node {
+        node.map(|of| self.new[self.place(of)])
+    }
+
+    fn sort<T>(&self, all: &mut Vec<T>) {
+        let mut own: Vec<Option<T>> = all.drain(..).map(Some).collect();
+        let next = |at: &usize| own[*at].take().expect("each comes once");
+        all.extend(self.order.iter().map(next));
+    }
 }
 
 impl Canvas for Drawing {
@@ -462,8 +502,8 @@ impl Painter {
                 }
             });
             list::Clip {
-                parent: settled(clip.parent, order.found.clips.len()),
-                transform: settled(clip.of.space.transform, order.found.transforms.len()),
+                parent: clip.parent,
+                transform: clip.of.space.transform,
                 shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
             }
         };
@@ -496,7 +536,7 @@ impl Painter {
                 e: shift[0],
                 f: shift[1],
             };
-            let parent = settled(of.parent, order.found.transforms.len());
+            let parent = of.parent;
             list::Transform { parent, matrix }
         });
         painted.list.transforms = transforms.collect();
@@ -504,35 +544,38 @@ impl Painter {
         if let Some(still) = painted.still {
             painted.list.transforms[still as usize].matrix = Matrix::IDENTITY;
         }
-        let others = [&painted.list.transforms.len(), &painted.list.clips.len()].map(|len| *len);
-        let own = drawing.transforms.drain(..).map(|of| list::Transform {
-            parent: settled(of.parent, others[0]),
-            ..of
-        });
-        painted.list.transforms.extend(own);
-        let own = drawing.clips.drain(..).map(|of| list::Clip {
-            parent: settled(of.parent, others[1]),
-            transform: settled(of.transform, others[0]),
-            ..of
-        });
-        painted.list.clips.extend(own);
-        for group in &mut painted.list.groups {
-            group.clip = settled(group.clip, others[1]);
+        let list = &mut painted.list;
+        let count = list.transforms.len();
+        list.transforms.append(&mut drawing.transforms);
+        let parents = list.transforms.iter().map(|of| of.parent);
+        let moved = Numbers::new(count, parents.collect());
+        moved.sort(&mut list.transforms);
+        let count = list.clips.len();
+        list.clips.append(&mut drawing.clips);
+        let cut = Numbers::new(count, list.clips.iter().map(|of| of.parent).collect());
+        cut.sort(&mut list.clips);
+        for of in &mut list.transforms {
+            of.parent = moved.of(of.parent);
+        }
+        for of in &mut list.clips {
+            (of.parent, of.transform) = (cut.of(of.parent), moved.of(of.transform));
+        }
+        for group in &mut list.groups {
+            group.clip = cut.of(group.clip);
             if let Some(filters) = &mut group.filters {
-                filters.transform = settled(filters.transform, others[0]);
+                filters.transform = moved.of(filters.transform);
             }
             if let Some(Backdrop { filters, .. }) = group.backdrop.as_deref_mut() {
-                filters.transform = settled(filters.transform, others[0]);
+                filters.transform = moved.of(filters.transform);
             }
         }
-        for item in &mut painted.list.items {
-            item.transform = settled(item.transform, others[0]);
-            item.clip = settled(item.clip, others[1]);
+        for item in &mut list.items {
+            (item.transform, item.clip) = (moved.of(item.transform), cut.of(item.clip));
         }
         for Hole { place, .. } in &mut painted.holes {
-            place.0.transform = settled(place.0.transform, others[0]);
-            place.1 = settled(place.1, others[1]);
+            (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
+        painted.still = moved.of(painted.still);
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
 }

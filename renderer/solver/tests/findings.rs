@@ -280,6 +280,42 @@ fn an_address_that_becomes_a_frames_document_is_a_finding() {
     assert_eq!(explore(page).0, []);
 }
 
+/// A finding says which policies are to be enforced where its program ran, since nothing applied them: those of the response, those that a
+/// `meta` element stated on this path before, and those that a frame has from the document around it.
+#[test]
+fn a_finding_names_the_policies_that_nothing_applied() {
+    let store = renderer_page::store();
+    let writes = "<script>document.write(name)</script>";
+    let head = "<meta http-equiv=content-security-policy content=\"img-src 'self'\">";
+    let framed = "<script>var f = document.createElement('iframe'); f.srcdoc = name;
+        document.documentElement.append(f)</script>";
+    let policies = [
+        (true, "script-src 'self', frame-ancestors 'none'"),
+        (false, "default-src 'none'"),
+    ];
+    for (page, given, found) in [
+        (writes.to_owned(), &policies[1..], &[][..]),
+        (writes.to_owned(), &policies, &["script-src 'self'"]),
+        (
+            format!("{head}{writes}"),
+            &policies,
+            &["script-src 'self'", "img-src 'self'"],
+        ),
+        (format!("{writes}{head}"), &policies[..0], &[]),
+        (framed.to_owned(), &policies, &["script-src 'self'"]),
+    ] {
+        let visit = Visit {
+            policies: given,
+            ..Visit::of(VISIT)
+        };
+        let mut explorer = Explorer::new(&store, &page, &visit);
+        while explorer.turn(1000) == Waits::New {}
+        let is_one = |of: &Finding| of.policies == found;
+        let is_found = !explorer.findings.is_empty() && explorer.findings.iter().all(is_one);
+        assert!(is_found, "{page} {:?}", explorer.findings);
+    }
+}
+
 /// Whether a name is in a `Set` is not asked yet, only looked up for the name at hand. So nobody seeks a name that the page would
 /// write, and the result says that it is not whole.
 #[test]

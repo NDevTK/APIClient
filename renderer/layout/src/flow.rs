@@ -241,6 +241,8 @@ pub(crate) struct State {
     /// The open margins are those of a box that is below floats, which do not go out of this one: CSS 2 §8.3.1.
     is_cleared: bool,
     pub(crate) kids: Vec<(Point, Option<FragmentId>)>,
+    /// The number of the child that each of these is of, in a container with columns, whose strips have one for each row of them.
+    pub(crate) numbers: Vec<u32>,
     /// From its own corner.
     floats: Floats,
     /// Where the child that is being laid out would stand.
@@ -1312,6 +1314,7 @@ impl Layouter {
             is_through: !is_shut && edges[TOP].is_zero(),
             is_cleared: false,
             kids: Vec::new(),
+            numbers: Vec::new(),
             floats,
             broken: Broken::new(space.page),
             asked: space,
@@ -2290,7 +2293,19 @@ impl State {
         }
         let parts = match lines {
             Some(lines) => Parts::Lines(lines),
-            None => Parts::Blocks(std::mem::take(&mut self.kids)),
+            None => {
+                let kids = std::mem::take(&mut self.kids);
+                match self.numbers.is_empty() {
+                    true => Parts::Blocks(kids),
+                    false => {
+                        let numbers = self.numbers.iter();
+                        let kids = numbers
+                            .zip(kids)
+                            .map(|(number, (at, id))| (*number, at, id));
+                        Parts::Some(kids.collect())
+                    }
+                }
+            }
         };
         // css-overflow-3 §2.2: the padding stands behind the content that a box scrolls.
         let padding = padding(style, space.whole());

@@ -275,6 +275,12 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             (new, Some(Filling::Properties), Value::HOLE)
         }
         Class::Buffer => return buffer(s, seen, r).map(Value::object),
+        // WebAssembly Web API §3 Serialization, of a module that stays in its agent cluster.
+        Class::WasmModule => {
+            let above = intrinsic(s, Intrinsic::WasmModulePrototype);
+            let new = s.interpreter.object_of(s.mem, class, above, &[own(s)]);
+            (new, None, Value::HOLE)
+        }
         Class::TypedArray | Class::DataView => {
             let window = Window::of(s.mem, r);
             let window = Window {

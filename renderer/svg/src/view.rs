@@ -15,35 +15,37 @@ pub fn view_box(tree: &Tree<'_>, element: Ref<Node>) -> Option<[f64; 4]> {
     drawing::view_box(tree.laid.store, tree.laid.mem, element)
 }
 
-/// §8.8 The preserveAspectRatio attribute: SVGPreserveAspectRatio::ComputeTransform.
-pub fn fitted(tree: &Tree<'_>, element: Ref<Node>, view: [f64; 4], port: [f64; 2]) -> Flat {
-    let [x, y, width, height] = view;
-    let text = tree.attribute(element, "preserveAspectRatio");
-    let text = text.unwrap_or_default();
+/// §8.8 The preserveAspectRatio attribute: which share of the space that is left over is before the picture along each axis, and whether it fills
+/// all and is cut. None for `none`.
+pub fn aligned(text: &str) -> Option<([f32; 2], bool)> {
     let mut words = text.split_ascii_whitespace();
     let align = words.next().unwrap_or("xMidYMid");
-    let scales = [port[0] / width, port[1] / height];
     if align == "none" {
-        return scaled(scales).after(&Flat::shift([-x, -y]));
+        return None;
     }
-    let is_slice = words.next() == Some("slice");
-    let is_by_height = (width / height < port[0] / port[1]) != is_slice;
-    let scale = scales[usize::from(is_by_height)];
-    // How much of the free space is before the picture.
     let share = |min: &str, max: &str| match () {
         () if align.contains(min) => 0.0,
         () if align.contains(max) => 1.0,
         () => 0.5,
     };
+    let shares = [share("xMin", "xMax"), share("YMin", "YMax")];
+    Some((shares, words.next() == Some("slice")))
+}
+
+/// The map from a view box to its viewport: SVGPreserveAspectRatio::ComputeTransform.
+pub fn fitted(tree: &Tree<'_>, element: Ref<Node>, view: [f64; 4], port: [f64; 2]) -> Flat {
+    let [x, y, width, height] = view;
+    let text = tree.attribute(element, "preserveAspectRatio");
+    let scales = [port[0] / width, port[1] / height];
+    let Some((shares, is_slice)) = aligned(&text.unwrap_or_default()) else {
+        return scaled(scales).after(&Flat::shift([-x, -y]));
+    };
+    let [across, down] = shares.map(f64::from);
+    let is_by_height = (width / height < port[0] / port[1]) != is_slice;
+    let scale = scales[usize::from(is_by_height)];
     let free = match is_by_height {
-        true => [
-            (width - port[0] * height / port[1]) * share("xMin", "xMax"),
-            0.0,
-        ],
-        false => [
-            0.0,
-            (height - port[1] * width / port[0]) * share("YMin", "YMax"),
-        ],
+        true => [(width - port[0] * height / port[1]) * across, 0.0],
+        false => [0.0, (height - port[1] * width / port[0]) * down],
     };
     scaled([scale; 2]).after(&Flat::shift([-x - free[0], -y - free[1]]))
 }
