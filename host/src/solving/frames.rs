@@ -258,6 +258,7 @@ impl Container<'_> {
             referrer: request_referrer(&by.url, policy, &asked.address)
                 .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
+            is_posted: false,
         };
         let base = if is_srcdoc || is_blank {
             by.url.clone()

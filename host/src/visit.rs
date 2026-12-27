@@ -37,6 +37,7 @@ pub struct To<'a> {
 }
 
 /// What a form that a page submits sends with the address.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
     pub method: String,
     pub headers: Vec<(String, String)>,
@@ -257,6 +258,7 @@ mod tests {
                 tainting: "basic",
                 referrer: None,
                 violates: Box::default(),
+                is_posted: false,
             };
             let record = document(address, response, 7).expect("a page").record;
             (record.origin, record.is_cross_site, record.sandbox)

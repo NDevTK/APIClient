@@ -15,6 +15,7 @@ use crate::visit::Form;
 const HELD: Duration = Duration::from_millis(500);
 
 /// The request of a navigation, made once the page that stands there may be left.
+#[derive(Clone)]
 pub struct Load {
     pub entry: Entry,
     pub cache_mode: CacheMode,
@@ -47,7 +48,8 @@ impl Why {
             said: "Changes you made may not be saved.".to_owned(),
             ok,
             may_cancel: true,
-            field: None,
+            fields: Vec::new(),
+            at: 0,
         }
     }
 }

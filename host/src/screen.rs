@@ -9,7 +9,7 @@ use raster::path::{Area, Rect};
 use crate::download_box;
 use crate::downloads;
 use crate::lettering::{Sheet, plain};
-use crate::page_dialog;
+use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
 use crate::solving::PageId;
 use crate::tab_strip_model::TabId;
@@ -98,6 +98,8 @@ pub enum Act {
     EndsDownload(u32),
     /// Answers the dialog over the page, by OK or not.
     Answers(bool),
+    /// The person writes into this one of its fields.
+    DialogField(usize),
 }
 
 pub const PAPER: u32 = 0x00ff_ffff;
@@ -275,8 +277,10 @@ impl Screen {
                 .and_then(|of| of.at((x, y)))
                 .map(Act::EndsDownload);
         }
-        if let Some(is_ok) = self.dialog.as_ref().and_then(|of| of.at((x, y))) {
-            return Some(Act::Answers(is_ok));
+        match self.dialog.as_ref().and_then(|of| of.at((x, y))) {
+            Some(Part::Button(is_ok)) => return Some(Act::Answers(is_ok)),
+            Some(Part::Field(place)) => return Some(Act::DialogField(place)),
+            None => {}
         }
         let holds = |area: &Rect| {
             (f64::from(area.left)..f64::from(area.right)).contains(&x)
@@ -433,7 +437,8 @@ mod tests {
                     said: "one\ntwo".to_owned(),
                     ok: "OK",
                     may_cancel: true,
-                    field: Some(TextEdit::of_all("three")),
+                    fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
+                    at: 0,
                 }),
                 ..shown()
             };

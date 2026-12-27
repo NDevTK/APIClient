@@ -23,6 +23,8 @@ onclick = () => says(String(all.shift()()));`],
   endless: ['c8c800', `onclick = () => { for (let i = 0; ; i++) { const is = confirm('again ' + i); if (i < 3 && !location.hash) says(i + ' ' + is); } };`],
   alerts: ['c800c8', `onclick = () => { alert('stays'); says('goes on'); };`],
   plain: ['00c8c8', ''],
+  form: ['805000', `onclick = () => { const f = document.createElement('form'); f.method = 'post'; f.action = '/posted'; f.innerHTML = '<input name=a value=b>'; document.body.append(f); f.submit(); };`],
+  posted: ['008050', ''],
   picks: ['404040', `document.body.insertAdjacentHTML('beforeend', '<select style="position:absolute;left:600px;top:540px;width:200px;height:30px;background:#123456">' + '<option>one'.repeat(8) + '</select>');
 onmousedown = () => { onmousedown = null; setTimeout(() => alert('over it'), 1500); };`],
   // The list of its select.
@@ -36,7 +38,7 @@ const server = createServer((req, res) => {
   const name = decodeURIComponent(req.url.slice(1));
   if (name === 'favicon.ico') { res.writeHead(404); return res.end(); }
   if (name.startsWith('is ')) { said.push(name.slice(3) + (name.includes('goes on') && existsSync(behind) ? ' late' : '')); return res.end(); }
-  asked.push(name);
+  asked.push(req.method === 'POST' ? `${name} by a form` : name);
   const [color, script] = PAGES[name];
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   return res.end(`<!doctype html><title>${name}</title><body style="margin:0;background:#${color}"><script>const says = (what) => { const r = new XMLHttpRequest(); r.open('GET', '/is ${name} ' + what, false); r.send(); };
@@ -103,6 +105,10 @@ step('asks before its own way to another', click(100, TOP + 650), 'guard', true)
 step('stays by Escape', ESCAPE, 'guard');
 step('asks before an address', go(`127.0.0.1:${port}/plain`), 'guard', true);
 step('and is left by its button', ok(1), 'plain');
+step('a page that came of a form', [...go(`127.0.0.1:${port}/form`), 'wait 900', ...page], 'posted');
+step('asks before it is loaded again', RELOAD, 'posted', true);
+step('stays as it is', ESCAPE, 'posted');
+step('and sends the form again', [...RELOAD, 'wait 900', ENTER], 'posted');
 step('asks before its tab closes', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...page, ...control(letter('w'))], 'guard', true);
 step('and is left where the person says it twice', control(letter('w')), '');
 step('asks before the window closes', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...page, 'wait 300', 'close'], 'guard', true);
@@ -129,7 +135,7 @@ rmSync(dir, { recursive: true, force: true });
 const wanted = ['asks undefined', 'asks true', 'asks false', 'asks ab', 'asks null', 'asks y', 'asks true', 'asks task', 'inner true', 'endless 0 true', 'endless 1 false', 'endless 2 false', 'alerts goes on',
   ...Array(8).fill('guard asked false')];
 seen.push(['what the scripts got', JSON.stringify(said) === JSON.stringify(wanted), said.join(', ')]);
-seen.push(['what was asked for', asked.join() === 'asks,around,inner,endless,plain,endless,endless,alerts,picks,guard,guard,plain,guard,guard,spins,guard', asked.join(', ')]);
+seen.push(['what was asked for', asked.join() === 'asks,around,inner,endless,plain,endless,endless,alerts,picks,guard,guard,plain,form,posted by a form,posted by a form,guard,guard,spins,guard', asked.join(', ')]);
 seen.push(['the window closes once the person says it twice', /@PROFILERELEASED/.test(last.text) && last.code === '0', `status ${last.code}`]);
 if (args.log) writeFileSync(args.log, last.text);
 report(seen, last);

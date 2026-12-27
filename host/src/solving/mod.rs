@@ -365,6 +365,11 @@ impl Owed {
     }
 
     /// Whether the visit of this page made it.
+    /// The page whose visit asked it, where that did.
+    pub fn visits(&self) -> Option<PageId> {
+        self.who.is_visits.then_some(self.who.page)
+    }
+
     pub fn is_visits(&self, page: PageId) -> bool {
         self.who.page == page && self.place.is_some()
     }

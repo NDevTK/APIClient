@@ -31,6 +31,8 @@ that in each of these ways, and closes the window over it.
 `testing/window_downloads_native.mjs` follows links to files, of a server, of `data:` and of `blob:`, and compares what is in the directory for
 downloads, and the names of it, with what Chrome 159 has there.
 
+`testing/window_sign_in_native.mjs` gives a server that asks for credentials wrong ones, the right ones and none, and compares what it heard.
+
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
 
