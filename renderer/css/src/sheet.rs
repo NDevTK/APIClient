@@ -290,7 +290,11 @@ fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
             if !syntax.is_any() {
                 let environment = Environment::default();
                 let context = Context::outside(&environment);
-                initial = Some(syntax.computed(store, &context, &initial?)?);
+                let said = initial?;
+                if !syntax.is_independent(store, &said) {
+                    return None;
+                }
+                initial = Some(syntax.computed(store, &context, &said)?);
             }
             Some(Registered {
                 name: *name,

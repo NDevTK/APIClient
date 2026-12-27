@@ -64,6 +64,7 @@ cases! {
     blends within 1,
     borders,
     colors within 1,
+    inline_groups,
     effects,
     flex,
     gradients,

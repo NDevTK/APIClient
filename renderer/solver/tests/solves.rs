@@ -1606,3 +1606,18 @@ fn a_text_of_any_kind_is_done_with() {
 fn all_is_done_with_a_text_of_any_kind() {
     done_with_texts(1);
 }
+
+/// A text at hand that spells no JSON, or nothing that is decoded, stands for one where the path was given that it is.
+#[test]
+fn a_text_is_given_to_be_json() {
+    for text in [
+        "decodeURIComponent('%' + unknown('h', '').replace(/(.)(.)/g, '$2$1'))",
+        "decodeURIComponent(unknown('h', '%').replace(/a/g, 'b'))",
+        "atob(unknown('h', '%').split('').reverse().join(''))",
+        "unknown('h', '\"').toLowerCase()",
+    ] {
+        let source = format!("var v = JSON.parse({text}); if (v.a === 'b') print(v.b.c);");
+        let ends = explore_for(&source, 1000, 400).0;
+        assert!(ends.iter().all(|end| end.gap.is_none()), "{text}");
+    }
+}

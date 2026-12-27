@@ -836,6 +836,7 @@ fn stand_in(mode: &str) -> ! {
             at: 0,
             inputs: 0,
             memory: 0,
+            done: 0,
         })
     };
     let part = |long: Long| {

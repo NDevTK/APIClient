@@ -1,0 +1,112 @@
+# Google Chrome for Testing 159.0.8154.112
+<i id=a style="">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="position:relative">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="position:relative;z-index:0">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="position:relative;z-index:1">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="position:relative;z-index:-1">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="position:sticky">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="z-index:1">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="opacity:.5">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="opacity:1">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="opacity:0">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="mix-blend-mode:multiply">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="isolation:isolate">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="filter:blur(0)">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="clip-path:inset(0)">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="backdrop-filter:blur(1px)">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="mask-image:linear-gradient(red,red)">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="transform:rotate(1deg)">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="rotate:3deg">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="scale:2">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="translate:0 0">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="perspective:10px">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="transform-style:preserve-3d">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="contain:paint">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="contain:layout">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="view-transition-name:a">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="offset-path:path('M0 0L1 1')">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="container-type:inline-size">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="content-visibility:auto">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:opacity">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="will-change:transform">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:filter">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="will-change:position">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:z-index">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:isolation">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:mix-blend-mode">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:clip-path">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:backdrop-filter">XX</i><i id=b style="margin-left:-20px;">XX</i> => a b
+<i id=a style="will-change:contain">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:mask">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:perspective">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:translate">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:scroll-position">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="will-change:left">XX</i><i id=b style="margin-left:-20px;">XX</i> => b a
+<i id=a style="position:relative">XX</i><i id=b style="margin-left:-20px;position:relative">XX</i> => b a
+<i id=a style="position:relative;z-index:1">XX</i><i id=b style="margin-left:-20px;position:relative">XX</i> => a b
+<i id=a style="position:relative;z-index:2">XX</i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => a b
+<i id=a style="opacity:.5">XX</i><i id=b style="margin-left:-20px;position:relative">XX</i> => b a
+<i id=a style="position:relative">XX</i><i id=b style="margin-left:-20px;opacity:.5">XX</i> => b a
+<i id=a style="position:relative;z-index:-1">XX</i><i id=b style="margin-left:-20px;opacity:.5">XX</i> => b a
+<i id=a style="position:relative;z-index:-1">XX</i><i id=b style="margin-left:-20px;position:relative;z-index:-2">XX</i> => a b
+<i id=a style="position:relative">XX</i><i id=b style="margin-left:-20px;display:inline-block">XX</i> => a b
+<i id=a style="position:relative">XX</i><i id=b style="margin-left:-20px;display:inline-block;position:relative">XX</i> => b a
+<i id=a style="opacity:.5">XX</i><i id=b style="margin-left:-20px;float:left;margin-left:0;position:relative;left:-20px">XX</i> => 
+<i id=a style="opacity:.5;margin-left:20px">XX</i><i id=b style="margin-left:-20px;float:left;margin:0;width:40px;margin-right:-40px">XX</i> => a b
+<i id=o style="">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => b a o | o
+<i id=o style="">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a b o | o
+<i id=o style="">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => a b o | o
+<i id=o style="">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => b o a | o
+<i id=o style="">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b o a | o
+<i id=o style="">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a b o | o
+<i id=o style="">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="position:relative">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="position:relative">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => a b o | o
+<i id=o style="position:relative">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => o b a | o
+<i id=o style="position:relative">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b o a | o
+<i id=o style="position:relative">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => o a b | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b o a | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative;z-index:0">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="opacity:.5">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="opacity:.5">X<b id=a style="">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="opacity:.5">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="opacity:.5">X<b id=a style="position:relative;z-index:2">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="opacity:.5">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => o a b | o
+<i id=o style="opacity:.5">X<b id=a style="position:relative;z-index:-1">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b o a | o
+<i id=o style="opacity:.5">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="opacity:.5">X<b id=a style="opacity:.9">XX</b></i><i id=b style="margin-left:-20px;position:relative;z-index:1">XX</i> => b a o | o
+<i id=o style="position:relative">X<b id=a style="display:inline-block">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a o b | o
+<i id=o style="position:relative">X<b id=a style="display:inline-block">XX</b></i><i id=b style="margin-left:-20px;position:relative">XX</i> => b a o | o
+<i id=o style="opacity:.5">X<b id=a style="position:absolute;left:20px">XX</b></i><i id=b style="margin-left:-20px;position:relative">XX</i> => a | b o
+<i id=o style="position:relative">X<b id=a style="position:absolute;left:20px;z-index:1">XX</b></i><i id=b style="margin-left:-20px;opacity:.5">XX</i> => a | b o
+<i id=o style="position:relative">X<b id=a style="float:left;margin-left:20px">XX</b></i><i id=b style="margin-left:-20px;">XX</i> => a | 
+<i id=a style="position:relative">X<b id=c style="position:relative">X<u id=d style="position:relative">X</u>X</b>X</i><i id=b style="margin-left:-100px;position:relative">XXXXX</i> => b a | b c a | b d c a | b c a | b a
+<i id=a style="opacity:.5">X<b id=c style="position:relative;z-index:-1;margin-right:-20px">X</b>X<u id=d>X</u></i> => a | a c | d a
+<div style="width:60px"><i id=a style="position:relative">XX XX XX</i></div><div id=b style="margin-top:-60px;height:60px;width:60px">XXX</div> => a b div | a div b | a div b | b div
+<i id=a style="opacity:.5">X<div id=c>XX</div>X</i><div id=b style="margin-top:-60px">XXX XXX</div> => a b | c a | a | c a
+<div id=s style="overflow:hidden;width:40px;height:20px"><i id=a style="position:relative;left:30px">XXX</i></div> => a s | 
+<i id=a style="position:relative">X<span class=b id=c></span><span class=b id=d style="position:relative;z-index:-1"></span></i><i id=b style="margin-left:-60px">XXX</i> => a b | c a b | a b d
+<i id=a style="position:relative;left:20px;top:5px">X</i><i id=b>X</i> => a b | b | 
+<div id=a class=k style="line-height:40px">XX</div><div id=b class=k style="margin-top:-40px;height:40px"></div> => a b | a b | b a | b a
+<div id=a class=k style="line-height:40px;text-align:right">XX</div><div id=b class=k style="margin-top:-40px;height:40px"></div> => b a | a b
+<div id=a class=k style="line-height:40px"><i id=c style="visibility:hidden">XX</i></div><div id=b class=k style="margin-top:-40px;height:40px"></div> => a b | a b | b a
+<div id=a class=k style="line-height:40px"><i id=c style="position:relative">XX</i></div><div id=b class=k style="margin-top:-40px;height:40px"></div> => c a b | a b | b a
+<div id=a class=k style="line-height:40px"><i id=c style="position:relative;left:50px">XX</i></div><div id=b class=k style="margin-top:-40px;height:40px"></div> => a b | a b | c b a
+<div id=a class=k style="line-height:40px"><i id=c style="position:relative">XX</i>X</div><div id=b class=k style="margin-top:-40px;height:40px"></div> => c a b | a b | a b | b a
+<div id=a class=k style="line-height:40px"><i id=c>XX</i>X</div><div id=b class=k style="margin-top:-40px;height:40px"></div> => c a b | a b | a b | b a
+<div id=a class=k style="height:40px"><span id=s style="display:inline-block;width:30px;height:40px"></span></div><div id=b class=k style="margin-top:-40px;height:40px"></div> => s a b | b a
+<div id=a class=k style="line-height:40px;visibility:hidden"><i id=c style="visibility:visible">X</i>XX</div><div id=b class=k style="margin-top:-40px;height:40px"></div> => b | b
+<div id=o style="background:#eee"><i id=a style="position:relative;z-index:-1">XX</i></div> => o a | o
+<div id=o style="isolation:isolate"><i id=a style="position:relative;z-index:-1">XX</i><i id=b style="margin-left:-40px">XX</i></div> => b a o | o
+<div style="isolation:isolate;line-height:30px"><u id=n style="position:absolute;z-index:-1;left:0;top:0;width:100px;height:40px"></u><i id=b>XX</i></div> => b n div | n div | n div | div
+<div style="line-height:30px"><u id=n style="position:absolute;z-index:-1;left:0;top:0;width:100px;height:40px"></u><i id=b>XX</i></div> => b div n | div n | div n

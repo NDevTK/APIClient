@@ -912,6 +912,16 @@ fn tables_are_laid_out_as_in_chrome() {
 }
 
 #[test]
+fn registered_properties_go_by_their_own_font() {
+    check("registered");
+}
+
+#[test]
+fn inline_boxes_are_painted_in_the_order_of_chrome() {
+    check("inline_contexts");
+}
+
+#[test]
 fn containers_are_asked_for_their_size_as_in_chrome() {
     check("containers");
 }
