@@ -1294,7 +1294,7 @@ fn a_crash_is_stated() {
         panic!("no crash was stated: {crashed:?}");
     };
     assert!(
-        what.contains("main.rs") && what.contains("it was committed"),
+        what.contains("lib.rs") && what.contains("it was committed"),
         "{what:?}"
     );
     assert_eq!(exit, abort_exit());
