@@ -197,7 +197,9 @@ impl Now {
     fn draw(&self, piece: &Piece, memory: &Region) {
         let all = piece.iter().map(|(_, area, _)| *area);
         let all = all.reduce(Part::with).expect("a piece has a tile");
+        let t0 = std::time::Instant::now();
         let drawn = self.drawn(piece[0].0[0], all);
+        let t1 = t0.elapsed();
         for (_, area, place) in piece {
             let write = |pixels: &[Pixel]| memory.write(*place as usize * TILE_BYTES, pixels);
             match piece.len() {
@@ -205,6 +207,7 @@ impl Now {
                 _ => write(&drawn.piece(*area).pixels),
             }
         }
+        let _ = t1;
     }
 
     /// An area of a layer.
@@ -392,6 +395,8 @@ impl Drawing {
         memory: &Arc<Region>,
         hands: &Hands,
     ) -> bool {
+        let l = &now.list;
+        let kinds = |f: &dyn Fn(&raster::list::Item) -> bool| l.items.iter().filter(|i| f(i)).count();
         let mut pieces = now.pieces(missing, hands.count());
         for piece in &mut pieces {
             piece.retain_mut(|(at, area, place)| {
@@ -412,7 +417,13 @@ impl Drawing {
         pieces.retain(|piece| !piece.is_empty());
         let count = pieces.len();
         let (now, memory) = (now.clone(), memory.clone());
-        hands.all(count, move |at| now.draw(&pieces[at], &memory));
+        let pieces = Arc::new(pieces);
+        for _ in 0..300 {
+            let (now, memory, pieces) = (now.clone(), memory.clone(), pieces.clone());
+            let t = std::time::Instant::now();
+            hands.all(count, move |at| now.draw(&pieces[at], &memory));
+            note!("<all {:?}>", t.elapsed());
+        }
         count > 0
     }
 

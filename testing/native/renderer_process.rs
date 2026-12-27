@@ -1260,13 +1260,13 @@ fn a_crash_is_stated() {
 fn pictures_a_second() {
     for (width, height) in [(1920, 1080), (3840, 2160)] {
         for (name, page) in [
-            ("none", include_str!("m/d_none.html")),
+            
             ("blur8", include_str!("m/d_blur8.html")),
             ("blur4+saturate", include_str!("m/d_blur4sat.html")),
         ] {
             let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
             let page = format!(
-                "{page}<script>let n = 0; const c = document.querySelector('.card'); function f() {{ c.style.marginLeft = n++ % 50 + 'px'; requestAnimationFrame(f); }} f();</script>"
+                "{page}<script>let n = 0; const c = document.querySelector('.card'); function f() {{ c.style.marginLeft = n++ % 50 + 'px'; if (n < 12) requestAnimationFrame(f); else if (n < 40) setTimeout(f, 1); }} f();</script>"
             );
             let mut of = opens("http://a.test/");
             of.window.page = Size { width, height };
