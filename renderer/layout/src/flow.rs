@@ -1002,10 +1002,11 @@ impl Layouter {
                     return;
                 }
                 if let Some(field) = &node.field {
-                    let metrics = faces.metrics(&node.text);
                     let rows = match field.rows {
+                        // Its face may be one that nobody asked for: there may be no text in it.
                         Rows::Own => None,
                         Rows::Lines(count) => {
+                            let metrics = faces.metrics(&node.text);
                             Some(line_height(metrics, &node.text).times(count as f32))
                         }
                         Rows::Items(count) => {
@@ -1013,6 +1014,7 @@ impl Layouter {
                             let highest = self.highest_row(contents, kids.collect(), work);
                             // ListBoxDefaultItemHeight, where there is none.
                             let row = highest.unwrap_or_else(|| {
+                                let metrics = faces.metrics(&node.text);
                                 metrics.ascent + metrics.descent + LayoutUnit::whole(1)
                             });
                             Some(row.times(count as f32))
