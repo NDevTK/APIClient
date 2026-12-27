@@ -1,20 +1,20 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
  * built and whose server states its endpoints, each explored as from a server that gives its files to anyone and refuses the rest with 401.
  *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--read] [--list] [<app>...]
- * <program> is the solver's example `explore`, and <directory> keeps the archives, each fetched once, and what each run said. A run is as
- * long as the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
+ * <program> is the solver's example `explore`; <directory> keeps the archives, each fetched once, and what each run said. A run is as long as
+ * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
  *   usable       those of them with an example for each unknown of one such request, and with a body where the server takes one
  *   wrong        requests to the app's API that no endpoint takes: another path, or the path with another method
- * Of those in scripts that the run did not come to, by where they are spelled:
+ * The others in scripts are counted by where they are spelled, and those not usable by what their best request lacks. */
+
+/* --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
+ * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
+ * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
  *   called       some path called the function, and did not come to the request
  *   not called   the file came, and no path called the function
- *   not come     no path had the file
- * Those that are not usable are counted by what the request of each lacks that lacks least.
- * With --read nothing runs, and what the last run said is read again.
- * With --defaults the app's files are given to the visit alone, as the product does where nobody allowed more: a request of a forced path, for
- * a further file of the app too, is recorded and not sent. --list names each of them, and the wrong ones. */
+ *   not come     no path had the file */
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -144,8 +144,8 @@ function read(records, endpoints, app, most) {
     if (record.body) bodies.add(best);
     if (values.every((of) => of.isKnown) && (record.body || !takes.has(best))) usable.add(best);
     const lacked = lacking(record, segments, takes.has(best));
-    /* One with a body says more than one without it, whatever its members lack. */
-    const rank = (of) => of.length + (of.includes('a body at all') ? 1000 : 0);
+    /* A body whose members have names says more than one that is all unknown, and that more than none. */
+    const rank = (of) => of.length + (of.includes('a body at all') ? 1000 : 0) + (of.some((one) => one.startsWith('the whole body')) ? 100 : 0);
     if (!lacks.has(best) || rank(lacks.get(best)) > rank(lacked)) lacks.set(best, lacked);
   }
   const bodiless = [...named.keys()].filter((of) => takes.has(of) && !bodies.has(of)).length;
