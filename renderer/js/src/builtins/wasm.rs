@@ -4,6 +4,7 @@ use crate::bigint::{self, BigInt};
 use crate::builtins::buffer::buffer_of;
 use crate::builtins::error::construct as construct_error;
 use crate::builtins::function_::{Compiles, ask_host};
+use crate::builtins::wasm_thrown as thrown;
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag};
 use crate::bytes::{Bytes, Window};
 use crate::convert::Unary;
@@ -13,13 +14,13 @@ use crate::need;
 use crate::object::{Class, Object, ObjectValue, tag as tags};
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
-use crate::store::{HIDDEN, Name, PLAIN};
+use crate::store::{CONFIGURABLE, HIDDEN, Name, PLAIN};
 use crate::text;
 use crate::unknown::known;
 use crate::wasm::{self, Global as Cell, MOST_ELEMENTS, Memory, Table};
 use renderer_base::Text;
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_wasm::{Limits, Type};
+use renderer_wasm::{Heap, Limits, Type};
 use std::cmp::Ordering;
 
 const fn constructor(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Next) -> Native {
@@ -53,6 +54,9 @@ pub const NATIVES: &[Native] = &[
         .constructor(WasmMemoryConstructor, WasmMemoryPrototype),
     constructor("Global", 5, construct_global)
         .constructor(WasmGlobalConstructor, WasmGlobalPrototype),
+    constructor("Tag", 5, thrown::construct_tag).constructor(WasmTagConstructor, WasmTagPrototype),
+    steps(WebAssembly, "Exception", 2, 3, thrown::construct_exception)
+        .constructor(WasmExceptionConstructor, WasmExceptionPrototype),
     error(
         "CompileError",
         WasmCompileErrorConstructor,
@@ -109,14 +113,21 @@ pub const NATIVES: &[Native] = &[
     method(WasmTablePrototype, "get", 1, 0, element),
     now(WasmGlobalPrototype, "valueOf", 0, |call| {
         let r = this_of(call, Class::WasmGlobal, "Global.valueOf()")?;
-        Ok(value(call, r))
+        value(call, r, "Global.valueOf()")
     })
     .role(Role::Fixed(PLAIN)),
     accessor(WasmGlobalPrototype, "value", |call| {
-        let r = this_of(call, Class::WasmGlobal, "Global.value)");
-        r.map(|r| value(call, r))
+        const NAME: &str = "Global.value)";
+        let r = this_of(call, Class::WasmGlobal, NAME)?;
+        value(call, r, NAME)
     }),
     steps(WasmGlobalPrototype, "value", 1, 0, set_value).role(Role::Setter),
+    method(WasmExceptionPrototype, "getArg", 2, 0, thrown::argument_of),
+    now(WasmExceptionPrototype, "is", 1, thrown::is).role(Role::Fixed(PLAIN)),
+    // One that was made with `traceStack` has a property of its own.
+    accessor(WasmExceptionPrototype, "stack", |call| {
+        this_of(call, Class::WasmException, "Exception.stack()").map(|_| Value::UNDEFINED)
+    }),
 ];
 
 const fn accessor(
@@ -135,6 +146,14 @@ pub const CONSTANTS: &[ConstantOf] = &[
     tag(WasmMemoryPrototype, "WebAssembly.Memory"),
     tag(WasmTablePrototype, "WebAssembly.Table"),
     tag(WasmGlobalPrototype, "WebAssembly.Global"),
+    tag(WasmTagPrototype, "WebAssembly.Tag"),
+    tag(WasmExceptionPrototype, "WebAssembly.Exception"),
+    (
+        WebAssembly,
+        "JSTag",
+        Constant::Object(WasmJsTag),
+        CONFIGURABLE,
+    ),
     (
         WasmCompileErrorPrototype,
         "name",
@@ -174,7 +193,11 @@ pub const CONSTANTS: &[ConstantOf] = &[
 ];
 
 /// `this` as an object of the class, for the member of this name.
-fn this_of(call: &mut Call<'_, '_>, class: Class, name: &str) -> Result<Ref<Object>, Stop> {
+pub(super) fn this_of(
+    call: &mut Call<'_, '_>,
+    class: Class,
+    name: &str,
+) -> Result<Ref<Object>, Stop> {
     let this = known(call.mem, call.this).unwrap_or(call.this).as_object();
     if let Some(r) = this.filter(|r| call.mem.get(*r).is(class)) {
         return Ok(r);
@@ -189,23 +212,25 @@ fn receiver(class: Class, name: &str) -> String {
         Class::WasmInstance => "Instance",
         Class::WasmMemory => "Memory",
         Class::WasmTable => "Table",
+        Class::WasmTag => "Tag",
+        Class::WasmException => "Exception",
         _ => "Global",
     };
     format!("{get}WebAssembly.{name}: Receiver is not a WebAssembly.{class}")
 }
 
 /// The same in a machine: what the object has the record of.
-fn record_of(s: &mut Step<'_, '_>, class: Class, name: &str) -> Early<Value> {
+pub(super) fn record_of(s: &mut Step<'_, '_>, class: Class, name: &str) -> Early<Value> {
     let this = s.at(THIS);
     wasm::held(s.mem, this, class).ok_or_else(|| s.type_error(&receiver(class, name)))
 }
 
 /// A TypeError of a member that the page asks something wrong.
-fn wrong(s: &mut Step<'_, '_>, name: &str, why: &str) -> Next {
+pub(super) fn wrong(s: &mut Step<'_, '_>, name: &str, why: &str) -> Next {
     s.type_error(&format!("WebAssembly.{name}: {why}"))
 }
 
-fn too_far(s: &mut Step<'_, '_>, name: &str, why: &str) -> Next {
+pub(super) fn too_far(s: &mut Step<'_, '_>, name: &str, why: &str) -> Next {
     s.range_error(&format!("WebAssembly.{name}: {why}"))
 }
 
@@ -276,7 +301,7 @@ fn validate(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Whether a constructor is called without `new`.
-fn is_called(s: &mut Step<'_, '_>, name: &str) -> Early<()> {
+pub(super) fn is_called(s: &mut Step<'_, '_>, name: &str) -> Early<()> {
     if s.at(NEW_TARGET) != Value::UNDEFINED {
         return Ok(());
     }
@@ -416,7 +441,7 @@ fn construct_instance(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §5.6 AddressValueToU64 of a cell that was converted by `address`, with V8's words. `what`: how these name it.
-fn enforce(s: &mut Step<'_, '_>, cell: usize, name: &str, what: &str) -> Early<u64> {
+pub(super) fn enforce(s: &mut Step<'_, '_>, cell: usize, name: &str, what: &str) -> Early<u64> {
     let v = s.at(cell);
     if let Some(v) = v.as_handle::<{ tags::BIGINT }, BigInt>() {
         let bits = bigint::low_bits(s.mem, v);
@@ -620,7 +645,7 @@ fn to_buffer(call: &mut Call<'_, '_>, name: &str, is: bool) -> Result<Value, Sto
     Ok(buffer_over(call, r))
 }
 
-/// Web IDL's TableKind and ValueType, of a text.
+/// WebAssembly JavaScript Interface §5.4 TableKind and §5.5 ValueType, of a text, with the types that V8 takes beside these.
 fn type_of(name: &str) -> Option<Type> {
     Some(match name {
         "i32" => Type::I32,
@@ -629,12 +654,19 @@ fn type_of(name: &str) -> Option<Type> {
         "f64" => Type::F64,
         "anyfunc" => Type::FUNC,
         "externref" => Type::EXTERN,
+        "anyref" => Type::Ref(Heap::Any, true),
+        "eqref" => Type::Ref(Heap::Eq, true),
+        "i31ref" => Type::Ref(Heap::I31, true),
+        "structref" => Type::Ref(Heap::Struct, true),
+        "arrayref" => Type::Ref(Heap::Array, true),
+        "exnref" => Type::EXN,
+        "v128" => Type::V128,
         _ => return None,
     })
 }
 
 /// The type that a cell with a text names.
-fn type_in(s: &Step<'_, '_>, cell: usize) -> Option<Type> {
+pub(super) fn type_in(s: &Step<'_, '_>, cell: usize) -> Option<Type> {
     let store = s.interpreter.store;
     type_of(&text::whole(store, s.mem, s.at(cell)).to_string())
 }
@@ -662,7 +694,7 @@ fn construct_table(s: &mut Step<'_, '_>) -> Next {
         }
         1 => return s.convert(Unary::Text, OF, 2),
         2 => {
-            if type_in(s, OF).is_none_or(|of| !of.is_reference()) {
+            if type_in(s, OF).is_none_or(|of| !of.is_reference() || of == Type::EXN) {
                 let why = "Descriptor property 'element' must be a WebAssembly reference type";
                 return wrong(s, NAME, why);
             }
@@ -782,6 +814,9 @@ fn element(s: &mut Step<'_, '_>) -> Next {
     let at = need!(place(s, r, NAME));
     let v = s.mem.get(r).items.get(s.mem, at).expect("a place in it");
     let of = Type::of_number(s.mem.get(r).of);
+    if !of.is_open() {
+        return wrong(s, NAME, &format!("invalid type {}", of.name()));
+    }
     Next::Return(wasm::shown(s.interpreter, s.mem, of, 0, v))
 }
 
@@ -832,9 +867,10 @@ fn construct_global(s: &mut Step<'_, '_>) -> Next {
         }
         2 => s.convert(Unary::Text, OF, 3),
         3 => {
-            if type_in(s, OF).is_none() {
-                let why = match &s.show(s.at(OF))[..] {
-                    "v128" => "A global of type 'v128' cannot be created in JavaScript",
+            let of = type_in(s, OF);
+            if of.is_none_or(|of| of == Type::V128) {
+                let why = match of {
+                    Some(_) => "A global of type 'v128' cannot be created in JavaScript",
                     _ => "Descriptor property 'value' must be a WebAssembly type",
                 };
                 return wrong(s, NAME, why);
@@ -869,21 +905,30 @@ fn construct_global(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// §5.5 GetGlobalValue.
-fn value(call: &mut Call<'_, '_>, r: Ref<Object>) -> Value {
+/// §5.5 GetGlobalValue, for the member of this name.
+fn value(call: &mut Call<'_, '_>, r: Ref<Object>, name: &str) -> Result<Value, Stop> {
     let Cell {
         of,
         number,
         reference,
         ..
     } = *call.mem.get(Cell::at(call.mem.get(r).own_cell(0)));
-    wasm::shown(
+    let of = Type::of_number(of);
+    if !of.is_open() {
+        let why = match of {
+            Type::V128 => "Can't get the value of s128 WebAssembly.Global".to_owned(),
+            _ => format!("invalid type {}", of.name()),
+        };
+        let get = if name.ends_with("value)") { "get " } else { "" };
+        return Err(call.type_error(&format!("{get}WebAssembly.{name}: {why}")));
+    }
+    Ok(wasm::shown(
         call.interpreter,
         call.mem,
-        Type::of_number(of),
+        of,
         number,
         reference,
-    )
+    ))
 }
 
 fn set_value(s: &mut Step<'_, '_>) -> Next {
@@ -900,6 +945,10 @@ fn set_value(s: &mut Step<'_, '_>) -> Next {
         return s.type_error(why);
     }
     let of = Type::of_number(s.mem.get(r).of);
+    if of == Type::V128 {
+        let why = "set WebAssembly.Global.value): Can't set the value of s128 WebAssembly.Global";
+        return s.type_error(why);
+    }
     let v = s.at(A);
     if s.count() == 0 && of != Type::I64 && !of.is_reference() {
         s.mem.edit(r).number = 0;

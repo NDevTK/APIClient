@@ -1,7 +1,6 @@
 //! WebAssembly §2.3 Types.
 //!
-//! Residual. Not covered: vectors, exceptions, and the types that a module defines but for its functions. The next diffs build each with its
-//! instructions. Absence shows as: a CompileError that calls the type invalid.
+//! Residual. Not covered: the types that a module defines but for its functions. The next diff builds them with their instructions. Absence shows as: a CompileError that calls the type invalid.
 
 use std::sync::Arc;
 
@@ -19,10 +18,12 @@ pub enum Heap {
     Struct,
     Array,
     None,
+    Exn,
+    NoExn,
 }
 
 /// Each with its byte in the binary format and its name.
-const HEAPS: [(Heap, u8, &str); 10] = [
+const HEAPS: [(Heap, u8, &str); 12] = [
     (Heap::Func, 0x70, "func"),
     (Heap::NoFunc, 0x73, "nofunc"),
     (Heap::Extern, 0x6F, "extern"),
@@ -33,6 +34,8 @@ const HEAPS: [(Heap, u8, &str); 10] = [
     (Heap::Struct, 0x6B, "struct"),
     (Heap::Array, 0x6A, "array"),
     (Heap::None, 0x71, "none"),
+    (Heap::Exn, 0x69, "exn"),
+    (Heap::NoExn, 0x74, "noexn"),
 ];
 
 impl Heap {
@@ -47,7 +50,7 @@ impl Heap {
 
     /// §3.3.3 "Heap Types": whether each of these is one of those.
     fn is(self, of: Heap) -> bool {
-        use Heap::{Any, Array, Eq, Extern, Func, I31, NoExtern, NoFunc, None, Struct};
+        use Heap::{Any, Array, Eq, Exn, Extern, Func, I31, NoExn, NoExtern, NoFunc, None, Struct};
         self == of
             || match of {
                 Func => self == NoFunc,
@@ -55,7 +58,8 @@ impl Heap {
                 Any => matches!(self, Eq | I31 | Struct | Array | None),
                 Eq => matches!(self, I31 | Struct | Array | None),
                 I31 | Struct | Array => self == None,
-                NoFunc | NoExtern | None => false,
+                Exn => self == NoExn,
+                NoFunc | NoExtern | None | NoExn => false,
             }
     }
 }
@@ -76,6 +80,12 @@ pub enum Type {
 impl Type {
     pub const FUNC: Type = Type::Ref(Heap::Func, true);
     pub const EXTERN: Type = Type::Ref(Heap::Extern, true);
+    /// Whether a script can have a value of it: WebAssembly JavaScript Interface §5.6 ToJSValue and ToWebAssemblyValue.
+    pub fn is_open(self) -> bool {
+        !matches!(self, Type::V128 | Type::Ref(Heap::Exn | Heap::NoExn, _))
+    }
+
+    pub const EXN: Type = Type::Ref(Heap::Exn, true);
 
     /// Whether it is no number: a frame has these in registers of their own, which a trace reads.
     pub fn is_reference(self) -> bool {
@@ -112,6 +122,7 @@ impl Type {
                 Heap::NoFunc => "nullfuncref".to_owned(),
                 Heap::NoExtern => "nullexternref".to_owned(),
                 Heap::None => "nullref".to_owned(),
+                Heap::NoExn => "nullexnref".to_owned(),
                 _ => format!("{}ref", heap.name()),
             },
             Type::Ref(heap, false) => format!("(ref {})", heap.name()),
@@ -181,6 +192,8 @@ pub enum External {
     Table(TableType),
     Memory(Limits),
     Global(GlobalType),
+    /// The same.
+    Tag(u32),
 }
 
 #[cfg(test)]
