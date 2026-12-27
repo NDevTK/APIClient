@@ -4,13 +4,14 @@
 //! made when a script, the page's picture or another canvas asks for them (`picture`). The pixels are those of Chrome 159 without a
 //! graphics processor: `renderer-canvas` and `raster`.
 //!
-//! Residual. Not covered: `filter`, layers, canvases that are no elements, bitmaps, a context without alpha, and WebGL, whose contexts
-//! are null as where a machine has none. The next diffs build: the blur of a group in `raster`; `OffscreenCanvas` and
-//! `createImageBitmap()` over these pictures. Absence shows as: a page that finds no `OffscreenCanvas` and draws on its own.
+//! Residual. Not covered: `filter`, layers, and WebGL, whose contexts are null as where a machine has none. The next diff builds: the filters
+//! that `raster` has, for a group of what an act draws. Absence shows as: `filter` is undefined.
 
 mod acts;
+mod bitmap;
 mod image_data;
 mod matrix;
+mod offscreen;
 mod picture;
 mod print;
 mod state;
@@ -24,6 +25,8 @@ use crate::reflect::parse_integer;
 use crate::state::States;
 use crate::{base64, blob, boxes, exception, platform, tasks, window};
 pub use acts::Act;
+pub use bitmap::{BITMAP, CREATES, GONE, RENDERER, same_bitmap};
+pub use offscreen::{OFFSCREEN, moves, stands_for, stays};
 use raster::image::Pixels;
 use raster::matrix::Matrix;
 use renderer_dom::node::Node;
@@ -34,7 +37,7 @@ use renderer_js::assumed::Assumed;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, OWN, Step};
-use renderer_js::object::{Class, ObjectValue, Row, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{PLAIN, Store};
@@ -58,7 +61,8 @@ record! {
         /// 1 once something was drawn on it that the page may not read: "origin-clean" is false.
         is_tainted: u32,
         size: [u32; 2],
-        element: Ref<Node>,
+        /// What it is the context of: an element, an OffscreenCanvas, or none for what is drawn by itself.
+        canvas: Ref<Object>,
         object: Value,
         state: Ref<Row>,
         /// The print of that, once it is held.
@@ -67,7 +71,8 @@ record! {
         path: Ref<Track>,
         /// What was drawn last, or none.
         last: Ref<Act>,
-        /// The members of the CanvasRenderingContext2DSettings that it was asked for with, in the order of their names.
+        /// The members of the CanvasRenderingContext2DSettings that it was asked for with, in the order of their names, and of one that shows
+        /// bitmaps the size that it has without one.
         settings: Value,
     }
 }
@@ -130,7 +135,16 @@ fn context(mem: &Mem, r: Ref<Node>) -> Ref<Context> {
 
 /// Whether `this` is a context, and not a path or a gradient.
 fn is_context(s: &Step<'_, '_>) -> bool {
-    platform::home(s.mem, s.object(B)) == Some(Home::CanvasRenderingContext2D)
+    let home = platform::home(s.mem, s.object(B));
+    matches!(
+        home,
+        Some(Home::CanvasRenderingContext2D | Home::OffscreenCanvasRenderingContext2D)
+    )
+}
+
+/// Whether a canvas is an OffscreenCanvas, and no element.
+fn is_offscreen(mem: &Mem, canvas: Ref<Object>) -> bool {
+    platform::is_made_as(mem, canvas, Home::OffscreenCanvas)
 }
 
 /// The context that `this` is.
@@ -138,9 +152,18 @@ fn this(s: &Step<'_, '_>) -> Ref<Context> {
     context(s.mem, s.object(B))
 }
 
-/// The canvas of `this`, or none of what is of no canvas, a gradient.
+/// The element whose context `this` is, or none for what is of no canvas, a gradient, or of one that is no element.
 fn element(s: &Step<'_, '_>) -> Option<Ref<Node>> {
-    is_context(s).then(|| s.mem.get(this(s)).element)
+    let canvas = is_context(s).then(|| s.mem.get(this(s)).canvas);
+    canvas.filter(|canvas| !is_offscreen(s.mem, *canvas))
+}
+
+/// What the page shows of a context is another now.
+fn drew(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Context>) {
+    let canvas = mem.get(r).canvas;
+    if !canvas.is_none() && !is_offscreen(mem, canvas) {
+        window::drew(interpreter, mem);
+    }
 }
 
 fn single(of: [f64; 6]) -> Matrix {
@@ -157,8 +180,11 @@ fn size(mem: &Mem, r: Ref<Context>) -> [i32; 2] {
     mem.get(r).size.map(|side| side as i32)
 }
 
-/// "Rules for parsing non-negative integers" of the attributes, and the default size.
-fn sides_of(store: &Store, mem: &Mem, r: Ref<Node>) -> [i32; 2] {
+/// How large a canvas says that it is: an element by the "rules for parsing non-negative integers" of its attributes, and the default size.
+fn sides_of(store: &Store, mem: &Mem, r: Ref<Object>) -> [i32; 2] {
+    if is_offscreen(mem, r) {
+        return offscreen::sides(mem, r);
+    }
     let side = |name: &str| {
         let given = States { store, mem }.value(r, name)?;
         let given = parse_integer(&texts::units(store, mem, given))?;
@@ -183,9 +209,22 @@ fn drawn_size(size: [i32; 2]) -> [u32; 2] {
     }
 }
 
-/// Nothing is drawn on it any more.
-fn clear(mem: &mut Mem, r: Ref<Context>) {
+/// Nothing is drawn on it any more. One without alpha is black then: §4.12.5.1.2, "the canvas settings output bitmap initialization
+/// algorithm".
+fn clear(store: &Store, mem: &mut Mem, r: Ref<Context>) {
     mem.edit(r).last = Ref::NONE;
+    let size = size(mem, r);
+    if is_opaque(mem, r) && !size.contains(&0) {
+        let nothing = picture::blank(mem, size);
+        let black = picture::opaque(mem, nothing);
+        acts::begins(store, mem, r, black);
+    }
+}
+
+/// Whether its "alpha" is false.
+fn is_opaque(mem: &Mem, r: Ref<Context>) -> bool {
+    let settings = mem.get(r).settings;
+    settings != Value::HOLE && mem.get(Row::at(settings)).cells.get(mem, 0) == Some(Value::FALSE)
 }
 
 /// Something is drawn on `this` that is of another origin.
@@ -197,7 +236,7 @@ fn taint(s: &mut Step<'_, '_>) {
 }
 
 /// The context that a canvas has, if it has one.
-fn kept(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Ref<Context>> {
+fn kept(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Ref<Context>> {
     let key = thread(interpreter).canvas;
     let kept = property::kept(interpreter.store, mem, r, key)?;
     kept.as_handle::<{ tag::STATE }, _>()
@@ -208,7 +247,8 @@ fn reset(store: &Store, mem: &mut Mem, r: Ref<Context>) {
     let (state, path) = (state::new(store, mem), track::new(mem));
     let of = mem.edit(r);
     (of.state, of.path, of.is_held) = (state, path, 0);
-    (of.saved, of.last, of.is_tainted) = (List::default(), Ref::NONE, 0);
+    (of.saved, of.is_tainted) = (List::default(), 0);
+    clear(store, mem, r);
 }
 
 /// An attribute of an element changed: §4.12.5 "when the user agent is to set bitmap dimensions".
@@ -221,13 +261,26 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
     let Some(context) = kept(interpreter, mem, r) else {
         return;
     };
-    reset(store, mem, context);
-    let size = drawn_size(sides_of(store, mem, r));
-    mem.edit(context).size = size;
-    window::drew(interpreter, mem);
+    if of_plane(mem, context) {
+        resized(interpreter, mem, context);
+    }
 }
 
-/// `getContext()`: a context of the plane, and null for any other.
+/// Whether a context is one of the plane, and shows no bitmaps.
+fn of_plane(mem: &Mem, r: Ref<Context>) -> bool {
+    let object = mem.get(r).object.as_object().expect("its object");
+    !platform::is_made_as(mem, object, Home::ImageBitmapRenderingContext)
+}
+
+/// The canvas has the size that it says, and nothing on it.
+fn resized(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Context>) {
+    let size = drawn_size(sides_of(interpreter.store, mem, mem.get(r).canvas));
+    mem.edit(r).size = size;
+    reset(interpreter.store, mem, r);
+    drew(interpreter, mem, r);
+}
+
+/// `getContext()`: a context of the plane or one that shows bitmaps, null for any other, and for one of another kind than the canvas has.
 fn get_context(s: &mut Step<'_, '_>) -> Next {
     const SETTINGS: usize = OWN;
     let v = s.given(0);
@@ -237,16 +290,36 @@ fn get_context(s: &mut Step<'_, '_>) -> Next {
     };
     let store = s.interpreter.store;
     let kind = texts::whole(store, s.mem, v).to_string();
-    if kind != "2d" {
-        const GL: [&str; 4] = ["webgl", "webgl2", "experimental-webgl", "webgpu"];
-        if GL.contains(&kind.as_str()) {
-            boxes::missed(s.interpreter, "a canvas's context of WebGL");
-        }
-        return Next::Return(Value::NULL);
+    let canvas = s.this_node();
+    let is_offscreen = is_offscreen(s.mem, canvas);
+    if is_offscreen && offscreen::is_detached(s.mem, canvas) {
+        let why = "OffscreenCanvas object is detached";
+        return exception::next(s, "InvalidStateError", why);
     }
-    let element = s.this_node();
-    if let Some(context) = kept(s.interpreter, s.mem, element) {
-        return Next::Return(s.mem.get(context).object);
+    let home = match kind.as_str() {
+        "2d" if is_offscreen => Home::OffscreenCanvasRenderingContext2D,
+        "2d" => Home::CanvasRenderingContext2D,
+        "bitmaprenderer" => Home::ImageBitmapRenderingContext,
+        "webgl" | "webgl2" | "experimental-webgl" | "webgpu" => {
+            boxes::missed(s.interpreter, "a canvas's context of WebGL");
+            return Next::Return(Value::NULL);
+        }
+        _ => return Next::Return(Value::NULL),
+    };
+    if let Some(context) = kept(s.interpreter, s.mem, canvas) {
+        let object = s.mem.get(context).object;
+        let own = platform::home(s.mem, object.as_object().expect("its object"));
+        return Next::Return(if own == Some(home) {
+            object
+        } else {
+            Value::NULL
+        });
+    }
+    let size = drawn_size(sides_of(store, s.mem, canvas));
+    if home == Home::ImageBitmapRenderingContext {
+        let size = List::default().extend(s.mem, size.map(|side| Value::int(side as i32)));
+        let settings = Row::value(Row::of(s.mem, size));
+        return Next::Return(begun(s, home, canvas, settings));
     }
     if s.stage() == 0 {
         let given = match s.given(1) {
@@ -259,27 +332,37 @@ fn get_context(s: &mut Step<'_, '_>) -> Next {
         return s.run(web(store).convert, given, SETTINGS, 1);
     }
     let settings = s.at(SETTINGS);
-    let size = drawn_size(sides_of(store, s.mem, element));
-    let (state, path) = (state::new(store, s.mem), track::new(s.mem));
-    let (r, new) = s.mem.make::<Context>(0);
-    (new.size, new.element, new.settings) = (size, element, settings);
-    (new.state, new.path, new.state_print) = (state, path, Value::int(0));
+    Next::Return(begun(s, home, canvas, settings))
+}
+
+/// A context for a canvas that has none.
+fn begun(s: &mut Step<'_, '_>, home: Home, canvas: Ref<Object>, settings: Value) -> Value {
+    let store = s.interpreter.store;
+    let size = drawn_size(sides_of(store, s.mem, canvas));
+    let r = on(s, canvas, size);
     let handle = Value::handle::<{ tag::STATE }, _>(r);
-    let home = Home::CanvasRenderingContext2D;
-    let object = platform::make(s.interpreter, s.mem, home, handle);
-    let object = Value::object(object);
-    s.mem.edit(r).object = object;
+    let object = Value::object(platform::make(s.interpreter, s.mem, home, handle));
+    let of = s.mem.edit(r);
+    (of.object, of.settings) = (object, settings);
+    clear(store, s.mem, r);
     let key = thread(s.interpreter).canvas;
-    platform::keep(s.interpreter, s.mem, element, key, handle);
-    if s.mem.get(Row::at(settings)).cells.get(s.mem, 0) == Some(Value::FALSE) {
-        boxes::missed(s.interpreter, "a canvas without alpha");
-    }
-    Next::Return(object)
+    platform::keep(s.interpreter, s.mem, canvas, key, handle);
+    object
+}
+
+/// What acts on so many pixels are noted in, in the default state.
+fn on(s: &mut Step<'_, '_>, canvas: Ref<Object>, size: [u32; 2]) -> Ref<Context> {
+    let (state, path) = (state::new(s.interpreter.store, s.mem), track::new(s.mem));
+    let (r, new) = s.mem.make::<Context>(0);
+    (new.size, new.canvas) = (size, canvas);
+    (new.state, new.path, new.state_print) = (state, path, Value::int(0));
+    new.settings = Value::HOLE;
+    r
 }
 
 /// What a canvas shows, and an error where it may not be read.
-fn shown(s: &mut Step<'_, '_>, element: Ref<Node>, what: &str) -> Result<Value, Next> {
-    match kept(s.interpreter, s.mem, element) {
+fn shown(s: &mut Step<'_, '_>, canvas: Ref<Object>, what: &str) -> Result<Value, Next> {
+    match kept(s.interpreter, s.mem, canvas) {
         Some(context) if s.mem.get(context).is_tainted != 0 => {
             let why = match what {
                 "" => "The canvas has been tainted by cross-origin data.".to_owned(),
@@ -289,23 +372,22 @@ fn shown(s: &mut Step<'_, '_>, element: Ref<Node>, what: &str) -> Result<Value, 
         }
         Some(context) => Ok(picture::of_context(s.mem, context)),
         None => {
-            let size = sides_of(s.interpreter.store, s.mem, element);
+            let size = sides_of(s.interpreter.store, s.mem, canvas);
             let size = drawn_size(size).map(|side| side as i32);
             Ok(picture::blank(s.mem, size))
         }
     }
 }
 
-/// The file of what a canvas shows, or none for one that has no pixels.
-fn file(s: &mut Step<'_, '_>, kind: usize) -> Result<Option<Vec<u8>>, Next> {
-    let element = s.this_node();
-    let of = shown(s, element, "exported")?;
+/// The file of what `this` shows, of the kind that is asked for if it is built, or none for one that has no pixels.
+fn file(s: &mut Step<'_, '_>, kind: Value) -> Result<Option<Vec<u8>>, Next> {
+    let canvas = s.this_node();
+    let of = shown(s, canvas, "exported")?;
     let size = picture::size(s.mem, of);
     if size.contains(&0) {
         return Ok(None);
     }
-    let v = s.given(kind);
-    let kind = known(s, v)?;
+    let kind = known(s, kind)?;
     let kind = texts::whole(s.interpreter.store, s.mem, kind).to_string();
     if ["image/jpeg", "image/webp"].contains(&kind.to_ascii_lowercase().as_str()) {
         boxes::missed(s.interpreter, "a canvas as a file of JPEG or WebP");
@@ -316,21 +398,26 @@ fn file(s: &mut Step<'_, '_>, kind: usize) -> Result<Option<Vec<u8>>, Next> {
 }
 
 fn to_address(s: &mut Step<'_, '_>) -> Result<Value, Next> {
-    let address = match file(s, 0)? {
+    let kind = s.given(0);
+    let address = match file(s, kind)? {
         Some(file) => format!("data:image/png;base64,{}", base64::encoded(&file)),
         None => "data:,".to_owned(),
     };
     Ok(texts::of_str(s.mem, &address))
 }
 
+/// The Blob of a file that `file` made.
+fn blob_of(s: &mut Step<'_, '_>, file: &[u8]) -> Value {
+    let bytes = texts::of_latin1(s.mem, file);
+    let kind = Value::name(s.interpreter.store.name("image/png").0);
+    let given = [bytes, kind, Value::HOLE];
+    Value::object(blob::make(s.interpreter, s.mem, given, 0.0))
+}
+
 fn to_blob(s: &mut Step<'_, '_>) -> Result<Value, Next> {
-    let of = match file(s, 1)? {
-        Some(file) => {
-            let bytes = texts::of_latin1(s.mem, &file);
-            let kind = Value::name(s.interpreter.store.name("image/png").0);
-            let given = [bytes, kind, Value::HOLE];
-            Value::object(blob::make(s.interpreter, s.mem, given, 0.0))
-        }
+    let kind = s.given(1);
+    let of = match file(s, kind)? {
+        Some(file) => blob_of(s, &file),
         None => Value::NULL,
     };
     let given = List::default().extend(s.mem, [of]);
@@ -443,7 +530,7 @@ fn settings(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 const MEMBERS: &[Built] = &[
     does("canvas", |call| {
         let of = context(call.mem, call.this_node());
-        Ok(Value::object(call.mem.get(of).element))
+        Ok(Value::object(call.mem.get(of).canvas))
     }),
     does("getContextAttributes", settings),
     does("isContextLost", |_| Ok(Value::FALSE)),
@@ -452,7 +539,7 @@ const MEMBERS: &[Built] = &[
     steps("reset", |s| {
         let r = this(s);
         reset(s.interpreter.store, s.mem, r);
-        window::drew(s.interpreter, s.mem);
+        drew(s.interpreter, s.mem, r);
         Next::Return(Value::UNDEFINED)
     }),
     steps("beginPath", begin),

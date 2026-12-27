@@ -1409,3 +1409,8 @@ fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
 fn a_box_before_the_content_is_laid_out_as_in_chrome() {
     check("pseudo-boxes");
 }
+
+#[test]
+fn a_canvas_that_is_no_element_does_what_it_does_in_chrome() {
+    check("offscreen");
+}
