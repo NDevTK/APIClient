@@ -1678,6 +1678,7 @@ impl Visited {
         let from = (record, self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since)?;
         let mut request = request;
+        request.is_behind = who.is_visits && !self.acts.is_empty();
         if let (Destination::Socket, Some(place)) = (&asked.destination, place) {
             let Some(delay) = self.sockets.delay(since, random()) else {
                 // Chrome's ERR_INSUFFICIENT_RESOURCES.

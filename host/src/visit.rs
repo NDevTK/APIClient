@@ -90,6 +90,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
+        is_behind: false,
         client: to.by.cloned(),
         user_activation: to.is_person,
         asker: Role::Person.into(),
