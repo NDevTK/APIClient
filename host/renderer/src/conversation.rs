@@ -519,8 +519,8 @@ impl Conversation {
             .get_mut(&page)
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
-            // A page is painted at rest as well, and its picture may lack something.
-            (State::Resting, ToHost::Gap { .. }) => Ok(()),
+            // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
+            (State::Resting, ToHost::Gap { .. } | ToHost::FrameGone { .. }) => Ok(()),
             (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
