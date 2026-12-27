@@ -375,26 +375,11 @@ impl Tracks {
         }
     }
 
-    /// §12.5: the steps for items that are taken together.
-    fn accommodate(&mut self, wants: &[&Want], room: Room, is_flexible: bool) {
+    /// §12.5: the steps for items that are taken together. Under a min-content or a max-content constraint too it is the items' minimum
+    /// contributions that go into the tracks of an intrinsic least, as in Chrome 159, where §12.5 has the limited min-content and
+    /// max-content ones there: a column of a page's text, `min-width: 1px`, does not grow by a line of code that scrolls in it.
+    fn accommodate(&mut self, wants: &[&Want], is_flexible: bool) {
         let is_ours = |set: &Set| !is_flexible || set.is_flexible();
-        let is_limited = matches!(room, Room::Least | Room::Most);
-        // "Limited min-content contribution" and the one of max-content.
-        let limits: Vec<Option<LayoutUnit>> = {
-            let of = |want: &&Want| {
-                let sets = self.sets[want.sets.clone()].iter();
-                let sum = sets
-                    .map(|set| set.fixed_most().or(set.fit_all()))
-                    .try_fold(self.gaps(want.count), |sum, own| Some(sum + own?));
-                sum.filter(|_| is_limited)
-            };
-            wants.iter().map(of).collect()
-        };
-        let limited = |want: &Want, which: usize| {
-            let at = wants.iter().position(|own| std::ptr::eq(*own, want));
-            let limit = limits[at.expect("one of them")].unwrap_or(LayoutUnit::MAX);
-            want.content[which].min(limit).max(want.least)
-        };
         let most_is_intrinsic = |set: &Set| set.most.is_intrinsic();
         let most_is_content = |set: &Set| matches!(set.most, Kind::MaxContent | Kind::Auto);
         let base = |own: &mut Tracks,
@@ -410,13 +395,9 @@ impl Tracks {
             };
             own.distribute(wants, &round);
         };
-        let least = |want: &Want| match is_limited {
-            true => limited(want, 0),
-            false => want.least,
-        };
         base(
             self,
-            &least,
+            &|want| want.least,
             &|set| set.least.is_intrinsic(),
             &most_is_intrinsic,
         );
@@ -427,10 +408,6 @@ impl Tracks {
             &is_content,
             &most_is_intrinsic,
         );
-        if room == Room::Most {
-            let affects = |set: &Set| matches!(set.least, Kind::Auto | Kind::MaxContent);
-            base(self, &|want| limited(want, 1), &affects, &most_is_content);
-        }
         let is_most = |set: &Set| set.least == Kind::MaxContent;
         base(self, &|want| want.content[1], &is_most, &most_is_content);
         for set in &mut self.sets {
@@ -475,10 +452,10 @@ impl Tracks {
             wants.iter().partition(|want| is_flexible(want));
         stiff.sort_by_key(|want| want.count);
         for wants in stiff.chunk_by(|a, b| a.count == b.count) {
-            self.accommodate(wants, room, false);
+            self.accommodate(wants, false);
         }
         if !flexible.is_empty() {
-            self.accommodate(&flexible, room, true);
+            self.accommodate(&flexible, true);
         }
         for set in &mut self.sets {
             set.limit.get_or_insert(set.base);

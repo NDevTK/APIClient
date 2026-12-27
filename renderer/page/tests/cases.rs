@@ -1011,6 +1011,11 @@ fn a_select_is_chosen_in_as_in_chrome() {
 }
 
 #[test]
+fn grid_columns_have_their_shares_as_in_chrome() {
+    check("grid-shares");
+}
+
+#[test]
 fn a_button_stands_on_its_last_line_as_in_chrome() {
     check("button-lines");
 }
