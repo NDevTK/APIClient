@@ -85,7 +85,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-73 drafts of the CSS Working Group and other W3C groups, each
+74 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -142,6 +142,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSSOM View Module, <https://drafts.csswg.org/cssom-view/> (fetched 2026-09-06)
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
+- Filter Effects Module Level 1, <https://drafts.csswg.org/filter-effects-1/> (fetched 2026-12-24)
 - Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)

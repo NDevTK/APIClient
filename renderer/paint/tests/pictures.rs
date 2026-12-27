@@ -67,6 +67,8 @@ cases! {
     columns,
     inline_groups,
     effects,
+    filtered_root,
+    filters within 2,
     flex,
     gradients,
     images,
