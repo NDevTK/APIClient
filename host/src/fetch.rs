@@ -339,6 +339,15 @@ pub struct Answer {
     body: Vec<u8>,
 }
 
+/// Whether it is a validation or a redirect to somewhere, whose body nobody reads. One that names no address is a response as any.
+fn leads_on(reply: &Reply) -> bool {
+    match reply.status {
+        304 => true,
+        301 | 302 | 303 | 307 | 308 => get(&reply.headers, "location").is_some(),
+        _ => false,
+    }
+}
+
 impl Answer {
     fn of(r: http_cache::Response) -> Answer {
         Answer {
@@ -1392,10 +1401,10 @@ impl ZoneFetch {
             .remove(&send)
             .expect("the network process answers only a send this zone has out");
         match answer {
-            // Neither a redirect nor a validation has a body that anybody reads, and nobody has an event stream again.
+            // Nobody has an event stream again.
             Ok(reply)
                 if self.fetches[&out.fetch].stream == Some(send)
-                    && !matches!(reply.status, 300..=399)
+                    && !leads_on(&reply)
                     && self.fetches[&out.fetch].r.last_event_id.is_none() =>
             {
                 let a = Answer::of_reply(&reply);
@@ -2054,6 +2063,10 @@ impl ZoneFetch {
         } else if r.mode == Mode::SameOrigin {
             return Err(Stop::NetworkError {
                 why: "a same-origin request to another origin".to_owned(),
+            });
+        } else if r.mode == Mode::NoCors && r.asks_redirects && r.asker != Asker::PersonSend {
+            return Err(Stop::NetworkError {
+                why: "a no-cors request to another origin that follows no redirect".to_owned(),
             });
         } else if r.mode == Mode::NoCors {
             Tainting::Opaque

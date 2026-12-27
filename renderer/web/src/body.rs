@@ -397,7 +397,11 @@ pub fn filtered(mem: &mut Mem, r: Ref<Response>) {
     let headers = Headers::new(mem, Guard::Immutable, List::default());
     let empty = Value::name(Name::EMPTY.0);
     let of = mem.edit(r);
-    (of.status, of.status_text, of.url) = (0, empty, empty);
+    (of.status, of.status_text) = (0, empty);
+    // An "opaque-redirect filtered response" has its URL list.
+    if of.kind == Filter::Opaque as u16 {
+        of.url = empty;
+    }
     of.status_read = Value::int(0);
     (of.headers, of.body, of.redirected) = (headers, Value::NULL, 0);
 }
