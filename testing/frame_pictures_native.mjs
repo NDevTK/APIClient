@@ -11,10 +11,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { launchChrome } from './chrome_launch.mjs';
+import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
-import { pointerOf } from './x11_pointer.mjs';
 
 const args = hostArguments('frame_pictures_native.mjs', ['chrome', 'host'], ' [--pictures <dir>]');
 const SIZE = [800, 520];
@@ -105,30 +104,7 @@ function pixels(png) {
   return out;
 }
 
-const devtools = 20000 + (process.pid % 20000);
-const c = launchChrome(args.chrome, 'about:blank', ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', '--disable-smooth-scrolling', '--disable-lcd-text', `--remote-debugging-port=${devtools}`]);
-let target = null;
-await until(() => { fetch(`http://127.0.0.1:${devtools}/json`).then((r) => r.json()).then((all) => { target ??= all.find((of) => of.type === 'page'); }, () => {}); return target; }, 30000);
-const socket = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => { socket.onopen = r; });
-let count = 0;
-const waits = new Map();
-socket.onmessage = ({ data }) => { const { id, result } = JSON.parse(data); waits.get(id)?.(result); };
-const send = (method, params = {}) => new Promise((r) => { waits.set(++count, r); socket.send(JSON.stringify({ id: count, method, params })); });
-await send('Page.bringToFront');
-const evaluate = async (of) => JSON.parse((await send('Runtime.evaluate', { expression: `JSON.stringify(${of})` })).result.value);
-const { windowId } = await send('Browser.getWindowForTarget');
-const bounds = (width, height) => send('Browser.setWindowBounds', { windowId, bounds: { left: 0, top: 0, width, height } });
-let place = null;
-for (let left = 40; left && `${place?.slice(0, 2)}` !== `${SIZE}`; left--) {
-  // The page follows its window after a while, and what is around it is known once it is there.
-  const [outer, inner] = await evaluate('[[outerWidth, outerHeight], [innerWidth, innerHeight]]');
-  if (outer[0] > inner[0] - 1 && outer[1] > inner[1]) await bounds(SIZE[0] + outer[0] - inner[0], SIZE[1] + outer[1] - inner[1]);
-  await nap(500);
-  place = await evaluate('[innerWidth, innerHeight, screenX + (outerWidth - innerWidth) / 2, screenY + outerHeight - innerHeight]');
-}
-if (`${place.slice(0, 2)}` !== `${SIZE}`) { await c.stop(); throw new Error(`Chrome's page is ${place}`); }
-const pointer = await pointerOf(c.pid());
+const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE);
 await pointer.move(0, 0);
 await send('Page.navigate', { url: seed });
 await nap(3000);
@@ -136,7 +112,7 @@ const chrome = new Map();
 for (const [name, acts] of STEPS) {
   for (const act of acts) {
     const [kind, a, b] = act.split(' ');
-    if (kind === 'move') await pointer.move(Number(a) + place[2], Number(b) + place[3]);
+    if (kind === 'move') await pointer.move(Number(a) + corner[0], Number(b) + corner[1]);
     if (kind === 'press' || kind === 'release') await pointer.button(1, kind === 'press');
     // A turn of the wheel of so many notches, each of which is a press of a button.
     if (kind === 'wheel') for (let i = 0; i < Number(b) / NOTCH; i++) { await pointer.button(5, true); await pointer.button(5, false); await nap(50); }
@@ -150,8 +126,7 @@ const ended = () => said.size === DOCUMENTS.length;
 for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81 });
 await until(ended, 5000);
 const chromes = said;
-pointer.close();
-await c.stop();
+await stop();
 
 said = new Map();
 const dir = mkdtempSync(join(tmpdir(), 'frame-pictures-')), script = join(dir, 'script'), file = (i) => join(dir, `${i}.ppm`);
