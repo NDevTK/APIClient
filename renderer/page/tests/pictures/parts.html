@@ -1,0 +1,9 @@
+<!doctype html><style>* { margin: 0 } body { font: 10px/1 Ahem; overflow: hidden } div { height: 72px; width: 200px; position: relative } div > * { position: absolute; top: 2px } input, select { font: 10px Ahem } ::file-selector-button { font: inherit } ::file-selector-button { color: #0808 } option { color: #0a0 }
+.x::file-selector-button { border: 1px solid red; border-radius: 6px; background: #cdf; padding: 3px } .y::file-selector-button { appearance: none; margin-right: 8px }</style><body>
+<script>
+const list = '<option>ab<option selected>cd<option disabled>ef<option disabled selected>g<optgroup label=h><option>i</optgroup>';
+for (const scheme of ['light', 'dark']) document.body.insertAdjacentHTML('beforeend', `<div style="color-scheme: ${scheme}; background: Canvas">
+  <input type=file style="width: 170px"><input type=file disabled style="top: 25px; width: 60px"><input type=file class=x style="top: 48px; width: 125px"><input type=file class=y dir=rtl style="top: 25px; left: 70px; width: 130px"></div>
+  <div style="color-scheme: ${scheme}; background: Canvas; height: 120px"><select multiple size=6>${list}</select><select size=6 disabled style="left: 50px">${list}</select><select multiple style="left: 100px; border: 2px solid red; background: #fed; height: 60px">${list}</select>
+  <select size=6 style="left: 150px; appearance: none">${list}</select><select size=1 multiple style="left: 100px; top: 85px">${list}</select></div>`);
+</script>

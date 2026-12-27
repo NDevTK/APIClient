@@ -1,0 +1,209 @@
+# Google Chrome for Testing 159.0.8154.112
+focus menu  10000000000 0 at 0 FocusEvent true false false true select
+keyup menu Tab 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown menu ArrowDown 10000000000 0 at 0 KeyboardEvent true true true true select
+input menu  01000000000 1 at 0 Event true true false true select
+change menu  01000000000 1 at 0 Event true true false false select
+keyup menu ArrowDown 01000000000 1 at 0 KeyboardEvent true true true true select
+keydown menu ArrowDown 01000000000 1 at 0 KeyboardEvent true true true true select
+input menu  00010000000 3 at 0 Event true true false true select
+change menu  00010000000 3 at 0 Event true true false false select
+keyup menu ArrowDown 00010000000 3 at 0 KeyboardEvent true true true true select
+keydown menu ArrowUp 00010000000 3 at 0 KeyboardEvent true true true true select
+input menu  01000000000 1 at 0 Event true true false true select
+change menu  01000000000 1 at 0 Event true true false false select
+keyup menu ArrowUp 01000000000 1 at 0 KeyboardEvent true true true true select
+keydown menu ArrowUp 01000000000 1 at 0 KeyboardEvent true true true true select
+input menu  10000000000 0 at 0 Event true true false true select
+change menu  10000000000 0 at 0 Event true true false false select
+keyup menu ArrowUp 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown menu End 10000000000 0 at 0 KeyboardEvent true true true true select
+input menu  00000000001 10 at 0 Event true true false true select
+change menu  00000000001 10 at 0 Event true true false false select
+keyup menu End 00000000001 10 at 0 KeyboardEvent true true true true select
+keydown menu ArrowRight 00000000001 10 at 0 KeyboardEvent true true true true select
+keyup menu ArrowRight 00000000001 10 at 0 KeyboardEvent true true true true select
+keydown menu ArrowLeft 00000000001 10 at 0 KeyboardEvent true true true true select
+input menu  00000000010 9 at 0 Event true true false true select
+change menu  00000000010 9 at 0 Event true true false false select
+keyup menu ArrowLeft 00000000010 9 at 0 KeyboardEvent true true true true select
+keydown menu Home 00000000010 9 at 0 KeyboardEvent true true true true select
+input menu  10000000000 0 at 0 Event true true false true select
+change menu  10000000000 0 at 0 Event true true false false select
+keyup menu Home 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown menu PageDown 10000000000 0 at 0 KeyboardEvent true true true true select
+input menu  00010000000 3 at 0 Event true true false true select
+change menu  00010000000 3 at 0 Event true true false false select
+keyup menu PageDown 00010000000 3 at 0 KeyboardEvent true true true true select
+keydown menu PageDown 00010000000 3 at 0 KeyboardEvent true true true true select
+input menu  00000001000 7 at 0 Event true true false true select
+change menu  00000001000 7 at 0 Event true true false false select
+keyup menu PageDown 00000001000 7 at 0 KeyboardEvent true true true true select
+keydown menu PageUp 00000001000 7 at 0 KeyboardEvent true true true true select
+input menu  00001000000 4 at 0 Event true true false true select
+change menu  00001000000 4 at 0 Event true true false false select
+keyup menu PageUp 00001000000 4 at 0 KeyboardEvent true true true true select
+keydown menu Shift 00001000000 4 at 0 KeyboardEvent true true true true select
+keydown menu ArrowDown 00001000000 4 at 0 KeyboardEvent true true true true select
+keyup menu ArrowDown 00001000000 4 at 0 KeyboardEvent true true true true select
+keyup menu Shift 00001000000 4 at 0 KeyboardEvent true true true true select
+keydown menu Control 00001000000 4 at 0 KeyboardEvent true true true true select
+keydown menu ArrowDown 00001000000 4 at 0 KeyboardEvent true true true true select
+keyup menu ArrowDown 00001000000 4 at 0 KeyboardEvent true true true true select
+keyup menu Control 00001000000 4 at 0 KeyboardEvent true true true true select
+keydown menu t 00001000000 4 at 0 KeyboardEvent true true true true select
+keypress menu t 00001000000 4 at 0 KeyboardEvent true true true true select
+input menu  00000001000 7 at 0 Event true true false true select
+change menu  00000001000 7 at 0 Event true true false false select
+keyup menu t 00000001000 7 at 0 KeyboardEvent true true true true select
+keydown menu h 00000001000 7 at 0 KeyboardEvent true true true true select
+keypress menu h 00000001000 7 at 0 KeyboardEvent true true true true select
+input menu  00010000000 3 at 0 Event true true false true select
+change menu  00010000000 3 at 0 Event true true false false select
+keyup menu h 00010000000 3 at 0 KeyboardEvent true true true true select
+keydown menu t 00010000000 3 at 0 KeyboardEvent true true true true select
+keypress menu t 00010000000 3 at 0 KeyboardEvent true true true true select
+keyup menu t 00010000000 3 at 0 KeyboardEvent true true true true select
+keydown menu t 00010000000 3 at 0 KeyboardEvent true true true true select
+keypress menu t 00010000000 3 at 0 KeyboardEvent true true true true select
+keyup menu t 00010000000 3 at 0 KeyboardEvent true true true true select
+keydown menu x 00010000000 3 at 0 KeyboardEvent true true true true select
+keypress menu x 00010000000 3 at 0 KeyboardEvent true true true true select
+keyup menu x 00010000000 3 at 0 KeyboardEvent true true true true select
+keydown menu Tab 00010000000 3 at 0 KeyboardEvent true true true true select
+blur menu  00010000000 3 at 0 FocusEvent true false false true select
+focus few  01 1 at 0 FocusEvent true false false true select
+keyup few Tab 01 1 at 0 KeyboardEvent true true true true select
+keydown few ArrowUp 01 1 at 0 KeyboardEvent true true true true select
+keyup few ArrowUp 01 1 at 0 KeyboardEvent true true true true select
+keydown few Tab 01 1 at 0 KeyboardEvent true true true true select
+blur few  01 1 at 0 FocusEvent true false false true select
+focus list  00000000000 -1 at 0 FocusEvent true false false true select
+keyup list Tab 00000000000 -1 at 0 KeyboardEvent true true true true select
+keydown list ArrowDown 00000000000 -1 at 0 KeyboardEvent true true true true select
+input list  10000000000 0 at 0 Event true true false true select
+change list  10000000000 0 at 0 Event true true false false select
+keyup list ArrowDown 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown list ArrowDown 10000000000 0 at 0 KeyboardEvent true true true true select
+input list  01000000000 1 at 0 Event true true false true select
+change list  01000000000 1 at 0 Event true true false false select
+keyup list ArrowDown 01000000000 1 at 0 KeyboardEvent true true true true select
+keydown list ArrowRight 01000000000 1 at 0 KeyboardEvent true true true true select
+keyup list ArrowRight 01000000000 1 at 0 KeyboardEvent true true true true select
+keydown list Shift 01000000000 1 at 0 KeyboardEvent true true true true select
+keydown list ArrowDown 01000000000 1 at 0 KeyboardEvent true true true true select
+input list  00010000000 3 at 0 Event true true false true select
+change list  00010000000 3 at 0 Event true true false false select
+keyup list ArrowDown 00010000000 3 at 26 KeyboardEvent true true true true select
+keyup list Shift 00010000000 3 at 26 KeyboardEvent true true true true select
+keydown list PageDown 00010000000 3 at 26 KeyboardEvent true true true true select
+input list  00000001000 7 at 26 Event true true false true select
+change list  00000001000 7 at 26 Event true true false false select
+keyup list PageDown 00000001000 7 at 57 KeyboardEvent true true true true select
+keydown list PageDown 00000001000 7 at 57 KeyboardEvent true true true true select
+input list  00000000010 9 at 57 Event true true false true select
+change list  00000000010 9 at 57 Event true true false false select
+keyup list PageDown 00000000010 9 at 83 KeyboardEvent true true true true select
+keydown list PageUp 00000000010 9 at 83 KeyboardEvent true true true true select
+input list  00000001000 7 at 83 Event true true false true select
+change list  00000001000 7 at 83 Event true true false false select
+keyup list PageUp 00000001000 7 at 83 KeyboardEvent true true true true select
+keydown list Home 00000001000 7 at 83 KeyboardEvent true true true true select
+input list  10000000000 0 at 83 Event true true false true select
+change list  10000000000 0 at 83 Event true true false false select
+keyup list Home 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown list End 10000000000 0 at 0 KeyboardEvent true true true true select
+input list  00000000001 10 at 0 Event true true false true select
+change list  00000000001 10 at 0 Event true true false false select
+keyup list End 00000000001 10 at 96 KeyboardEvent true true true true select
+keydown list s 00000000001 10 at 96 KeyboardEvent true true true true select
+keypress list s 00000000001 10 at 96 KeyboardEvent true true true true select
+keyup list s 00000000001 10 at 96 KeyboardEvent true true true true select
+keydown list Enter 00000000001 10 at 96 KeyboardEvent true true true true select
+keypress list Enter 00000000001 10 at 96 KeyboardEvent true true true true select
+submits
+keyup list Enter 00000000001 10 at 96 KeyboardEvent true true true true select
+keydown list Tab 00000000001 10 at 96 KeyboardEvent true true true true select
+blur list  00000000001 10 at 96 FocusEvent true false false true select
+focus many  00000000000 -1 at 0 FocusEvent true false false true select
+keyup many Tab 00000000000 -1 at 0 KeyboardEvent true true true true select
+keydown many ArrowDown 00000000000 -1 at 0 KeyboardEvent true true true true select
+input many  10000000000 0 at 0 Event true true false true select
+change many  10000000000 0 at 0 Event true true false false select
+keyup many ArrowDown 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown many Shift 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown many ArrowDown 10000000000 0 at 0 KeyboardEvent true true true true select
+input many  11000000000 0 at 0 Event true true false true select
+change many  11000000000 0 at 0 Event true true false false select
+keyup many ArrowDown 11000000000 0 at 0 KeyboardEvent true true true true select
+keyup many Shift 11000000000 0 at 0 KeyboardEvent true true true true select
+keydown many Shift 11000000000 0 at 0 KeyboardEvent true true true true select
+keydown many ArrowDown 11000000000 0 at 0 KeyboardEvent true true true true select
+input many  11010000000 0 at 0 Event true true false true select
+change many  11010000000 0 at 0 Event true true false false select
+keyup many ArrowDown 11010000000 0 at 13 KeyboardEvent true true true true select
+keyup many Shift 11010000000 0 at 13 KeyboardEvent true true true true select
+keydown many Shift 11010000000 0 at 13 KeyboardEvent true true true true select
+keydown many ArrowUp 11010000000 0 at 13 KeyboardEvent true true true true select
+input many  11000000000 0 at 13 Event true true false true select
+change many  11000000000 0 at 13 Event true true false false select
+keyup many ArrowUp 11000000000 0 at 13 KeyboardEvent true true true true select
+keyup many Shift 11000000000 0 at 13 KeyboardEvent true true true true select
+keydown many ArrowDown 11000000000 0 at 13 KeyboardEvent true true true true select
+input many  00010000000 3 at 13 Event true true false true select
+change many  00010000000 3 at 13 Event true true false false select
+keyup many ArrowDown 00010000000 3 at 13 KeyboardEvent true true true true select
+keydown many Control 00010000000 3 at 13 KeyboardEvent true true true true select
+keydown many ArrowDown 00010000000 3 at 13 KeyboardEvent true true true true select
+keyup many ArrowDown 00010000000 3 at 26 KeyboardEvent true true true true select
+keyup many Control 00010000000 3 at 26 KeyboardEvent true true true true select
+keydown many Control 00010000000 3 at 26 KeyboardEvent true true true true select
+keydown many ArrowDown 00010000000 3 at 26 KeyboardEvent true true true true select
+keyup many ArrowDown 00010000000 3 at 44 KeyboardEvent true true true true select
+keyup many Control 00010000000 3 at 44 KeyboardEvent true true true true select
+keydown many Control 00010000000 3 at 44 KeyboardEvent true true true true select
+keydown many   00010000000 3 at 44 KeyboardEvent true true true true select
+input many  00010001000 3 at 44 Event true true false true select
+change many  00010001000 3 at 44 Event true true false false select
+keyup many   00010001000 3 at 44 KeyboardEvent true true true true select
+keyup many Control 00010001000 3 at 44 KeyboardEvent true true true true select
+keydown many   00010001000 3 at 44 KeyboardEvent true true true true select
+keypress many   00010001000 3 at 44 KeyboardEvent true true true true select
+input many  00010000000 3 at 44 Event true true false true select
+change many  00010000000 3 at 44 Event true true false false select
+keyup many   00010000000 3 at 44 KeyboardEvent true true true true select
+keydown many Shift 00010000000 3 at 44 KeyboardEvent true true true true select
+keydown many PageDown 00010000000 3 at 44 KeyboardEvent true true true true select
+input many  00010001111 3 at 44 Event true true false true select
+change many  00010001111 3 at 44 Event true true false false select
+keyup many PageDown 00010001111 3 at 83 KeyboardEvent true true true true select
+keyup many Shift 00010001111 3 at 83 KeyboardEvent true true true true select
+keydown many Home 00010001111 3 at 83 KeyboardEvent true true true true select
+input many  10000000000 0 at 83 Event true true false true select
+change many  10000000000 0 at 83 Event true true false false select
+keyup many Home 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown many Shift 10000000000 0 at 0 KeyboardEvent true true true true select
+keydown many End 10000000000 0 at 0 KeyboardEvent true true true true select
+input many  11011001111 0 at 0 Event true true false true select
+change many  11011001111 0 at 0 Event true true false false select
+keyup many End 11011001111 0 at 83 KeyboardEvent true true true true select
+keyup many Shift 11011001111 0 at 83 KeyboardEvent true true true true select
+keydown many f 11011001111 0 at 83 KeyboardEvent true true true true select
+keypress many f 11011001111 0 at 83 KeyboardEvent true true true true select
+input many  00000000010 9 at 83 Event true true false true select
+change many  00000000010 9 at 83 Event true true false false select
+keyup many f 00000000010 9 at 83 KeyboardEvent true true true true select
+keydown many Tab 00000000010 9 at 83 KeyboardEvent true true true true select
+blur many  00000000010 9 at 83 FocusEvent true false false true select
+focus none   -1 at 0 FocusEvent true false false true select
+keyup none Tab  -1 at 0 KeyboardEvent true true true true select
+keydown none ArrowDown  -1 at 0 KeyboardEvent true true true true select
+keyup none ArrowDown  -1 at 0 KeyboardEvent true true true true select
+keydown none Tab  -1 at 0 KeyboardEvent true true true true select
+blur none   -1 at 0 FocusEvent true false false true select
+focus held  10 0 at 0 FocusEvent true false false true select
+keyup held Tab 10 0 at 0 KeyboardEvent true true true true select
+keydown held ArrowDown 10 0 at 0 KeyboardEvent true true true true select
+keyup held ArrowDown 10 0 at 0 KeyboardEvent true true true true select
+keydown held ArrowDown 10 0 at 0 KeyboardEvent true true true true select
+keyup held ArrowDown 10 0 at 0 KeyboardEvent true true true true select

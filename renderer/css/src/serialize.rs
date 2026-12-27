@@ -181,6 +181,11 @@ fn write_part(
             name(Name(one), to);
         }
         Simple::Element(element, argument) => {
+            // One by another of its names has that beside it.
+            if element.argument() == Argument::None && argument != 0 {
+                put("::", to);
+                return name(Name(argument), to);
+            }
             put(&format!("::{}", element.name()), to);
             match element.argument() {
                 Argument::None => {}
