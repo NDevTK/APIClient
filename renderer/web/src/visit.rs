@@ -7,6 +7,7 @@ use crate::history;
 use crate::kept;
 use crate::keys;
 use crate::member::thread;
+use crate::own_page;
 use crate::pointer;
 use crate::refresh;
 use crate::storage::{self, Kind};
@@ -262,6 +263,11 @@ pub enum Changed<'a> {
     Key(Key<'a>),
     /// The person made the window larger or smaller, or what is around the page in it.
     Window(Window),
+    /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
+    Content {
+        markup: &'a str,
+        seen: &'a str,
+    },
 }
 
 /// Lets the page find what changed.
@@ -277,6 +283,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Window(sizes) => window::resize(interpreter, mem, sizes),
+        Changed::Content { markup, seen } => own_page::queue(interpreter, mem, markup, seen),
     }
 }
 

@@ -1,5 +1,5 @@
-//! The host's window, kept on its event loop's thread: it draws what the zone's thread hands it (screen.rs) and hands the person's
-//! acts back, each with what the person saw when they made it. It holds no byte of a page but as text to draw. An act that
+//! The host's window, kept on its event loop's thread: it draws what the zone's thread hands it (screen.rs), with the pictures of the page
+//! and of the panel, and hands the person's acts back. It holds no byte of a page but as text to draw. An act that
 //! carries authority is confirmed on a surface drawn over everything else (confirmation.rs), which takes all input while shown.
 
 use std::sync::Arc;
@@ -15,30 +15,25 @@ use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::lettering::{Sheet, plain};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
-use crate::panel_state::Room;
-use crate::pointer::{Area, Pointer};
+use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
-use crate::screen::{Act, Grid, MUTED, PAPER, Page, Screen, Shown, panel_width};
+use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, panel_width};
 use crate::solving::PageId;
 
 /// What the person did in the window.
 pub enum PersonAct {
-    /// An act on a part of what was shown, by the pointer.
-    On(Act, Arc<Shown>),
+    /// An act on a part of the toolbar, by the pointer.
+    On(Act),
     /// A key pressed or let go.
     Key(Key),
-    /// The wheel turned over the panel by so many lines of text, down where positive.
-    Wheel(f64),
-    /// The pointer or the wheel over this page.
+    /// The pointer or the wheel over this page, which the panel's is too.
     Page(PageId, visit::Pointer),
-    /// The panel has this room now.
-    Room(Room),
     /// The person gave the panel this width, in logical pixels.
     PanelWidth(u32),
     /// The window is so large now, and on this screen.
     Display(Display),
-    /// The page's area has this size now, in the window's pixels.
-    Area([u32; 2]),
+    /// The page's area and the panel's have these sizes now, in the window's pixels.
+    Areas([[u32; 2]; 2]),
     /// The window shows this of the page.
     Sees(Sees),
 }
@@ -47,12 +42,13 @@ pub enum PersonAct {
 pub struct Link {
     /// Shows a state of it.
     pub show: Box<dyn Fn(Arc<Shown>) + Send>,
-    /// Shows a picture of the page, or none.
+    /// Shows a picture of the page, or none, and of the panel.
     pub show_page: Box<dyn Fn(Option<Picture>) + Send>,
+    pub show_panel: Box<dyn Fn(Option<Picture>) + Send>,
     /// Says why nothing else is shown yet.
     pub say: Box<dyn Fn(&'static str) + Send>,
-    /// Has the pointer look so over the page.
-    pub point: Box<dyn Fn(Cursor) + Send>,
+    /// Has the pointer look so over the page or the panel.
+    pub point: Box<dyn Fn(Area, Cursor) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
@@ -66,9 +62,10 @@ pub struct Link {
 enum Told {
     Shows(Arc<Shown>),
     Page(Option<Picture>),
+    Panel(Option<Picture>),
     Says(&'static str),
-    /// The pointer looks so over the page.
-    Cursor(Cursor),
+    /// The pointer looks so over the page or the panel.
+    Cursor(Area, Cursor),
     Confirm(Option<Confirmation>),
 }
 
@@ -81,9 +78,11 @@ pub struct Ui {
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
     page: PageView,
-    place: Place,
+    panel: PageView,
+    /// Where the page and the panel are.
+    places: [Place; 2],
     said: &'static str,
-    grid: Grid,
+    parts: Parts,
     /// The window's size in its pixels.
     width: u32,
     height: u32,
@@ -94,14 +93,17 @@ pub struct Ui {
     panel_width: Option<f64>,
     /// How far from the panel's edge the pointer took hold of it, while the person drags it.
     dragged: Option<f64>,
-    /// What the pointer looks like over the page.
-    cursor: Cursor,
+    /// What the pointer looks like over the page, and over the panel.
+    cursors: [Cursor; 2],
     /// The pointer as the page and what is around it hear of it.
     hand: Pointer,
     /// Where the window's inside begins on the screen, in logical pixels.
     origin: (f64, f64),
     confirming: Option<Confirming>,
 }
+
+/// The pointer over what says nothing of it.
+const PLAIN: Cursor = Cursor::Named(CursorIcon::Default);
 
 /// Both ends of a window whose event loop `window` wakes, with the panel as wide as the person made it last.
 pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, Link, ConfirmLink) {
@@ -122,16 +124,17 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         zone: None,
         shown: None,
         page: PageView::default(),
-        place: Place::default(),
+        panel: PageView::default(),
+        places: [Place::default(); 2],
         said: "",
-        grid: Grid::of(0, 0, 1.0, None),
+        parts: Parts::default(),
         width: 0,
         height: 0,
         scale: 1.0,
         pointer: (0.0, 0.0),
         panel_width: panel_width.map(f64::from),
         dragged: None,
-        cursor: Cursor::Named(CursorIcon::Default),
+        cursors: [PLAIN, PLAIN],
         hand: Pointer::default(),
         origin: (0.0, 0.0),
         confirming: None,
@@ -146,13 +149,14 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         }
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
-    let (pictures, cursors) = (teller(), teller());
+    let (pictures, panels, cursors) = (teller(), teller(), teller());
     let raises = window.clone();
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
+        show_panel: Box::new(move |picture| panels(Told::Panel(picture))),
         say: Box::new(move |text| says(Told::Says(text))),
-        point: Box::new(move |cursor| cursors(Told::Cursor(cursor))),
+        point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
         }),
@@ -230,37 +234,62 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let grid = Grid::of(width, height, self.scale, self.panel_width);
-        let was = (self.grid, self.width);
+        let parts = Parts::of([width, height], self.scale, self.panel_width);
         (self.width, self.height) = (width, height);
-        if (grid, width) == was {
-            return self.place_page();
+        if parts != self.parts {
+            self.parts = parts;
+            if let Some((shown, screen)) = &mut self.shown {
+                *screen = Screen::of(shown, parts);
+            }
         }
-        self.grid = grid;
-        if let Some((shown, screen)) = &mut self.shown {
-            *screen = Screen::of(shown, grid, width);
-        }
-        self.act(PersonAct::Room(grid.room()));
-        self.place_page();
+        self.place_pages();
     }
 
-    /// Gives the page the area that the panel and the toolbar leave.
-    fn place_page(&mut self) {
-        let shown = self.shown.as_ref();
-        let is_open = shown.is_none_or(|(shown, _)| shown.is_panel_open);
-        let place = self.grid.page(self.width, self.height, is_open);
-        if place != self.place {
-            self.place = place;
-            self.page.place(place);
-            self.act(PersonAct::Area([place.width, place.height]));
+    /// Gives the page and the panel the areas that the toolbar leaves.
+    fn place_pages(&mut self) {
+        let is_open = self.is_panel_open();
+        let places = [self.parts.page(is_open), self.parts.panel()];
+        if places != self.places {
+            self.places = places;
+            self.page.place(places[0]);
+            self.panel.place(places[1]);
+            let sizes = places.map(|place| [place.width, place.height]);
+            self.act(PersonAct::Areas(sizes));
         }
         self.sees();
     }
 
-    /// Tells the zone what of the page is seen, where that is another part or another picture.
+    fn is_panel_open(&self) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_none_or(|(shown, _)| shown.is_panel_open)
+    }
+
+    /// Tells the zone what of the page and the panel is seen, where that is another part or another picture.
     fn sees(&mut self) {
-        if let Some(sees) = self.page.sees() {
-            self.act(PersonAct::Sees(sees));
+        for sees in [self.page.sees(), self.panel.sees()] {
+            if let Some(sees) = sees {
+                self.act(PersonAct::Sees(sees));
+            }
+        }
+    }
+
+    /// The document at this place of the window.
+    fn over(&self, at: (f64, f64)) -> Area {
+        if self.shows_page() && self.page.holds(at) {
+            return Area::Page;
+        }
+        let is_shown = self.is_panel_open() && !self.panel.is_empty();
+        match is_shown && self.panel.holds(at) {
+            true => Area::Panel,
+            false => Area::Browser,
+        }
+    }
+
+    fn view(&mut self, of: Area) -> Option<&mut PageView> {
+        match of {
+            Area::Page => Some(&mut self.page),
+            Area::Panel => Some(&mut self.panel),
+            Area::Browser => None,
         }
     }
 
@@ -281,22 +310,17 @@ impl Ui {
     }
 
     fn edge(&self) -> Option<f64> {
-        self.shown.as_ref()?.1.edge_at(self.pointer)
+        let is_open = self.shown.as_ref()?.0.is_panel_open;
+        self.parts.edge_at(self.pointer).filter(|_| is_open)
     }
 }
 
 impl Ui {
-    /// Tells the page of the pointer where that is over it, or began there and is still down.
+    /// Tells the page or the panel of the pointer where that is over it, or began there and is still down.
     fn point(&mut self, input: &Input) {
-        let is_shown = self.shows_page();
-        let (page, scale) = (&self.page, self.scale);
-        let area = |at| {
-            Some(match is_shown && page.holds(at) {
-                true => Area::Page,
-                false => Area::Browser,
-            })
-        };
-        let hand = &mut self.hand;
+        let mut hand = std::mem::take(&mut self.hand);
+        let scale = self.scale;
+        let area = |at| Some(self.over(at));
         let acts = match *input {
             Input::PointerMoved { x, y, modifiers } => hand.moved((x, y), modifiers, scale, area),
             Input::PointerLeft { modifiers } => hand.left(modifiers, scale),
@@ -305,14 +329,23 @@ impl Ui {
                 pressed,
                 modifiers,
             } => hand.button(button, pressed, modifiers, scale, Instant::now(), area),
-            _ => return,
+            _ => Vec::new(),
         };
-        let Some(id) = self.page.page() else {
+        self.hand = hand;
+        for (area, act) in acts {
+            self.tell(area, &act);
+        }
+    }
+
+    /// Tells the page of an area what the pointer did in it.
+    fn tell(&mut self, area: Area, act: &PointerInput) {
+        let (scale, origin) = (self.scale, self.origin);
+        let Some(view) = self.view(area) else {
             return;
         };
-        let (corner, origin) = (self.page.corner(), self.origin);
-        for (_, act) in acts.iter().filter(|(area, _)| *area == Area::Page) {
-            self.act(PersonAct::Page(id, act.person(corner, scale, origin)));
+        let (corner, page) = (view.corner(), view.page());
+        if let Some(page) = page {
+            self.act(PersonAct::Page(page, act.person(corner, scale, origin)));
         }
     }
 }
@@ -357,29 +390,19 @@ impl Shell for Ui {
                 ..
             } => {
                 let shown = self.shown.as_ref();
-                let act = shown.and_then(|(shown, screen)| {
-                    Some(PersonAct::On(screen.at(self.pointer)?, shown.clone()))
-                });
-                if let Some(act) = act {
-                    self.act(act);
+                if let Some(act) = shown.and_then(|(_, screen)| screen.at(self.pointer)) {
+                    self.act(PersonAct::On(act));
                 }
             }
-            Input::Wheel { delta, modifiers }
-                if self.shows_page() && self.page.holds(self.pointer) =>
-            {
-                let pixels = (delta.0 * self.scale, delta.1 * self.scale);
-                let moved = self.page.turn(self.pointer, pixels);
-                let act = self.hand.wheel(self.pointer, delta, modifiers, self.scale);
-                if let Some(page) = self.page.page() {
-                    let act = act.person(self.page.corner(), self.scale, self.origin);
-                    self.act(PersonAct::Page(page, act));
-                }
+            Input::Wheel { delta, modifiers } => {
+                let over = self.over(self.pointer);
+                let (at, scale) = (self.pointer, self.scale);
+                let pixels = (delta.0 * scale, delta.1 * scale);
+                let moved = self.view(over).map(|view| view.turn(at, pixels));
+                let act = self.hand.wheel(at, delta, modifiers, scale);
+                self.tell(over, &act);
                 self.sees();
-                return moved;
-            }
-            Input::Wheel { delta, .. } => {
-                let line = f64::from(self.grid.cell().1) / self.scale;
-                self.act(PersonAct::Wheel(delta.1 / line));
+                return moved == Some(true);
             }
             Input::Key(key) => self.act(PersonAct::Key(key)),
             _ => {}
@@ -391,24 +414,30 @@ impl Shell for Ui {
     fn woken(&mut self) -> bool {
         let mut repaint = false;
         while let Ok(told) = self.told.try_recv() {
-            repaint |= !matches!(told, Told::Cursor(_));
+            repaint |= !matches!(told, Told::Cursor(..));
             match told {
                 Told::Shows(shown) => {
-                    let screen = Screen::of(&shown, self.grid, self.width);
+                    let screen = Screen::of(&shown, self.parts);
                     self.shown = Some((shown, screen));
-                    self.place_page();
+                    self.place_pages();
                 }
                 Told::Page(picture) => {
                     let was = self.page.page();
                     self.page.show(picture);
                     if self.page.page() != was {
                         // Another page says its own once the pointer moves over it.
-                        self.cursor = Cursor::Named(CursorIcon::Default);
+                        self.cursors[0] = PLAIN;
                     }
                     self.sees();
                 }
+                Told::Panel(picture) => {
+                    self.panel.show(picture);
+                    self.sees();
+                }
                 Told::Says(text) => self.said = text,
-                Told::Cursor(cursor) => self.cursor = cursor,
+                Told::Cursor(over, cursor) => {
+                    self.cursors[usize::from(over == Area::Panel)] = cursor;
+                }
                 Told::Confirm(asked) => {
                     // A press in progress lands nowhere: a surface came over the window.
                     self.dragged = None;
@@ -432,9 +461,12 @@ impl Shell for Ui {
         self.lay_out(width, height);
         match &self.shown {
             Some((_, screen)) => {
-                screen.paint(target, width, height);
+                screen.paint(target);
                 if self.shows_page() {
                     self.page.paint(target, width);
+                }
+                if self.is_panel_open() && !self.panel.is_empty() {
+                    self.panel.paint(target, width);
                 }
             }
             None => {
@@ -464,10 +496,11 @@ impl Shell for Ui {
         if self.dragged.is_some() || self.edge().is_some() {
             return Cursor::Named(CursorIcon::EwResize);
         }
-        let is_over = self.shows_page() && self.page.holds(self.pointer);
-        match is_over && self.confirming.is_none() {
-            true => self.cursor.clone(),
-            false => Cursor::Named(CursorIcon::Default),
+        match self.over(self.pointer) {
+            _ if self.confirming.is_some() => PLAIN,
+            Area::Page => self.cursors[0].clone(),
+            Area::Panel => self.cursors[1].clone(),
+            Area::Browser => PLAIN,
         }
     }
 
