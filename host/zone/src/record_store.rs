@@ -159,6 +159,11 @@ impl RecordStore {
         here
     }
 
+    /// See `Groups::list_of`.
+    pub fn list_of(&self, key: &GroupKey, at: usize) -> Option<&GroupKey> {
+        self.groups.list_of(key, at)
+    }
+
     /// The records of `key`'s template told what the page sent there.
     fn tell_records(&mut self, key: &GroupKey) {
         let here = self.sent_here(key);
@@ -564,6 +569,25 @@ mod tests {
         assert_eq!(groups(&s), two);
         s.solved(record(B, &["{f.arg0}", "/token"]), 0);
         assert_eq!(groups(&s), [("{f.arg0}".to_owned(), 2)]);
+    }
+
+    /// What stands behind a path that the page asks for is likely of its list, and what stands behind another is of none.
+    #[test]
+    fn a_part_of_a_path_has_the_list_before_it() {
+        let dir = Scratch::new("list-of");
+        let mut s = dir.open();
+        let item = ["https://a.test/u/", "{r.id}", "/notes/", "{r.note}"];
+        s.solved(record(A, &item), 0);
+        s.solved(record(B, &["https://a.test/u/"]), 0);
+        let groups = s.feed().rows().filter_map(|row| match row {
+            Row::Group(g) => Some(g.key.clone()),
+            _ => None,
+        });
+        let key = groups.into_iter().find(|key| key.template.len() == 4);
+        let key = key.expect("the item's endpoint");
+        let lists = (0..4).map(|at| s.list_of(&key, at).map(ToString::to_string));
+        let list = Some("GET https://a.test/u/".to_owned());
+        assert_eq!(lists.collect::<Vec<_>>(), [None, list, None, None]);
     }
 
     /// A record is told what the page sent to its address, whichever came first and by whatever method.

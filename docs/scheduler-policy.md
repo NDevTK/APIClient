@@ -52,16 +52,19 @@ A call that asked goes on in the lane of what came of calls, beside that of the 
 
 **A visit whose page waits for its own clock alone is a lane like the others**, until it brings something new again. NocoDB's page wakes each second for a poll in the hour, and had two thirds of all work for it.
 
-Evidence: published apps whose server refuses all but its files (`testing/apps.mjs`, one run each, 2026-12-27), by the endpoints that the scripts spell. Airflow, Directus and NocoDB were looked at while this was built, and none of them by words of its code. How many are named after so many million units of work:
+Evidence: published apps whose server refuses all but its files (`testing/apps.mjs`, one run each, 2026-12-27), by the endpoints that the scripts spell. The first four were looked at while this was built. MLflow was looked at by nobody before its first run, whose panic was mended and whose endpoints were counted anew before the one here. How many are named after 10, 20, 30 and 40M units of work:
 
-| app, functions | loaded after | endpoints | no calls, 20M | words, 10M, 20M | what the calls brought, 10M, 20M, 30M, 40M |
+| app, functions | loaded after | endpoints | before arguments were given | given, no kind for addresses | given, with that kind |
 |---|---|---|---|---|---|
-| Open WebUI 0.14.3, 8,700 | 6.8M | 452 | 4 | 403, 404 | 412, 415, 417, 417 |
-| Airflow 3.4.1, 10,400 | 16M | 144 | 0 | 0, 3 | 0, 20, 143, 143 |
-| Directus 19.3.0, 22,000 | 24.5M | 41 | 0 | 0, 0 | 0, 0, 2, 2 |
-| NocoDB 0.301.3, 11,000 | 9M | 272 | | | 2, 3, 3, 63 |
+| Open WebUI 0.14.3, 8,700 | 6.8M | 452 | 411, 415, 417, 417 | 398, 416, 417, 417 | 415, 417, 418, 418 |
+| Airflow 3.4.1, 10,400 | 16M | 144 | 0, 20, 143, 143 | 0, 31, 139, 144 | 0, 40, 144, 144 |
+| Directus 19.3.0, 22,000 | 24.5M | 41 | 0, 0, 8, 8 | 0, 0, 2, 2 | 0, 0, 10, 11 |
+| NocoDB 0.301.3, 11,000 | 9M | 272 | 2, 4, 4, 71 | 2, 2, 2, 2 | 2, 122, 271, 271 |
+| MLflow 3.19.0 | | 99 | 44, 62, 65, 65 | 47, 58, 65, 65 | 49, 60, 62, 63 |
 
-Orders between these: by neighbours alone, a call for 64 turns at the most, Open WebUI has 279 at 10M and Airflow 134 at 40M; with each path of a function by itself Airflow has 33 at 40M; with eight kinds and sixteen stages 143 at 30M, and NocoDB 3 at 40M. Of Directus's 24.5M units 14M are 32,000 calls of the `cloneDeep` that it does before it shows anything, as many as in Chrome 159.
+So the kind for addresses is what brings NocoDB in, and it is worth nothing on the one app that it was not built on. Of Directus the last two columns differ by a mend of members called `sort` and `filter` too. Without that kind 192 calls of NocoDB's API stand at their 15th turn at 50M, of the 17 to 22 that they need, behind the functions that set up its components: these run long once they are given arguments, and have 48 turns each before the next. Tried against that and dropped: the function with the fewest turns first (NocoDB 3 at 60M), and turns by the function of the page that a call stands beneath (NocoDB 3 at 40M, and 231 beside the kind for addresses). What has an address in its text is one or two of a hundred functions, and a third to nearly a half of those that asked on Open WebUI and Airflow.
+
+Of Directus's 24.5M units 14M are 32,000 calls of the `cloneDeep` that it does before it shows anything, as many as in Chrome 159.
 
 **What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes) and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
