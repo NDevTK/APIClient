@@ -11,6 +11,7 @@ mod edge;
 mod fill;
 pub mod filter;
 mod fixed;
+mod gauss;
 pub mod gradient;
 mod hair;
 mod holds;

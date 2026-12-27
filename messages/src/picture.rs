@@ -1,7 +1,7 @@
 //! The page's picture: what of it a renderer drew into the memory that it shares with the zone, and what of it the window shows.
 
-use crate::List;
-use crate::field::record;
+use crate::field::{choice, record};
+use crate::{Field, List, Piece, Wrong};
 
 /// How many pixels a tile has to each side, each four bytes: red, green, blue and alpha.
 pub const TILE: u32 = 256;
@@ -15,6 +15,12 @@ pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
 pub const HOLDS: usize = 64;
 /// How many layers a frame has at most.
 pub const LAYERS: u32 = 32;
+/// How much of a picture the window filters for a frame, in pixels that go through a step as `raster::filter::Made::cost` counts them: a head
+/// or a menu, and not a whole window. It is about 13 ms of the thread that has the toolbar and the close button too, so the zone counts for
+/// itself. What is beyond it the renderer draws into its own picture.
+pub const FILTERED: u64 = 3 << 18;
+/// How many steps a filter of what is below a layer has at most.
+pub const STEPS: usize = 8;
 /// How many pictures a renderer has at most that were not shown.
 pub const UNSHOWN: u32 = 2;
 
@@ -43,6 +49,71 @@ record! {
         /// The layers that stand still in the window as the page goes by, a bit for each, the least for the first.
         pub stills: u32,
         pub tiles: List<Tile, TILES>,
+        /// The layers that are no picture, but a filter of what is below them.
+        pub backdrops: List<Backdrop, { LAYERS as usize }>,
+    }
+}
+
+record! {
+    /// filter-effects-2 §2.1: a part of what is below a layer goes through filters, and is laid there again as far as the alpha of the layer's
+    /// tiles says.
+    pub struct Backdrop {
+        pub layer: u32,
+        /// The part, as a tile of the layer has its place, at whose sides what is below is mirrored.
+        pub area: Area,
+        /// The two axes of the filters' space and its origin, in pixels.
+        pub map: [Number; 6],
+        pub steps: List<Step, STEPS>,
+    }
+}
+
+choice! {
+    pub enum Step {
+        /// Four rows for red, green, blue and alpha of a colour that is not multiplied, each with what is added.
+        Colors { by: [Number; 20], } = 0,
+        /// By a standard deviation.
+        Blur { sigma: Number, } = 1,
+        /// Of what is there, so far beside it, by a standard deviation and in a colour, whose alpha is in the least byte.
+        Shadow { across: Number, down: Number, sigma: Number, color: u32, } = 2,
+    }
+}
+
+/// A number that is one.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Number(pub f32);
+
+// None that is read is a NaN.
+impl Eq for Number {}
+
+impl Field for Number {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.to_bits().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Number, Wrong> {
+        let number = f32::from_bits(u32::read(from)?);
+        number
+            .is_finite()
+            .then_some(Number(number))
+            .ok_or(Wrong::Infinite)
+    }
+}
+
+impl<const N: usize> Field for [Number; N] {
+    const MOST: usize = N * Number::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.iter().for_each(|number| number.write(to));
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<[Number; N], Wrong> {
+        let mut all = [Number::default(); N];
+        for number in &mut all {
+            *number = Number::read(from)?;
+        }
+        Ok(all)
     }
 }
 

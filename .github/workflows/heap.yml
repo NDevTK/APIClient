@@ -15,7 +15,7 @@ on:
 run-name: "heap ${{ inputs.ref }}"
 
 concurrency:
-  group: heap
+  group: heap-${{ inputs.ref }}
   cancel-in-progress: false
 
 permissions:
