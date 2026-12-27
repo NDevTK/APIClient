@@ -893,6 +893,15 @@ fn kept(store: &Store, mem: &Mem, key: Name, r: Ref<Node>) -> Point {
     })
 }
 
+/// Says how far what is in the box of an element was scrolled last, or the window by its document.
+pub fn scrolled_at<'a, 'm>(
+    interpreter: &mut Interpreter<'a>,
+    mem: &'m Mem,
+) -> impl Fn(Ref<Node>) -> Point + use<'a, 'm> {
+    let (store, key) = (interpreter.store, thread(interpreter).scrolled);
+    move |r| kept(store, mem, key, r)
+}
+
 /// How far the window was scrolled last, which may be more than there is to scroll by now.
 pub fn window_at(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Point {
     let key = thread(interpreter).scrolled;
