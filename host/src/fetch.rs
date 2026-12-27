@@ -124,6 +124,8 @@ pub struct FetchRequest {
     pub last_event_id: Option<Vec<u8>>,
     /// When real time reaches the moment that the page's clock stood at as it asked: it leaves no sooner.
     pub not_before: Instant,
+    /// Whether its page did something before it that the session has not done yet, as setting a cookie is: it leaves behind that.
+    pub is_behind: bool,
     pub client: Option<DocumentRecord>,
     /// Fetch §2.2.5's "user-activation" of a navigation.
     pub user_activation: bool,
@@ -1733,13 +1735,10 @@ impl ZoneFetch {
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
-        let at = self
-            .fetches
-            .get(&id)
-            .expect("an exchange starts on a fetch being made")
-            .r
-            .not_before;
-        if at > Instant::now() {
+        let asked = self.fetches.get_mut(&id);
+        let asked = &mut asked.expect("an exchange starts on a fetch being made").r;
+        let at = asked.not_before;
+        if std::mem::take(&mut asked.is_behind) || at > Instant::now() {
             self.early
                 .insert((at, self.early_next), Parked { fetch: id, leg, x });
             self.early_next += 1;
