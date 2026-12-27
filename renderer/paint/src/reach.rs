@@ -18,8 +18,6 @@ pub(crate) struct Reach {
     unit: Unit,
     group: u32,
     area: Option<Rect>,
-    /// All that is in it was met.
-    is_over: bool,
 }
 
 impl Drawing {
@@ -30,28 +28,15 @@ impl Drawing {
             unit,
             group,
             area: None,
-            is_over: false,
         });
         // It may show something where the box shows nothing.
         let (nothing, nowhere) = (Paint::Color([0; 4]), Shape::Rect(Rect::default()));
         self.put_with((unit.space, unit.clip), nowhere, nothing);
     }
 
-    /// Whether what is met may be in one.
-    pub(crate) fn is_reached(&self) -> bool {
-        self.reaches.iter().any(|reach| !reach.is_over)
-    }
-
-    /// All that is in the unit was met.
-    pub(crate) fn leaves(&mut self, unit: Unit) {
-        for reach in &mut self.reaches {
-            reach.is_over |= Some(reach.group) == unit.space.group;
-        }
-    }
-
     /// A box, or a part of one that lines have, was met. What a box between cuts does not count.
     pub(crate) fn reaches(&mut self, found: &Found, unit: Unit, area: Rect, style: Option<&Style>) {
-        if !self.is_reached() || unit.clip.is_some() || area.is_empty() {
+        if self.reaches.is_empty() || unit.clip.is_some() || area.is_empty() {
             return;
         }
         let own = style.map_or(area, |style| shadow::around(style, area));
@@ -77,9 +62,6 @@ impl Drawing {
     }
 
     pub(crate) fn meets(&mut self, page: Page<'_>, found: &Found, unit: Unit) {
-        if !self.is_reached() {
-            return;
-        }
         let area = pixels(unit.at, unit.fragment(page.laid).size);
         let style = unit.shown(page.laid).style.as_deref();
         self.reaches(found, unit, area, style);
@@ -87,10 +69,7 @@ impl Drawing {
 
     /// All was met.
     pub(crate) fn end_reaches(&mut self, page: Page<'_>) {
-        for Reach {
-            unit, group, area, ..
-        } in std::mem::take(&mut self.reaches)
-        {
+        for Reach { unit, group, area } in std::mem::take(&mut self.reaches) {
             let shown = unit.own_shown(page.laid).style.as_deref();
             let style = shown.expect("a box with a filter has a style");
             let own = pixels(unit.at, unit.fragment(page.laid).size);

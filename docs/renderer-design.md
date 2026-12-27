@@ -261,7 +261,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 
 | Family | To the renderer | To the host |
 |---|---|---|
-| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`: the next bytes, with their moment on the page's clock; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
+| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`: the next bytes, with their moment on the page's clock; `Joins`: another one of its origin stands beside it, and `Retires`, an input that ends that | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` |
 | Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took; `Stream`: the same as it comes; `Violates`; `Socket` | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity, how the answer is wanted, whether a worker of the document asks, the referrer policy that the page states, and the request of the style sheet or the script that names it; `AskGuard`, `AskHeader`, `AskBytes`; `Cancel`, `Taken`, `Socket` |
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
@@ -269,7 +269,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
-| Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone; `Retire` | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
+| Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
 | Work, memory and life | `Solve` and `Commit`: for how much work, and how far a visit's clock may go; `Ceiling`, `End` | `Resting`: what waits, or when the visit goes on by itself; `Holds`, `Wants`, `Crashed` |
 
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
@@ -329,8 +329,12 @@ is in its world (section 3).
   roots, one for each of its documents whose container is not in it. An opaque origin is a cluster of its own. `document.domain` joins none.
 - Each cluster has two renderers, as the page has: the visit's and the solver's. The zone's table of channels says which a channel is.
 - The frame's document is the response's, so the zone decides where it runs once the last redirect is answered: `Answered` and `FrameIs`
-  where its cluster is the asker's, and else `Commit` with `Opens` in the renderer of its cluster, whose container hears that it is
-  elsewhere. A frame that navigates to another origin changes its renderer in the same way, and the document that it had gets `Retire`.
+  where its cluster is the asker's, and else `Joins` in the renderer of its cluster, or `Commit` in a new one where there is none, and
+  `Opens` behind either. Its container hears that it is elsewhere. A frame that navigates to another origin changes its renderer in the same
+  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends with the last of its documents.
+- The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
+  tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
+  the channels of the two are apart in the same world.
 - All renderers of a page's visit have one budget that the zone counts: their memory, against a share of the machine's. An idle one has
   about 20 MB of its own (measured, a page of one line, Linux, 27 December 2026). Where the next does not fit, the frame is not loaded: its
   container hears `load` as for a frame whose server failed, its place shows the browser's own sign for that, and the page's result names it.
@@ -395,22 +399,23 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 
 **Picture, size and input.**
 
-- The container says the size of the frame's content box as it asks for the document, and again when it changes, and the zone gives it to the
-  document as its window's. The document's own size, its scroll place and what it holds stay with the zone.
-- The container's `Drawn` has a list of places: a frame's number, above which layer it is, its content box, the clip with its four radii, and the
-  opacity of its element. A place is bound to no layer of its own, so two frames beside each other cost none; what the container paints above a
-  frame is in a later layer. The zone puts the frame's own tiles there, so neither renderer has a pixel of the other's or learns that it drew.
-- The window moves pictures by whole pixels and cuts them. So the zone tells a frame's renderer the scale that it is seen in, and it draws its
-  tiles in that. It also tells it which part of it is seen, behind all clips around it: a frame that is not seen draws nothing.
-- The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there,
-  and is counted for the whole page.
-- The zone decides by the frame that is shown which document a press, a move or a turn of the wheel is for, with the innermost first. With each
-  place come the boxes of the container's own things above it that take the pointer. Within these the container is asked, by the number of the
-  input: its hit test answers that the frame's element is hit, and the zone sends the input on, at the place that it computes itself. So a
-  container can cover a frame, as in Chrome, and can make up no input. From a press to its release all goes to the document that had the press.
-- Nobody waits for that answer but what is behind it at the same place: the browser's own window and the page's other documents have their input
-  meanwhile. A container that does not answer within the time after which the window says that the page does not respond has the press itself.
-- A turn of the wheel that a document does not use is its container's, with a number of its own there: turns are counted by channel.
+- The container says the size of the frame's content box and its color scheme as it asks for the document, and again when they change, and the
+  zone gives them to the document as its window's.
+- The box of the frame is a layer of the container's picture (`Embed`): the window's number, where the box is, what of it is seen, and whether
+  the alpha of the layer's tiles says how much, for a round corner or a mask. What the container paints above a frame is in a later layer. The
+  zone lays the frame's own layers there, so neither renderer has a pixel of the other's or learns that it drew. Each picture is laid once.
+- The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a
+  frame that is not near to what is seen draws nothing, and its animations stand still.
+- The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there.
+  What is in frames is counted by itself, as much for all of it as for the page.
+- An act of the pointer goes to the page of the tab, with a number. Where the hit test of a document finds the box of a frame of another
+  renderer, that document says so (`Did::Passes`), with the place in the box, and the zone sends the same act on, once into each window. So a
+  container can cover a frame, as in Chrome, and can make up no act. The place is its word, as where the box is has to be. As Chrome's browser
+  process has it, a document around a frame hears of the pointer as that comes into the frame, and no more until it goes elsewhere.
+- A turn of the wheel that a document has no use for is its container's (`Did::Turns`). The zone tells a container by the frame's picture
+  whether it may have one at all (`Input::Holds`): where not, the window and the container have the turn at once, and the frame hears of it.
+- What comes next here: with each picture the boxes of the container's own things above a frame that take the pointer, so that the zone sends an
+  act beside these to the frame itself while the container is busy; and from a press to its release all to the document that had the press.
 - One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
   the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
 
@@ -450,19 +455,14 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 - Egress is as for any request: the document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it, and
   a frame that only another path makes is recorded and loaded by nobody, unless the person widened its origin.
 
-**In which order it is built.** Each is whole for what it covers, and names at its site what the next adds.
+**In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 
-1. The tree, the record and the refusals in the zone; a renderer for each such document of the visit, with the size of its content box; `load`;
-   the budget. Until the next: the frame runs, and its place is empty.
-2. `Post`, the copy of the tree and its members, navigation from outside of the frame, and the one session history of the page. The solver's
-   unforced path has the visit's messages. Until a later one: a message with a port is not delivered, and says so as a gap.
-3. The picture, then the pointer, the wheel, the keys and the focus. Until a later one: Tab does not cross the edge; an IntersectionObserver
-   sees no more than its own window; a frame that is turned or skewed, or that stands in a group with an opacity, a blending, a filter or a mask, is
-   named as a gap and is not shown wrongly.
-4. One renderer for a cluster, and ports. Until then two frames of one origin, and a frame of the page's own origin inside of another's, are
-   apart as if they were of two: `parent.frames[1].document` throws where Chrome has it.
-5. The solver of such documents, forced worlds' messages and relays. Until then the results name the document as not solved.
-6. What the third left out; then popups, whose windows are roots of the same tree with an opener.
+1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that is turned, skewed or scaled, or that stands in one
+   group with something else, by an opacity, a blending, a filter or a mask, has an empty place.
+2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
+3. The solver of such documents, forced worlds' messages and relays: the solver's unforced path has the visit's messages. Until then the
+   results name the document as not solved.
+4. What the first left out.
 
 ### Two loops
 
@@ -641,16 +641,9 @@ a point, is charged by the question.
 
 **The display list** is made in the order of CSS 2 Appendix E and css-position-4 §Painting Order: rectangles, rounded rectangles,
 paths, runs of glyphs, pictures and shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as
-Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. It names no record, so another
-thread reads it while the page runs on.
-
-The list is made of parts, each of the items of one place in the trees, as Blink's paint chunks are: a box itself, the lines of a box between
-two boxes in them, or a drawing. A part is found again by all that it was painted from: the box's style and its fragment, for lines
-and drawings the stamp of their element, which is another behind each change that reaches something in it (`Boxes::stamp`), and for a
-drawing the stamps of what it names besides. So a hover paints the link's lines, and the walk over the boxes puts the others there as
-they are. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with asserts paints each part
-anew all the same and ends where the two differ. Two lists are compared by their parts, and of a tile that was drawn only the
-rectangle is drawn again in which something differs.
+Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. The list of a
+fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
+while the page runs on.
 
 **The rasterizer**, `raster/` at the top of the repository, without dependencies, takes such a list and
 draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it

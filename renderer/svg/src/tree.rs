@@ -1,7 +1,7 @@
 //! The elements of SVG as who draws or measures them reads them.
 
 use renderer_css::style::Style;
-use renderer_dom::node::{self, Node};
+use renderer_dom::node::{self, Kind, Node};
 use renderer_dom::{QName, Space, Tree as _, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
@@ -70,6 +70,13 @@ impl Tree<'_> {
 
     /// The element that a reference in the document of another one names: SVG 2 §16.1.
     pub fn named(&self, from: Ref<Node>, address: &str) -> Option<Ref<Node>> {
-        (self.laid.named)(from, address.strip_prefix('#')?)
+        let mem = self.laid.mem;
+        let id = address.strip_prefix('#').filter(|id| !id.is_empty())?;
+        let root = std::iter::successors(Some(from), |r| mem.get(*r).parent().some()).last()?;
+        let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|next| next.0);
+        let mut all = std::iter::successors(Some(root), next);
+        all.find(|r| {
+            mem.get(*r).is_a(Kind::Element) && self.attribute(*r, "id").as_deref() == Some(id)
+        })
     }
 }

@@ -23,7 +23,7 @@ use crate::given::Given;
 use crate::member::{self, Built, does, thread, web};
 use crate::reflect::parse_integer;
 use crate::state::States;
-use crate::{base64, blob, boxes, exception, platform, sheets, tasks, window};
+use crate::{base64, blob, boxes, exception, platform, tasks, window};
 pub use acts::Act;
 pub use bitmap::{BITMAP, CREATES, RENDERER, same_bitmap};
 pub use offscreen::{OFFSCREEN, Stays, commits, moves, placeholder, stands_for, stays};
@@ -596,8 +596,14 @@ pub fn for_picture(
     shown: &mut Shown,
     work: &mut renderer_base::Work,
 ) -> Poll<bool> {
-    let styled = sheets::styled(interpreter, mem);
-    let all = styled.canvases(interpreter.store, mem).to_vec();
+    let document = window::document(interpreter, mem);
+    let name = QName::html(interpreter.store.name("canvas"));
+    let states = States {
+        store: interpreter.store,
+        mem,
+    };
+    let all = states.tree(document);
+    let all: Vec<Ref<Node>> = all.filter(|r| mem.get(*r).name() == name).collect();
     for r in all {
         if shown.contains_key(&r) {
             continue;

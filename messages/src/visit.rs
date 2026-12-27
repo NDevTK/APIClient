@@ -136,6 +136,24 @@ record! {
         /// `outerWidth` and `outerHeight`.
         pub whole: Size,
         pub screen: Size,
+        pub owner: Owner,
+    }
+}
+
+record! {
+    /// What a frame's document has of its container beside its size: Blink's FrameOwnerProperties.
+    #[derive(Copy)]
+    pub struct Owner {
+        /// css-color-adjust-1 §2.3 "Effects of the used color scheme": whether that is of the dark scheme, so that a document which is not has a
+        /// ground of its own.
+        pub is_dark: bool,
+        /// Whether the document is asked for the dark one.
+        pub asks_dark: bool,
+        /// HTML §15.3.2 "The page": whether its window may have scroll bars, and the margins of its body from the edges at the left and right and
+        /// from those above and below.
+        pub has_bars: bool,
+        pub margin_width: Option<u32>,
+        pub margin_height: Option<u32>,
     }
 }
 
@@ -144,6 +162,17 @@ record! {
         pub width: u32,
         pub height: u32,
     }
+}
+
+impl Owner {
+    /// That of a page, whose window is light until there is a setting.
+    pub const NONE: Owner = Owner {
+        is_dark: false,
+        asks_dark: false,
+        has_bars: true,
+        margin_width: None,
+        margin_height: None,
+    };
 }
 
 impl Window {
@@ -161,6 +190,7 @@ impl Window {
             width: 1920,
             height: 1080,
         },
+        owner: Owner::NONE,
     };
 }
 
@@ -185,7 +215,7 @@ record! {
 choice! {
     /// What the person does to the page that they have before them.
     pub enum Input {
-        /// The window that the page is in has these sizes from now on.
+        /// The window that the document is in has these sizes from now on.
         Window { window: Window, } = 1,
         Pointer { pointer: Pointer, } = 2,
         Key { key: Key, } = 3,
@@ -198,7 +228,7 @@ choice! {
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
         /// this number.
         FrameGoes { window: Navigable, number: u32, } = 7,
-        /// A document of another renderer has the page go to this address, which is its own but for the fragment.
+        /// A document of another renderer has this one go to this address, which is its own but for the fragment.
         Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
         /// The other end of this port, or its owner, is gone, and all that it posted came.
         PortCloses { port: Port, } = 9,
@@ -209,17 +239,24 @@ choice! {
         Turns { window: Navigable, by: Place, } = 12,
         /// They did something in a document in one of its frames that another renderer has: HTML §6.4.2 "activation notification".
         Touches = 13,
+        /// Another renderer has the next document of its window, or none is left there: it hears of that and is gone.
+        Retires = 14,
+        /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
+        /// of turns and may cancel them. It may until this is said.
+        Holds { window: Navigable, is_held: bool, } = 15,
     }
 }
 
 record! {
     /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
     pub struct Pointer {
+        /// By this the page names it: see `Did::Passes`.
+        pub number: u32,
         pub act: Act,
         /// Where it is in the page's window, and on the screen.
         pub at: Place,
         pub screen: Place,
-        /// How far it came since the act before.
+        /// How far it came since the act before, by the window's count: a page has its own.
         pub moved: Place,
         /// `buttons` behind the act.
         pub buttons: u32,
@@ -328,6 +365,9 @@ choice! {
         Tabs { window: Navigable, is_on: bool, } = 16,
         /// The wheel was turned so far, for which the page has no use: it is for the document around it.
         Turns { by: Place, } = 17,
+        /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
+        /// is for that document: it comes there first, or leaves where `leaves`.
+        Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
     }
 }
 

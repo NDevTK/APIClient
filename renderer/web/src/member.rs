@@ -201,6 +201,7 @@ pub struct Web {
     pub loaded: Machine,
     pub frame_shows: Machine,
     pub frame_loads: Machine,
+    pub retires: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -1002,7 +1003,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
-    let canvas_commits = machine(&mut tables, "canvas commits", 0, canvas::commits);
+    let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let comes_near = machine(
@@ -1044,7 +1045,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
-    let points = machine(&mut tables, "points", 4, crate::pointer::points);
+    let points = machine(&mut tables, "points", 6, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
@@ -1082,7 +1083,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
-    let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
+    let hide = machine(&mut tables, "hide", 2, crate::unload::hide);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
@@ -1140,6 +1141,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
+    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1349,6 +1351,7 @@ pub fn tables(is_asked: bool) -> Tables {
         loaded,
         frame_shows,
         frame_loads,
+        retires,
         frame_told,
         parse_address,
         encode,

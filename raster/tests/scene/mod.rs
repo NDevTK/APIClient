@@ -13,7 +13,7 @@
 
 use raster::arc::Arc;
 use raster::gradient::{Gradient, Line, Spread};
-use raster::list::{Clip, Group, Item, List, Paint, Place, Shape, Transform, pen_scale};
+use raster::list::{Clip, Group, Item, List, Paint, Shape, Transform, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Path, Point, Rect, Rule, Step};
@@ -131,14 +131,14 @@ pub fn read(text: &str) -> (Area, List) {
             }
             "back" => {
                 let color = words.numbers().map(|v| v as u8);
-                list.put(
-                    Place::default(),
-                    Item {
-                        shape: Shape::Rect(area.into()),
-                        paint: Paint::Color(color),
-                        mode: Mode::SrcOver,
-                    },
-                );
+                list.items.push(Item {
+                    group: None,
+                    transform: None,
+                    clip: None,
+                    shape: Shape::Rect(area.into()),
+                    paint: Paint::Color(color),
+                    mode: Mode::SrcOver,
+                });
             }
             "map" => {
                 let [a, b, c, d, e, f] = words.numbers();
@@ -234,32 +234,26 @@ pub fn read(text: &str) -> (Area, List) {
                         sigma: blur / 2.0,
                         color,
                     };
-                    list.put(
-                        Place {
-                            clip,
-                            ..Place::default()
-                        },
-                        Item {
-                            shape: Shape::Rect(area.into()),
-                            paint: Paint::Shadow(Box::new(shadow)),
-                            mode: Mode::SrcOver,
-                        },
-                    );
+                    list.items.push(Item {
+                        group: None,
+                        transform: None,
+                        clip,
+                        shape: Shape::Rect(area.into()),
+                        paint: Paint::Shadow(Box::new(shadow)),
+                        mode: Mode::SrcOver,
+                    });
                 }
                 // A copy clears the canvas first, and it draws on a layer where the mode changes what is not covered as well.
                 let of_group = mode.reaches_outside() && mode != Mode::Src;
                 if mode == Mode::Src {
-                    list.put(
-                        Place {
-                            clip,
-                            ..Place::default()
-                        },
-                        Item {
-                            shape: Shape::Rect(area.into()),
-                            paint: Paint::Color([0; 4]),
-                            mode: Mode::Clear,
-                        },
-                    );
+                    list.items.push(Item {
+                        group: None,
+                        transform: None,
+                        clip,
+                        shape: Shape::Rect(area.into()),
+                        paint: Paint::Color([0; 4]),
+                        mode: Mode::Clear,
+                    });
                 }
                 if of_group {
                     list.groups.push(Group {
@@ -273,18 +267,14 @@ pub fn read(text: &str) -> (Area, List) {
                         clip,
                     });
                 }
-                list.put(
-                    Place {
-                        group: of_group.then(|| list.groups.len() as u32 - 1),
-                        transform,
-                        clip: clip.filter(|_| !of_group),
-                    },
-                    Item {
-                        shape,
-                        paint: paint.clone(),
-                        mode: if of_group { Mode::SrcOver } else { mode },
-                    },
-                );
+                list.items.push(Item {
+                    group: of_group.then(|| list.groups.len() as u32 - 1),
+                    transform,
+                    clip: clip.filter(|_| !of_group),
+                    shape,
+                    paint: paint.clone(),
+                    mode: if of_group { Mode::SrcOver } else { mode },
+                });
             }
         }
     }

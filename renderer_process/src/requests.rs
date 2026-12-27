@@ -3,7 +3,7 @@
 use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
-use apiclient_messages::visit::Size;
+use apiclient_messages::visit::{Owner, Size};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
@@ -138,6 +138,14 @@ impl Requests {
         Asks::Zone(messages)
     }
 
+    /// The zone has a document of this number stand beside the first of a page. What the solver of that calls it: no document of a frame has a
+    /// number of a request that is so great.
+    pub fn joins(&mut self, page: Document, document: Document) -> u32 {
+        let number = (1 << 31) | document.0;
+        self.frames.insert((page, number), document);
+        number
+    }
+
     /// The zone's number of a document, by what the solver of its page calls it.
     pub fn document(&self, page: Document, number: u32) -> Document {
         match number {
@@ -158,13 +166,19 @@ impl Requests {
     }
 
     /// The message that the frame which shows it has a content box of this size.
-    pub fn sized(&self, page: Document, number: u32, size: Size) -> Option<ToHost> {
+    pub fn sized(
+        &self,
+        page: Document,
+        number: u32,
+        (size, owner): (Size, Owner),
+    ) -> Option<ToHost> {
         let request = self.number(page, number - 1)?;
         let document = *self.askers.get(&request)?;
         Some(ToHost::FrameSized {
             document,
             request,
             size,
+            owner,
         })
     }
 

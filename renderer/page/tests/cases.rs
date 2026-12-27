@@ -211,6 +211,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
         name => panic!("no button is {name:?}"),
     };
     let mut pointer = Pointer {
+        number: 0,
         act: Act::Move,
         at: [0.0; 2],
         screen: [0.0; 2],
@@ -227,15 +228,19 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
                 let view = [width, height].map(|side| number(side) as u32);
-                return Changed::Window(Window {
-                    view,
-                    ..Window::default()
-                });
+                return Changed::Window(
+                    0,
+                    Window {
+                        view,
+                        ..Window::default()
+                    },
+                );
             }
             "move" => {
                 let at = [number(words[1]), number(words[2])];
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
                 (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                pointer.screen = at;
                 Act::Move
             }
             "press" => {
@@ -252,7 +257,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
         };
-        Changed::Pointer(pointer)
+        Changed::Pointer(0, pointer)
     };
     named.map_or(Vec::new(), |(all, _)| {
         all.split(';').map(&mut act).collect()
@@ -348,7 +353,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
-                pages.feed(&mut world, part);
+                pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
@@ -994,6 +999,21 @@ fn a_button_stands_on_its_last_line_as_in_chrome() {
 }
 
 #[test]
+fn lines_are_justified_as_in_chrome() {
+    check("justified");
+}
+
+#[test]
+fn lines_have_hyphens_as_in_chrome() {
+    check("hyphens");
+}
+
+#[test]
+fn lines_have_tabs_as_in_chrome() {
+    check("tabs");
+}
+
+#[test]
 fn lines_are_cut_as_in_chrome() {
     check("cut-lines");
 }
@@ -1613,6 +1633,8 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("frame-margins");
+    check("storage-frames");
 }
 
 #[test]

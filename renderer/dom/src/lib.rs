@@ -6,7 +6,6 @@ pub mod control;
 pub mod custom;
 pub mod focus;
 pub mod fragment;
-pub mod ids;
 pub mod interface;
 pub mod iterators;
 pub mod name;
@@ -18,7 +17,6 @@ pub mod ranges;
 pub mod shadow;
 
 pub use attributes::Attributes;
-pub use ids::Ids;
 pub use interface::element_interface;
 pub use name::{QName, Space};
 pub use node::{Changes, Kind, Node, Tree, flag};

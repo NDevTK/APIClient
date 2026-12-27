@@ -14,6 +14,7 @@ mod vectors;
 mod visit;
 
 use ::raster::spare as raster_memory;
+use apiclient_messages::visit::Input as Given;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
@@ -152,6 +153,8 @@ fn solves(
 ) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
+    // Which of these each document stands beside that is none of them.
+    let mut beside: HashMap<Number, Number> = HashMap::new();
     // Those that do not rest, the next first.
     let mut running: VecDeque<Number> = VecDeque::new();
     let mut requests = Requests::new(files.clone());
@@ -165,9 +168,11 @@ fn solves(
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
-                let of = documents.get_mut(&document).expect("it was committed");
-                of.looks(is_on);
-                say_moves(document, of);
+                let around = beside.get(&document).copied();
+                let page = around.unwrap_or(document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.looks(around.map(|_| document), is_on);
+                say_moves(page, of);
                 continue;
             }
             None => None,
@@ -183,13 +188,24 @@ fn solves(
                 let was = documents.insert(document, Document::new(paths, work, memory));
                 assert!(was.is_none(), "{document:?} was committed twice");
             }
+            Some(ToRenderer::Joins {
+                document,
+                page,
+                window,
+            }) => {
+                let number = requests.joins(page, document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.joins(document, window.0, number);
+                beside.insert(document, page);
+            }
             Some(ToRenderer::Opens {
                 document,
                 bytes,
                 last,
             }) => {
-                let of = documents.get_mut(&document);
-                of.expect("it was committed").opens(&bytes, last);
+                let page = beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(page);
+                of.expect("it was committed").opens(document, &bytes, last);
             }
             Some(ToRenderer::Body {
                 document,
@@ -197,12 +213,16 @@ fn solves(
                 bytes,
                 last,
             }) => {
-                let of = documents.get_mut(&document);
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page);
                 let of = of.expect("it was committed");
                 let was = of.runs;
-                of.body(&store, (faces, files), (&bytes, at), last);
+                match page == document {
+                    true => of.body(&store, (faces, files), (&bytes, at), last),
+                    false => of.body_beside(document, (&bytes, at), last),
+                }
                 if of.runs && !was {
-                    running.push_back(document);
+                    running.push_back(page);
                 }
             }
             Some(ToRenderer::Solve {
@@ -221,11 +241,17 @@ fn solves(
                 at,
                 input,
             }) => {
-                let of = documents.get_mut(&document).expect("it was committed");
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
                 let was = of.runs;
-                of.person(at, &input);
+                if input == Given::Retires {
+                    let draw = draw.expect("a visit is given memory to draw in");
+                    draw.send(Draws::Gone(document))
+                        .expect("the drawing thread never ends first");
+                }
+                of.person(document, at, &input);
                 if of.runs && !was {
-                    running.push_back(document);
+                    running.push_back(page);
                 }
             }
             Some(ToRenderer::Content {
@@ -278,8 +304,9 @@ fn solves(
             None => {
                 for (number, of) in &mut documents {
                     let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
-                    if let Some((at, picture)) = picture {
-                        let told = Draws::Looks(*number, at, picture);
+                    if let Some((of_its, at, picture)) = picture {
+                        let document = requests.document(*number, of_its);
+                        let told = Draws::Looks(document, at, picture);
                         let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");

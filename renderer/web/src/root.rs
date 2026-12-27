@@ -1,0 +1,174 @@
+//! A tree of documents of this renderer, whose outermost container, if it has any, is in another one: what each of them knows of what is around
+//! that. Their windows are those of HTML §7.2.1.3 "cross-origin objects", and §7.1.5 Sandboxing says what the documents may do.
+//!
+//! All documents of one origin in a page are in one renderer (§8.1.2 "agent clusters"), so that has a root for each that no document of its own
+//! contains.
+
+use crate::caches::Caches;
+use crate::cookie::Cookies;
+use crate::frames::{self, Frame};
+use crate::indexed_db::Factory;
+use crate::others::Became;
+use crate::storage::Area;
+use crate::window;
+use csp::sandbox::Flags;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_js::interpret::Interpreter;
+use renderer_js::object::Row;
+use renderer_js::text;
+use url::Url;
+
+/// What is around a document, as who gives it to the renderer says it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Around<'a> {
+    /// The origins of the documents around it, the innermost first.
+    pub origins: &'a [&'a str],
+    /// The numbers of their windows, in the same order: see `others`.
+    pub windows: &'a [u32],
+    /// The other windows of the page, each as it is there.
+    pub others: &'a [Became],
+    /// The words that all sandboxes around it allow, or none where it is in none.
+    pub sandbox: Option<&'a str>,
+    /// "Fallback base URL", or nothing where that is the document's address.
+    pub base: &'a str,
+    /// The origin that 'self' is in the policies that it has from the document around it, or nothing.
+    pub own: &'a str,
+    /// Whether it, or a document around it, is of another site than the outermost.
+    pub is_cross_site: bool,
+    /// The site of the outermost, as a scheme and a host.
+    pub site: &'a str,
+}
+
+record! {
+    pub struct Root = 157 {
+        /// 1 where its origin is no one else's by a sandbox.
+        is_alone: u16,
+        /// 1 where it, or a document around it, is of another site than the outermost.
+        is_cross_site: u32,
+        /// Its navigable.
+        pub frame: Ref<Frame>,
+        pub partition: Ref<Partition>,
+        /// The texts of the origins around it.
+        origins: Ref<Row>,
+        /// How an origin that is no one else's is written, and the base URL or a hole.
+        null: Value,
+        base: Value,
+        /// `Around::site`, or a hole.
+        site: Value,
+    }
+}
+
+record! {
+    /// What the documents of one origin keep together where they are in the same way within pages: Storage §4.4 "storage key", which in Chrome 159
+    /// tells one of the outermost site from one that a document of another site is around. What lies in it is made when it is first asked for.
+    pub struct Partition = 159 {
+        gap: u16,
+        gap2: u32,
+        /// Of each `storage::Kind`.
+        pub areas: [Ref<Area>; 2],
+        pub cookies: Ref<Cookies>,
+        /// See `locks`: a `Row` of the requests.
+        pub locks: Ref<Row>,
+        /// The channels of `broadcast` that are open.
+        pub channels: List<Value>,
+        pub caches: Ref<Caches>,
+        /// See `indexed_db`.
+        pub databases: Ref<Factory>,
+    }
+}
+
+/// The new document whose realm runs is the outermost of such a tree. `around`: what is around it, or none where that is nothing. Before anything
+/// of it runs. Whether nothing of what it keeps is there yet.
+pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: Option<&Around<'_>>) -> bool {
+    let store = interpreter.store;
+    let around = around.copied().unwrap_or_default();
+    let origins = around.origins.iter();
+    let origins: Vec<Value> = origins.map(|of| Value::name(store.name(of).0)).collect();
+    let origins = List::default().extend(mem, origins);
+    let origins = Row::of(mem, origins);
+    let (site, own) = (
+        window::site(interpreter, mem),
+        window::window(interpreter, mem),
+    );
+    let place = usize::from(around.is_cross_site);
+    let known = mem.get(site).partitions[place].some();
+    let partition = known.unwrap_or_else(|| mem.make::<Partition>(0).0);
+    mem.edit(site).partitions[place] = partition;
+    let flags = Flags::of(around.sandbox);
+    let frame = mem.get(own).frame;
+    let name = |of| match of {
+        "" => Value::HOLE,
+        of => Value::name(store.name(of).0),
+    };
+    let (r, new) = mem.make::<Root>(0);
+    (new.is_alone, new.is_cross_site) = (flags.is_alone().into(), around.is_cross_site.into());
+    (new.frame, new.partition) = (frame, partition);
+    (new.origins, new.null) = (origins, name("null"));
+    (new.base, new.site) = (name(around.base), name(around.site));
+    mem.edit(own).root = r;
+    frames::keeps(interpreter, mem, flags);
+    known.is_none()
+}
+
+fn of<'m>(interpreter: &Interpreter<'_>, mem: &'m Mem) -> &'m Root {
+    mem.get(mem.get(window::window(interpreter, mem)).root)
+}
+
+/// What the document whose realm runs keeps with others.
+pub fn partition(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Partition> {
+    of(interpreter, mem).partition
+}
+
+/// The origin of the documents of this tree, where a sandbox says it.
+pub fn origin(mem: &Mem, root: Ref<Root>) -> Option<Value> {
+    let of = mem.get(root);
+    (of.is_alone != 0).then_some(of.null)
+}
+
+pub fn base(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Value> {
+    let base = of(interpreter, mem).base;
+    (base != Value::HOLE).then_some(base)
+}
+
+pub fn is_cross_site(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    of(interpreter, mem).is_cross_site != 0
+}
+
+/// Whether the address is of the site of the outermost document, where another renderer has that. Of a site that is a public suffix itself more
+/// is said to be than is: who runs the page judges it again.
+pub fn is_of_site(interpreter: &Interpreter<'_>, mem: &Mem, address: &str) -> bool {
+    let site = match of(interpreter, mem).site {
+        Value::HOLE => return false,
+        site => text::whole(interpreter.store, mem, site).to_string(),
+    };
+    let (Some(url), Some((scheme, host))) = (Url::parse(address, None), site.split_once("://"))
+    else {
+        return false;
+    };
+    let below = |own: &str| own.strip_suffix(host).is_some_and(|own| own.ends_with('.'));
+    let is_its = |own: &str| own == host || below(own);
+    url.scheme() == scheme && url.host_str().is_some_and(is_its)
+}
+
+/// §7.2.4 `location.ancestorOrigins` of the outermost document of this tree.
+pub fn origins(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
+    let origins = mem.get(of(interpreter, mem).origins).cells;
+    origins.iter(mem).collect()
+}
+
+/// The message of the SecurityError for what a document without an origin of its own does not have. `what`: that in Chrome's words.
+pub fn refuses(interpreter: &Interpreter<'_>, mem: &Mem, what: &str) -> Option<String> {
+    if of(interpreter, mem).is_alone != 0 {
+        return Some(
+            "The document is sandboxed and lacks the 'allow-same-origin' flag.".to_owned(),
+        );
+    }
+    let is_data = window::principal_part(interpreter, mem, "location.protocol") == "data:";
+    is_data.then(|| format!("{what} disabled inside 'data:' URLs."))
+}
+
+/// Whether the origin of the realm that runs is one that others have too.
+pub fn has_origin(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let origin = window::origin(interpreter, mem);
+    text::whole(interpreter.store, mem, origin).to_string() != "null"
+}

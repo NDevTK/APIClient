@@ -15,7 +15,8 @@
 use crate::address::{self, Resolved};
 use crate::body;
 use crate::boxes::{self, View, content_size};
-use crate::element::change;
+use crate::document;
+use crate::element::{self, change};
 use crate::given::Given;
 use crate::headers::Headers;
 use crate::history;
@@ -25,22 +26,23 @@ use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::others;
-use crate::outside;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
+use crate::root;
 use crate::scheme;
 use crate::script;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
-use crate::visit::{self, Happened};
+use crate::visit::{self, Framing, Happened};
 use crate::window::{self, Window};
 use crate::worker;
 use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_base::Work;
+use renderer_css::hints;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -64,8 +66,8 @@ record! {
         is_initial: u16,
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
-        /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such, and `GONE` for one whose container
-        /// is in another renderer and is there no more.
+        /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such. Of one whose container is in another
+        /// renderer `GONE` where that is there no more, and `RETIRED` from the end of its document here until what comes of it is known.
         is_far: u16,
         /// 1 once its parser got a text: see `loading`.
         pub has_text: u16,
@@ -133,6 +135,11 @@ pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
 const COMES: u16 = 1;
 const FAR: u16 = 2;
 const GONE: u16 = 4;
+const RETIRED: u16 = 8;
+/// With `FAR`: what is in there has no use for the wheel.
+const FREE: u16 = 16;
+/// The first of the bits of `scheme` that who runs the page was told last with the size.
+const SCHEME: u16 = 1 << 8;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -142,9 +149,10 @@ pub fn at(v: Value) -> Ref<Frame> {
     v.as_handle::<{ tag::STATE }, _>().expect("a frame")
 }
 
-/// The navigable of the page's own document.
+/// The navigable of the outermost document of this renderer that is around the one whose realm runs, or is that.
 pub fn top(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
-    mem.get(window::site(interpreter, mem)).top
+    let window = window::window(interpreter, mem);
+    mem.get(mem.get(window).root).frame
 }
 
 /// The one whose realm runs.
@@ -176,15 +184,59 @@ pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
 
 /// HTML §15.3.2 "The page", the attribute `scrolling`: whether the window of the realm that runs may have bars.
 pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let element = mem.get(current(interpreter, mem)).element;
-    let said = element
-        .some()
-        .and_then(|element| attribute_of(interpreter, mem, element, "scrolling"));
+    match mem.get(current(interpreter, mem)).element.some() {
+        Some(element) => gives_bars(interpreter, mem, element),
+        None => window::sizes(interpreter, mem).owner.has_bars,
+    }
+}
+
+fn gives_bars(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
+    let said = attribute_of(interpreter, mem, element, "scrolling");
     said.is_none_or(|said| {
         let said = text::whole(interpreter.store, mem, said).to_string();
         let words = ["no", "off", "noscroll"];
         !words.iter().any(|word| said.eq_ignore_ascii_case(word))
     })
+}
+
+/// The attributes `marginwidth` and `marginheight` of a container.
+fn gives_margins(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> [Option<u32>; 2] {
+    ["marginwidth", "marginheight"].map(|name| {
+        let said = attribute_of(interpreter, mem, element, name)?;
+        hints::integer(&text::whole(interpreter.store, mem, said).to_string())
+    })
+}
+
+/// The margins of a container for the body that the document of the realm that runs has.
+fn gives_body(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let document = window::document(interpreter, mem);
+    if let Some(body) = document::body(mem, document).some() {
+        has_body(interpreter, mem, body);
+    }
+}
+
+/// HTML §15.3.2 "The page": a `body` came into the document whose realm runs. As in Chrome 159 it has the margins that the container gives it
+/// as attributes from then on (Blink's HTMLBodyElement::DidNotifySubtreeInsertionsToDocument).
+///
+/// Residual. Not covered: a margin that the container has another of later, where another renderer has the document. The next diff builds: the
+/// margins of each word on its size given to the body here. Absence shows as: an embedded page that keeps its edge as a script takes that away.
+pub fn has_body(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let is_its = mem.get(r).owner() == window::document(interpreter, mem);
+    if mem.get(r).name() != QName::html(Name::BODY) || !is_its {
+        return;
+    }
+    let margins = match mem.get(current(interpreter, mem)).element.some() {
+        Some(element) => gives_margins(interpreter, mem, element),
+        None => window::sizes(interpreter, mem).owner.margins,
+    };
+    for (name, margin) in ["marginwidth", "marginheight"].into_iter().zip(margins) {
+        if let Some(margin) = margin {
+            let store = interpreter.store;
+            let value = Value::name(store.name(&margin.to_string()).0);
+            let name = QName::plain(store.name(name));
+            element::change_of(interpreter, mem, r, name, Some(value));
+        }
+    }
 }
 
 /// What stands for a navigable whose container is in another renderer, in the document that `around` shows.
@@ -200,18 +252,9 @@ pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) {
     mem.edit(frame).is_far |= GONE;
 }
 
-/// Whether it is one of those.
-fn is_outer(mem: &Mem, frame: Ref<Frame>) -> bool {
-    let of = mem.get(frame);
-    of.is_far & FAR != 0 && of.element.is_none()
-}
-
 /// §7.3.1 "parent" of a navigable, or itself for the outermost, whichever renderer has it.
-pub fn parent(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Ref<Frame> {
-    let outer = || match is_outer(mem, frame) {
-        true => mem.get(frame).outer.some(),
-        false => outside::frame(interpreter, mem),
-    };
+pub fn parent(mem: &Mem, frame: Ref<Frame>) -> Ref<Frame> {
+    let outer = || mem.get(frame).outer.some();
     above(mem, frame).or_else(outer).unwrap_or(frame)
 }
 
@@ -219,7 +262,7 @@ pub fn parent(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Re
 pub fn outermost(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
     let mut at = top(interpreter, mem);
     loop {
-        match parent(interpreter, mem, at) {
+        match parent(mem, at) {
             next if next == at => return at,
             next => at = next,
         }
@@ -232,7 +275,15 @@ pub fn ancestors(interpreter: &Interpreter<'_>, mem: &Mem, of: Ref<Frame>) -> Ve
         around(mem, mem.get(*window).frame)
     });
     let near = near.map(|window| window::origin_of(mem, window));
-    near.chain(outside::origins(interpreter, mem)).collect()
+    near.chain(root::origins(interpreter, mem)).collect()
+}
+
+/// Whether each document around the one whose realm runs is of its origin.
+pub fn has_own_around(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let text = |of: Value| text::whole(interpreter.store, mem, of).to_string();
+    let own = text(window::origin(interpreter, mem));
+    let mut all = ancestors(interpreter, mem, current(interpreter, mem)).into_iter();
+    all.all(|of| own != "null" && text(of) == own)
 }
 
 /// The window around a frame, which its own navigable shows still.
@@ -253,7 +304,7 @@ pub fn is_alive(mem: &Mem, frame: Ref<Frame>) -> bool {
     let mut way = vec![frame];
     while let Some(at) = way.last().copied() {
         let of = mem.get(at);
-        if of.is_far & GONE != 0 {
+        if of.is_far & (GONE | RETIRED) != 0 {
             return false;
         }
         let Some(element) = of.element.some() else {
@@ -445,6 +496,7 @@ fn realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) ->
         let rest = html.parse(store, mem, parser, &mut Work::new(1 << 10));
         debug_assert_eq!(rest, renderer_html::Rest::Done, "it has no text");
         Parser::take_made(mem, parser);
+        gives_body(interpreter, mem);
         mem.edit(frame).parser = Ref::NONE;
         let all = tasks::of(interpreter, mem);
         mem.edit(all).ready = Ready::Complete as u16;
@@ -535,7 +587,7 @@ pub fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<
             window::target_name(interpreter, mem)
         }),
         None => match mem.get(frame).name {
-            // That of the document that another renderer has.
+            // That of the document that another renderer has, or whose container one has.
             Value::HOLE => own_name(interpreter, mem, frame),
             name => text::whole(interpreter.store, mem, name).to_string(),
         },
@@ -688,7 +740,26 @@ fn goal(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Optio
 /// §4.8.5 "process the iframe attributes" with an attribute that changed.
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
     let is = |of| name == QName::plain(interpreter.store.name(of));
-    if !is_container(mem, r) || !is("src") && !is("srcdoc") && !is("loading") {
+    if !is_container(mem, r) {
+        return;
+    }
+    let is_margin = is("marginwidth") || is("marginheight");
+    if is_margin || is("scrolling") {
+        let frame = of_element(interpreter, mem, r);
+        let Some(realm) = frame.and_then(|frame| realm_here(mem, frame)) else {
+            return;
+        };
+        return within(
+            interpreter,
+            mem,
+            realm,
+            |interpreter, mem| match is_margin {
+                true => gives_body(interpreter, mem),
+                false => window::is_resized(interpreter, mem),
+            },
+        );
+    }
+    if !is("src") && !is("srcdoc") && !is("loading") {
         return;
     }
     if is("loading") {
@@ -858,9 +929,12 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let size = if is_there {
         need!(far_size(s, frame))
     } else {
-        [0; 2]
+        Default::default()
     };
     goes_far(s.interpreter, s.mem, frame);
+    // The page has another picture.
+    let frames = rendering::of(s.interpreter, s.mem);
+    s.mem.edit(frames).pictured += 1;
     let number = s.mem.get(frame).shown;
     if number == 0 {
         // Nothing came, and no one says when that is loaded.
@@ -882,23 +956,38 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// How large the content box of the frame's container is, which is in the document whose realm runs: that of an iframe without a size where it
-/// has no box.
-fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<[u32; 2], Next> {
+/// How large the content box of the frame's container is, which is in the document whose realm runs, with the bits of `scheme` for what it
+/// shows: nothing where it has no box.
+fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<([u32; 2], u16), Next> {
     let element = s.mem.get(frame).element;
     let styled = boxes::ready_as_is(s)?;
+    let bare = u16::from(!gives_bars(s.interpreter, s.mem, element)) * scheme::BARE;
     let size = |view: Option<View<'_>>| {
-        let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-        own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+        let view = view?;
+        let shows = scheme::within(&view.style(element), styled.schemes) | bare;
+        let own = view.own(element).map(|own| content_size(&own))?;
+        let size = own.map(|side| side.round().pixels().max(0.0) as u32);
+        Some((size, shows))
     };
     let size = boxes::view(s.interpreter, s.mem, &styled, size);
-    Ok(size.unwrap_or([0; 2]))
+    Ok(size.unwrap_or_default())
 }
 
-fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, size: [u32; 2]) {
-    s.mem.edit(frame).told = size;
-    let number = s.mem.get(frame).shown;
-    visit::happened(s.interpreter, s.mem, || Happened::FrameSized(number, size));
+fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, (size, shows): ([u32; 2], u16)) {
+    let of = s.mem.edit(frame);
+    of.told = size;
+    of.is_far = (of.is_far & (SCHEME - 1)) | (shows * SCHEME);
+    let number = of.shown;
+    let element = of.element;
+    let framing = Framing {
+        is_dark: shows & scheme::AROUND != 0,
+        has_bars: shows & scheme::BARE == 0,
+        margins: gives_margins(s.interpreter, s.mem, element),
+    };
+    let asks_dark = shows & scheme::ASKED != 0;
+    visit::happened(s.interpreter, s.mem, || {
+        Happened::FrameSized(number, size, (framing, asks_dark))
+    });
 }
 
 /// The frames of the document whose realm runs that show one of another renderer.
@@ -921,7 +1010,8 @@ pub fn tells_sizes(s: &mut Step<'_, '_>) -> Result<(), Next> {
     let mut changed = Vec::new();
     for frame in far(s.interpreter, s.mem) {
         let size = far_size(s, frame)?;
-        if size != s.mem.get(frame).told {
+        let of = s.mem.get(frame);
+        if size != (of.told, of.is_far / SCHEME) {
             changed.push((frame, size));
         }
     }
@@ -967,7 +1057,7 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
     let own = current(interpreter, mem);
     match &name.to_ascii_lowercase()[..] {
         "" | "_self" => return Some(own),
-        "_parent" => return Some(parent(interpreter, mem, own)),
+        "_parent" => return Some(parent(mem, own)),
         "_top" => return Some(outermost(interpreter, mem)),
         "_blank" => return None,
         _ => {}
@@ -976,7 +1066,7 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
     let near = all(interpreter, mem);
     let near = [own, top(interpreter, mem)].into_iter().chain(near);
     let mut all = near.chain(others::all(interpreter, mem));
-    all.find(|frame| others::name(interpreter, mem, *frame) == name)
+    all.find(|frame| target_name(interpreter, mem, *frame) == name)
 }
 
 /// §7.4.2.4 "allowed by sandboxing to navigate" and what Chrome 159 asks besides: whether the document whose realm runs may have this window go to
@@ -986,7 +1076,7 @@ pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: V
     let store: &Store = interpreter.store;
     let own = current(interpreter, mem);
     let way = std::iter::successors(Some(frame), |at| {
-        Some(parent(interpreter, mem, *at)).filter(|above| above != at)
+        Some(parent(mem, *at)).filter(|above| above != at)
     });
     let way: Vec<Ref<Frame>> = way.collect();
     if way.contains(&own) {
@@ -1008,18 +1098,18 @@ pub fn may_go(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>, to: V
     way.iter().any(is_own)
         || is_top
             && (window::is_touched(interpreter, mem)
-                || outside::is_of_site(interpreter, mem, &text(to)))
+                || root::is_of_site(interpreter, mem, &text(to)))
 }
 
-/// §7.4.2.2 "navigate" a frame by a request that was not sent: to another document than it shows. Of one whose container is in another renderer
-/// who runs the page is asked for that.
+/// §7.4.2.2 "navigate" a frame by a request that was not sent: to another document than it shows. Of one whose container is not here who runs
+/// the page is asked for that.
 pub fn navigate(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
     r: Ref<Request>,
 ) {
-    if is_outer(mem, frame) {
+    if mem.get(frame).element.is_none() {
         let aim = Aim {
             window: String::new(),
             other: mem.get(frame).number,
@@ -1068,7 +1158,8 @@ pub fn navigate(
 }
 
 /// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
-/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other.
+/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other, but the document around it waits
+/// neither for this one nor any more for the one that ends (Chrome 159, nav-cancelation-2 of WPT).
 pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
     let mut all = all(interpreter, mem).into_iter();
     let frame = all.find(|frame| mem.get(*frame).number == window);
@@ -1078,7 +1169,7 @@ pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, numbe
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
     cancel(interpreter, mem, frame);
-    delays(mem, frame);
+    is_there(interpreter, mem, frame);
     within(interpreter, mem, realm, |interpreter, mem| {
         let nowhere = Value::name(Name::EMPTY.0);
         let aim = Aim {
@@ -1110,6 +1201,72 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     Request::set_how(mem, r, how);
     mem.edit(frame).request = r;
     request::ask(interpreter, mem, r);
+}
+
+/// Those whose containers are in other renderers, or that have none, and whose documents are here.
+pub fn roots(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
+    let mut all = others::all(interpreter, mem);
+    all.retain(|frame| realm_here(mem, *frame).is_some() && is_alive(mem, *frame));
+    all
+}
+
+/// The realm for a document of this number that comes into the navigable, whose container is in another renderer. The object that stood for its
+/// window before stands for this one.
+pub fn is_joined(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (frame, number): (Ref<Frame>, u32),
+) -> Ref<Realm> {
+    debug_assert!(
+        mem.get(frame).element.is_none(),
+        "one whose container is here shows what that asks for"
+    );
+    if realm_here(mem, frame).is_some() {
+        goes_far(interpreter, mem, frame);
+    }
+    let realm = interpreter.another_realm(mem, global::WINDOW);
+    if let Some(proxy) = mem.get(frame).proxy.some() {
+        let new = mem.get(realm).global;
+        interpreter.exchange_globals(mem, proxy, None, (new, Some(realm)));
+    }
+    let proxy = mem.get(realm).global;
+    let of = mem.edit(frame);
+    (of.realm, of.proxy, of.is_far) = (realm, proxy, 0);
+    (of.is_initial, of.shown) = (0, number);
+    (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
+    (of.deferred, of.phase) = (0.0, 0);
+    realm
+}
+
+/// Whether what stands for a navigable of another renderer's container is still for one.
+pub fn is_known(mem: &Mem, frame: Ref<Frame>) -> bool {
+    let of = mem.get(frame);
+    let is_retired = of.is_far & (GONE | RETIRED) == RETIRED;
+    is_alive(mem, frame) || is_retired && of.outer.some().is_none_or(|of| is_alive(mem, of))
+}
+
+/// Another renderer has the document of a navigable, whose window no script here sees into from now on.
+pub fn is_shown_elsewhere(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    if mem.get(frame).is_far & RETIRED != 0 {
+        goes_far(interpreter, mem, frame);
+    }
+}
+
+/// Another renderer has the next document of the navigable in `A`, or nobody has: the one that is there hears that it goes. Its window is one
+/// that is closed until `is_shown_elsewhere`, and stays that where the container is gone.
+pub fn retires(s: &mut Step<'_, '_>) -> Next {
+    let frame = at(s.at(A));
+    let Some(realm) = realm_here(s.mem, frame) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    if s.stage() == 0 {
+        let hide = Value::int(web(s.interpreter.store).hide.number());
+        return s.run(Machine::InRealm, [realm_value(realm), hide], OWN, 1);
+    }
+    s.mem.edit(frame).is_far |= RETIRED;
+    drop_requests(s.interpreter, s.mem, realm);
+    worker::is_left(s.interpreter, s.mem, realm);
+    Next::Return(Value::UNDEFINED)
 }
 
 /// What the frame showed is gone, and its window is one that no script here sees into.
@@ -1374,12 +1531,16 @@ pub fn is_initial(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(current(interpreter, mem)).is_initial != 0
 }
 
-/// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
-/// drawn on a canvas, and how many images of its styles came.
+/// The documents of the frames in the one whose realm runs that this renderer has, each with how often something in it was scrolled, how
+/// often something was drawn on a canvas, and how many images of its styles came.
 pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u32; 3])> {
     let shown = |frame: Ref<Frame>| {
         let Frame { realm, is_far, .. } = *mem.get(frame);
-        let is_one = !realm.is_none() && is_far & FAR == 0 && is_alive(mem, frame);
+        let is_in = || {
+            let root = mem.get(window::of_realm(mem, realm)).root;
+            mem.get(root).frame == top(interpreter, mem)
+        };
+        let is_one = !realm.is_none() && is_far & FAR == 0 && is_alive(mem, frame) && is_in();
         is_one.then(|| {
             let window = mem.get(window::of_realm(mem, realm));
             let frames = mem.get(mem.get(window.tasks).frames);
@@ -1394,8 +1555,44 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .collect()
 }
 
-/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own. None for one of another
-/// renderer.
+/// The document that another renderer has in this window may have a use for the wheel, or has none.
+pub fn holds(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, is_held: bool) {
+    let Some(frame) = others::find(interpreter, mem, window) else {
+        return;
+    };
+    let of = mem.get(frame);
+    let container = of.element.some().filter(|_| of.is_far & FAR != 0);
+    let Some(container) = container.filter(|_| is_held == (of.is_far & FREE != 0)) else {
+        return;
+    };
+    mem.edit(frame).is_far ^= FREE;
+    // The window hears where it may turn by itself with the next picture.
+    within_that_of(
+        interpreter,
+        mem,
+        mem.get(container).owner(),
+        |interpreter, mem| {
+            let frames = rendering::of(interpreter, mem);
+            mem.edit(frames).pictured += 1;
+        },
+    );
+}
+
+/// Whether the wheel is for what is around this container and for nothing in it, where another renderer has what it shows.
+pub fn is_free(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
+    let frame = of_element(interpreter, mem, element);
+    frame.is_some_and(|frame| mem.get(frame).is_far & (FAR | FREE) == FAR | FREE)
+}
+
+/// The number of the window of a container whose document another renderer has.
+pub fn far_at(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> Option<u32> {
+    let frame = of_element(interpreter, mem, element)?;
+    let of = mem.get(frame);
+    (of.is_far & FAR != 0 && of.shown != 0).then_some(of.number)
+}
+
+/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own.
+/// None for one of another renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -1425,17 +1622,6 @@ pub fn loads(s: &mut Step<'_, '_>) -> Next {
     }
     is_there(s.interpreter, s.mem, frame);
     Next::Return(Value::UNDEFINED)
-}
-
-/// The page's own document, whose realm this is, makes place for another: none of its frames is there any more, and nobody hears of
-/// what it asked for.
-pub fn clear(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
-    for frame in all(interpreter, mem) {
-        forget(interpreter, mem, frame);
-    }
-    let site = window::site(interpreter, mem);
-    mem.edit(site).frames = List::default();
-    drop_requests(interpreter, mem, realm);
 }
 
 /// §7.2.2.3 and Web IDL's indexed properties of a window: the window of the frame at this place among those of its document.

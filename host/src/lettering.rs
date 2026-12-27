@@ -10,7 +10,7 @@
 use std::sync::{Arc, OnceLock};
 
 use fonts::{Drawing, Face, Piece};
-use raster::list::{self, Item, List, Paint, Picture, Place, Shape};
+use raster::list::{self, Item, List, Paint, Picture, Shape};
 use raster::mode::Mode;
 use raster::path::{Area, Path, Point, Radii, Rect, Rule, Step};
 use raster::stroke::{Cap, Join, Pen};
@@ -144,17 +144,14 @@ pub struct Sheet {
 
 impl Sheet {
     fn put(&mut self, shape: Shape, paint: Paint) {
-        self.list.put(
-            Place {
-                clip: self.clip,
-                ..Place::default()
-            },
-            Item {
-                shape,
-                paint,
-                mode: Mode::SrcOver,
-            },
-        );
+        self.list.items.push(Item {
+            clip: self.clip,
+            transform: None,
+            group: None,
+            shape,
+            paint,
+            mode: Mode::SrcOver,
+        });
     }
 
     /// Nothing that is put from here on is seen beyond this, or anything is.

@@ -18,6 +18,7 @@ use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
 use crate::lists;
+use crate::stops::TAB;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
@@ -43,7 +44,6 @@ use renderer_js::text;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 
 #[derive(PartialEq, Eq, Hash, Debug)]
@@ -225,7 +225,6 @@ pub enum Item {
 pub const OBJECT: u16 = 0xFFFC;
 const LINE_FEED: u16 = 0x0A;
 const SPACE: u16 = 0x20;
-const TAB: u16 = 0x09;
 
 /// The way from a box to one in it, by the numbers among the children of each. One that is not straight goes through anonymous parts of a
 /// table.
@@ -343,9 +342,6 @@ pub struct Boxes {
     places: Derived<Node, Place>,
     kept: Derived<Node, Kept>,
     containers: Derived<Node, Container>,
-    /// See `Boxes::stamp`: of what a change reached since all of them were made, and that of the others.
-    stamps: Derived<Node, u64>,
-    first_stamp: u64,
     /// Those that may be among them.
     named: Arc<HashSet<Ref<Node>, Seeded>>,
     /// Those with lines of text that were made since the last change.
@@ -419,12 +415,6 @@ impl Wants {
     }
 }
 
-/// A name for a change that no other has, in whatever world.
-fn stamp() -> u64 {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Ordering::Relaxed) + 1
-}
-
 impl Boxes {
     fn new(mem: &Mem) -> Boxes {
         Boxes {
@@ -437,8 +427,6 @@ impl Boxes {
             places: Derived::new(mem.heap()),
             kept: Derived::new(mem.heap()),
             containers: Derived::new(mem.heap()),
-            stamps: Derived::new(mem.heap()),
-            first_stamp: stamp(),
             named: Arc::default(),
             lines: Vec::new(),
             faces: Arc::default(),
@@ -546,16 +534,6 @@ impl Boxes {
         Arc::make_mut(&mut self.named).remove(&r);
     }
 
-    /// The name of the last change that reached an element, a text of it or something in it in the flat tree: its tree, its styles, or what
-    /// was loaded for it. While it is the same nothing of that is another, be there boxes of it or none.
-    pub fn stamp(&self, r: Ref<Node>) -> u64 {
-        self.stamps.get(r).copied().unwrap_or(self.first_stamp)
-    }
-
-    fn put_stamp(&mut self, r: Ref<Node>, new: u64) {
-        *self.stamps.entry(r, || new) = new;
-    }
-
     /// Lets go of what the same reaches of the boxes in a container, or of all in it where none are told of.
     pub fn changed_in(
         &mut self,
@@ -565,18 +543,14 @@ impl Boxes {
     ) {
         let Some(told) = told else {
             self.kept = Derived::new(mem.heap());
-            self.stamps = Derived::new(mem.heap());
-            self.first_stamp = stamp();
             return;
         };
-        let new = stamp();
         for r in told {
             debug_assert_ne!(*r, container, "its own style goes by those around it");
             self.clear(*r);
             let above = std::iter::successors(Some(*r), |r| shadow::around(store, mem, *r));
             for r in above.take_while(|r| *r != container) {
                 self.kept.remove(r);
-                self.put_stamp(r, new);
             }
         }
     }
@@ -584,16 +558,13 @@ impl Boxes {
     /// Lets go of what a change of these elements reaches: see `Resolver::take_told`.
     pub fn changed(&mut self, store: &Store, mem: &Mem, told: &[Ref<Node>]) {
         let mut seen: HashSet<Ref<Node>, Seeded> = HashSet::default();
-        let new = stamp();
         for r in told {
             self.clear(*r);
-            self.put_stamp(*r, new);
             // One that is gone was taken out of its parent, which is told of as well.
             let own = Some(*r).filter(|r| mem.stands(*r));
             let above = std::iter::successors(own, |r| shadow::around(store, mem, *r));
             for r in above.take_while(|r| seen.insert(*r)) {
                 self.kept.remove(r);
-                self.put_stamp(r, new);
             }
         }
         self.lines.clear();
@@ -835,11 +806,22 @@ impl Run {
                     start = self.lines.units.len() as u32;
                 }
                 Becomes::Space => {
+                    if self.lines.units.last() == Some(&TAB) {
+                        self.end_text(start, style, shown);
+                        start = self.lines.units.len() as u32;
+                    }
                     self.lines.units.push(SPACE);
                     self.ends_with_space = true;
                 }
                 Becomes::Nothing => {}
                 Becomes::Itself => {
+                    // Tabs are an item of their own, which is as wide as its place in the line has it.
+                    let is_new = self.lines.units.len() as u32 > start;
+                    let last = self.lines.units.last().filter(|_| is_new);
+                    if last.is_some_and(|last| (*last == TAB) != (*unit == TAB)) {
+                        self.end_text(start, style, shown);
+                        start = self.lines.units.len() as u32;
+                    }
                     self.lines.units.push(*unit);
                     (self.is_filled, self.ends_with_space) = (true, false);
                 }

@@ -9,14 +9,18 @@ use renderer_solver::{
 
 fn click(at: [f64; 2]) -> [Input; 2] {
     let act = |act, buttons| {
-        Input::Pointer(Pointer {
-            act,
-            at,
-            screen: at,
-            moved: [0.0; 2],
-            buttons,
-            keys: Keys::default(),
-        })
+        Input::Pointer(
+            0,
+            Pointer {
+                number: 0,
+                act,
+                at,
+                screen: at,
+                moved: [0.0; 2],
+                buttons,
+                keys: Keys::default(),
+            },
+        )
     };
     [act(Act::Press(0, 1), 1), act(Act::Release(0, 1), 0)]
 }
@@ -29,7 +33,7 @@ fn runs(page: &mut Explorer<'_>, at: &mut f64) -> Option<Picture> {
         page.clock(*at);
         while matches!(page.turn(100_000), Waits::New) {}
         while page.is_painting() {
-            if let Some((_, Shown::Page(picture))) = page.paint(1_000_000) {
+            if let Some((_, _, Shown::Page(picture))) = page.paint(1_000_000) {
                 last = Some(*picture);
             }
         }

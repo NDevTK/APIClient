@@ -2,7 +2,7 @@
 //! and has the pixels go on in both directions.
 
 use crate::image::{Album, Pixels};
-use crate::list::{List, Paint, Picture, Run, Swatch};
+use crate::list::{Item, List, Paint, Picture, Swatch};
 use crate::matrix::Matrix;
 use crate::path::Area;
 use crate::shared::Shared;
@@ -89,10 +89,10 @@ pub(crate) fn tiled(
         let by = [0, 1].map(|axis| sides[axis] as f32 / size[axis]);
         let own = list.swatches[number as usize].scaled(Matrix::scale(by[0], by[1]));
         let ready = open.len();
-        for (place, item) in own.items() {
+        for item in &own.items {
             if let Paint::Pattern(of) = &item.paint {
                 debug_assert!(of.swatch > number, "one within another stands behind it");
-                let sides = of.sides(&own.matrix(place.transform));
+                let sides = of.sides(&own.matrix(item.transform));
                 let key = sides.map(|sides| (of.swatch, sides));
                 let missing = key.filter(|key| get(*key).is_none());
                 open.extend(missing.map(|key| (key, of.size)));
@@ -124,7 +124,7 @@ impl Swatch {
             transforms: self.transforms.clone(),
             clips: self.clips.clone(),
             groups: self.groups.clone(),
-            runs: self.runs.clone(),
+            items: self.items.clone(),
             swatches: Shared::default(),
         };
         let root = own.transforms.first_mut().expect("one that all is in");
@@ -140,25 +140,18 @@ impl List {
         std::mem::swap(&mut self.transforms, &mut of.transforms);
         std::mem::swap(&mut self.clips, &mut of.clips);
         std::mem::swap(&mut self.groups, &mut of.groups);
-        std::mem::swap(&mut self.runs, &mut of.runs);
+        std::mem::swap(&mut self.items, &mut of.items);
     }
 
-    /// Puts the swatches of a list whose runs are `runs` behind its own.
-    pub(crate) fn adopt(&mut self, swatches: Vec<Swatch>, runs: &mut Shared<Run>) {
-        if swatches.is_empty() {
-            return;
-        }
+    /// Puts the swatches of a list whose items are `items` behind its own.
+    pub(crate) fn adopt(&mut self, swatches: Vec<Swatch>, items: &mut [Item]) {
         let first = self.swatches.len() as u32;
         self.swatches.extend(swatches);
         let new = self.swatches[first as usize..].iter_mut();
-        for runs in new.map(|of| &mut of.runs).chain([runs]) {
-            for run in runs.iter_mut().filter(|run| run.part.names_swatches()) {
-                let part = run.part.changed(|item| {
-                    if let Paint::Pattern(of) = &mut item.paint {
-                        of.swatch += first;
-                    }
-                });
-                run.part = Arc::new(part);
+        let all = new.flat_map(|of| of.items.iter_mut()).chain(items);
+        for item in all {
+            if let Paint::Pattern(of) = &mut item.paint {
+                of.swatch += first;
             }
         }
     }

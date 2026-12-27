@@ -3,14 +3,14 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
-    Window as Sizes,
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Owner, Place, Size,
+    Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Happened, Hints,
+    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Framing, Happened, Hints,
     How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit, Window,
     others,
 };
@@ -140,16 +140,21 @@ fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         outer: size(&of.whole),
         screen: size(&of.screen),
-        // The window is light until there is a setting.
-        prefers_dark: false,
+        prefers_dark: of.owner.asks_dark,
+        owner: Framing {
+            is_dark: of.owner.is_dark,
+            has_bars: of.owner.has_bars,
+            margins: [of.owner.margin_width, of.owner.margin_height],
+        },
     }
 }
 
-/// What the person did.
-pub fn done(input: &Given) -> Input {
+/// What the person did to a document, whose window has the number `own` in its page.
+pub fn done(own: u32, input: &Given) -> Input {
     match input {
-        Given::Window { window } => Input::Window(sizes(window)),
-        Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Window { window } => Input::Window(own, sizes(window)),
+        Given::Retires => Input::Retires(own),
+        Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
         Given::FrameGoes { window, number } => Input::FrameGoes {
@@ -157,6 +162,7 @@ pub fn done(input: &Given) -> Input {
             number: *number,
         },
         Given::Moves { address, replaces } => Input::Moves {
+            window: own,
             address: address.to_string(),
             replaces: *replaces,
         },
@@ -169,6 +175,10 @@ pub fn done(input: &Given) -> Input {
         Given::Tabs { window, is_on } => Input::Tabs {
             window: window.0,
             is_on: *is_on,
+        },
+        Given::Holds { window, is_held } => Input::Holds {
+            window: window.0,
+            is_held: *is_held,
         },
         Given::Turns { window, by } => Input::Turns {
             window: window.0,
@@ -284,6 +294,7 @@ fn held(of: &told::Keys) -> Keys {
 fn points(of: &told::Pointer) -> Pointer {
     let pair = |of: Place| [of.0, of.1];
     Pointer {
+        number: of.number,
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
@@ -305,8 +316,8 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
-    /// The content box of that frame is so large.
-    Sized(u32, Size),
+    /// The content box of that frame is so large and of this owner.
+    Sized(u32, (Size, Owner)),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -326,14 +337,23 @@ pub fn did((at, did): (f64, Done)) -> Told {
             ..
         }) => return Told::Gone(number),
         Done::Here(Noted {
-            what: Happened::FrameSized(number, [width, height]),
+            what: Happened::FrameSized(number, [width, height], (of, asks_dark)),
             ..
-        }) => return Told::Sized(number, Size { width, height }),
+        }) => {
+            let owner = Owner {
+                is_dark: of.is_dark,
+                asks_dark,
+                has_bars: of.has_bars,
+                margin_width: of.margins[0],
+                margin_height: of.margins[1],
+            };
+            return Told::Sized(number, (Size { width, height }, owner));
+        }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
             let document = match &of {
                 Left::To { sent, .. } => sent.document,
-                _ => 0,
+                Left::Reload(document) | Left::Go(document, _) => *document,
             };
             (document, left(of))
         }
@@ -407,6 +427,19 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Turns([across, down]) => Did::Turns {
             by: Place(across, down),
         },
+        Happened::Passes {
+            act,
+            window,
+            at: [across, down],
+            enters,
+            leaves,
+        } => Did::Passes {
+            act,
+            window: Navigable(window),
+            at: Place(across, down),
+            enters,
+            leaves,
+        },
         Happened::Port(does) => Did::Ports {
             does: match does {
                 others::Does::Starts(of) => ports::Does::Starts { port: Port(of) },
@@ -441,8 +474,8 @@ fn left(of: Left) -> Option<Did> {
         Left::To { sent, aim } => Did::Leaves {
             to: target(*sent, aim)?,
         },
-        Left::Reload => Did::Reloads,
-        Left::Go(delta) => Did::Goes {
+        Left::Reload(_) => Did::Reloads,
+        Left::Go(_, delta) => Did::Goes {
             delta: Delta(delta),
         },
     })

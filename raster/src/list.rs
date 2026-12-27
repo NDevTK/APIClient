@@ -3,12 +3,10 @@
 mod below;
 mod changes;
 mod moves;
-mod part;
 
 pub use below::Below;
 pub use changes::Changes;
 pub use moves::{Moves, all_bounds};
-pub use part::{Part, Place, Run};
 
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
@@ -30,7 +28,6 @@ use crate::stroke::Pen;
 use crate::text::Toned;
 use crate::tile::{Ink, Painter, Pixel, Tile, premultiplied};
 use crate::tiled::{self, Tiled};
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -43,7 +40,7 @@ pub struct List {
     pub transforms: Vec<Transform>,
     pub clips: Vec<Clip>,
     pub groups: Vec<Group>,
-    pub runs: Shared<Run>,
+    pub items: Shared<Item>,
     /// What the patterns in it repeat, of which a later one may be in an earlier one.
     pub swatches: Shared<Swatch>,
 }
@@ -54,7 +51,7 @@ pub struct Swatch {
     pub transforms: Vec<Transform>,
     pub clips: Vec<Clip>,
     pub groups: Vec<Group>,
-    pub runs: Shared<Run>,
+    pub items: Shared<Item>,
 }
 
 impl List {
@@ -63,17 +60,13 @@ impl List {
     pub fn lay(
         &mut self,
         mut inner: List,
-        Place {
-            transform,
-            clip,
-            group,
-        }: Place,
+        (transform, clip, group): (Node, Node, Node),
         shape: Shape,
         matrix: Matrix,
     ) {
         let [transforms, clips] = [self.transforms.len(), self.clips.len()].map(|n| n as u32);
         let groups = self.groups.len() as u32;
-        self.adopt(std::mem::take(&mut inner.swatches), &mut inner.runs);
+        self.adopt(std::mem::take(&mut inner.swatches), &mut inner.items);
         self.transforms.push(Transform {
             parent: transform,
             matrix,
@@ -118,15 +111,13 @@ impl List {
             ..of
         });
         self.groups.extend(all);
-        let all = inner.runs.into_iter().map(|of| Run {
-            place: Place {
-                transform: within(of.place.transform, transforms),
-                clip: within(of.place.clip, clips),
-                group: grouped(of.place.group),
-            },
+        let all = inner.items.into_iter().map(|of| Item {
+            transform: within(of.transform, transforms),
+            clip: within(of.clip, clips),
+            group: grouped(of.group),
             ..of
         });
-        self.runs.extend(all);
+        self.items.extend(all);
     }
 }
 
@@ -230,6 +221,9 @@ pub fn pen_scale(matrix: &Matrix) -> f32 {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
+    pub transform: Node,
+    pub clip: Node,
+    pub group: Node,
     pub shape: Shape,
     pub paint: Paint,
     pub mode: Mode,
@@ -253,6 +247,8 @@ pub enum Paint {
     Pattern(Box<Pattern>),
     /// So much of it as the item's shape leaves.
     Shadow(Box<Shadow>),
+    /// White, where another picture is to be seen that this number names: by the alpha that comes of it.
+    Place(u32),
 }
 
 /// A paint that needs no picture made ahead.
@@ -278,11 +274,12 @@ pub struct Picture<L> {
     album: Arc<Album>,
     /// What each clip leaves of a square, by the square's origin.
     regions: Mutex<Regions>,
-    made: Mutex<Items>,
+    /// What is made once for an item, by the item.
+    made: Mutex<HashMap<usize, Arc<Mutex<Option<Again>>>>>,
     is_swatch: bool,
     /// Those of the list's swatches that were drawn.
     drawn: Drawn,
-    /// The rectangle around each run, or none where all of the picture may be in it.
+    /// The rectangle around each item, or none where all of the picture may be in it.
     bounds: Vec<Option<Rect>>,
     /// That around what each group shows at most, by which it is none of a tile beside that.
     extents: Vec<Option<Rect>>,
@@ -298,7 +295,7 @@ struct Behind {
     matrix: Matrix,
     /// The whole pixels around its shape that are in the picture.
     bounds: Area,
-    /// The first run of the group.
+    /// The first item of the group.
     first: usize,
 }
 
@@ -308,9 +305,6 @@ enum Again {
     Pixels([i32; 2], Arc<Pixels>),
     Shadow([f32; 6], Arc<shadow::Made>),
 }
-
-/// What is made once for an item, by its run and its place there.
-type Items = HashMap<[usize; 2], Arc<Mutex<Option<Again>>>>;
 
 /// Each is made by the first thread that asks for it, and the others wait.
 type Regions = HashMap<([i32; 2], u32), Arc<OnceLock<Arc<Region>>>>;
@@ -361,7 +355,7 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// What each group's picture begins as, or nothing where no group has a backdrop.
     fn behind_all(list: &List, area: Area) -> Vec<Option<Behind>> {
-        let first = list.first_runs();
+        let first = list.first_items();
         let made = |(number, group): (usize, &Group)| {
             let own = group.backdrop.as_ref()?;
             let matrix = list.matrix(own.filters.transform);
@@ -380,23 +374,23 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     pub fn draw(&self, tile: &mut Tile) {
-        self.draw_runs(0..self.bounds.len(), tile);
+        self.draw_items(0..self.bounds.len(), tile);
     }
 
-    /// Draws no runs but these, on a tile that has the area of `drawn_for`.
-    pub fn draw_runs(&self, runs: Range<usize>, tile: &mut Tile) {
-        self.draw_parts(runs, tile, false);
+    /// Draws no items but these, on a tile that has the area of `drawn_for`.
+    pub fn draw_items(&self, items: Range<usize>, tile: &mut Tile) {
+        self.draw_parts(items, tile, false);
     }
 
     /// Draws how much of its backdrop a group shows, by its alpha.
-    pub fn draw_cover(&self, runs: Range<usize>, tile: &mut Tile) {
-        self.draw_parts(runs, tile, true);
+    pub fn draw_cover(&self, items: Range<usize>, tile: &mut Tile) {
+        self.draw_parts(items, tile, true);
     }
 
-    /// Whether something below is seen through filters among these runs.
-    pub fn has_backdrop(&self, runs: &Range<usize>) -> bool {
+    /// Whether something below is seen through filters among these items.
+    pub fn has_backdrop(&self, items: &Range<usize>) -> bool {
         let mut all = self.backdrops.iter().flatten();
-        all.any(|of| runs.contains(&of.first))
+        all.any(|of| items.contains(&of.first))
     }
 
     /// The whole pixels around the backdrop of a group.
@@ -423,12 +417,12 @@ impl<L: Deref<Target = List>> Picture<L> {
         self.backdrops.get(group as usize)?.as_ref()
     }
 
-    /// Which area has to be drawn for a part of the picture to be right, since a backdrop among the runs has something of what is beside
+    /// Which area has to be drawn for a part of the picture to be right, since a backdrop among the items has something of what is beside
     /// that in it.
-    pub fn drawn_for(&self, runs: &Range<usize>, area: Area) -> Area {
+    pub fn drawn_for(&self, items: &Range<usize>, area: Area) -> Area {
         let all = self.backdrops.iter().enumerate().rev();
         let all = all.filter_map(|(at, of)| Some((at, of.as_ref()?)));
-        let all = all.filter(|(_, of)| runs.contains(&of.first));
+        let all = all.filter(|(_, of)| items.contains(&of.first));
         all.fold(area, |area, (at, of)| {
             let own = self.needed(Some(at as u32), area);
             match of.made.needs_below(own, of.bounds) {
@@ -440,31 +434,20 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// Residual. Not covered: a backdrop on both sides of a line between two squares, each of which is drawn by itself. The next diff builds:
     /// the squares of an area drawn item by item. Absence shows as: an edge in what is blurred each 16384 pixels.
-    fn draw_parts(&self, runs: Range<usize>, tile: &mut Tile, is_cover: bool) {
+    fn draw_parts(&self, items: Range<usize>, tile: &mut Tile, is_cover: bool) {
         for square in squares(self.area, tile.area) {
-            self.draw_square(runs.clone(), square, tile, (is_cover, Vec::new()));
+            self.draw_square(items.clone(), square, tile, (is_cover, Vec::new()));
         }
     }
 
-    /// Whether any of these runs may show in the area.
-    pub fn is_near(&self, runs: Range<usize>, area: Area) -> bool {
+    /// Whether any of these items may show in the area.
+    pub fn is_near(&self, items: Range<usize>, area: Area) -> bool {
         let is_in = |at: usize| {
-            let Run { place, part } = &self.list.runs[at];
-            let own = OnceCell::new();
-            let is_near =
-                |bounds| is_near(bounds, *own.get_or_init(|| self.needed(place.group, area)));
-            let matrix = OnceCell::new();
-            let bounds = |item| {
-                part.bounds(
-                    item,
-                    matrix.get_or_init(|| self.list.matrix(place.transform)),
-                )
-            };
-            self.bounds[at].is_none_or(is_near)
-                && (0..part.len()).any(|item| bounds(item).is_none_or(is_near))
-                || self.fills(place.group, area)
+            let group = self.list.items[at].group;
+            let is_near = |bounds| is_near(bounds, self.needed(group, area));
+            self.bounds[at].is_none_or(is_near) || self.fills(group, area)
         };
-        runs.into_iter().any(is_in)
+        items.into_iter().any(is_in)
     }
 
     /// Whether a group, or one that it is in, shows nothing in an area and changes nothing there.
@@ -515,7 +498,6 @@ impl<L: Deref<Target = List>> Picture<L> {
         let mut near = (None, tile_area);
         let mut layers = Layers {
             groups: &self.list.groups,
-            extents: &self.extents,
             filters: &self.filters,
             backdrops: &self.backdrops,
             is_cover,
@@ -526,29 +508,24 @@ impl<L: Deref<Target = List>> Picture<L> {
         };
         let mut beside = (None, false);
         for number in numbers {
-            let Run { place, part } = &self.list.runs[number];
-            let Place {
-                transform,
-                clip,
-                group,
-            } = *place;
-            if beside.0 != group {
-                beside = (group, self.is_beside(group, tile_area));
+            let (item, bounds) = (&self.list.items[number], self.bounds[number]);
+            if beside.0 != item.group {
+                beside = (item.group, self.is_beside(item.group, tile_area));
             }
             if beside.1 {
                 continue;
             }
-            if self.list.reaches_outside(group) || self.fills(group, tile_area) {
-                layers.of(group);
+            if self.list.reaches_outside(item.group) || self.fills(item.group, tile_area) {
+                layers.of(item.group);
             }
-            if near.0 != group {
-                near = (group, self.needed(group, tile_area));
+            if near.0 != item.group {
+                near = (item.group, self.needed(item.group, tile_area));
             }
-            if self.bounds[number].is_some_and(|bounds| !is_near(bounds, near.1)) {
+            if bounds.is_some_and(|bounds| !is_near(bounds, near.1)) {
                 continue;
             }
-            let mut region = region(clip);
-            if let (None, Some(clip)) = (clip, self.list.clip_of(group)) {
+            let mut region = region(item.clip);
+            if let (None, Some(clip)) = (item.clip, self.list.clip_of(item.group)) {
                 // A layer is as large as what its clip leaves, and shapes on it are cut to that.
                 let area = self.region(Some(clip), area.shifted(-x, -y), origin).area;
                 region = Arc::new(Region { area, mask: None });
@@ -556,97 +533,88 @@ impl<L: Deref<Target = List>> Picture<L> {
             if region.area.meet(near.1.shifted(-x, -y)).is_empty() {
                 continue;
             }
-            let on_page = self.list.matrix(transform);
-            let matrix = shift.after(&on_page);
-            for (at, item) in part.iter().enumerate() {
-                if part
-                    .bounds(at, &on_page)
-                    .is_some_and(|own| !is_near(own, near.1))
-                {
-                    continue;
+            let matrix = shift.after(&self.list.matrix(item.transform));
+            let (again, cast, pattern);
+            let mut held = Held::default();
+            let ink = match &item.paint {
+                Paint::Repeated(of) => {
+                    let (size, by) = of.scale(&matrix);
+                    let pixels = self.repeated(number, of, size, by);
+                    let Some(drawn) = of.made(&matrix, pixels, by) else {
+                        continue;
+                    };
+                    again = drawn;
+                    Some(Ink::Repeated(&again))
                 }
-                let (again, cast, pattern);
-                let mut held = Held::default();
-                let ink = match &item.paint {
-                    Paint::Repeated(of) => {
-                        let (size, by) = of.scale(&matrix);
-                        let pixels = self.repeated([number, at], of, size, by);
-                        let Some(drawn) = of.made(&matrix, pixels, by) else {
-                            continue;
-                        };
-                        again = drawn;
-                        Some(Ink::Repeated(&again))
-                    }
-                    Paint::Shadow(of) => {
-                        cast = self.shadow([number, at], of, &matrix, area.shifted(-x, -y));
-                        Some(Ink::Shadow(&cast))
-                    }
-                    Paint::Color(color) => {
-                        held.ink((&item.shape, Plain::Color(*color)), &matrix, &self.album)
-                    }
-                    Paint::Text(color) => {
-                        held.ink((&item.shape, Plain::Text(*color)), &matrix, &self.album)
-                    }
-                    Paint::Gradient(of, alpha) => held.ink(
-                        (&item.shape, Plain::Gradient(of, *alpha)),
-                        &matrix,
-                        &self.album,
-                    ),
-                    Paint::Image(of) => {
-                        held.ink((&item.shape, Plain::Image(of)), &matrix, &self.album)
-                    }
-                    Paint::Tiled(of) => {
-                        held.ink((&item.shape, Plain::Tiled(of)), &matrix, &self.album)
-                    }
-                    Paint::Pattern(of) => {
-                        let (alpha, ready) = (of.alpha, (&self.drawn, &self.album));
-                        let Some(of) = pattern::tiled(of, &matrix, &self.list, ready) else {
-                            continue;
-                        };
-                        pattern = of;
-                        let ink = Plain::Pattern(&pattern, alpha);
-                        held.ink((&item.shape, ink), &matrix, &self.album)
-                    }
-                };
-                let Some(ink) = ink else {
-                    continue;
-                };
-                let tile = layers.of(group);
-                let exact = match item.paint {
-                    Paint::Color([r, g, b, a]) => {
-                        let [r, g, b, a] =
-                            [r, g, b, faint(&item.shape, &matrix, a)].map(|v| f32::from(v) / 255.0);
-                        [r * a, g * a, b * a, a]
-                    }
-                    _ => [0.0; 4],
-                };
-                let mut painter = Painter {
-                    tile,
-                    ink,
-                    origin,
-                    mode: item.mode,
-                    exact,
-                    has_stages: self.is_swatch,
-                };
-                let mut masked;
-                let sink: &mut dyn Sink = match &region.mask {
-                    None => &mut painter,
-                    Some(mask) => {
-                        let sink = &mut painter;
-                        masked = Masked { mask, sink };
-                        &mut masked
-                    }
-                };
-                match item.paint {
-                    // A glyph is a mask by itself, before it is cut.
-                    Paint::Text(color) => {
-                        let sink = &mut Toned::new(color, sink);
-                        draw_shape(&item.shape, &matrix, region.area, false, sink);
-                    }
-                    _ => {
-                        let sums = region.mask.is_some();
-                        draw_shape(&item.shape, &matrix, region.area, sums, sink);
-                    }
+                Paint::Shadow(of) => {
+                    cast = self.shadow(number, of, &matrix, area.shifted(-x, -y));
+                    Some(Ink::Shadow(&cast))
+                }
+                Paint::Color(color) => {
+                    held.ink((&item.shape, Plain::Color(*color)), &matrix, &self.album)
+                }
+                Paint::Place(_) => {
+                    held.ink((&item.shape, Plain::Color([255; 4])), &matrix, &self.album)
+                }
+                Paint::Text(color) => {
+                    held.ink((&item.shape, Plain::Text(*color)), &matrix, &self.album)
+                }
+                Paint::Gradient(of, alpha) => held.ink(
+                    (&item.shape, Plain::Gradient(of, *alpha)),
+                    &matrix,
+                    &self.album,
+                ),
+                Paint::Image(of) => held.ink((&item.shape, Plain::Image(of)), &matrix, &self.album),
+                Paint::Tiled(of) => held.ink((&item.shape, Plain::Tiled(of)), &matrix, &self.album),
+                Paint::Pattern(of) => {
+                    let (alpha, ready) = (of.alpha, (&self.drawn, &self.album));
+                    let Some(of) = pattern::tiled(of, &matrix, &self.list, ready) else {
+                        continue;
+                    };
+                    pattern = of;
+                    let ink = Plain::Pattern(&pattern, alpha);
+                    held.ink((&item.shape, ink), &matrix, &self.album)
+                }
+            };
+            let Some(ink) = ink else {
+                continue;
+            };
+            let tile = layers.of(item.group);
+            let exact = match item.paint {
+                Paint::Color([r, g, b, a]) => {
+                    let [r, g, b, a] =
+                        [r, g, b, faint(&item.shape, &matrix, a)].map(|v| f32::from(v) / 255.0);
+                    [r * a, g * a, b * a, a]
+                }
+                Paint::Place(_) => [1.0; 4],
+                _ => [0.0; 4],
+            };
+            let mut painter = Painter {
+                tile,
+                ink,
+                origin,
+                mode: item.mode,
+                exact,
+                has_stages: self.is_swatch,
+            };
+            let mut masked;
+            let sink: &mut dyn Sink = match &region.mask {
+                None => &mut painter,
+                Some(mask) => {
+                    let sink = &mut painter;
+                    masked = Masked { mask, sink };
+                    &mut masked
+                }
+            };
+            match item.paint {
+                // A glyph is a mask by itself, before it is cut.
+                Paint::Text(color) => {
+                    let sink = &mut Toned::new(color, sink);
+                    draw_shape(&item.shape, &matrix, region.area, false, sink);
+                }
+                _ => {
+                    let sums = region.mask.is_some();
+                    draw_shape(&item.shape, &matrix, region.area, sums, sink);
                 }
             }
         }
@@ -654,7 +622,7 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     /// What was made for an item, if it was, for one thread at a time.
-    fn again<T>(&self, item: [usize; 2], with: impl FnOnce(&mut Option<Again>) -> T) -> T {
+    fn again<T>(&self, item: usize, with: impl FnOnce(&mut Option<Again>) -> T) -> T {
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         let own = made.entry(item).or_default().clone();
         drop(made);
@@ -662,13 +630,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         with(&mut own)
     }
 
-    fn shadow(
-        &self,
-        item: [usize; 2],
-        of: &Shadow,
-        matrix: &Matrix,
-        seen: Area,
-    ) -> Arc<shadow::Made> {
+    fn shadow(&self, item: usize, of: &Shadow, matrix: &Matrix, seen: Area) -> Arc<shadow::Made> {
         let place = [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
         self.again(item, |own| {
             if let Some(Again::Shadow(known, made)) = own
@@ -683,13 +645,7 @@ impl<L: Deref<Target = List>> Picture<L> {
     }
 
     /// The pixels of one of a picture that is repeated.
-    fn repeated(
-        &self,
-        item: [usize; 2],
-        of: &Repeated,
-        size: [i32; 2],
-        by: [f32; 2],
-    ) -> Arc<Pixels> {
+    fn repeated(&self, item: usize, of: &Repeated, size: [i32; 2], by: [f32; 2]) -> Arc<Pixels> {
         self.again(item, |own| {
             if let Some(Again::Pixels(known, pixels)) = own
                 && *known == size
@@ -749,11 +705,11 @@ impl List {
         std::iter::successors(group, |at| self.groups[*at as usize].parent)
     }
 
-    /// The first run of each group, or of one in it.
-    fn first_runs(&self) -> Vec<Option<usize>> {
+    /// The first item of each group, or of one in it.
+    fn first_items(&self) -> Vec<Option<usize>> {
         let mut first = vec![None; self.groups.len()];
-        for (number, run) in self.runs.iter().enumerate() {
-            let mut group = run.place.group;
+        for (number, item) in self.items.iter().enumerate() {
+            let mut group = item.group;
             while let Some(at) = group.filter(|at| first[*at as usize].is_none()) {
                 first[at as usize] = Some(number);
                 group = self.groups[at as usize].parent;
@@ -762,7 +718,7 @@ impl List {
         first
     }
 
-    /// The rectangle around what each group shows, by those around its runs. None where it is not known, or changes what is beside it. A
+    /// The rectangle around what each group shows, by those around its items. None where it is not known, or changes what is beside it. A
     /// group in it that is a mask only takes from it.
     fn extents(&self, bounds: &[Option<Rect>]) -> Vec<Option<Rect>> {
         let is_known = |of: &Group| {
@@ -773,8 +729,8 @@ impl List {
         for of in &self.groups {
             all.push(is_known(of).then(Rect::default));
         }
-        for (run, bounds) in self.runs.iter().zip(bounds) {
-            for at in self.chain(run.place.group) {
+        for (item, bounds) in self.items.iter().zip(bounds) {
+            for at in self.chain(item.group) {
                 let at = at as usize;
                 if self.groups[at].mode.reaches_outside() {
                     break;
@@ -826,22 +782,10 @@ impl List {
     }
 }
 
-/// More than Skia moves an edge, and than the numbers of a page of a million pixels lose.
-const ROUND: f32 = 2.0;
-
-/// The pixels that something within a rectangle may show in, for which its edges are rounded.
-fn near_to(bounds: Rect) -> Area {
-    let of = Rect::new(
-        bounds.left - ROUND,
-        bounds.top - ROUND,
-        bounds.right + ROUND,
-        bounds.bottom + ROUND,
-    );
-    of.outside()
-}
-
-/// Whether anything within a rectangle may show in an area.
+/// Whether anything within a rectangle may show in an area, for which its edges are rounded.
 fn is_near(bounds: Rect, area: Area) -> bool {
+    /// More than Skia moves an edge, and than the numbers of a page of a million pixels lose.
+    const ROUND: f32 = 2.0;
     bounds.right >= area.left as f32 - ROUND
         && bounds.bottom >= area.top as f32 - ROUND
         && bounds.left <= area.right as f32 + ROUND
@@ -851,7 +795,6 @@ fn is_near(bounds: Rect, area: Area) -> bool {
 /// The groups that are being drawn, each on a tile of its own.
 struct Layers<'l, 't> {
     groups: &'l [Group],
-    extents: &'l [Option<Rect>],
     filters: &'l [Option<filter::Made>],
     backdrops: &'l [Option<Behind>],
     /// A backdrop is white, whatever is below it.
@@ -913,14 +856,10 @@ impl Layers<'_, '_> {
         for of in &chain[same..] {
             let below = self.open.last().map_or(&*self.tile, |(_, tile)| tile);
             let filter = self.filters.get(*of as usize).and_then(Option::as_ref);
-            // Nothing of it is beside what it shows.
-            let own = self.extents[*of as usize].map(|own| near_to(own).meet(below.area));
-            let own = own.unwrap_or(below.area);
             let mut layer = match (filter, self.groups[*of as usize].begins_below) {
                 (Some(filter), _) => Tile::new(filter.needs(below.area)),
-                (None, true) if own == below.area => below.clone(),
-                (None, true) => below.piece(own),
-                (None, false) => Tile::new(own),
+                (None, true) => below.clone(),
+                (None, false) => Tile::new(below.area),
             };
             let behind = self.backdrops.get(*of as usize).and_then(Option::as_ref);
             if let (Some(behind), Some(own)) = (behind, &self.groups[*of as usize].backdrop) {
@@ -973,13 +912,11 @@ impl Layers<'_, '_> {
                 exact: [0.0; 4],
                 has_stages: false,
             };
-            let [x, y] = self.origin;
-            let area = region.area.meet(layer.area.shifted(-x, -y));
             match &region.mask {
-                None => painter.block(area, 255),
+                None => painter.block(region.area, 255),
                 Some(mask) => {
                     let sink = &mut painter;
-                    Masked { mask, sink }.block(area, 255);
+                    Masked { mask, sink }.block(region.area, 255);
                 }
             }
         }

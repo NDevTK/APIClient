@@ -7,7 +7,7 @@ use raster::list::Picture;
 use raster::path::{Area, Rect};
 use raster::{Pixel, Tile};
 use renderer_base::Work;
-use renderer_paint::{Page, Painter, Parts};
+use renderer_paint::{Page, Painter};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::task::Poll;
@@ -36,7 +36,6 @@ pub fn draw(
             body: page.body,
             caret: None,
             image: &|_, _| None,
-            pictured: 0,
             pictures: &|_| None,
             look: &|_| None,
             moves: &|_| None,
@@ -44,24 +43,13 @@ pub fn draw(
             canvases: &HashMap::new(),
             around: None,
         };
-        let mut parts = Parts::default();
-        let mut paint = || {
-            let mut painter = Painter::new(page);
-            loop {
-                let work = &mut Work::new(piece);
-                let step = machine.with(|faces| painter.step(page, &mut parts, faces, work));
-                if let Poll::Ready(done) = step {
-                    parts.turn();
-                    return done;
-                }
+        let mut painter = Painter::new(page);
+        let painted = loop {
+            let step = machine.with(|faces| painter.step(page, faces, &mut Work::new(piece)));
+            if let Poll::Ready(done) = step {
+                break done;
             }
         };
-        // The second one is made of the parts of the first.
-        let (first, painted) = (paint(), paint());
-        assert!(
-            first.list == painted.list && first.gaps == painted.gaps,
-            "nothing changed"
-        );
         let area = Area {
             left: 0,
             top: 0,

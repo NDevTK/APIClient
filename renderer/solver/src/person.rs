@@ -5,8 +5,9 @@
 use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
+use renderer_heap::Value;
 use renderer_page::others::From;
-use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Window};
+use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Visit, Window};
 use std::collections::VecDeque;
 
 /// Where a message comes from: `others::From` with its text.
@@ -16,19 +17,35 @@ pub enum Sender {
     Port(u32),
 }
 
-/// What the person does.
-#[derive(Clone, PartialEq, Debug)]
+/// What another document of the page finds, which who runs it has.
+pub trait Finds {
+    fn visit(&self, run: &mut dyn FnMut(&Visit<'_>));
+}
+
+/// What the person does, and what of the page's other renderers this one hears of.
 pub enum Input {
-    /// The page's window has these sizes now.
-    Window(Window),
-    Pointer(Pointer),
+    /// See `Pages::joins`.
+    Joins {
+        window: u32,
+        number: u32,
+        finds: Box<dyn Finds>,
+    },
+    /// The next piece of the text of a document of this number, or none behind the last: see `Pages::feed`.
+    Reads {
+        number: u32,
+        text: Option<String>,
+    },
+    Pointer(u32, Pointer),
     Key(Typed),
     /// So many entries on in the session history.
     Goes(i32),
     /// What `Changed` has of the same names, with their texts and bytes.
     Windows(Became),
     PostsTaken(u32),
+    Window(u32, Window),
+    Retires(u32),
     Moves {
+        window: u32,
         address: String,
         replaces: bool,
     },
@@ -49,6 +66,10 @@ pub enum Input {
     Tabs {
         window: u32,
         is_on: bool,
+    },
+    Holds {
+        window: u32,
+        is_held: bool,
     },
     Turns {
         window: u32,
@@ -78,11 +99,12 @@ pub struct Typed {
 impl Input {
     /// Takes a move of the pointer into the one before it, which the page has not come to: Pointer Events §10 "coalesced events".
     fn goes_on_with(&mut self, next: &Input) -> bool {
-        let (Input::Pointer(own), Input::Pointer(next)) = (self, next) else {
+        let (Input::Pointer(window, own), Input::Pointer(of, next)) = (self, next) else {
             return false;
         };
         let is_move = |of: &Pointer| of.act == Act::Move;
         let is_one = is_move(own) && is_move(next) && own.buttons == next.buttons;
+        let is_one = is_one && window == of;
         if !is_one || own.keys != next.keys {
             return false;
         }
@@ -91,11 +113,12 @@ impl Input {
         true
     }
 
-    /// What of the page's window or its person changes, or how far it goes on in the session history.
-    fn changes(&self) -> Result<Changed<'_>, i32> {
-        Ok(match self {
-            Input::Window(window) => Changed::Window(*window),
-            Input::Pointer(pointer) => Changed::Pointer(*pointer),
+    /// What changes outside of the page.
+    fn changes(&self) -> Changed<'_> {
+        match self {
+            Input::Window(window, sizes) => Changed::Window(*window, *sizes),
+            Input::Retires(window) => Changed::Retires(*window),
+            Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
                 is_down: of.is_down,
                 key: &of.key,
@@ -112,7 +135,12 @@ impl Input {
                 window: *window,
                 number: *number,
             },
-            Input::Moves { address, replaces } => Changed::Moves {
+            Input::Moves {
+                window,
+                address,
+                replaces,
+            } => Changed::Moves {
+                window: *window,
                 address,
                 replaces: *replaces,
             },
@@ -134,13 +162,19 @@ impl Input {
                 window: *window,
                 is_on: *is_on,
             },
+            Input::Holds { window, is_held } => Changed::Holds {
+                window: *window,
+                is_held: *is_held,
+            },
             Input::Turns { window, delta } => Changed::Turns {
                 window: *window,
                 delta: *delta,
             },
             Input::Touched => Changed::Touched,
-            Input::Goes(delta) => return Err(*delta),
-        })
+            Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } => {
+                unreachable!("the page does something with it")
+            }
+        }
     }
 }
 
@@ -231,9 +265,31 @@ impl Explorer<'_> {
                 let person = self.person.as_mut().expect("just seen");
                 let (_, input) = person.inputs.pop_front().expect("one was looked at");
                 self.pages.pass(&mut self.world, at - now);
-                match input.changes() {
-                    Ok(changed) => self.pages.changed(&mut self.world, &changed),
-                    Err(delta) => self.pages.go(&mut self.world, delta),
+                let world = &mut self.world;
+                match input {
+                    Input::Goes(delta) => self.pages.go(world, delta),
+                    Input::Joins {
+                        window,
+                        number,
+                        finds,
+                    } => {
+                        finds.visit(&mut |visit| {
+                            self.pages.joins(world, [window, number], visit);
+                        });
+                        self.drops_gone();
+                        self.pictures.iter_mut().for_each(|of| of.begins(number));
+                    }
+                    Input::Reads { number, text } => {
+                        let text = text.map(|text| Value::name(self.store.name(&text).0));
+                        self.pages.feed(world, number, text);
+                    }
+                    input => {
+                        let retires = matches!(input, Input::Retires(_));
+                        self.pages.changed(world, &input.changes());
+                        if retires {
+                            self.drops_gone();
+                        }
+                    }
                 }
             }
         }

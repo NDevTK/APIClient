@@ -20,7 +20,7 @@ use renderer_js::text;
 use renderer_svg::length::measured;
 use renderer_web::state::States;
 use renderer_web::visit::{Visit, Window};
-use renderer_web::{boxes, platform, window};
+use renderer_web::{boxes, frames, platform, window};
 use renderer_xml::{Parser, Rest};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
@@ -246,7 +246,7 @@ impl Drawings {
         let mut painting = Painting::default();
         loop {
             let work = &mut Work::new(u32::MAX);
-            if let Poll::Ready(done) = pages.paint(world, &mut painting, &self.faces, work) {
+            if let Poll::Ready(done) = pages.paint(world, 0, &mut painting, &self.faces, work) {
                 return done.map(|picture| picture.painted.list);
             }
         }
@@ -397,7 +397,8 @@ impl Pages<'_> {
             is_plain: true,
             ..Visit::of(&[])
         };
-        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, &visit);
-        self.stands(world, path, document);
+        renderer_web::open(&mut self.interpreter, &mut world.mem, &visit);
+        let top = frames::top(&self.interpreter, &world.mem);
+        self.stands(world, path, top);
     }
 }

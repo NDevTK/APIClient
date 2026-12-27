@@ -132,8 +132,6 @@ pub struct Walk {
     open: Vec<Level>,
     /// The box of the `svg`; none for what a mask shows.
     of: Option<Unit>,
-    /// Whether it is a part of the page: see `parts`.
-    pub is_part: bool,
 }
 
 struct Level {
@@ -226,11 +224,7 @@ impl Walk {
             rest: None,
         }];
         let of = Some(of);
-        Some(Walk {
-            open,
-            of,
-            is_part: true,
-        })
+        Some(Walk { open, of })
     }
 
     /// Of the element that masks the box of another one, in the group of that mask.
@@ -262,11 +256,7 @@ impl Walk {
             is_light: by.is_light || by.is_own && is_light(tree, of),
         };
         let open = vec![mask.shapes(tree, canvas)];
-        Some(Walk {
-            open,
-            of: None,
-            is_part: false,
-        })
+        Some(Walk { open, of: None })
     }
 
     /// Paints the next element. Whether there is another.

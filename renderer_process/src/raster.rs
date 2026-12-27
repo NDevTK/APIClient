@@ -7,14 +7,15 @@ use crate::images::Files;
 use crate::layers::{Layer, Layers, Moving, area, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Frame, Ground, HOLDS, Layer as LayerOf, Number, Scroller, Step, TILE,
-    TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
+    Area, Backdrop, Cut, Embed, Frame, Ground, HOLDS, Layer as LayerOf, Number, Scroller, Step,
+    TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
 };
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::filter::Filter;
 use raster::image::Album;
-use raster::list::{Below, List as Items, Picture, Transform, all_bounds};
+use raster::list::{Below, List as Items, Picture, Shape, Transform, all_bounds};
 use raster::matrix::Matrix;
 use raster::path::{Area as Part, Path, Rect};
 use raster::scroll_bar::Colors;
@@ -22,7 +23,7 @@ use raster::{Pixel, Tile};
 use renderer_dom::Node;
 use renderer_heap::Ref;
 use renderer_solver::{Further, Picture as Page, ScrollArea, Shown as New};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -34,8 +35,10 @@ const WAITING: usize = 8;
 pub enum Told {
     /// The document looks so at this moment of its own clock, in milliseconds.
     Looks(Document, u32, New),
-    /// The window shows this frame of it, and is to have this part.
+    /// The window shows this frame of it, and is to have this part, or nothing of it until it asks again.
     Shown(Document, u32, Wanted),
+    /// The frame that showed it shows it no more, and nothing of it is seen.
+    Gone(Document),
 }
 
 /// Hears that the window takes another picture of a document, or no more until it is told that it does.
@@ -50,8 +53,6 @@ struct Drawing {
     /// What is drawn now, and the place of each of its tiles that are, or none where a layer has nothing there.
     now: Option<Arc<Now>>,
     tiles: BTreeMap<At, Option<u32>>,
-    /// Where a tile that is not drawn yet is as it was in a picture before, and the part of it that is another since: each is wanted.
-    before: BTreeMap<At, Before>,
     /// The last frame's number, and those from the one that is shown on with the places that each has.
     last: u32,
     frames: VecDeque<(u32, Vec<u32>)>,
@@ -86,6 +87,10 @@ struct Now {
     /// How far each of the layers' boxes is scrolled, and how much of each layer is seen.
     at_of: Vec<[f32; 2]>,
     opacities: Vec<f32>,
+    /// Of each layer that shows another picture where that is.
+    embeds: Vec<Option<Embed>>,
+    /// Whether it is the picture of a document in a frame, below which another picture is.
+    is_within: bool,
     list: Arc<Items>,
     picture: Arc<Picture<Arc<Items>>>,
     below: Option<Kept>,
@@ -107,7 +112,7 @@ impl Kept {
     /// Of the last group in a layer that has its backdrop there.
     fn of(layers: &Layers, picture: &Picture<Arc<Items>>) -> Option<Kept> {
         let groups = (0..).zip(&layers.all).filter_map(|(layer, of)| {
-            let group = picture.last_backdrop(&of.runs)?;
+            let group = picture.last_backdrop(&of.items)?;
             of.backdrop.is_none().then_some((layer, group))
         });
         let (layer, group) = groups.last()?;
@@ -134,13 +139,6 @@ struct Art {
     files: Arc<Files>,
 }
 
-/// The place of a tile of a picture before, and the part of the picture outside of which it is still so.
-#[derive(Clone, Copy)]
-struct Before {
-    place: u32,
-    part: Part,
-}
-
 /// Tiles that are drawn together, each with its area in the picture and its place in the memory.
 type Piece = Vec<(At, Part, u32)>;
 
@@ -148,14 +146,6 @@ type Piece = Vec<(At, Part, u32)>;
 fn scrolled_at(of: &ScrollArea, by: &Matrix) -> [f32; 2] {
     [-by.e - of.first[0], -by.f - of.first[1]]
 }
-
-/// All of any tile.
-const EVERYWHERE: Part = Part {
-    left: i32::MIN,
-    top: i32::MIN,
-    right: i32::MAX,
-    bottom: i32::MAX,
-};
 
 /// A number of pixels as the raster counts them.
 fn whole(side: u32) -> i32 {
@@ -194,6 +184,7 @@ impl Now {
             areas,
             moving,
             stuck,
+            is_within,
             ..
         } = *page;
         let ground = painted.ground.map_or(0x00FF_FFFF, packed);
@@ -220,6 +211,10 @@ impl Now {
         };
         let bounds = all_bounds(&list);
         let layers = layers(&mut list, of, &bounds, |_, group| {
+            // The window has not what is below it by itself.
+            if is_within {
+                return u64::MAX;
+            }
             let picture = whole_one.as_ref().expect("a group has a backdrop");
             picture.backdrop_cost(group, seen)
         });
@@ -246,8 +241,11 @@ impl Now {
         let picture = Picture::with_images(list.clone(), all(most), art.album.clone());
         let picture = Arc::new(picture);
         let below = Kept::of(&layers, &picture);
+        let embeds = embeds(&list, &layers, scrolled);
         Now {
             at,
+            embeds,
+            is_within,
             size,
             window,
             scrolled,
@@ -305,8 +303,10 @@ impl Now {
             }
         };
         let below = Kept::of(&self.layers, &picture);
+        let embeds = embeds(&list, &self.layers, further.scrolled);
         Now {
             at,
+            embeds,
             scrolled: further.scrolled,
             wheels: further.wheels,
             holds: self.holds.clone(),
@@ -369,8 +369,10 @@ impl Now {
         if own.layer != of.layer || self.corner(layer) != old.corner(before) {
             return;
         }
-        let before = (&*old.picture, of.group, &before.runs);
-        let changes = self.picture.changes_below((own.group, &layer.runs), before);
+        let before = (&*old.picture, of.group, &before.items);
+        let changes = self
+            .picture
+            .changes_below((own.group, &layer.items), before);
         let Some(changes) = changes else {
             return;
         };
@@ -383,26 +385,21 @@ impl Now {
             .extend(tiles.into_iter().filter(|(at, _)| is_same(at)));
     }
 
-    /// What of each tile of the picture before is another in this one, or none where nothing is.
-    fn changed<'a>(&'a self, old: &'a Now) -> impl Fn(At) -> Option<Part> + 'a {
+    /// Whether each tile of the picture before is one of this, too.
+    fn keeps<'a>(&'a self, old: &'a Now) -> impl Fn(At) -> bool + 'a {
         let layers = self.layers.all.iter().zip(&old.layers.all);
         let changes: Vec<_> = layers
             .map(|(layer, before)| {
                 let is_one = layer.backdrop == before.backdrop
                     && self.ground(layer) == old.ground(before)
                     && self.corner(layer) == old.corner(before);
-                let before = (&*old.picture, &before.runs);
-                is_one.then(|| self.picture.changes(&layer.runs, before))
+                let before = (&*old.picture, &before.items);
+                is_one.then(|| self.picture.changes(&layer.items, before))
             })
             .collect();
         move |at| {
-            // The layer may be none of this one's.
             let changes = changes.get(at[0] as usize).and_then(Option::as_ref);
-            let Some(changes) = changes else {
-                return Some(EVERYWHERE);
-            };
-            self.picture
-                .changed_part(&old.picture, changes, self.area(at))
+            changes.is_some_and(|of| !self.picture.is_changed(&old.picture, of, self.area(at)))
         }
     }
 
@@ -471,11 +468,11 @@ impl Now {
         let mut pieces: Vec<Piece> = Vec::new();
         for of_layer in tiles.chunk_by(|a, b| a[0] == b[0]) {
             let layer = &self.layers.all[of_layer[0][0] as usize];
-            let runs = &layer.runs;
+            let items = &layer.items;
             let is_kept = self.below.as_ref().is_some_and(|below| {
                 below.layer == of_layer[0][0] && of_layer.iter().all(|at| below.has(at))
             });
-            if layer.backdrop.is_some() || is_kept || !self.picture.has_backdrop(runs) {
+            if layer.backdrop.is_some() || is_kept || !self.picture.has_backdrop(items) {
                 pieces.extend(of_layer.iter().map(|at| vec![area(at)]));
                 continue;
             }
@@ -491,21 +488,8 @@ impl Now {
         pieces
     }
 
-    /// Whether a part of one of its tiles can be drawn by itself.
-    fn has_parts(&self, layer: u32) -> bool {
-        let Layer { runs, backdrop, .. } = &self.layers.all[layer as usize];
-        let is_below = self.below.as_ref().is_some_and(|of| of.layer == layer);
-        !is_below && backdrop.is_none() && !self.picture.has_backdrop(runs)
-    }
-
-    /// Draws a piece into the places of its tiles. `before`: of one tile, what it was.
-    fn draw(&self, piece: &Piece, before: Option<Before>, memory: &Region) {
-        if let (Some(Before { place: from, part }), [(at, area, place)]) = (before, &piece[..]) {
-            let mut tile = Tile::new(*area);
-            memory.read(from as usize * TILE_BYTES, &mut tile.pixels);
-            tile.put(&self.drawn(at[0], part).part(part));
-            return memory.write(*place as usize * TILE_BYTES, &tile.pixels);
-        }
+    /// Draws a piece into the places of its tiles.
+    fn draw(&self, piece: &Piece, memory: &Region) {
         if let Some(below) = self.below.as_ref().filter(|of| of.layer == piece[0].0[0]) {
             return self.draw_over(below, piece, memory);
         }
@@ -523,13 +507,13 @@ impl Now {
 
     /// The same where a dialog is on it, from what is kept below that.
     fn draw_over(&self, below: &Kept, piece: &Piece, memory: &Region) {
-        let runs = &self.layers.all[below.layer as usize].runs;
+        let items = &self.layers.all[below.layer as usize].items;
         let known = |at: &At| below.tiles().get(&[at[1], at[2]]).cloned();
         let lacks = piece.iter().filter(|(at, ..)| known(at).is_none());
         let area = lacks.map(|(_, area, _)| *area).reduce(Part::with);
         let made = area.map(|area| {
-            let ground = [if below.layer == 0 { 0xFF } else { 0 }; 4];
-            self.picture.below(below.group, runs, area, ground)
+            let ground = [if self.is_ground(below.layer) { 0xFF } else { 0 }; 4];
+            self.picture.below(below.group, items, area, ground)
         });
         for (at, area, place) in piece {
             let own = known(at).unwrap_or_else(|| {
@@ -541,24 +525,31 @@ impl Now {
                 }
                 own
             });
-            let drawn = self.picture.over(below.group, runs, Below::clone(&own));
+            let drawn = self.picture.over(below.group, items, Below::clone(&own));
             memory.write(*place as usize * TILE_BYTES, &drawn.pixels);
         }
     }
 
+    /// Whether nothing below a layer is seen.
+    fn is_ground(&self, layer: u32) -> bool {
+        layer == 0 && !self.is_within
+    }
+
     /// An area of a layer.
     fn drawn(&self, layer: u32, area: Part) -> Tile {
-        let Layer { runs, backdrop, .. } = self.layers.all[layer as usize].clone();
+        let Layer {
+            items, backdrop, ..
+        } = self.layers.all[layer as usize].clone();
         let mut tile = match backdrop {
-            None => Tile::new(self.picture.drawn_for(&runs, area)),
+            None => Tile::new(self.picture.drawn_for(&items, area)),
             Some(_) => Tile::new(area),
         };
-        if layer == 0 {
+        if self.is_ground(layer) {
             tile.pixels.fill([0xFF; 4]);
         }
         match backdrop {
-            None => self.picture.draw_runs(runs, &mut tile),
-            Some(_) => self.picture.draw_cover(runs, &mut tile),
+            None => self.picture.draw_items(items, &mut tile),
+            Some(_) => self.picture.draw_cover(items, &mut tile),
         }
         tile
     }
@@ -601,10 +592,75 @@ impl Now {
         })
     }
 
+    /// Whether the alpha of a layer's tiles says how much of another picture is seen.
+    fn has_mask(&self, layer: u32) -> bool {
+        let embed = self.embeds[layer as usize].as_ref();
+        embed.is_some_and(|of| of.is_masked)
+    }
+
     /// Whether its tiles are those of the other: one that was scrolled alone.
     fn is_drawn_as(&self, other: &Now) -> bool {
-        self.size == other.size && self.layers == other.layers && self.list == other.list
+        let is_alike = self.size == other.size && self.is_within == other.is_within;
+        is_alike && self.layers == other.layers && self.list == other.list
     }
+}
+
+/// Where the pictures of other renderers are that a picture shows, by its layers: none in a transform that does more than move it.
+fn embeds(list: &Items, layers: &Layers, scrolled: [u32; 2]) -> Vec<Option<Embed>> {
+    let of = |(at, layer): (u32, &Layer)| {
+        let window = Navigable(layer.shows?);
+        let item = &list.items[layer.items.start];
+        let Shape::Rect(area) = &item.shape else {
+            unreachable!("a frame has a box");
+        };
+        let corner = match layers.is_flat && layer.on == Ground::Window {
+            true => scrolled.map(|by| by as f32),
+            false => [0.0; 2],
+        };
+        let moved = |space: Option<u32>| {
+            let by = list.matrix(space);
+            let is_shift = [by.a, by.b, by.c, by.d] == [1.0, 0.0, 0.0, 1.0];
+            is_shift.then(|| [by.e - corner[0], by.f - corner[1]])
+        };
+        let [x, y] = moved(item.transform)?;
+        let whole = |of: Rect, [x, y]: [f32; 2]| {
+            let side = |v: f32| v.round();
+            Rect::new(
+                side(of.left + x),
+                side(of.top + y),
+                side(of.right + x),
+                side(of.bottom + y),
+            )
+        };
+        let place = whole(*area, [x, y]);
+        // What cuts it off along whole pixels the window does by itself.
+        let group = item.group.map(|of| &list.groups[of as usize]);
+        let (mut cut, mut is_masked) = (place, false);
+        for first in [item.clip, group.and_then(|of| of.clip)] {
+            let clips = std::iter::successors(first, |at| list.clips[*at as usize].parent);
+            for clip in clips.map(|at| &list.clips[at as usize]) {
+                let own = match (&clip.shape, moved(clip.transform)) {
+                    (Shape::Rect(of) | Shape::Whole(of), Some(by)) => whole(*of, by),
+                    _ => {
+                        is_masked = true;
+                        continue;
+                    }
+                };
+                cut = cut.meet(own);
+            }
+        }
+        let side = |v: f32| v.max(0.0) as u32;
+        Some(Embed {
+            layer: at,
+            window,
+            at: [place.left, place.top].map(number),
+            width: side(place.right - place.left),
+            height: side(place.bottom - place.top),
+            cut: crate::layers::area(cut),
+            is_masked,
+        })
+    };
+    (0..).zip(&layers.all).map(of).collect()
 }
 
 impl Drawing {
@@ -655,13 +711,11 @@ impl Drawing {
                     art.album.turn();
                     // Those that are let go are free once the frames that have them are gone.
                     match &old {
-                        None => {
-                            self.tiles.clear();
-                            self.before.clear();
-                        }
+                        None => self.tiles.clear(),
                         Some(old) => {
                             new.follows(old);
-                            self.goes_on(&new, old);
+                            let keeps = new.keeps(old);
+                            self.tiles.retain(|at, _| keeps(*at));
                         }
                     }
                 }
@@ -684,6 +738,9 @@ impl Drawing {
             let Some(wants) = &self.wants else {
                 break;
             };
+            if layer.shows.is_some() && !now.has_mask(number) {
+                continue;
+            }
             let own;
             let (seen, all) = match layer.on {
                 Ground::Window => (&window, &window),
@@ -717,8 +774,6 @@ impl Drawing {
             };
             below.tiles().retain(|at, _| is_wanted(at));
         }
-        let is_missing = |at: &At| missing.iter().flatten().any(|own| own == at);
-        self.before.retain(|at, _| is_missing(at));
         // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
         let [seen, others] = missing;
         let missing = if seen.is_empty() { others } else { seen };
@@ -748,10 +803,16 @@ impl Drawing {
             .filter_map(|(number, layer)| now.backdrop(number, layer))
             .collect();
         let layers = now.layers.all.iter().zip(&now.opacities);
-        let layers = layers.map(|(layer, opacity)| LayerOf {
+        let layers = layers.zip(&now.embeds);
+        let layers = layers.map(|((layer, opacity), embed)| LayerOf {
             on: layer.on.clone(),
-            opacity: number(*opacity),
+            // Nothing is seen where it is turned or made larger.
+            opacity: match layer.shows.is_some() && embed.is_none() {
+                true => Number(0.0),
+                false => number(*opacity),
+            },
         });
+        let embeds = now.embeds.iter().flatten().cloned().collect();
         Some(Frame {
             number: self.last,
             at: now.at,
@@ -770,29 +831,8 @@ impl Drawing {
             layers: List::new(layers.collect()).expect("no more than that"),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
             backdrops: List::new(backdrops).expect("no more than there are layers"),
+            embeds: List::new(embeds).expect("no more than there are layers"),
         })
-    }
-
-    /// Lets go of the tiles that are others in the new picture.
-    fn goes_on(&mut self, new: &Now, old: &Now) {
-        let changed = new.changed(old);
-        self.before.retain(|at, before| {
-            if let Some(more) = changed(*at) {
-                before.part = before.part.with(more);
-            }
-            new.layers.all.len() > at[0] as usize
-                && before.part.meet(new.area(*at)) != new.area(*at)
-        });
-        self.tiles.retain(|at, place| {
-            let Some(part) = changed(*at) else {
-                return true;
-            };
-            let has_parts = part != EVERYWHERE && new.has_parts(at[0]);
-            if let Some(place) = place.filter(|_| has_parts && part != new.area(*at)) {
-                self.before.insert(*at, Before { place, part });
-            }
-            false
-        });
     }
 
     /// What the zone is told of a box that scrolls.
@@ -828,17 +868,15 @@ impl Drawing {
         hands: &Hands,
     ) -> bool {
         let mut pieces = now.pieces(missing, hands.count());
-        let mut is_full = false;
         for piece in &mut pieces {
             piece.retain_mut(|(at, area, place)| {
-                let runs = now.layers.all[at[0] as usize].runs.clone();
-                if !now.picture.is_near(runs, *area) {
+                let items = now.layers.all[at[0] as usize].items.clone();
+                if !now.picture.is_near(items, *area) {
                     self.tiles.insert(*at, None);
                     return false;
                 }
-                // Where there is no room for more, it is asked for again, and what stands in the way is let go.
+                // Where there is no room for more, it is asked for again.
                 let Some(own) = places.pop_first() else {
-                    is_full = true;
                     return false;
                 };
                 *place = own;
@@ -848,24 +886,15 @@ impl Drawing {
         }
         pieces.retain(|piece| !piece.is_empty());
         let count = pieces.len();
-        let before = |piece: &Piece| self.before.remove(&piece[0].0).filter(|_| piece.len() == 1);
-        let befores: Vec<Option<Before>> = pieces.iter().map(before).collect();
-        if is_full {
-            self.before.clear();
-        }
         let (now, memory) = (now.clone(), memory.clone());
-        hands.all(count, move |at| now.draw(&pieces[at], befores[at], &memory));
+        hands.all(count, move |at| now.draw(&pieces[at], &memory));
         count > 0
     }
 
     /// The places that a frame has which is shown or will be, or the picture that is drawn.
     fn held(&self) -> impl Iterator<Item = u32> + '_ {
         let frames = self.frames.iter().flat_map(|(_, places)| places);
-        let before = self.before.values().map(|of| &of.place);
-        frames
-            .chain(self.tiles.values().flatten())
-            .chain(before)
-            .copied()
+        frames.chain(self.tiles.values().flatten()).copied()
     }
 }
 
@@ -912,6 +941,8 @@ pub fn run(
     };
     let count = u32::try_from(memory.len() / TILE_BYTES).expect("a few hundred tiles");
     let mut documents: HashMap<Document, Drawing> = HashMap::new();
+    // What is still on its way of these is of nothing.
+    let mut gone: HashSet<Document> = HashSet::new();
     let mut has_more = false;
     loop {
         let first = match has_more {
@@ -923,13 +954,26 @@ pub fn run(
         };
         for told in first.into_iter().chain(from.try_iter()) {
             match told {
+                Told::Looks(document, ..) | Told::Shown(document, ..)
+                    if gone.contains(&document) => {}
                 Told::Looks(document, at, new) => {
                     documents.entry(document).or_default().told(new, at);
                 }
                 Told::Shown(document, frame, wants) => {
                     let of = documents.entry(document).or_default();
+                    if wants.all.right == 0 {
+                        // Its tiles are free: the window shows none of these frames any more.
+                        (of.shown, of.wants) = (frame, None);
+                        of.frames.clear();
+                        of.tiles.clear();
+                        continue;
+                    }
                     (of.shown, of.wants) = (frame, Some(wants));
                     of.frames.retain(|(number, _)| *number >= frame);
+                }
+                Told::Gone(document) => {
+                    gone.insert(document);
+                    documents.remove(&document);
                 }
             }
         }

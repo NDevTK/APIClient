@@ -242,6 +242,12 @@ fn is_handshake(asked: &Asked) -> bool {
     is_its && is_served && asked.method == "GET" && asked.body.is_none()
 }
 
+/// Whether a server is asked for what is at the address: Fetch §2.1 "HTTP(S) scheme".
+pub fn is_served(address: &str) -> bool {
+    let url = Url::parse(address, None);
+    url.is_some_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 /// Whether it asks for the document of a frame that is none for the renderer of this page: it is of another origin, or of one that is no
 /// one else's.
 pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
@@ -498,6 +504,17 @@ pub mod tests {
     use apiclient_messages::{Cache, Document, FrameOf, Request, Str, Way};
     use apiclient_net::Header;
     use apiclient_zone::egress_policy::DocRecord;
+
+    #[test]
+    fn a_server_has_what_is_at_an_address_of_its_scheme() {
+        let is = [
+            "http://a.test/",
+            "https://a.test/",
+            "http+x:text/html,a",
+            "data:,",
+        ];
+        assert_eq!(is.map(is_served), [true, true, false, false]);
+    }
 
     fn document() -> DocumentRecord {
         let address = "https://a.test/p";

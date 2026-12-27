@@ -14,7 +14,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Content, Opens};
-use apiclient_messages::windows::Posted;
+use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::region::Region;
@@ -110,6 +110,23 @@ impl Renderer {
             work,
             memory,
         });
+        self.finds(document, opens);
+    }
+
+    /// Gives it a document that stands beside this one, in the window of this number, with what that finds. Its number.
+    pub fn joins(&mut self, page: Document, window: Navigable, opens: &Opens) -> Document {
+        self.last += 1;
+        let document = Document(self.last);
+        self.say(&ToRenderer::Joins {
+            document,
+            page,
+            window,
+        });
+        self.finds(document, opens);
+        document
+    }
+
+    fn finds(&mut self, document: Document, opens: &Opens) {
         self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
             document,
             bytes,

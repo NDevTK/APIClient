@@ -77,12 +77,13 @@ pub struct Conversation {
     /// How many bytes it said of these.
     kept: usize,
     documents: HashMap<Document, State>,
-    /// Those whose bytes are not all there.
+    /// Those whose bytes are not all there, and those beside another one that were not sent all of what they find.
     reads: HashSet<Document>,
+    opening: HashSet<Document>,
     /// Those of which it runs the visit alone, and those of which it runs all paths.
     paths: HashMap<Document, Paths>,
     half: Option<Half>,
-    /// The page that each document of a frame is in, by the number of its own document.
+    /// The page that each other document is in, of a frame or beside its first, by the number of that.
     pages: HashMap<Document, Document>,
     /// The number of the last request, and those that have no answer yet.
     last: Request,
@@ -251,11 +252,29 @@ impl Conversation {
                 last: true,
                 ..
             } => {
-                let state = self.documents.get(document);
+                let page = self.page(*document);
+                let state = self.documents.get(&page);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
-                let is_visit = self.paths.get(document) == Some(&Paths::Visit);
+                let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
                 assert!(stands && is_visit, "{document:?} has no person before it");
-                *self.inputs.entry(*document).or_default() += 1;
+                *self.inputs.entry(page).or_default() += 1;
+                return;
+            }
+            ToRenderer::Joins { document, page, .. } => {
+                let is_known =
+                    self.documents.contains_key(document) || self.pages.contains_key(document);
+                assert!(!is_known, "{document:?} is known");
+                let is_visit = self.paths.get(page) == Some(&Paths::Visit);
+                assert!(is_visit, "{page:?} has no person before it");
+                self.pages.insert(*document, *page);
+                self.opening.insert(*document);
+                return;
+            }
+            ToRenderer::Opens { document, last, .. } if self.opening.contains(document) => {
+                if *last {
+                    self.opening.remove(document);
+                    self.reads.insert(*document);
+                }
                 return;
             }
             ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
@@ -555,9 +574,9 @@ impl Conversation {
         all_stand.then_some(()).ok_or(Broken::Order(document))
     }
 
-    /// A frame comes at any time from the document's last bytes on, at rest as well: a person who scrolls sees more of it.
+    /// A frame comes at any time from the last bytes of the page's first document on, at rest as well: a person who scrolls sees more of it.
     fn judge_frame(&mut self, document: Document, frame: &Frame) -> Result<(), Broken> {
-        match self.documents.get(&document) {
+        match self.documents.get(&self.page(document)) {
             None => return Err(Broken::Unknown(document)),
             Some(State::Opening) => return Err(Broken::Order(document)),
             Some(State::Solving | State::Resting) => {}
@@ -576,7 +595,8 @@ impl Conversation {
         };
         let scrollers = frame.scrollers.iter().enumerate();
         let is_moved = scrollers.into_iter().all(|(at, of)| stands(&of.on, at))
-            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()));
+            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()))
+            && (frame.embeds.iter()).all(|of| (of.layer as usize) < layers);
         if !is_next || !is_in_time || !is_moved || !frame.tiles.iter().all(is_there) {
             return Err(Broken::Frame(frame.number));
         }
@@ -636,7 +656,8 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::Size;
+    use apiclient_messages::visit::{Input, Owner, Size};
+    use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
         Redirect, Str, Waits, Way,
@@ -669,6 +690,47 @@ mod tests {
             last: false,
         });
         conversation
+    }
+
+    #[test]
+    fn a_document_beside_another_is_in_its_page() {
+        let mut conversation = conversation();
+        conversation.say(&ToRenderer::Joins {
+            document: Document(3),
+            page: Document(1),
+            window: Navigable(Navigable::OTHERS),
+        });
+        for last in [false, true] {
+            conversation.say(&ToRenderer::Opens {
+                document: Document(3),
+                bytes: Bytes::new(*b"a").unwrap(),
+                last,
+            });
+        }
+        conversation.say(&ToRenderer::Body {
+            document: Document(3),
+            at: 0,
+            bytes: Bytes::new(*b"<p>").unwrap(),
+            last: true,
+        });
+        conversation.say(&ToRenderer::Input {
+            document: Document(3),
+            at: 1,
+            input: Input::Retires,
+        });
+        let mut hears = |message| conversation.hear(&frame(&message)).1;
+        assert_eq!(hears(ask(3, 1, 0, None)), Ok(()));
+        let rests = |document, inputs| ToHost::Resting {
+            document: Document(document),
+            waits: Waits::Nothing,
+            at: 0,
+            inputs,
+            memory: 0,
+            done: 0,
+        };
+        assert_eq!(hears(rests(1, 1)), Ok(()));
+        // It rests with that one, and never by itself.
+        assert_eq!(hears(rests(3, 0)), Err(Broken::Unknown(Document(3))));
     }
 
     fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
@@ -815,6 +877,7 @@ mod tests {
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
+            embeds: List::new(Vec::new()).unwrap(),
         };
         ToHost::Drawn {
             document: Document(document),
@@ -1275,6 +1338,7 @@ mod tests {
                 width: 300,
                 height: 150,
             },
+            owner: Owner::NONE,
         };
         let wrong = |request| Err(Broken::Request(Request(request)));
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));

@@ -3,21 +3,22 @@
 
 use crate::channel;
 use crate::cookie;
-use crate::frames;
+use crate::frames::{self, Frame};
 use crate::history;
 use crate::kept;
 use crate::keys;
 use crate::loading;
-use crate::member::thread;
+use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
-use crate::outside::{self, Around};
 use crate::own_page;
 use crate::page_focus;
 use crate::pointer;
 use crate::refresh;
+use crate::root::{self, Around};
 use crate::security_policy;
 use crate::storage::{self, Kind};
-use crate::window;
+use crate::tasks;
+use crate::window::{self, Site};
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
@@ -135,6 +136,26 @@ pub struct Window {
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
+    pub owner: Framing,
+}
+
+/// What a document in a frame has of its container: Blink's FrameOwnerProperties.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Framing {
+    /// It is of the dark scheme.
+    pub is_dark: bool,
+    /// See `frames::has_bars` and `frames::margins`.
+    pub has_bars: bool,
+    pub margins: [Option<u32>; 2],
+}
+
+impl Framing {
+    /// That of a page.
+    pub const NONE: Framing = Framing {
+        is_dark: false,
+        has_bars: true,
+        margins: [None; 2],
+    };
 }
 
 impl Default for Window {
@@ -144,6 +165,7 @@ impl Default for Window {
             outer: [1280, 807],
             screen: [1920, 1080],
             prefers_dark: false,
+            owner: Framing::NONE,
         }
     }
 }
@@ -151,6 +173,8 @@ impl Default for Window {
 /// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pointer {
+    /// Who runs the page knows it by this: see `Happened::Passes`.
+    pub number: u32,
     pub act: Act,
     pub at: [f64; 2],
     pub screen: [f64; 2],
@@ -260,8 +284,9 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
-    /// The frame that shows it has a content box of this size from now on: first as it begins to.
-    FrameSized(u32, [u32; 2]),
+    /// The frame that shows it has a content box of this size from now on, and gives what it shows this, with whether the dark scheme is asked
+    /// for: first as it begins to.
+    FrameSized(u32, [u32; 2], (Framing, bool)),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.
@@ -271,9 +296,18 @@ pub enum Happened {
         window: u32,
         is_left: bool,
     },
-    /// The wheel was turned by so many pixels, for which the page has no use.
+    /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
-    /// Tab goes on into this window of another renderer, or behind the page's own, or before them where it goes back.
+    /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
+    /// `enters`: it was not over it before. `leaves`: it is over it no more.
+    Passes {
+        act: u32,
+        window: u32,
+        at: [f64; 2],
+        enters: bool,
+        leaves: bool,
+    },
+    /// Tab goes on into this window of another renderer, or behind one whose container is there, or before them where it goes back.
     Tabs {
         window: u32,
         is_on: bool,
@@ -314,8 +348,9 @@ pub enum Changed<'a> {
         window: u32,
         number: u32,
     },
-    /// A document of another renderer has the page's own go to this address, which is its own but for the fragment.
+    /// A document of another renderer has the document of this window go to this address, which is its own but for the fragment.
     Moves {
+        window: u32,
         address: &'a str,
         replaces: bool,
     },
@@ -336,6 +371,11 @@ pub enum Changed<'a> {
         window: u32,
         is_on: bool,
     },
+    /// Whether the document of this window, which another renderer has, may have a use for the wheel.
+    Holds {
+        window: u32,
+        is_held: bool,
+    },
     /// The wheel was turned over this window, whose document has no use for it.
     Turns {
         window: u32,
@@ -346,10 +386,13 @@ pub enum Changed<'a> {
     /// Nothing is at the other end of the port of this number any more.
     PortCloses(u32),
     /// The person did something with the pointer, or with a key.
-    Pointer(Pointer),
+    /// In the window of this number, whose container is in another renderer, or in the first document with 0.
+    Pointer(u32, Pointer),
     Key(Key<'a>),
-    /// The person made the window larger or smaller, or what is around the page in it.
-    Window(Window),
+    /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
+    Window(u32, Window),
+    /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
+    Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
     Content {
         markup: &'a str,
@@ -369,7 +412,13 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => storage::changed(interpreter, mem, kind, [key, value, by]),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
-        Changed::Moves { address, replaces } => refresh::moves(interpreter, mem, address, replaces),
+        Changed::Moves {
+            window,
+            address,
+            replaces,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            refresh::moves(interpreter, mem, address, replaces);
+        }),
         Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
         Changed::Posted { from, value, ports } => {
             others::posted(interpreter, mem, from, value, ports);
@@ -378,13 +427,35 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             page_focus::is_moved(interpreter, mem, window, is_left);
         }
         Changed::Tabs { window, is_on } => page_focus::tabbed(interpreter, mem, window, is_on),
+        Changed::Holds { window, is_held } => frames::holds(interpreter, mem, window, is_held),
         Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
         Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
-        Changed::Pointer(what) => pointer::queue(interpreter, mem, &what),
+        Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
+            pointer::queue(interpreter, mem, &what);
+        }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
-        Changed::Window(sizes) => window::resize(interpreter, mem, sizes),
+        Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
+            window::resize(interpreter, mem, sizes);
+        }),
+        Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
+            let own = frames::value(frames::current(interpreter, mem));
+            tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
+        }),
         Changed::Content { markup, seen } => own_page::queue(interpreter, mem, markup, seen),
+    }
+}
+
+/// Runs this in the document of the window of this number, whose container is in another renderer, if it is here still.
+fn at_root(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    window: u32,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem),
+) {
+    let frame = others::find(interpreter, mem, window);
+    if let Some(realm) = frame.and_then(|frame| frames::realm_here(mem, frame)) {
+        frames::within(interpreter, mem, realm, run);
     }
 }
 
@@ -407,23 +478,63 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.secret = visit.secret.unwrap_or(of.secret);
     let language = visit.browser.languages.first().unwrap_or(&"en-US");
     interpreter.person = Person::of(language, visit.browser.time_zone);
+    let document = finds(interpreter, mem, None, visit);
+    let around = visit.within.unwrap_or_default();
+    others::begin(interpreter, mem, around.windows);
+    if visit.within.is_some() {
+        // Who runs the page says which window has the focus.
+        let site = window::site(interpreter, mem);
+        mem.edit(site).focus = Ref::NONE;
+    }
+    for of in around.others {
+        others::changed(interpreter, mem, of);
+    }
+    document
+}
+
+/// A document of the origin of this renderer's comes into a navigable whose container is in another one, or takes the place of one that was
+/// there: it is as near to the others as one of their own frames, by HTML §8.1.2 "agent clusters". `number`: see `frames::number`.
+pub fn joins(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (frame, number): (Ref<Frame>, u32),
+    visit: &Visit<'_>,
+) {
+    let site = window::site(interpreter, mem);
+    let realm = frames::is_joined(interpreter, mem, (frame, number));
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        finds(interpreter, mem, Some((frame, site)), visit);
+        loading::begin(interpreter, mem, frame);
+    });
+}
+
+/// Makes the realm that runs, which is new, one of a Window with a new document. `at`: see `window::open`.
+fn finds(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    at: Option<(Ref<Frame>, Ref<Site>)>,
+    visit: &Visit<'_>,
+) -> Ref<Node> {
+    let kind = match visit.kind {
+        "" => loading::HTML,
+        kind => kind,
+    };
     let document = window::open(
         interpreter,
         mem,
+        at,
         visit.sources,
         &visit.browser,
         visit.window,
-        match visit.kind {
-            "" => loading::HTML,
-            kind => kind,
-        },
+        kind,
     );
-    if let Some(around) = &visit.within {
-        outside::begin(interpreter, mem, around);
-    }
+    let is_new = root::begin(interpreter, mem, visit.within.as_ref());
     cookie::fill(interpreter, mem, visit.cookies);
-    storage::fill(interpreter, mem, Kind::Local, visit.local);
-    storage::fill(interpreter, mem, Kind::Session, visit.session);
+    // What the documents that are there have of it is what they wrote by now.
+    if is_new {
+        storage::fill(interpreter, mem, Kind::Local, visit.local);
+        storage::fill(interpreter, mem, Kind::Session, visit.session);
+    }
     let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);

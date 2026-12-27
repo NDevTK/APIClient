@@ -8,9 +8,9 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    LONGEST, Opens, Policy, Size, Target, Window, Within,
+    LONGEST, Opens, Owner, Policy, Size, Target, Window, Within,
 };
-use apiclient_messages::{Bytes, List, On, Request, Str};
+use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::values::{DictValue, Value};
@@ -167,6 +167,7 @@ impl View {
             page: Size { width, height },
             whole: size(display.outer),
             screen: size(display.monitor),
+            owner: Owner::NONE,
         })
     }
 }
@@ -549,7 +550,7 @@ impl Session {
             let of = (
                 &framed.top_level_site[..],
                 within,
-                framed.size.clone(),
+                framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
             );
             self.opens(&framed.document, (kind, &[]), Some(of))
@@ -582,7 +583,7 @@ impl Session {
         &mut self,
         document: &visit::Document,
         (kind, state): (Str<256>, &[u8]),
-        of: Option<(&str, Within, Size, Str<LONGEST>)>,
+        of: Option<(&str, Within, (Size, Owner), Str<LONGEST>)>,
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
@@ -596,7 +597,9 @@ impl Session {
             None => (None, Str::new("").expect("it is short")),
         };
         match (&within, &mut self.view) {
-            (Some((_, size)), _) => window.page = size.clone(),
+            (Some((_, (size, owner))), _) => {
+                (window.page, window.owner) = (size.clone(), *owner);
+            }
             (None, Some(view)) => view.told = window.clone(),
             (None, None) => {}
         }
@@ -643,21 +646,24 @@ impl Session {
 
     /// Hands the window the pictures that are due. When the next one is.
     fn take_pictures(&mut self) -> Option<Instant> {
+        for root in self.solving.lost() {
+            if let Some(view) = &self.view {
+                (view.link.lets_go)(root);
+            }
+        }
         loop {
             match self.solving.next_picture(Instant::now()) {
                 Ok(picture) => match &self.view {
-                    Some(view) if view.panel_page.own.page() == Some(picture.page) => {
+                    Some(view) if view.panel_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_panel)(Some(picture));
                     }
-                    Some(view) if view.title_page.own.page() == Some(picture.page) => {
+                    Some(view) if view.title_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_title)(Some(picture));
                     }
                     Some(view) => (view.link.show_page)(Some(picture)),
                     // Nobody looks, and the next one may be drawn.
                     None => {
-                        let mut unseen = page_view::PageView::default();
-                        unseen.show(Some(picture));
-                        let sees = unseen.sees().expect("it has a picture now");
+                        let sees = page_view::Sees::nothing(&picture);
                         self.solving.sees(&sees);
                     }
                 },
@@ -670,6 +676,7 @@ impl Session {
     fn did(&mut self, act: solving::Act) {
         let solving::Act {
             page,
+            of,
             did,
             document,
         } = act;
@@ -687,13 +694,30 @@ impl Session {
             Did::Ports { does } => return self.solving.port_does(page, &does),
             Did::Focuses { window, is_left } => return self.solving.focuses(page, window, is_left),
             Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
-            Did::Turns { by } => return self.solving.turns(page, by),
-            Did::Leaves { to } => return self.leaves(page, to, document, false),
+            Did::Turns { by } => return self.solving.turns(page, of, by),
+            Did::Passes {
+                act,
+                window,
+                at,
+                enters,
+                leaves,
+            } => {
+                let passed = solving::Passed {
+                    act,
+                    window,
+                    at,
+                    enters,
+                    leaves,
+                };
+                return self.solving.passes((page, of), passed);
+            }
+            Did::Cursor { name } => return self.points(page, &name),
+            Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
-        if let Some(around) = self.solving.around(page) {
+        if let Some(around) = self.solving.around(page, of) {
             let (container, request) = (around.page, around.request);
-            return self.frame_did(page, (container, request), did, &document);
+            return self.frame_did((page, of), (container, request), did, &document);
         }
         let origin = serialized_origin(&document.origin);
         match did {
@@ -707,12 +731,6 @@ impl Session {
             Did::Icon { address } => {
                 let due = self.icon.is(address.to_string());
                 self.ask_icon(due, &document);
-            }
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                if let Some(view) = &self.view {
-                    (view.link.point)(pointer::Area::Page, cursor);
-                }
             }
             Did::Loaded => {
                 eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
@@ -756,6 +774,8 @@ impl Session {
             | Did::Leaves { .. }
             | Did::Focuses { .. }
             | Did::Tabs { .. }
+            | Did::Passes { .. }
+            | Did::Cursor { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
@@ -765,14 +785,23 @@ impl Session {
         }
     }
 
-    /// The document that a frame shows did something. Its title, its icon and the pointer over it are nothing of the page's.
+    /// The pointer looks so over a page, or over what is in its frames.
+    fn points(&self, page: solving::PageId, name: &str) {
+        let cursor = solving::cursor(name).expect("no other was heard");
+        let is_seen = self.solved == Some(self.solving.top_of(page));
+        if let Some(view) = self.view.as_ref().filter(|_| is_seen) {
+            (view.link.point)(pointer::Area::Page, cursor);
+        }
+    }
+
+    /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
     ///
     /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
     /// loaded again without what the form sent. The next diff builds: the one history of all the documents of a page. Absence shows as: a person
     /// who goes back and leaves the page, where Chrome has the frame go back.
     fn frame_did(
         &mut self,
-        page: solving::PageId,
+        (page, of): (solving::PageId, Document),
         (container, request): (solving::PageId, Request),
         did: Did,
         document: &DocumentRecord,
@@ -802,7 +831,7 @@ impl Session {
                     is_download: false,
                     other: None,
                 };
-                self.leaves(page, to, document.clone(), true);
+                self.leaves((page, of), to, document.clone(), true);
             }
             _ => {}
         }
@@ -811,7 +840,7 @@ impl Session {
     /// A document goes somewhere, or has another window go there.
     fn leaves(
         &mut self,
-        page: solving::PageId,
+        (page, of): (solving::PageId, Document),
         to: Target,
         document: DocumentRecord,
         is_reload: bool,
@@ -820,7 +849,7 @@ impl Session {
         let is_new = !to.window.is_empty() || to.is_download;
         let leads = match is_new {
             true => solving::Leads::Page(page, to),
-            false => self.solving.leads(page, (to, &document), is_reload),
+            false => self.solving.leads(page, (of, to, &document), is_reload),
         };
         match leads {
             solving::Leads::Page(top, to) => {

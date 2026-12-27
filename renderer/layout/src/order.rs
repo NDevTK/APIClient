@@ -9,7 +9,7 @@ use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Sho
 use crate::outline::is_ringed;
 use crate::place::{Area, Laid, Within, scrolls_to};
 use crate::shape;
-use crate::stacking::{fact, is, is_decorated, is_out, stacks};
+use crate::stacking::{is, is_decorated, is_out, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
 use crate::tree::{Content, Inline, Item, Shown, ShownId};
@@ -20,7 +20,7 @@ use renderer_css::transform::{self, Flat};
 use renderer_dom::{Node, raised};
 use renderer_heap::Ref;
 use std::collections::HashMap;
-use std::ops::{Index, Range};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -74,7 +74,7 @@ pub struct Decoration {
     pub has_ground: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Along {
     /// css-text-decor-3 §2.1: its `text-decoration` is drawn along them.
     Lines,
@@ -82,21 +82,6 @@ pub enum Along {
     Ground,
     /// The lines around it end at the box.
     Ends,
-}
-
-/// The decorations of a page by their numbers, which each keeps from one walk to the next.
-#[derive(Default, Debug)]
-pub struct Decorations {
-    all: Vec<Decoration>,
-    names: HashMap<(Option<u32>, ShownId, Along), u32, Seeded>,
-}
-
-impl Index<u32> for Decorations {
-    type Output = Decoration;
-
-    fn index(&self, of: u32) -> &Decoration {
-        &self.all[of as usize]
-    }
 }
 
 /// What the walks over a page's contexts find that stands apart from the boxes.
@@ -112,7 +97,7 @@ pub struct Found {
     pub scrolled: Vec<Scrolled>,
     pub stuck: Vec<Stuck>,
     pub clips: Vec<Clip>,
-    pub decorations: Decorations,
+    pub decorations: Vec<Decoration>,
     /// Of each box with such lines what in them is painted by itself.
     apart: HashMap<(ShownId, FragmentId), Rc<Apart>, Seeded>,
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
@@ -120,8 +105,6 @@ pub struct Found {
     away: HashMap<ShownId, Placed, Seeded>,
     /// Those of the top layer, the box of each.
     top: Vec<(ShownId, BoxId)>,
-    /// How often `away` was asked or told of one.
-    met: usize,
 }
 
 /// A box, and the transform that moves what is in it as it is scrolled.
@@ -182,6 +165,8 @@ pub struct Clip {
 pub enum ClipTo {
     /// What is inside of its borders.
     Port,
+    /// What is inside of its paddings.
+    Content,
     /// The sides that its `clip` gives, from its corner: see `shape::clipped`. The box itself is cut too, and all that is in it, whoever holds
     /// that.
     Sides([LayoutUnit; 4]),
@@ -219,59 +204,12 @@ impl Lines {
     }
 }
 
-/// What comes next in lines.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Next {
-    /// A piece of a text or of an inline box, or the end of a line.
-    Some,
-    Box,
-    End,
-}
-
-impl Lines {
-    /// What stands at a line and a piece of it.
-    fn next(&self, all: &[Line], [line, piece]: [usize; 2]) -> Next {
-        let of = match &self.of {
-            Some((apart, number)) => {
-                let pieces = &apart.all[*number as usize].pieces;
-                let Some([line, piece]) = pieces.get(piece) else {
-                    return Next::End;
-                };
-                all[*line as usize].pieces.get(*piece as usize)
-            }
-            None => match all.get(line) {
-                None => return Next::End,
-                Some(line) => line.pieces.get(piece),
-            },
-        };
-        match of.map(|of| of.shows) {
-            Some(Shows::Box(_) | Shows::Away) => Next::Box,
-            _ => Next::Some,
-        }
-    }
-
-    /// Where the next box is from there on, or the end.
-    fn end(&self, all: &[Line], mut at: [usize; 2], work: &mut Work) -> [usize; 2] {
-        while self.next(all, at) == Next::Some {
-            let is_last = self.of.is_none() && at[1] >= all[at[0]].pieces.len();
-            at = if is_last {
-                [at[0] + 1, 0]
-            } else {
-                [at[0], at[1] + 1]
-            };
-        }
-        work.charge(all.len() as u64 / 16);
-        at
-    }
-}
-
 /// What is painted of a box among the blocks.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Block {
     Own(Unit),
     /// The collapsed borders of a table: css-tables-3 §5.3.3.1.
     Rules(Unit),
-    Span(Rc<Span>),
 }
 
 #[derive(Default, Debug)]
@@ -282,13 +220,7 @@ pub struct Group {
     pub floats: Vec<u32>,
     pub contents: Vec<Contents>,
     /// What has an outline, each behind those in it, as PaintPhase::kOutline comes to them.
-    pub outlines: Vec<Outlined>,
-}
-
-#[derive(Clone, Debug)]
-pub enum Outlined {
-    One(Ringed),
-    Span(Rc<Span>),
+    pub outlines: Vec<Ringed>,
 }
 
 /// A box with an outline, or by its item an inline box in the lines of one, whose corner is then that of what is in the box.
@@ -319,7 +251,6 @@ pub enum Contents {
     Whole(Unit),
     /// The group of an item of a flex container, which is painted as one in a line is: css-flexbox-1 §4.3 Flex Item Z-Ordering.
     Item(u32),
-    Span(Rc<Span>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -343,7 +274,6 @@ pub struct Walk {
     context: Context,
     /// The boxes that are next, the first one last.
     open: Vec<(Unit, Of)>,
-    marks: Vec<Mark>,
 }
 
 /// What a box is to a group.
@@ -363,14 +293,6 @@ enum Of {
     Part,
     /// One whose outline lies on those of all that is in it.
     Outline(u32),
-    /// One that may be a span ends: all that is in it was met.
-    Ends(u32),
-}
-
-impl Inner {
-    pub fn number(self) -> u32 {
-        self.number
-    }
 }
 
 impl Unit {
@@ -414,17 +336,11 @@ impl Walk {
         Walk {
             context,
             open: vec![(root, Of::Own(0))],
-            marks: Vec::new(),
         }
     }
 
     /// Goes on by one box. Ready with the context once there is none.
-    pub fn step(
-        &mut self,
-        laid: Laid<'_>,
-        found: &mut Found,
-        spans: Option<&mut Spans>,
-    ) -> Option<Context> {
+    pub fn step(&mut self, laid: Laid<'_>, found: &mut Found) -> Option<Context> {
         let Some((unit, of)) = self.open.pop() else {
             let mut context = std::mem::take(&mut self.context);
             context.positioned.sort_by_key(|(level, _)| *level);
@@ -441,11 +357,7 @@ impl Walk {
         }
         if let Of::Outline(group) = of {
             let outlines = &mut self.context.groups[group as usize].outlines;
-            outlines.push(Outlined::One(Ringed { unit, item: None }));
-            return None;
-        }
-        if let Of::Ends(group) = of {
-            self.ends_span(laid, found, (unit, group), spans);
+            outlines.push(Ringed { unit, item: None });
             return None;
         }
         if unit.part.is_some() {
@@ -453,17 +365,6 @@ impl Walk {
             return None;
         }
         let group = self.group(laid, unit, of)?;
-        // One that is in the flow of a block.
-        if let Some(spans) = spans
-            && matches!(of, Of::Child(around) if around == group)
-        {
-            if let Some(span) = spans.get(laid, unit) {
-                self.context.groups[group as usize].has_span(&span);
-                return None;
-            }
-            self.marks.push(self.mark(found, group));
-            self.open.push((unit, Of::Ends(group)));
-        }
         let unit = found.clipped(laid, unit);
         let blocks = &mut self.context.groups[group as usize].blocks;
         blocks.push(Block::Own(unit));
@@ -686,11 +587,9 @@ impl Walk {
                 Item::Open(..) => open.push(next.next_if_eq(&at)),
                 Item::Close => {
                     let ended = open.pop().flatten();
-                    outlines.extend(ended.map(|item| {
-                        Outlined::One(Ringed {
-                            unit,
-                            item: Some(item),
-                        })
+                    outlines.extend(ended.map(|item| Ringed {
+                        unit,
+                        item: Some(item),
                     }));
                     if open.is_empty() && next.peek().is_none() {
                         return;
@@ -725,7 +624,7 @@ impl Walk {
             let fragment = match piece.shows {
                 Shows::Box(fragment) => Some(fragment),
                 Shows::Away => None,
-                Shows::Text(..) | Shows::Inline(_) => continue,
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_) => continue,
             };
             let item = &inline.items[piece.item as usize];
             let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
@@ -835,154 +734,6 @@ impl Walk {
     }
 }
 
-/// How much there was of everything where a box began.
-struct Mark {
-    blocks: usize,
-    contents: usize,
-    outlines: usize,
-    others: [usize; 10],
-}
-
-impl Walk {
-    fn mark(&self, found: &Found, group: u32) -> Mark {
-        let Context { groups, positioned } = &self.context;
-        let own = &groups[group as usize];
-        Mark {
-            blocks: own.blocks.len(),
-            contents: own.contents.len(),
-            outlines: own.outlines.len(),
-            others: [
-                own.floats.len(),
-                groups.len(),
-                positioned.len(),
-                found.transforms.len(),
-                found.clips.len(),
-                found.scrolled.len(),
-                found.stuck.len(),
-                found.apart.len(),
-                found.top.len(),
-                found.met,
-            ],
-        }
-    }
-
-    /// Makes a span of a box and all in it, if there is nothing of it but what stands in the rows of its group.
-    fn ends_span(
-        &mut self,
-        laid: Laid<'_>,
-        found: &Found,
-        (unit, group): (Unit, u32),
-        spans: Option<&mut Spans>,
-    ) {
-        let was = self.marks.pop().expect("it was made as the box began");
-        if self.mark(found, group).others != was.others {
-            return;
-        }
-        let own = &mut self.context.groups[group as usize];
-        let rows = Group {
-            blocks: own.blocks.split_off(was.blocks),
-            contents: own.contents.split_off(was.contents),
-            outlines: own.outlines.split_off(was.outlines),
-            floats: Vec::new(),
-        };
-        let size = rows.blocks.iter().map(|of| match of {
-            Block::Span(span) => span.size,
-            _ => 1,
-        });
-        let size = size.sum();
-        let span = Rc::new(Span { unit, rows, size });
-        own.has_span(&span);
-        let spans = spans.expect("it began with them");
-        spans.put(laid, span);
-    }
-}
-
-impl Group {
-    fn has_span(&mut self, span: &Rc<Span>) {
-        let Span { rows, .. } = &**span;
-        if !rows.blocks.is_empty() {
-            self.blocks.push(Block::Span(span.clone()));
-        }
-        if !rows.contents.is_empty() {
-            self.contents.push(Contents::Span(span.clone()));
-        }
-        if !rows.outlines.is_empty() {
-            self.outlines.push(Outlined::Span(span.clone()));
-        }
-    }
-}
-
-/// A block and all that is in its flow, where nothing in it floats, is positioned, scrolls, cuts or makes a context: what it has in each row
-/// of the group around it. It is the same one in the next walk as long as nothing in it changes.
-#[derive(Debug)]
-pub struct Span {
-    pub unit: Unit,
-    rows: Group,
-    size: usize,
-}
-
-impl Span {
-    /// So many boxes at most are asked for as one: a change in one has all of them looked at.
-    const LARGEST: usize = 256;
-}
-
-/// The spans of a page and its frames, from one walk to the next.
-#[derive(Default)]
-pub struct Spans {
-    /// Each with the last walk that had it.
-    all: HashMap<(ShownId, FragmentId), (Known, u32), Seeded>,
-    walk: u32,
-    /// Their numbers are in the spans.
-    decorations: Decorations,
-}
-
-struct Known {
-    /// See `Boxes::stamp`.
-    stamp: u64,
-    fragment: Arc<Fragment>,
-    span: Rc<Span>,
-}
-
-impl Spans {
-    /// The page was walked as a whole: what it has not is let go.
-    pub fn turn(&mut self) {
-        /// So many decorations are more than any page has, but for one that changes all the time.
-        const MOST: usize = 1 << 16;
-        let own = self.walk;
-        self.all.retain(|_, (_, last)| *last == own);
-        self.walk = own.wrapping_add(1);
-        if self.decorations.all.len() > MOST {
-            *self = Spans::default();
-        }
-    }
-
-    fn get(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Rc<Span>> {
-        let (known, last) = self.all.get_mut(&(unit.shown, unit.fragment))?;
-        let was = Unit {
-            within: unit.within,
-            ..known.span.unit
-        };
-        let is_it = was == unit
-            && Arc::ptr_eq(&known.fragment, laid.layouter.get(unit.fragment))
-            && known.stamp == laid.boxes.stamp(unit.shown(laid).of);
-        is_it.then(|| {
-            *last = self.walk;
-            known.span.clone()
-        })
-    }
-
-    fn put(&mut self, laid: Laid<'_>, span: Rc<Span>) {
-        let unit = span.unit;
-        let known = Known {
-            stamp: laid.boxes.stamp(unit.shown(laid).of),
-            fragment: laid.layouter.get(unit.fragment).clone(),
-            span,
-        };
-        let walk = self.walk;
-        self.all.insert((unit.shown, unit.fragment), (known, walk));
-    }
-}
-
 impl Found {
     /// A box in another, or in the lines of that. `around` stands where what is in it does, with the clip for that.
     fn kid(
@@ -1012,7 +763,6 @@ impl Found {
             }
             // It is met in each column that has a part of what is around it.
             None => {
-                self.met += 1;
                 let placed = self.away.remove(&shown)?;
                 let clip = self.clip_of_away(placed.clip, around.clip);
                 Placed { clip, ..placed }
@@ -1168,7 +918,6 @@ impl Found {
                 within,
                 transform: if is_still { self.still } else { transform },
             };
-            self.met += 1;
             let was = self.away.insert(shown, placed);
             // Each part of a box that columns cut has all that the box holds.
             if away.is_top && was.is_none() {
@@ -1186,29 +935,24 @@ impl Found {
         if is_decorated(style) {
             around = Some(self.goes_along(around, shown, Along::Lines));
         }
-        let is_ground = || style.has("background-clip", "text");
-        if style.facts.ask(fact::GROUND, is_ground) {
+        if style.has("background-clip", "text") {
             around = Some(self.goes_along(around, shown, Along::Ground));
         }
         around
     }
 
     fn goes_along(&mut self, parent: Option<u32>, shown: ShownId, kind: Along) -> u32 {
-        let has_ground = kind == Along::Ground || self.has_ground(parent);
-        let Decorations { all, names } = &mut self.decorations;
-        *names.entry((parent, shown, kind)).or_insert_with(|| {
-            all.push(Decoration {
-                parent,
-                shown,
-                kind,
-                has_ground,
-            });
-            all.len() as u32 - 1
-        })
+        self.decorations.push(Decoration {
+            parent,
+            shown,
+            kind,
+            has_ground: kind == Along::Ground || self.has_ground(parent),
+        });
+        self.decorations.len() as u32 - 1
     }
 
     fn has_ground(&self, of: Option<u32>) -> bool {
-        of.is_some_and(|of| self.decorations[of].has_ground)
+        of.is_some_and(|of| self.decorations[of as usize].has_ground)
     }
 
     /// That of a box at which lines end, and grounds do not.
@@ -1224,17 +968,6 @@ impl Found {
         kids: &[Option<ShownId>],
         around: Option<u32>,
     ) -> Vec<Option<u32>> {
-        let is_one = |(item, kid): (&Item, &Option<ShownId>)| {
-            let kid = kid.filter(|_| matches!(item, Item::Open(..)));
-            let style = kid.and_then(|kid| laid.boxes.shown(kid).style.as_deref());
-            style.is_some_and(|style| {
-                let is_ground = || style.has("background-clip", "text");
-                is_decorated(style) || style.facts.ask(fact::GROUND, is_ground)
-            })
-        };
-        if !inline.items.iter().zip(kids).any(is_one) {
-            return Vec::new();
-        }
         let mut open = vec![around];
         let all = inline.items.iter().zip(kids).map(|(item, kid)| {
             let around = *open.last().expect("the lines' own stays");
@@ -1270,8 +1003,8 @@ pub trait Eye {
     /// A box, before the lines in it.
     fn block(&mut self, laid: Laid<'_>, found: &Found, unit: Unit);
 
-    /// What a replaced element shows in its box.
-    fn whole(&mut self, laid: Laid<'_>, found: &Found, unit: Unit);
+    /// What a replaced element shows in its box. It may have a clip of its own, which joins those that were found.
+    fn whole(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit);
 
     /// The collapsed borders of a table, behind its cells.
     fn rules(&mut self, _laid: Laid<'_>, _unit: Unit) {}
@@ -1281,22 +1014,6 @@ pub trait Eye {
 
     /// A piece of a line that is no box of its own.
     fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
-
-    /// The pieces from this line and this piece of it on up to the next that is a box come one by one, with the signs at the ends of these lines,
-    /// and then `text_ends`: unless it answers that it needs none of them.
-    fn text(&mut self, _laid: Laid<'_>, _found: &Found, _own: &Lines, _from: [usize; 2]) -> bool {
-        false
-    }
-
-    fn text_ends(&mut self) {}
-
-    /// The boxes of a span come, each with `block`, or its lines and what is replaced in it, and then `span_ends`: unless it answers that it
-    /// needs none of them.
-    fn span(&mut self, _: Laid<'_>, _: &Found, _: &Rc<Span>, _is_contents: bool) -> bool {
-        false
-    }
-
-    fn span_ends(&mut self) {}
 
     /// The sign at the end of a line that is cut, above its pieces.
     fn ellipsis(&mut self, _laid: Laid<'_>, _found: &Found, _own: &Lines, _line: &Line) {}
@@ -1314,43 +1031,17 @@ pub struct PieceOf<'a> {
     pub piece: &'a Piece,
 }
 
-/// Where what is next is from.
-#[derive(Clone)]
-enum Row {
-    Group(Rc<Context>, u32),
-    Span(Rc<Span>),
-}
-
-impl Row {
-    fn group(&self) -> &Group {
-        match self {
-            Row::Group(context, group) => &context.groups[*group as usize],
-            Row::Span(span) => &span.rows,
-        }
-    }
-
-    /// That whose other groups are named in it.
-    fn context(&self) -> Rc<Context> {
-        match self {
-            Row::Group(context, _) => context.clone(),
-            Row::Span(_) => unreachable!("nothing in a span has a group of its own"),
-        }
-    }
-}
-
 /// What is next, one box or one piece of a line at a time.
 enum Task {
     Walk(Box<Walk>),
     /// The stacking context of a box ends.
     Leave(Box<Unit>),
     /// The blocks of a group from the one to before the other.
-    Blocks(Row, Range<usize>),
+    Blocks(Rc<Context>, u32, Range<usize>),
     Floats(Rc<Context>, u32, usize),
-    /// Of a group the box with lines, the line and the piece, and whether some of a text were shown before it: see `Eye::text`.
-    Lines(Row, [usize; 3], bool),
-    Outlines(Row, usize),
-    /// All of a span was shown that `Eye::span` was told of.
-    SpanEnds,
+    /// Of a group the box with lines, the line and the piece.
+    Lines(Rc<Context>, u32, [usize; 3]),
+    Outlines(Rc<Context>, u32, usize),
     Positioned(Rc<Context>, Range<usize>),
     /// The root, one of the top layer, or one that a drawing has.
     Context(Unit),
@@ -1361,8 +1052,6 @@ enum Task {
 /// Goes through a page's boxes in the order in which they are painted, and rests between any two.
 pub struct Order {
     pub found: Found,
-    /// Those of the walks before, if they are asked for.
-    spans: Option<Spans>,
     /// The next one last.
     tasks: Vec<Task>,
 }
@@ -1419,7 +1108,6 @@ impl Order {
     pub fn of(unit: Unit) -> Order {
         Order {
             found: Found::default(),
-            spans: None,
             tasks: vec![Task::Context(unit)],
         }
     }
@@ -1465,23 +1153,12 @@ impl Order {
             }
             tasks.push(Task::Context(root));
         }
-        Order {
-            found,
-            spans: None,
-            tasks,
-        }
+        Order { found, tasks }
     }
 
     /// Has the box of a `foreignObject` gone through next, as its drawing meets it.
     pub fn begin_drawn(&mut self, unit: Unit) {
         self.tasks.extend([Task::Back, Task::Context(unit)]);
-    }
-
-    /// Has the walk take over spans, or give them back as they are now.
-    pub fn exchange(&mut self, spans: &mut Option<Spans>) {
-        let own = [&mut self.spans, &mut *spans].into_iter().flatten();
-        own.for_each(|own| std::mem::swap(&mut own.decorations, &mut self.found.decorations));
-        std::mem::swap(&mut self.spans, spans);
     }
 
     /// Goes on by one step. Whether there is another.
@@ -1495,28 +1172,23 @@ impl Order {
 
     fn go(&mut self, laid: Laid<'_>, task: Task, eye: &mut impl Eye, work: &mut Work) {
         match task {
-            Task::Walk(mut walk) => match walk.step(laid, &mut self.found, self.spans.as_mut()) {
+            Task::Walk(mut walk) => match walk.step(laid, &mut self.found) {
                 None => self.tasks.push(Task::Walk(walk)),
                 Some(context) => self.begin(context.into()),
             },
             Task::Leave(unit) => eye.leave(laid, *unit),
             Task::Back => eye.back(),
-            Task::Blocks(row, mut range) => {
+            Task::Blocks(context, group, mut range) => {
                 let Some(block) = range.next() else {
                     return;
                 };
-                let block = row.group().blocks[block].clone();
-                self.tasks.push(Task::Blocks(row, range));
-                match block {
+                let unit = context.groups[group as usize].blocks[block];
+                self.tasks.push(Task::Blocks(context, group, range));
+                match unit {
                     Block::Own(unit) => eye.block(laid, &self.found, unit),
                     Block::Rules(unit) => eye.rules(laid, unit),
-                    Block::Span(span) => {
-                        let count = span.rows.blocks.len();
-                        self.span(laid, (&span, false), eye, |row| Task::Blocks(row, 0..count));
-                    }
                 }
             }
-            Task::SpanEnds => eye.span_ends(),
             Task::Context(unit) => {
                 if let Some(unit) = self.enter(laid, unit, eye) {
                     self.tasks.push(Task::Leave(Box::new(unit)));
@@ -1531,14 +1203,11 @@ impl Order {
                     self.group(context, of);
                 }
             }
-            Task::Outlines(row, outline) => {
-                let Some(of) = row.group().outlines.get(outline).cloned() else {
-                    return;
-                };
-                self.tasks.push(Task::Outlines(row, outline + 1));
-                match of {
-                    Outlined::One(of) => eye.outline(laid, of, work),
-                    Outlined::Span(span) => self.tasks.push(Task::Outlines(Row::Span(span), 0)),
+            Task::Outlines(context, group, outline) => {
+                let outlines = &context.groups[group as usize].outlines;
+                if let Some(of) = outlines.get(outline).copied() {
+                    self.tasks.push(Task::Outlines(context, group, outline + 1));
+                    eye.outline(laid, of, work);
                 }
             }
             Task::Positioned(context, mut range) => {
@@ -1558,23 +1227,20 @@ impl Order {
                     }
                 }
             }
-            Task::Lines(row, [lines, line, piece], is_open) => {
-                let own = match row.group().contents.get(lines) {
+            Task::Lines(context, group, [lines, line, piece]) => {
+                let own = match context.groups[group as usize].contents.get(lines) {
                     None => return,
                     Some(Contents::Lines(own)) => own,
-                    Some(others) => {
-                        let next = Task::Lines(row.clone(), [lines + 1, 0, 0], false);
+                    Some(Contents::Whole(unit)) => {
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
                         self.tasks.push(next);
-                        return match others {
-                            Contents::Lines(_) => unreachable!("they were met above"),
-                            Contents::Whole(unit) => eye.whole(laid, &self.found, *unit),
-                            Contents::Item(item) => self.group(row.context(), *item),
-                            Contents::Span(span) => {
-                                self.span(laid, (span, true), eye, |row| {
-                                    Task::Lines(row, [0; 3], false)
-                                });
-                            }
-                        };
+                        return eye.whole(laid, &mut self.found, *unit);
+                    }
+                    Some(Contents::Item(item)) => {
+                        let item = *item;
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        self.tasks.push(next);
+                        return self.group(context, item);
                     }
                 };
                 let Parts::Lines(all) = &own.unit.fragment(laid).parts else {
@@ -1583,10 +1249,7 @@ impl Order {
                 let is_first = [line, piece] == [0; 2] && own.unit.part.is_none();
                 // Those of a box that is painted by itself are no more than the box, which Chrome 159 hits last of all.
                 let is_apart = || {
-                    let first = match &row {
-                        Row::Group(context, _) => context.groups[0].blocks.first(),
-                        Row::Span(_) => None,
-                    };
+                    let first = context.groups[0].blocks.first();
                     let of = |block: &Block| matches!(block, Block::Own(of) if of.shown == own.unit.shown);
                     own.unit.style(laid).position != Position::Static || first.is_some_and(of)
                 };
@@ -1594,30 +1257,15 @@ impl Order {
                     work.charge(all.len() as u64);
                     all.iter().for_each(|line| eye.line(laid, own.unit, line));
                 }
-                let next = own.next(all, [line, piece]);
-                match (next, is_open) {
-                    (Next::Box, true) => eye.text_ends(),
-                    (Next::End, true) => eye.text_ends(),
-                    (Next::Some, false) => {
-                        if eye.text(laid, &self.found, own, [line, piece]) {
-                            let end = own.end(all, [line, piece], work);
-                            let next = [lines, end[0], end[1]];
-                            self.tasks.push(Task::Lines(row, next, false));
-                            return;
-                        }
-                    }
-                    _ => {}
-                }
-                let is_open = next == Next::Some;
                 if let Some((apart, number)) = &own.of {
                     // Those of a part stand in one row.
                     let pieces = &apart.all[*number as usize].pieces;
                     let of = pieces.get(piece).copied();
                     let next = of.map_or([lines + 1, 0, 0], |_| [lines, 0, piece + 1]);
-                    self.tasks.push(Task::Lines(row.clone(), next, is_open));
+                    self.tasks.push(Task::Lines(context.clone(), group, next));
                     if let Some(of) = of {
                         let at = of.map(|of| of as usize);
-                        self.piece(laid, (&row, own, all), at, eye, work);
+                        self.piece(laid, (&context, own, all), at, eye, work);
                     } else if own.unit.part.is_none() {
                         work.charge(all.len() as u64 / 16);
                         let cut = all.iter().filter(|line| line.ellipsis.is_some());
@@ -1630,10 +1278,10 @@ impl Order {
                     Some(of) if piece >= of.pieces.len() => [lines, line + 1, 0],
                     Some(_) => [lines, line, piece + 1],
                 };
-                self.tasks.push(Task::Lines(row.clone(), next, is_open));
+                self.tasks.push(Task::Lines(context.clone(), group, next));
                 match all.get(line) {
                     Some(of) if piece < of.pieces.len() => {
-                        self.piece(laid, (&row, own, all), [line, piece], eye, work);
+                        self.piece(laid, (&context, own, all), [line, piece], eye, work);
                     }
                     Some(of) if of.ellipsis.is_some() => {
                         eye.ellipsis(laid, &self.found, own, of);
@@ -1644,27 +1292,10 @@ impl Order {
         }
     }
 
-    /// Has the boxes of a span come, or the contents of these.
-    fn span(
-        &mut self,
-        laid: Laid<'_>,
-        (span, is_contents): (&Rc<Span>, bool),
-        eye: &mut impl Eye,
-        next: impl FnOnce(Row) -> Task,
-    ) {
-        if span.size <= Span::LARGEST {
-            if eye.span(laid, &self.found, span, is_contents) {
-                return;
-            }
-            self.tasks.push(Task::SpanEnds);
-        }
-        self.tasks.push(next(Row::Span(span.clone())));
-    }
-
     fn piece(
         &mut self,
         laid: Laid<'_>,
-        (row, own, lines): (&Row, &Lines, &[Line]),
+        (context, own, lines): (&Rc<Context>, &Lines, &[Line]),
         [line, piece]: [usize; 2],
         eye: &mut impl Eye,
         work: &mut Work,
@@ -1679,7 +1310,7 @@ impl Order {
             let atomic = own.atomics.iter().find(|(item, _)| *item == piece.item);
             // One that is out of the flow may stand in another column.
             if let Some((_, Atomic::Group(group))) = atomic.copied() {
-                self.group(row.context(), group);
+                self.group(context.clone(), group);
             }
             return;
         }
@@ -1696,27 +1327,25 @@ impl Order {
     fn begin(&mut self, context: Rc<Context>) {
         let below = context.positioned.partition_point(|(level, _)| *level < 0);
         let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
-        let row = Row::Group(context.clone(), 0);
         self.tasks.extend([
             Task::Positioned(context.clone(), below..all),
-            Task::Outlines(row.clone(), 0),
-            Task::Lines(row.clone(), [0; 3], false),
+            Task::Outlines(context.clone(), 0, 0),
+            Task::Lines(context.clone(), 0, [0; 3]),
             Task::Floats(context.clone(), 0, 0),
-            Task::Blocks(row.clone(), 1..blocks),
-            Task::Positioned(context, 0..below),
+            Task::Blocks(context.clone(), 0, 1..blocks),
+            Task::Positioned(context.clone(), 0..below),
             // An inline box has none.
-            Task::Blocks(row, 0..blocks.min(1)),
+            Task::Blocks(context, 0, 0..blocks.min(1)),
         ]);
     }
 
     fn group(&mut self, context: Rc<Context>, group: u32) {
-        let row = Row::Group(context.clone(), group);
-        let blocks = row.group().blocks.len();
+        let blocks = context.groups[group as usize].blocks.len();
         self.tasks.extend([
-            Task::Outlines(row.clone(), 0),
-            Task::Lines(row.clone(), [0; 3], false),
-            Task::Floats(context, group, 0),
-            Task::Blocks(row, 0..blocks),
+            Task::Outlines(context.clone(), group, 0),
+            Task::Lines(context.clone(), group, [0; 3]),
+            Task::Floats(context.clone(), group, 0),
+            Task::Blocks(context, group, 0..blocks),
         ]);
     }
 

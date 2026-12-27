@@ -3,29 +3,26 @@
 
 use crate::address;
 use crate::browser;
-use crate::caches::Caches;
 use crate::convert::given_back;
-use crate::cookie::{self, Cookies};
+use crate::cookie;
 use crate::custom_elements;
 use crate::fonts::FaceSet;
 use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::history::{self, Past};
-use crate::indexed_db::Factory;
 use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
 use crate::others::Posting;
-use crate::outside::{self, Outside};
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
+use crate::root::{self, Partition, Root};
 use crate::scheme;
 use crate::security_policy::Container;
-use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
-use crate::visit::{Browser, Window as Sizes};
+use crate::visit::{Browser, Framing, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -84,8 +81,9 @@ record! {
         pub location: Value,
         /// Of each `storage::Kind` the object that a script found the area by, or a hole.
         pub storages: [Value; 2],
-        /// What it shares with the other windows of its origin.
+        /// What it shares with the other windows of its origin, and with those of its tree.
         pub site: Ref<Site>,
+        pub root: Ref<Root>,
         /// `document.fonts`, once a script asked for it.
         pub fonts: Ref<FaceSet>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
@@ -112,9 +110,8 @@ record! {
         pub touched: u32,
         /// When that was last.
         pub touched_at: f64,
-        /// Of each `storage::Kind`.
-        pub areas: [Ref<Area>; 2],
-        pub cookies: Ref<Cookies>,
+        /// By `Root::is_cross_site`, once there is such a tree.
+        pub partitions: [Ref<Partition>; 2],
         /// See `custom_elements`.
         pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
@@ -123,25 +120,15 @@ record! {
         pub images: Ref<Map>,
         /// The files that `use` elements name: see `svg_files`.
         pub drawings: Ref<Map>,
-        /// See `locks`: a `Row` of the requests.
-        pub locks: Ref<Row>,
-        /// The channels of `broadcast` that are open.
-        pub channels: List<Value>,
         /// The `Worker`s that run or will, by the numbers of their stacks from 1 on, and holes.
         pub workers: List<Value>,
-        pub caches: Ref<Caches>,
-        /// See `indexed_db`.
-        pub databases: Ref<Factory>,
-        /// The navigable that the page's own document is in, and the `Frame`s of the others in the order they were made: see `frames`.
-        pub top: Ref<Frame>,
+        /// The `Frame`s whose containers are here, in the order they were made: see `frames`.
         pub frames: List<Value>,
-        /// Those of other renderers, the page's own among them, each behind those before it in its document: see `others`.
+        /// Those whose containers are in other renderers, and the outermost, each behind those before it in its document: see `others`.
         pub others: List<Value>,
         pub posting: Ref<Posting>,
         /// See `page_focus`.
         pub focus: Ref<Frame>,
-        /// What is around the page, if a frame of another renderer shows it.
-        pub outside: Ref<Outside>,
         /// All `Request`s that were made, by their numbers from 1 on.
         pub requests: List<Value>,
         /// How many of them were told to who runs the page, and how many have no answer.
@@ -173,6 +160,8 @@ record! {
         screen: [u32; 2],
         /// How large the first was at the last frame, which told the page of it.
         pub framed: [u32; 2],
+        /// See `Framing`, of one whose container is in another renderer: each one more, or 0.
+        margins: [u32; 2],
     }
 }
 
@@ -244,7 +233,7 @@ pub const MEMBERS: &[Built] = &[
         if !frames::is_alive(call.mem, own) {
             return Ok(Value::NULL);
         }
-        let above = frames::parent(call.interpreter, call.mem, own);
+        let above = frames::parent(call.mem, own);
         Ok(frames::global(call.interpreter, call.mem, above))
     }),
     does("event", |call| {
@@ -358,11 +347,13 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
         .expect("a text for each source"))
 }
 
-/// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type. `sources`: what is held outside,
-/// by the names of `SOURCES`.
+/// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type, whose container is in another renderer
+/// if it has one. `sources`: what is held outside, by the names of `SOURCES`. `at`: its navigable, with what the renderer's documents share,
+/// or none for the first.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
+    at: Option<(Ref<Frame>, Ref<Site>)>,
     sources: &[(&str, &str)],
     of: &Browser<'_>,
     sizes: Sizes,
@@ -393,13 +384,14 @@ pub fn open(
     held = held.cut(mem, SOURCES.len() as u32 * 2);
     let address = held.get(mem, 1).expect("a text for each source");
     let (tasks, past) = (tasks::new(interpreter, mem), history::new(mem, address));
-    let (frame, _) = mem.make::<Frame>(0);
-    let (site, new) = mem.make::<Site>(0);
-    (new.top, new.focus) = (frame, frame);
-    let posting = mem.make::<Posting>(0).0;
-    mem.edit(site).posting = posting;
-    let agent = custom_elements::agent(interpreter, mem);
-    mem.edit(site).agent = agent;
+    let (frame, site) = at.unwrap_or_else(|| {
+        let (frame, _) = mem.make::<Frame>(0);
+        let posting = mem.make::<Posting>(0).0;
+        let agent = custom_elements::agent(interpreter, mem);
+        let (site, new) = mem.make::<Site>(0);
+        (new.focus, new.posting, new.agent) = (frame, posting, agent);
+        (frame, site)
+    });
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, kind);
     let window = make(interpreter, mem, document, held, (tasks, past, site));
@@ -420,6 +412,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let document = loading::document(interpreter, mem, loading::HTML);
     let of = mem.get(old);
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
+    let root = of.root;
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
     let container = of.container;
     let sizes = mem.get(extent).sizes();
@@ -428,7 +421,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
-    (new.extent, new.container) = (extent, container);
+    (new.extent, new.container, new.root) = (extent, container, root);
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -455,7 +448,7 @@ pub fn begin(
     let site = mem.get(above).site;
     let new = make(interpreter, mem, document, held, (tasks, past, site));
     let of = mem.get(above);
-    let (browser, hints) = (of.browser, of.hints);
+    let (browser, hints, root) = (of.browser, of.hints, of.root);
     let creator = creator(interpreter, mem, above, address);
     // HTML §7.1.7 "clone a policy container": what is said in the creator behind this is not said here.
     let policy = creator.some().map_or(0, |creator| mem.get(creator).policy);
@@ -470,7 +463,7 @@ pub fn begin(
     let of = mem.edit(new);
     (of.browser, of.hints, of.frame) = (browser, hints, frame);
     (of.creator, of.extent, of.container) = (creator, extent, container);
-    of.policy = policy;
+    (of.policy, of.root) = (policy, root);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
@@ -509,9 +502,10 @@ pub fn begin_worker(
     (new.storages, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
     let of = mem.get(above);
     let (browser, hints, site, extent) = (of.browser, of.hints, of.site, of.extent);
+    let root = of.root;
     let container = container_of(interpreter, mem, above, address);
     let new = mem.edit(state);
-    new.container = container;
+    (new.container, new.root) = (container, root);
     (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     let value = Value::handle::<{ tag::STATE }, _>(state);
@@ -883,13 +877,21 @@ impl Extent {
             outer: self.outer,
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
+            owner: Framing {
+                is_dark: self.scheme & scheme::AROUND != 0,
+                has_bars: self.scheme & scheme::BARE == 0,
+                margins: self.margins.map(|margin| margin.checked_sub(1)),
+            },
         }
     }
 
     fn set(&mut self, of: Sizes) {
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
-        self.scheme &= !scheme::ASKED;
-        self.scheme |= u16::from(of.prefers_dark) * scheme::ASKED;
+        self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
+        self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
+        self.scheme |= u16::from(!of.owner.has_bars) * scheme::BARE;
+        let one_more = |margin: Option<u32>| margin.map_or(0, |of| of.saturating_add(1));
+        self.margins = of.owner.margins.map(one_more);
     }
 
     /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
@@ -910,12 +912,13 @@ impl Extent {
 pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
     let own = mem.get(window(interpreter, mem));
     let sizes = mem.get(own.extent).sizes();
-    let top = mem.get(mem.get(own.site).top);
+    let top = mem.get(mem.get(own.root).frame);
     match top.realm == interpreter.realm {
         true => sizes,
         false => Sizes {
             view: sizes.view,
             prefers_dark: sizes.prefers_dark,
+            owner: sizes.owner,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
         },
     }
@@ -938,10 +941,16 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
         view: pair(0),
         outer: pair(2),
         screen: pair(4),
-        ..was
+        prefers_dark: side(6) == Some(1.0),
+        owner: Framing {
+            is_dark: side(7) == Some(1.0),
+            has_bars: side(8) == Some(1.0),
+            ..was.owner
+        },
     };
     s.mem.edit(extent).set(new);
-    if (was.view, was.screen) != (new.view, new.screen) {
+    let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.owner);
+    if look(&was) != look(&new) {
         is_resized(s.interpreter, s.mem);
     }
     Next::Return(Value::UNDEFINED)
@@ -962,7 +971,9 @@ pub fn is_resized(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the page's window take these sizes, in a task of its own.
 pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
+    let schemes = [to.prefers_dark, to.owner.is_dark, to.owner.has_bars].map(u32::from);
     let sides = [to.view, to.outer, to.screen].into_iter().flatten();
+    let sides = sides.chain(schemes);
     let sides = sides.map(|side| Value::number(side.into()));
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));
@@ -982,7 +993,7 @@ pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
 }
 
 pub fn origin_of(mem: &Mem, window: Ref<Window>) -> Value {
-    let alone = outside::origin(mem, mem.get(mem.get(window).site).outside);
+    let alone = root::origin(mem, mem.get(window).root);
     alone.unwrap_or_else(|| held_by(mem, principal(mem, window), "location.origin"))
 }
 
