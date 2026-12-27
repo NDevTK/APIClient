@@ -11,12 +11,13 @@ mod workers;
 
 use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree, node};
-use renderer_heap::{Heap, Kind, Mem, Ref, Value, World, record};
+use renderer_heap::{Heap, Kind, List, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
-use renderer_js::closures::Closure;
+pub use renderer_js::closures::Held;
+use renderer_js::closures::{self, Closure, Met};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
-use renderer_js::object::{ObjectValue, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -44,6 +45,7 @@ pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
+use renderer_web::uncalled;
 pub use renderer_web::visit::{
     Act, Browser, Changed, Entry, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer, Visit,
     Window,
@@ -239,6 +241,8 @@ pub enum Rest {
     Fired(Value),
     /// How the person does what [`Pages::click`] asked for, or none where nobody can click that element: it is clicked all the same.
     Acts(Option<By>),
+    /// The function that was called in the place of another returned, and who called it is to go on with that: [`Pages::call_in_place`].
+    Gave,
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
@@ -721,6 +725,48 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
+    /// The call that the page is about to do, where it rests because the code of the function is not made or was to be met.
+    pub fn met(&self, world: &World) -> Option<Met> {
+        closures::met(self.store, &world.mem, &world.stack)
+    }
+
+    /// Calls the function in the place of the one that the page is about to call, where that is not to construct. Its arguments are those of
+    /// that call where they are, or have, functions of the page; what is data, and what it takes beyond them, the source says as for
+    /// [`Pages::call`]. Where the page took the function from an object, and this one is a member of another under the same name, that object
+    /// has the other's members from here on, for who looks at the rest of them later.
+    pub fn call_in_place(&mut self, world: &mut World, of: &Closure, source: Name) -> bool {
+        let Some(met) = self.met(world) else {
+            return false;
+        };
+        let machine = web(self.store).calls_in_place;
+        self.at_top(world, |interpreter, mem| {
+            tasks::sets_aside(interpreter, mem);
+        });
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let mem = &mut world.mem;
+        let held = Held::of(self.store, mem, of.this, Value::object(of.function));
+        let into = met.held.zip(held).filter(|(a, b)| a.name == b.name);
+        let mut this = met.this;
+        match into {
+            Some((held, other)) => self.interpreter.becomes(mem, held.object, other.object),
+            None if this.as_object().is_some() => this = of.this,
+            None => {}
+        }
+        let takes = of.takes(self.store).max(0) as usize;
+        let given = (0..takes.max(met.given.len())).map(|at| {
+            let given = met.given.get(at).copied();
+            given.filter(|v| does(mem, *v)).unwrap_or(Value::HOLE)
+        });
+        let given: Vec<Value> = given.collect();
+        let row = List::default().extend(mem, given);
+        let row = Row::value(Row::of(mem, row));
+        let given = [Value::object(of.function), this, Value::name(source.0), row];
+        let (mem, stack) = (&mut world.mem, &mut world.stack);
+        self.interpreter.exchanges(mem, stack, machine, given);
+        self.waits_again(world);
+        true
+    }
+
     /// The page goes on with what it was about to do before such a call.
     pub fn takes_aside(&mut self, world: &mut World) {
         self.at_top(world, |interpreter, mem| {
@@ -739,6 +785,13 @@ impl<'s> Pages<'s> {
     /// Whether the function that was called so gave a promise that is not settled.
     pub fn owes_result(&mut self, world: &mut World) -> bool {
         self.at_top(world, |interpreter, mem| tasks::is_owed(interpreter, mem))
+    }
+
+    /// Whether the last such call threw, once nothing runs.
+    pub fn has_thrown(&mut self, world: &mut World) -> bool {
+        self.at_top(world, |interpreter, mem| {
+            tasks::has_given(interpreter, mem).is_none()
+        })
     }
 
     /// The texts of what the page asks for, which say where their units came from.
@@ -1546,6 +1599,9 @@ impl<'s> Pages<'s> {
                     return None;
                 }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if uncalled::is_gave(self.store, call) {
+                    return Some(Rest::Gave);
+                }
                 if let Some(by) = By::told(self.store, call, value) {
                     return Some(Rest::Acts(by));
                 }
@@ -1561,4 +1617,14 @@ impl<'s> Pages<'s> {
             rest => Some(Rest::Script(rest)),
         }
     }
+}
+
+/// Whether the value is a function, or an ordinary object that has one as a member.
+fn does(mem: &Mem, v: Value) -> bool {
+    let is_function = |of: &Object| of.is(Class::Function) || of.is(Class::Bound);
+    v.as_object().map(|r| mem.get(r)).is_some_and(|of| {
+        let is_plain = of.is(Class::Ordinary);
+        let mut members = of.values(mem).filter_map(Value::as_object);
+        is_function(of) || is_plain && members.any(|r| is_function(mem.get(r)))
+    })
 }
