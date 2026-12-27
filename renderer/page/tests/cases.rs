@@ -687,6 +687,11 @@ fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
 }
 
 #[test]
+fn a_pipe_ends_ahead_of_its_last_chunk_as_in_chrome() {
+    check("pipe_ends");
+}
+
+#[test]
 fn an_event_stream_is_read_as_in_chrome() {
     check("event_source");
 }
