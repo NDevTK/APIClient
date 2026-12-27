@@ -1086,6 +1086,47 @@ fn a_page_is_drawn_where_it_is_wanted() {
     heard.end();
 }
 
+/// A tile that shows nothing of what changed is not drawn again, and what is below a dialog is as it was.
+fn what_stands_still_is_drawn_once() {
+    const PAGE: &[u8] = b"<!doctype html><style>
+        html { background: linear-gradient(90deg, #f00 50%, #00f 0) fixed }
+        div { position: absolute; top: 0; left: 0; height: 700px }
+        #ground { width: 1200px; backdrop-filter: blur(4px) invert(1) }
+        #dialog { width: 100px; height: 100px; background: #0a0 }</style>
+        <div id=ground></div><div id=dialog></div>
+        <script>setTimeout(() => dialog.style.left = '1000px', 5000)</script>";
+    const GREEN: Option<[u8; 3]> = Some([0, 170, 0]);
+    let [red, blue] = [Some([0, 255, 255]), Some([255, 255, 0])];
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
+    heard.commit(1, "http://a.test/", "", PAGE);
+    let part = || Part {
+        left: 0,
+        top: 0,
+        right: 1280,
+        bottom: 720,
+    };
+    heard.renderer.say(&ToRenderer::Shown {
+        document: Document(1),
+        frame: 0,
+        wants: Wanted {
+            seen: part(),
+            all: part(),
+        },
+    });
+    let places = [[50, 50], [300, 50], [1050, 50], [1050, 600]];
+    let (before, pixels) = drawn(&mut heard, &places);
+    assert_eq!(pixels, [GREEN, red, blue, blue]);
+    let (frame, pixels) = drawn(&mut heard, &places);
+    assert_eq!(pixels, [red, red, GREEN, blue]);
+    let place = |frame: &Frame, [x, y]: [u32; 2]| {
+        let is_there = |tile: &&Tile| [tile.column, tile.row] == [x / TILE, y / TILE];
+        frame.tiles.iter().find(is_there).map(|tile| tile.place)
+    };
+    let is_kept = places.map(|at| place(&before, at) == place(&frame, at));
+    assert_eq!(is_kept, [false, true, false, true]);
+    heard.end();
+}
+
 fn a_renderer_that_breaks_the_conversation_is_ended() {
     let mut beside = Heard::start(Path::new(RENDERER), &[], Paths::All);
     for (mode, is_expected) in breaks() {
@@ -1276,6 +1317,7 @@ fn main() {
     a_size_waits_for_its_font();
     a_visit_finds_what_another_left();
     a_page_is_drawn_where_it_is_wanted();
+    what_stands_still_is_drawn_once();
     a_renderer_that_breaks_the_conversation_is_ended();
     no_renderer_fills_or_holds_the_zone();
     a_crash_is_stated();

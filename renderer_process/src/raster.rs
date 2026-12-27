@@ -13,14 +13,14 @@ use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::filter::Filter;
 use raster::image::Album;
-use raster::list::{List as Items, Picture};
+use raster::list::{Below, List as Items, Picture};
 use raster::matrix::Matrix;
 use raster::path::Area as Part;
 use raster::{Pixel, Tile};
 use renderer_solver::Picture as Page;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How many pictures of a page wait to be drawn at most, the last of them the newest. The page's own clock may be ahead of the person's,
 /// who sees each when it is due.
@@ -64,6 +64,43 @@ struct Now {
     layers: Layers,
     list: Arc<Items>,
     picture: Arc<Picture<Arc<Items>>>,
+    below: Option<Kept>,
+}
+
+/// What is below a dialog that blurs the page, by the tiles of the layer that both are in: while nothing of it changes it is drawn once, though
+/// the dialog moves.
+#[derive(Clone)]
+struct Kept {
+    layer: u32,
+    group: u32,
+    tiles: Arc<Mutex<HashMap<[u32; 2], Arc<Below>>>>,
+}
+
+impl Kept {
+    /// So many tiles at most, 96 MB of them, which is a window of 3840 by 2160 pixels and what is around it.
+    const MOST: usize = 192;
+
+    /// Of the last group in a layer that has its backdrop there.
+    fn of(layers: &Layers, picture: &Picture<Arc<Items>>) -> Option<Kept> {
+        let groups = (0..).zip(&layers.all).filter_map(|(layer, of)| {
+            let group = picture.last_backdrop(&of.items)?;
+            of.backdrop.is_none().then_some((layer, group))
+        });
+        let (layer, group) = groups.last()?;
+        Some(Kept {
+            layer,
+            group,
+            tiles: Arc::default(),
+        })
+    }
+
+    fn tiles(&self) -> MutexGuard<'_, HashMap<[u32; 2], Arc<Below>>> {
+        self.tiles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn has(&self, [_, column, row]: &At) -> bool {
+        self.tiles().contains_key(&[*column, *row])
+    }
 }
 
 /// What the images of all pictures are drawn with.
@@ -133,6 +170,7 @@ impl Now {
             picture = Picture::with_images(list.clone(), all, art.album.clone());
         }
         let picture = Arc::new(picture);
+        let below = Kept::of(&layers, &picture);
         Now {
             at,
             size,
@@ -144,6 +182,51 @@ impl Now {
             layers,
             picture,
             list,
+            below,
+        }
+    }
+
+    /// Takes over what the picture before had drawn below its dialog, where that is the same.
+    fn follows(&mut self, old: &Now) {
+        let (Some(own), Some(of)) = (&self.below, &old.below) else {
+            return;
+        };
+        let [layer, before] = [(own.layer, &self.layers), (of.layer, &old.layers)]
+            .map(|(at, layers)| &layers.all[at as usize]);
+        if own.layer != of.layer || self.corner(layer) != old.corner(before) {
+            return;
+        }
+        let before = (&*old.picture, of.group, &before.items);
+        let changes = self
+            .picture
+            .changes_below((own.group, &layer.items), before);
+        let Some(changes) = changes else {
+            return;
+        };
+        let is_same = |[column, row]: &[u32; 2]| {
+            let area = self.area([own.layer, *column, *row]);
+            !self.picture.is_changed(&old.picture, &changes, area)
+        };
+        let tiles = of.tiles().clone();
+        own.tiles()
+            .extend(tiles.into_iter().filter(|(at, _)| is_same(at)));
+    }
+
+    /// Whether each tile of the picture before is one of this, too.
+    fn keeps<'a>(&'a self, old: &'a Now) -> impl Fn(At) -> bool + 'a {
+        let layers = self.layers.all.iter().zip(&old.layers.all);
+        let is_apart = |layer: &Layer| (layer.is_still, layer.backdrop);
+        let changes: Vec<_> = layers
+            .map(|(layer, before)| {
+                let is_one =
+                    is_apart(layer) == is_apart(before) && self.corner(layer) == old.corner(before);
+                let before = (&*old.picture, &before.items);
+                is_one.then(|| self.picture.changes(&layer.items, before))
+            })
+            .collect();
+        move |at| {
+            let changes = changes.get(at[0] as usize).and_then(Option::as_ref);
+            changes.is_some_and(|of| !self.picture.is_changed(&old.picture, of, self.area(at)))
         }
     }
 
@@ -155,27 +238,33 @@ impl Now {
         }
     }
 
+    /// Where a tile of a layer is in the picture.
+    fn area(&self, [layer, column, row]: At) -> Part {
+        let [x, y] = self.corner(&self.layers.all[layer as usize]);
+        let [left, top] = [column, row].map(|at| whole(at * TILE));
+        let area = Part {
+            left,
+            top,
+            right: left + whole(TILE),
+            bottom: top + whole(TILE),
+        };
+        area.shifted(x, y)
+    }
+
     /// Tiles of its layers, as many together as are drawn at once: some whole rows where what is blurred reaches from one to the next, as many
     /// of them as so many threads have one piece each, and else each by itself.
     fn pieces(&self, tiles: &[At], threads: usize) -> Vec<Piece> {
-        let area = |at: &At| {
-            let [x, y] = self.corner(&self.layers.all[at[0] as usize]);
-            let [left, top] = [at[1], at[2]].map(|at| whole(at * TILE));
-            let area = Part {
-                left,
-                top,
-                right: left + whole(TILE),
-                bottom: top + whole(TILE),
-            };
-            (*at, area.shifted(x, y), 0)
-        };
+        let area = |at: &At| (*at, self.area(*at), 0);
         /// So many pixels at once, as they take memory.
         const MOST: usize = 1 << 22;
         let mut pieces: Vec<Piece> = Vec::new();
         for of_layer in tiles.chunk_by(|a, b| a[0] == b[0]) {
             let layer = &self.layers.all[of_layer[0][0] as usize];
             let items = &layer.items;
-            if layer.backdrop.is_some() || !self.picture.has_backdrop(items) {
+            let is_kept = self.below.as_ref().is_some_and(|below| {
+                below.layer == of_layer[0][0] && of_layer.iter().all(|at| below.has(at))
+            });
+            if layer.backdrop.is_some() || is_kept || !self.picture.has_backdrop(items) {
                 pieces.extend(of_layer.iter().map(|at| vec![area(at)]));
                 continue;
             }
@@ -193,6 +282,9 @@ impl Now {
 
     /// Draws a piece into the places of its tiles.
     fn draw(&self, piece: &Piece, memory: &Region) {
+        if let Some(below) = self.below.as_ref().filter(|of| of.layer == piece[0].0[0]) {
+            return self.draw_over(below, piece, memory);
+        }
         let all = piece.iter().map(|(_, area, _)| *area);
         let all = all.reduce(Part::with).expect("a piece has a tile");
         let drawn = self.drawn(piece[0].0[0], all);
@@ -202,6 +294,31 @@ impl Now {
                 1 if drawn.area == *area => write(&drawn.pixels),
                 _ => write(&drawn.piece(*area).pixels),
             }
+        }
+    }
+
+    /// The same where a dialog is on it, from what is kept below that.
+    fn draw_over(&self, below: &Kept, piece: &Piece, memory: &Region) {
+        let items = &self.layers.all[below.layer as usize].items;
+        let known = |at: &At| below.tiles().get(&[at[1], at[2]]).cloned();
+        let lacks = piece.iter().filter(|(at, ..)| known(at).is_none());
+        let area = lacks.map(|(_, area, _)| *area).reduce(Part::with);
+        let made = area.map(|area| {
+            let ground = [if below.layer == 0 { 0xFF } else { 0 }; 4];
+            self.picture.below(below.group, items, area, ground)
+        });
+        for (at, area, place) in piece {
+            let own = known(at).unwrap_or_else(|| {
+                let made = made.as_ref().expect("the area has each that lacks");
+                let own = Arc::new(made.piece(*area));
+                let mut tiles = below.tiles();
+                if tiles.len() < Kept::MOST {
+                    tiles.insert([at[1], at[2]], own.clone());
+                }
+                own
+            });
+            let drawn = self.picture.over(below.group, items, Below::clone(&own));
+            memory.write(*place as usize * TILE_BYTES, &drawn.pixels);
         }
     }
 
@@ -290,13 +407,24 @@ impl Drawing {
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
             let mut new = Now::of(self.waiting.pop_front()?, art);
-            match self.now.take().filter(|old| new.is_drawn_as(old)) {
+            let old = self.now.take();
+            match old.as_ref().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
-                Some(old) => new.picture = old.picture.clone(),
+                Some(old) => {
+                    new.picture = old.picture.clone();
+                    new.below = old.below.clone();
+                }
                 None => {
                     art.album.turn();
-                    // They are free once the frames that have them are gone.
-                    self.tiles.clear();
+                    // Those that are let go are free once the frames that have them are gone.
+                    match &old {
+                        None => self.tiles.clear(),
+                        Some(old) => {
+                            new.follows(old);
+                            let keeps = new.keeps(old);
+                            self.tiles.retain(|at, _| keeps(*at));
+                        }
+                    }
                 }
             }
             self.now = Some(Arc::new(new));
@@ -331,6 +459,13 @@ impl Drawing {
             }
         }
         self.tiles = kept;
+        if let Some(below) = &now.below {
+            let is_wanted = |[column, row]: &[u32; 2]| {
+                let at = [below.layer, *column, *row];
+                self.tiles.contains_key(&at) || missing.iter().flatten().any(|own| *own == at)
+            };
+            below.tiles().retain(|at, _| is_wanted(at));
+        }
         // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
         let [seen, others] = missing;
         let missing = if seen.is_empty() { others } else { seen };

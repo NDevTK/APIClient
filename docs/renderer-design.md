@@ -476,8 +476,8 @@ inside the trusted zone.
   so a list drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for
   all systems.
 - A glyph's coverage is kept by its face, size, glyph and quarter of a pixel, without the colour: what a text's brightness changes
-  in it is a table applied when it is blended. A tile that was drawn is kept while the next list is
-  the same, as after a scroll.
+  in it is a table applied when it is blended. A tile that was drawn is kept while no item
+  that shows in it differs in the next list, and what is below the last backdrop is kept by itself.
 - Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is
   charged.
 
@@ -485,8 +485,8 @@ inside the trusted zone.
 them, so it does what a page asks of it, within `TILES` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
 process that has the tiles and the frames of the renderers and takes over from the host where each layer is as the person scrolls, the
 filters and the laying, and hands the window one finished picture, beside which the host draws its own controls. Absence shows as: a
-toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew for each
-picture of the page.
+toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew as
+the page scrolls below it.
 
 **Fonts** are read by one crate of ours, `fonts/` beside it, which runs in a sandbox only: names and coverage for the choice of a
 face, metrics, outlines (`glyf`, `CFF`, `CFF2`) with their variations, colour glyphs, and shaping with `GSUB`, `GPOS` and `kern`.
