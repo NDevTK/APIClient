@@ -805,92 +805,122 @@ fn finish(mem: &mut Mem, object: Ref<Object>, clears: bool) {
     }
 }
 
-/// HTML §8.1.4.6 "report an exception", the one in `A`: an event at the window, and what no listener of it cancels is counted.
+/// HTML §8.1.4.6 "report an exception", the one in `A`: `reported` with what is said of it, which is little where the script is of another origin.
 ///
-/// Residual: the SyntaxError of a script that is none has no place here. The diff that hands the parser's on fills it; until then its
-/// `filename`, `lineno` and `colno` are those of nothing.
+/// Residual. Not covered: the SyntaxError of a text that a timer or `eval` was given has no place. The next diff builds: `Step::code_read`
+/// that knows who evaluates it. Absence shows as: an empty `filename` where Chrome has that of the script, with line 1 and column 1.
 pub fn report(s: &mut Step<'_, '_>) -> Next {
-    /// What the message says of the value; then what the dispatch gave.
-    const GOT: usize = OWN;
-    const TEXT: usize = OWN + 1;
-    /// A `Row` of the message, the address and the place.
-    const PARTS: usize = OWN + 2;
+    /// What the message says of the value.
+    const TEXT: usize = OWN;
     const SAID: i32 = 1;
     const THREW: i32 = 2;
-    const TOLD: i32 = 3;
-    let window = window::window(s.interpreter, s.mem);
+    let error = s.at(A);
     match s.stage() {
         0 => {
-            let error = s.at(A);
-            if s.mem.get(window).reports != 0 {
-                s.mem.edit(window).thrown += 1;
-                let known = exception::show(s, error).unwrap_or("[object]".to_owned());
-                print(s, &known);
-                return Next::Return(Value::UNDEFINED);
-            }
-            s.mem.edit(window).reports = 1;
             if let Some(known) = exception::show(s, error) {
                 let known = text::of_str(s.mem, &known);
-                return s.give(GOT, known, SAID);
+                return s.give(TEXT, known, SAID);
             }
             // The message of any other object is its own text.
-            s.set(GOT, error);
+            s.set(TEXT, error);
             s.catch_at(THREW);
-            s.convert(Unary::Text, GOT, SAID)
+            s.convert(Unary::Text, TEXT, SAID)
         }
         THREW => {
             s.caught();
             let known = text::of_str(s.mem, "[object]");
-            s.give(GOT, known, SAID)
-        }
-        SAID => {
-            s.catch_no_more();
-            let known = s.at(GOT);
-            s.set(TEXT, known);
-            let message = format!("Uncaught {}", s.show(known));
-            let message = text::of_str(s.mem, &message);
-            let place = s.interpreter.thrown_place(s.mem, s.at(A));
-            let place = place.unwrap_or_default();
-            let address = text::of_str(s.mem, &place.address.unwrap_or_default());
-            let number = |of: u32| Value::number(f64::from(of));
-            let given = [
-                ("message", message),
-                ("filename", address),
-                ("lineno", number(place.line)),
-                ("colno", number(place.column)),
-                ("error", s.at(A)),
-            ];
-            let parts = [message, address, number(place.line), number(place.column)];
-            let parts = List::default().extend(s.mem, parts);
-            let parts = Row::value(Row::of(s.mem, parts));
-            s.set(PARTS, parts);
-            let flags = event_flag::CANCELABLE;
-            let (home, interpreter) = (Home::ErrorEvent, &mut *s.interpreter);
-            let of = event::create(interpreter, s.mem, home, "error", flags, &given);
-            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
-            let given = [Value::object(of), Value::object(global), Value::int(0)];
-            s.run(web(s.interpreter.store).dispatch, given, GOT, TOLD)
+            s.give(TEXT, known, SAID)
         }
         _ => {
-            let is_reported = s.at(GOT) == Value::TRUE;
-            // What a worker does not handle is told to who made it.
-            if is_reported && worker::of_realm(s.mem, s.interpreter.realm).is_some() {
-                s.mem.edit(window).reports = 0;
-                let parts = s.mem.get(s.row(PARTS)).cells;
-                let parts = [0, 1, 2, 3].map(|i| parts.get(s.mem, i).expect("each of the parts"));
-                worker::fails(s.interpreter, s.mem, parts);
-                return Next::Return(Value::UNDEFINED);
-            }
-            let window = s.mem.edit(window);
-            window.reports = 0;
-            window.thrown += u32::from(is_reported);
-            if is_reported {
-                let known = s.show(s.at(TEXT));
-                print(s, &known);
-            }
-            Next::Return(Value::UNDEFINED)
+            s.catch_no_more();
+            let known = s.at(TEXT);
+            let place = s.interpreter.thrown_place(s.mem, error);
+            let is_muted = place
+                .as_ref()
+                .is_some_and(|(_, host)| module::is_muted(s.mem, *host));
+            let place = place.filter(|_| !is_muted).map(|(place, _)| place);
+            let place = place.unwrap_or_default();
+            let message = match is_muted {
+                true => "Script error.".to_owned(),
+                false => format!("Uncaught {}", s.show(known)),
+            };
+            let parts = [
+                text::of_str(s.mem, &message),
+                text::of_str(s.mem, &place.address.unwrap_or_default()),
+                Value::number(place.line.into()),
+                Value::number(place.column.into()),
+                if is_muted { Value::NULL } else { error },
+            ];
+            let parts = List::default().extend(s.mem, parts);
+            let parts = Row::value(Row::of(s.mem, parts));
+            s.run_last(web(s.interpreter.store).reported, [parts, known])
         }
     }
+}
+
+/// The same, step 6 on, for an exception of which a `Row` in `A` has the members of its event and `B` the text for who runs the page: an
+/// event at the global object, and what no listener of it cancels goes to who made a worker, or is counted.
+pub fn reported(s: &mut Step<'_, '_>) -> Next {
+    /// What the dispatch gave, and whether a listener of such an event threw this.
+    const GOT: usize = OWN;
+    const IS_IN_ONE: usize = OWN + 1;
+    const TOLD: i32 = 1;
+    let window = window::window(s.interpreter, s.mem);
+    if s.stage() == 0 {
+        let is_in_one = s.mem.get(window).reports != 0;
+        s.set(IS_IN_ONE, Value::boolean(is_in_one));
+        if is_in_one {
+            return s.give(GOT, Value::TRUE, TOLD);
+        }
+        s.mem.edit(window).reports = 1;
+        let of = error_event(s);
+        let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+        let given = [of, Value::object(global), Value::int(0)];
+        return s.run(web(s.interpreter.store).dispatch, given, GOT, TOLD);
+    }
+    let is_in_one = s.at(IS_IN_ONE) == Value::TRUE;
+    if !is_in_one {
+        s.mem.edit(window).reports = 0;
+    }
+    let is_open = s.at(GOT) == Value::TRUE;
+    if let Some(me) = worker::of_realm(s.mem, s.interpreter.realm) {
+        let own = is_open.then(|| [s.at(A), s.at(B)]);
+        let beside = std::mem::take(&mut s.mem.edit(me).thrown_beside);
+        // Chrome 159 tells of what a listener threw behind what it heard of.
+        if is_in_one {
+            let beside = beside.extend(s.mem, own.into_iter().flatten());
+            s.mem.edit(me).thrown_beside = beside;
+            return Next::Return(Value::UNDEFINED);
+        }
+        let all = own.into_iter().flatten().chain(beside.iter(s.mem));
+        for [parts, known] in Vec::from_iter(all).as_chunks::<2>().0 {
+            worker::fails(s.interpreter, s.mem, Row::at(*parts), *known);
+        }
+        return Next::Return(Value::UNDEFINED);
+    }
+    if !is_open {
+        return Next::Return(Value::UNDEFINED);
+    }
+    s.mem.edit(window).thrown += 1;
+    let known = s.show(s.at(B));
+    print(s, &known);
+    Next::Return(Value::UNDEFINED)
+}
+
+/// The ErrorEvent with the members that the `Row` in `A` has.
+pub fn error_event(s: &mut Step<'_, '_>) -> Value {
+    let cells = s.mem.get(s.row(A)).cells;
+    let part = |i| cells.get(s.mem, i).expect("each member");
+    let given = [
+        ("message", part(0)),
+        ("filename", part(1)),
+        ("lineno", part(2)),
+        ("colno", part(3)),
+        ("error", part(4)),
+    ];
+    let (home, flags) = (Home::ErrorEvent, event_flag::CANCELABLE);
+    let made = event::create(s.interpreter, s.mem, home, "error", flags, &given);
+    Value::object(made)
 }
 
 /// Tells who runs the page what was thrown, and prints it for who asks for that.

@@ -48,7 +48,7 @@ fn answer(faces: &Shared) {
 
 /// Each colour is off by so much at most.
 fn check(markup: &str, expected: &str, most: u8) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let faces = Shared::default();
     pages.measures_with(Box::new(faces.clone()));

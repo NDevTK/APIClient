@@ -50,7 +50,7 @@ document.querySelector('button').onclick = () => fetch('click');
 
 #[test]
 fn a_worker_that_never_ends_stops_nothing_of_its_page_on_a_path() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut explorer = Explorer::new(&store, BESIDE, &visit(false));
     explorer.calls_uncalled = false;
     explorer.measures_with(Box::new(Shared::default()));
@@ -74,7 +74,7 @@ fn a_worker_that_never_ends_stops_nothing_of_its_page_on_a_path() {
 /// The clock of the page is the person's own, however fast the worker computes.
 #[test]
 fn a_worker_that_never_ends_stops_nothing_of_the_visit() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut page = Explorer::new(&store, BESIDE, &visit(true));
     page.measures_with(Box::new(Shared::default()));
     let mut asked = Vec::new();
@@ -114,7 +114,7 @@ fn a_worker_that_never_ends_stops_nothing_of_the_visit() {
 /// What the page is told of an unknown keeps where it is from through both messages, so each answer of the worker is a path.
 #[test]
 fn a_message_keeps_the_source_of_what_it_holds() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let page = "<!doctype html><script>
         const w = new Worker('w.js');
         w.onmessage = e => { print(e.data); w.terminate(); };

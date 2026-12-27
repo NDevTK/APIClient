@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `alert` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
     pages.open(
@@ -119,7 +119,7 @@ fn a_write_ends_anywhere() {
 /// parser reads it.
 #[test]
 fn a_member_that_parses_says_where_its_text_goes() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.asks_writes = true;
     let mut world = World::new(&renderer_page::heap(1 << 32));
@@ -193,7 +193,7 @@ fn the_type_of_a_script_says_whether_it_runs() {
 /// What a request is made of stays known: the part of its address that came from outside, behind the base that was put before it.
 #[test]
 fn a_request_says_what_of_its_address_is_unknown() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let sources = [
@@ -250,7 +250,7 @@ fn a_request_says_what_of_its_address_is_unknown() {
 /// An address that holds something unknown is shown to a driver that asks, as the page gave it, and a javascript: address runs.
 #[test]
 fn a_navigation_says_what_of_its_address_is_unknown() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.asks_writes = true;
     let mut world = World::new(&renderer_page::heap(1 << 32));
@@ -308,7 +308,7 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
 /// What an address takes of a base element that holds something unknown came from there too, and what the page gave did not.
 #[test]
 fn an_address_says_what_it_takes_of_an_unknown_base() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let sources = [
@@ -358,7 +358,7 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
 /// What is unknown stays so on its way through bytes: an encoder, a stream, and a decoder.
 #[test]
 fn bytes_say_what_of_them_is_unknown() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.asks_writes = true;
     let mut world = World::new(&renderer_page::heap(1 << 32));
@@ -466,7 +466,7 @@ fn measured(
     faces: Option<Box<dyn Faces + Send>>,
     comes: &AtomicBool,
 ) -> (Vec<String>, u32, Rest) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     if let Some(faces) = faces {
         pages.measures_with(faces);
@@ -532,7 +532,7 @@ fn a_click_is_done_with_the_pointer_or_by_the_keys() {
                 print(kind + '@' + (e.target.id || e.target.nodeName) + (e.key ? ':' + [e.key, e.code, e.keyCode, e.charCode, e.which] : '') +
                     (kind === 'click' ? ':' + [e.detail, e.pointerId, e.pointerType, e.isTrusted] : '')) }, true);
             for (const of of [d, e, f, h]) of.onclick = print.bind(null, 'own')</script>";
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     let mut world = World::new(&renderer_page::heap(1 << 32));

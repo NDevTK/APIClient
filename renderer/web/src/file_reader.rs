@@ -14,6 +14,7 @@ use ::encoding::Encoding;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::text;
@@ -66,6 +67,35 @@ pub const MEMBERS: &[Built] = &[
     does("result", |call| Ok(call.mem.get(this(call)).result)),
     does("error", |call| Ok(call.mem.get(this(call)).error)),
 ];
+
+/// File API §6.5.1 The FileReaderSync API, of workers.
+pub const SYNC: &[Built] = &[
+    does(NEW, |call| {
+        let r = platform::make(
+            call.interpreter,
+            call.mem,
+            Home::FileReaderSync,
+            Value::HOLE,
+        );
+        platform::made(call, r)
+    }),
+    steps("readAsArrayBuffer", 0, |s| read_now(s, BUFFER)),
+    steps("readAsBinaryString", 0, |s| read_now(s, BINARY)),
+    steps("readAsText", 0, |s| read_now(s, TEXT)),
+    steps("readAsDataURL", 0, |s| read_now(s, DATA)),
+];
+
+fn read_now(s: &mut Step<'_, '_>, how: i32) -> Next {
+    let store = s.interpreter.store;
+    let blob = blob::of(store, s.mem, s.given(0)).expect("a Blob is read");
+    let label = match how {
+        TEXT if s.given(1) != Value::HOLE => s.given(1),
+        _ => Value::NULL,
+    };
+    let size = text::len(store, s.mem, s.mem.get(blob).bytes);
+    s.work.charge(size.into());
+    Next::Return(packaged(s.interpreter, s.mem, blob, how, label))
+}
 
 /// The "read operation": its task gets the reader, the Blob, what to make with the number of the read, and the encoding's label.
 fn read(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {
@@ -135,30 +165,40 @@ fn tell(
     s.run(web(s.interpreter.store).dispatch, given, into, then)
 }
 
-/// §6.3 Packaging data.
 fn made(s: &mut Step<'_, '_>, blob: Ref<blob::Blob>) -> Value {
-    let store = s.interpreter.store;
-    let (whole, kind) = (s.mem.get(blob).bytes, s.mem.get(blob).kind);
-    s.work.charge(text::len(store, s.mem, whole).into());
-    let kind = text::whole(store, s.mem, kind).to_string();
-    match s.number(C) as i32 % 4 {
+    let size = text::len(s.interpreter.store, s.mem, s.mem.get(blob).bytes);
+    s.work.charge(size.into());
+    let (how, label) = (s.number(C) as i32 % 4, s.at(D));
+    packaged(s.interpreter, s.mem, blob, how, label)
+}
+
+/// §6.3 Packaging data. `label`: the encoding's, or null.
+fn packaged(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    blob: Ref<blob::Blob>,
+    how: i32,
+    label: Value,
+) -> Value {
+    let store = interpreter.store;
+    let (whole, kind) = (mem.get(blob).bytes, mem.get(blob).kind);
+    let kind = text::whole(store, mem, kind).to_string();
+    match how {
         BINARY => whole,
-        BUFFER => Value::object(encoding::buffer_of_text(s.interpreter, s.mem, whole)),
+        BUFFER => Value::object(encoding::buffer_of_text(interpreter, mem, whole)),
         DATA => {
             let kind = match kind.is_empty() {
                 true => "application/octet-stream",
                 false => &kind,
             };
-            let digits = base64::encoded(&body::bytes(store, s.mem, whole));
-            text::of_str(s.mem, &format!("data:{kind};base64,{digits}"))
+            let digits = base64::encoded(&body::bytes(store, mem, whole));
+            text::of_str(mem, &format!("data:{kind};base64,{digits}"))
         }
         _ => {
-            let label = s.at(D);
-            let label =
-                (label != Value::NULL).then(|| text::whole(store, s.mem, label).to_string());
+            let label = (label != Value::NULL).then(|| text::whole(store, mem, label).to_string());
             // Chrome 159 does not ask the type, which File API §6.4 "package data" does where no label names one.
             let named = label.and_then(|label| Encoding::of_label(&label));
-            body::decoded_as(store, s.mem, whole, named.unwrap_or(Encoding::UTF_8))
+            body::decoded_as(store, mem, whole, named.unwrap_or(Encoding::UTF_8))
         }
     }
 }

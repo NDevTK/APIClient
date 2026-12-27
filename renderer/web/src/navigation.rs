@@ -840,7 +840,7 @@ pub fn aborts(s: &mut Step<'_, '_>) -> Next {
             };
             let message = text::of_str(s.mem, &format!("Uncaught {known}"));
             let place = s.interpreter.thrown_place(s.mem, reason);
-            let place = place.unwrap_or_default();
+            let place = place.map_or_else(Default::default, |(place, _)| place);
             let address = text::of_str(s.mem, &place.address.unwrap_or_default());
             let given = [
                 ("message", message),

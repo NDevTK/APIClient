@@ -1,0 +1,20 @@
+const says = (what, f) => { try { postMessage([what, f()].join()); } catch (e) { postMessage([what, e.name, e.message].join()); } };
+says("names", () => ["unknown", "absent", "createRealm", "write", "print"].filter(name => name in self));
+const blob = new Blob(["a\u00e4b"], { type: "text/plain" }), reader = new FileReaderSync;
+says("text", () => reader.readAsText(blob));
+says("latin", () => reader.readAsText(blob, "latin1"));
+says("binary", () => reader.readAsBinaryString(blob).length);
+says("data", () => reader.readAsDataURL(blob));
+says("buffer", () => new Uint8Array(reader.readAsArrayBuffer(blob)));
+says("none", () => reader.readAsText({}));
+let last = 0, count = 0;
+const cancelled = requestAnimationFrame(() => postMessage("cancelled"));
+const frame = now => { postMessage(["frame", now > last, performance.now() >= now].join()); last = now; if (++count < 3) requestAnimationFrame(frame); else setTimeout(() => {
+  onerror = (...of) => { postMessage(["onerror", ...of].join()); if (of[0].includes("handled")) return true; if (of[0].includes("again")) throw new Error("in the handler"); };
+  setTimeout(() => { throw new Error("handled"); });
+  setTimeout(() => { throw new Error("again"); });
+  setTimeout(() => { throw "a text"; }, 5);
+  setTimeout(() => importScripts(URL.createObjectURL(new Blob(["self.none = 1;\nlet a = ;\n"], { type: "text/javascript" }))), 20);
+}); };
+requestAnimationFrame(frame);
+cancelAnimationFrame(cancelled);

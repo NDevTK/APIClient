@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const says = (what, f) => { try { print(what, f()); } catch (e) { print(what, e.name, e.message); } };
+const shows = e => [Object.prototype.toString.call(e), e.constructor.name, e.name, e.message, Object.getOwnPropertyNames(e).filter(n => n !== "stack"), e.cause?.a ?? e.cause, "cause" in e, e.foo].join();
+for (const Of of [Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError]) says(Of.name, () => { const e = new Of("said", { cause: { a: [1] } }); e.foo = 1; return shows(structuredClone(e)); });
+says("circular", () => { const e = new Error("x"); e.cause = e; const c = structuredClone(e); return c.cause === c; });
+says("a getter", () => { const e = new Error("x"); Object.defineProperty(e, "cause", { get() { print("read"); return 1; } }); return shows(structuredClone(e)); });
+says("undefined", () => shows(structuredClone(new Error("x", { cause: undefined }))));
+says("a function", () => shows(structuredClone(new Error("x", { cause: () => 1 }))));
+says("all", () => { const e = structuredClone(new AggregateError([1], "x")); return [shows(e), e.errors]; });
+const image = new ImageData(new Uint8ClampedArray([1, 2, 3, 4, 5, 6, 7, 8]), 2, 1);
+says("ImageData", () => { const c = structuredClone([image, image.data, image]); return [c[0] instanceof ImageData, c[0] === c[2], c[0].data === c[1], c[0].data === image.data, c[0].width, c[0].height, c[0].colorSpace, c[0].data].join(); });
+says("ImageData moved", () => { const c = structuredClone(image, { transfer: [image.data.buffer] }); return [c.data, image.data.length, image.width].join(); });
+says("ImageData gone", () => structuredClone(image));
+const input = document.createElement("input"); input.type = "file";
+says("FileList", () => { const c = structuredClone([input.files, input.files]); return [Object.prototype.toString.call(c[0]), c[0].length, c[0] === c[1], c[0] === input.files].join(); });
+const data = new DataTransfer; data.items.add(new File(["abc"], "a.txt", { type: "text/plain", lastModified: 5 }));
+says("Files", () => { const c = structuredClone(data.files); return [c.length, c[0].name, c[0].size, c[0].type, c[0].lastModified, c[0] === data.files[0]].join(); });
+const shrunk = make => { const b = new ArrayBuffer(16, { maxByteLength: 1024 }), of = make(b); b.resize(0); return [of, b]; };
+for (const [name, make] of [["Uint8Array", b => new Uint8Array(b, 8)], ["DataView", b => new DataView(b, 8)], ["of a length", b => new Uint8Array(b, 0, 8)], ["DataView of a length", b => new DataView(b, 0, 8)], ["tracking", b => new Uint8Array(b)]]) {
+  says(name, () => structuredClone(shrunk(make)[0]).length);
+  says(name + " moved", () => { const [of, b] = shrunk(make); return structuredClone(of, { transfer: [b] }).length; });
+}
+says("tracks", () => { const b = new ArrayBuffer(4, { maxByteLength: 16 }), c = structuredClone(new Uint8Array(b, 1)); c.buffer.resize(8); return [c.length, c.byteOffset].join(); });
+const { port1, port2 } = new MessageChannel;
+says("a port", () => String(structuredClone(port1, { transfer: [port1] })));
+says("a port again", () => String(structuredClone(port1, { transfer: [port1] })));
+says("a port again, posted", () => port2.postMessage(1, [port1]));
+says("a port twice", () => port2.postMessage(1, [new MessageChannel().port1, port2]));
+says("a Blob", () => { const b = new Blob; return structuredClone(b, { transfer: [b] }); });
+</script>

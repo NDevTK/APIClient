@@ -64,7 +64,7 @@ fn records(script: &str, reply: &str) -> (Vec<Record>, Vec<String>) {
 }
 
 fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>, Vec<String>) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
     explorer.calls_uncalled = false;
