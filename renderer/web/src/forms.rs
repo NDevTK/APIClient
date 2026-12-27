@@ -868,8 +868,7 @@ fn show_picker(s: &mut Step<'_, '_>) -> Next {
         None
     };
     if let Some((name, why)) = why {
-        let why = format!("Failed to execute 'showPicker' on 'HTMLSelectElement': {why}");
-        return exception::next(s, name, &why);
+        return exception::next(s, name, why);
     }
     window::is_used(s.interpreter, s.mem);
     s.run_last(

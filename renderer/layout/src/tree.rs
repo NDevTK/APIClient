@@ -1801,8 +1801,11 @@ impl Builder {
         let new = self.lines_of(contents, inside, &text, &[first], shown);
         let field = Field {
             wide: Wide::As(widest),
+            rows: match word(style, "appearance") {
+                "none" => Rows::Own,
+                _ => Rows::Letters(2),
+            },
             is_middle: true,
-            ..Field::default()
         };
         self.put_field(contents, (new, field), (styled, None), shown, r);
     }
@@ -2056,7 +2059,7 @@ impl Builder {
         let mut style = styled.own.clone();
         // As in Chrome 159 a button that scrolls goes by its last line all the same, and a text area only where it does not.
         let source = field.as_ref().map(|field| match field.rows {
-            Rows::Own => style.source.or(Some(1)),
+            Rows::Own | Rows::Letters(_) => style.source.or(Some(1)),
             Rows::Lines(_) => (!style.scrolls()).then_some(1),
             Rows::Items(_) => style.source,
         });

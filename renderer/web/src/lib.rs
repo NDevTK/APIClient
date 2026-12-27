@@ -219,6 +219,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<worker::Worker>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
+    Kind::of::<picker::Picker>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),

@@ -13,6 +13,7 @@ use raster::path::{Path, Point, Rect};
 use renderer_css::style::Style;
 use renderer_layout::fields::{Drawn, Look};
 use renderer_layout::stacking::is;
+use renderer_layout::style::word;
 
 /// The colours of a scheme, kColorWebNativeControl*, each for one that is enabled and for one that is not.
 struct Palette {
@@ -225,15 +226,18 @@ pub fn shapes(look: Look, style: &Style, [area, inner]: [Rect; 2]) -> (bool, Vec
         }
     }
     if look.kind == Drawn::Select {
-        let edge = match own {
+        let edge = |name| match own {
             true => 1.0,
-            false => style
-                .named("border-right-width")
-                .number()
-                .map_or(0.0, |(width, _)| width as f32),
+            false => {
+                let width = style.named(name).number();
+                width.map_or(0.0, |(width, _)| width.floor() as f32)
+            }
         };
         let [x, y] = [
-            area.right - edge - 8.0,
+            match word(style, "direction") {
+                "rtl" => area.left + edge("border-left-width") + 7.0,
+                _ => area.right - edge("border-right-width") - 8.0,
+            },
             ((area.top + area.bottom) / 2.0).floor(),
         ];
         let mut arrow = Path::new();
