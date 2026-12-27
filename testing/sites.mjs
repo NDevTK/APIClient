@@ -65,7 +65,7 @@ async function visit({ name, url }) {
   rmSync(profile, { recursive: true, force: true });
   const said = solver.document();
   const learned = new Set(said.records.filter((r) => r.kind === 'Call' && r.provenance !== 'Observed').map((r) => `${r.method} ${r.address}`));
-  return { name, url, code, refused, calls: [...calls].sort(), learned: [...learned].sort(), sent: [...sent].sort(), solving: said.solving, found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
+  return { name, url, code, refused, calls: [...calls].sort(), learned: [...learned].sort(), sent: [...sent].sort(), solving: said.solving, units: said.units, found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
 }
 
 /* What Chrome asks for on two loads, each in a context of its own. A person's Chrome says that it has a head and is not driven. */
@@ -98,18 +98,19 @@ async function lane() {
     }
     writeFileSync(join(out, site.name + '.result.json'), JSON.stringify(s, null, 1));
     done.push(s);
-    console.log(`${s.name}: ${s.calls.length} calls, ${s.learned.length} learned, ${s.found.length} found, ${s.gone.length} gone, ${s.threw.length} threw, ${s.gaps.length} gaps` +
+    console.log(`${s.name}: ${s.calls.length} calls, ${s.learned.length} learned in ${millions(s)}M units, ${s.found.length} found, ${s.gone.length} gone, ${s.threw.length} threw, ${s.gaps.length} gaps` +
                 (loads ? `, ${s.missing.length} missing, ${s.more.length} more` : '') + (s.refused ? `, answered ${s.refused}` : ''));
   }
 }
+const millions = (s) => Math.round(s.units / 1e6);
 const queue = [...sites];
 await Promise.all(Array.from({ length: Number(opt['at-once']) }, lane));
 
 done.sort((a, b) => sites.findIndex((s) => s.name === a.name) - sites.findIndex((s) => s.name === b.name));
 const count = (of) => { const n = new Map(); for (const s of done) for (const w of new Set(s[of])) n.set(w, [...(n.get(w) ?? []), s.name]); return [...n].sort((a, b) => b[1].length - a[1].length); };
 const cell = (t) => String(t).replace(/\|/g, '\\|').slice(0, 300);
-const md = [`# Sites, ${opt.seconds} s each`, '', '| site | calls | learned | found | gone | threw | gaps |' + (opt.chrome ? ' missing | more |' : ''), '|---|---|---|---|---|---|---|' + (opt.chrome ? '---|---|' : ''),
-  ...done.map((s) => `| ${s.name}${s.refused ? ` (${s.refused})` : ''} | ${s.calls.length} | ${s.learned.length} | ${s.found.length} | ${s.gone.length} | ${s.threw.length} | ${s.gaps.length} |` + (opt.chrome ? ` ${s.missing.length} | ${s.more.length} |` : ''))];
+const md = [`# Sites, ${opt.seconds} s each`, '', '| site | calls | learned | million units | found | gone | threw | gaps |' + (opt.chrome ? ' missing | more |' : ''), '|---|---|---|---|---|---|---|---|' + (opt.chrome ? '---|---|' : ''),
+  ...done.map((s) => `| ${s.name}${s.refused ? ` (${s.refused})` : ''} | ${s.calls.length} | ${s.learned.length} | ${millions(s)} | ${s.found.length} | ${s.gone.length} | ${s.threw.length} | ${s.gaps.length} |` + (opt.chrome ? ` ${s.missing.length} | ${s.more.length} |` : ''))];
 for (const [of, what] of [['gone', 'Processes that ended before their time'], ['threw', 'What scripts threw'], ['gaps', 'What is not built']]) {
   md.push('', `## ${what}`, '', '| sites | which | what |', '|---|---|---|', ...count(of).map(([w, on]) => `| ${on.length} | ${on.join(', ')} | ${cell(w)} |`));
 }
