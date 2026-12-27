@@ -17,6 +17,7 @@ use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
+use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
 
@@ -434,9 +435,9 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
 
 /// What an attacker decides of the request, and what it takes for the page to send it.
 fn reach(l: &mut Lines, a: &ApiRow) {
-    if let Some(can) = record_row::attacker_part(a) {
+    if let Some(can) = row_parts::attack(a) {
         l.heading("What an attacker can do");
-        l.toned("", &can, Tone::Attacker);
+        l.toned("", &can.said, Tone::Attacker);
         if !a.safe_method {
             let method = match a.method.unknown {
                 None => a.method.spelled(),
@@ -469,7 +470,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
-    let reachable = record_row::attacker_part(a).is_some();
+    let reachable = row_parts::attack(a).is_some();
     if reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
             let from = plain_words::source(&i.source, &a.partition);
@@ -492,7 +493,13 @@ fn api(l: &mut Lines, a: &ApiRow) {
         l.heading("Operation");
         let of = a.operations.iter().map(record_row::operation);
         let of: Vec<String> = of.collect();
-        l.field("named", &format!("{}, by the example body", of.join(", ")));
+        l.field(
+            "named",
+            &match of.is_empty() {
+                true => "by none in the example body".to_owned(),
+                false => format!("{}, by the example body", of.join(", ")),
+            },
+        );
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);

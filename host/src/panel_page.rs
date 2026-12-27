@@ -17,7 +17,7 @@ use url::Url;
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
 use crate::page_view;
 use crate::panel_state::{
-    Detail, Mark, PanelIntent, PanelState, RowTone, RowView, Solver, Sort, TABS, Tab,
+    Detail, Field, Mark, PanelIntent, PanelState, RowTone, RowView, Solver, Sort, TABS, Tab,
 };
 use crate::record_detail::{COPY_FORMS, DetailLine, Tone};
 use crate::record_row::marked;
@@ -414,11 +414,8 @@ fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
         put!(page, "</a>");
         return;
     }
-    let attackers = if row.tone == RowTone::Attacker {
-        " attackers"
-    } else {
-        ""
-    };
+    let is_relevant = row.attacks.iter().any(|of| of.is_relevant);
+    let attacked = if is_relevant { " attacked" } else { "" };
     // The method is a word of the page's own where it is none that everybody has.
     let method = match row.lead.bytes().all(|b| b.is_ascii_uppercase()) {
         true => &row.lead[..],
@@ -426,7 +423,7 @@ fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
     };
     put!(
         page,
-        "<a class='row{on}{attackers}'{id} href='{link}'><div class='method {method}'>{lead}</div><div class=main>{main}</div>"
+        "<a class='row{on}{attacked}'{id} href='{link}'><div class='method {method}'>{lead}</div><div class=main>{main}</div>"
     );
     match &row.mark {
         None => put!(page, "<div></div>"),
@@ -444,8 +441,48 @@ fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
             );
         }
     }
+    for attack in &row.attacks {
+        let class = if attack.is_relevant { "attack" } else { "sub" };
+        put!(page, "<div class={class}>{}</div>", Plain(&attack.said));
+    }
+    parts(page, &row.fields);
     below(page);
     put!(page, "</a>");
+}
+
+/// The parts of a request that have a name, a line for each place that a request has them in.
+fn parts(page: &mut Page, fields: &[Field]) {
+    /// How many a line shows: a row is read at a glance, and its detail has all.
+    const SHOWN: usize = 12;
+    for of in fields.chunk_by(|a, b| a.part == b.part) {
+        put!(page, "<div class=part><i>{}</i>", of[0].part);
+        for field in &of[..of.len().min(SHOWN)] {
+            let class = if field.is_attackers { " own" } else { "" };
+            put!(
+                page,
+                "<span class='of{class}'><b>{}</b>",
+                Plain(&field.name)
+            );
+            match &field.example {
+                Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
+                Some(example) => put!(page, " {}</span>", Plain(&short(example))),
+                None => put!(page, " <i>no value known</i></span>"),
+            }
+        }
+        if of.len() > SHOWN {
+            put!(page, "<i>and {} more</i>", of.len() - SHOWN);
+        }
+        put!(page, "</div>");
+    }
+}
+
+/// The start of a value that is long.
+fn short(value: &str) -> String {
+    const LONGEST: usize = 48;
+    match value.char_indices().nth(LONGEST) {
+        Some((at, _)) => format!("{}\u{2026}", &value[..at]),
+        None => value.to_owned(),
+    }
 }
 
 /// The head of a detail: the way back, and what it is of.
@@ -570,10 +607,12 @@ fn empty(panel: &PanelState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_state::{Heading, RowRef, Section, Site};
+    use crate::panel_state::{Attack, Heading, RowRef, Section, Site};
 
     fn request(main: &str) -> RowView {
         RowView {
+            fields: Vec::new(),
+            attacks: Vec::new(),
             key: RowRef::Section(Heading {
                 section: Section::Requests,
                 site: Site::Own,
@@ -592,6 +631,16 @@ mod tests {
         let bad = "</a><a href='#1-send' onclick=x>\"&lt;";
         let mut state = PanelState::of(Tab::Api, vec![request(bad)]);
         (state.rows[0].lead, state.rows[0].sub) = (bad.to_owned(), bad.to_owned());
+        state.rows[0].attacks = vec![Attack {
+            said: bad.to_owned(),
+            is_relevant: true,
+        }];
+        state.rows[0].fields = vec![Field {
+            part: "query",
+            name: bad.to_owned(),
+            example: Some(bad.to_owned()),
+            is_attackers: true,
+        }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state, 3);
         state.detail = Some(Detail {

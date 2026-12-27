@@ -98,8 +98,25 @@ pub enum RowTone {
         folded: bool,
     },
     Proven,
-    /// An attacker chooses part of it.
-    Attacker,
+}
+
+/// A part of a request that has a name, with one value that can be sent there. None where no run saw one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    /// `path`, `query` or `body`.
+    pub part: &'static str,
+    pub name: String,
+    pub example: Option<String>,
+    pub is_attackers: bool,
+}
+
+/// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attack {
+    pub said: String,
+    /// Whether it makes the request a security-relevant record (docs/spec/tool-output.md), which one that asks for no change is not by being
+    /// sent alone.
+    pub is_relevant: bool,
 }
 
 /// What became of a request.
@@ -126,6 +143,9 @@ pub struct RowView {
     pub mark: Option<Mark>,
     /// What else is known of it, under it.
     pub sub: String,
+    /// The parts of a request that have a name.
+    pub fields: Vec<Field>,
+    pub attacks: Vec<Attack>,
     pub tone: RowTone,
 }
 

@@ -32,6 +32,7 @@ mod record_detail;
 mod record_list;
 mod record_row;
 mod request_text;
+mod row_parts;
 mod screen;
 mod send_form;
 mod session;
