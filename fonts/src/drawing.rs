@@ -1,4 +1,6 @@
-//! What a glyph looks like at a size: its outline as Skia is given it.
+//! What a glyph looks like at a size: its outline as Skia is given it, or its picture.
+
+use crate::strikes::Picture;
 
 /// A piece of an outline, in pixels from the glyph's origin, with y growing downwards.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -17,6 +19,8 @@ pub enum Drawing {
     Nothing,
     /// Filled by the nonzero rule.
     Outline(Vec<Piece>),
+    /// In colours of its own.
+    Picture(Picture),
 }
 
 /// Collects contours as Skia's `VerbsPointsPen` does: a contour begins with its first piece that goes anywhere.

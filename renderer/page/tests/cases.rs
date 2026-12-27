@@ -247,6 +247,10 @@ impl Images for Files {
         self.read(file, Some(fragment))
     }
 
+    fn glyph(&self, _: &fonts::Picture) -> Option<(u32, [u32; 2])> {
+        None
+    }
+
     fn pixels(&self, _: u32) -> Option<Pixels> {
         None
     }
@@ -930,6 +934,11 @@ fn registered_properties_go_by_their_own_font() {
 #[test]
 fn inline_boxes_are_painted_in_the_order_of_chrome() {
     check("inline_contexts");
+}
+
+#[test]
+fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
+    check("clip-paths");
 }
 
 #[test]

@@ -122,12 +122,52 @@ fn narrow(sigma: f64) -> Vec<u32> {
     weights.iter().map(parts).collect()
 }
 
+/// PlanGauss of SkMaskBlurFilter.cpp and GaussPass of SkBlurEngine.cpp: three boxes behind each other, each so long.
+pub(crate) struct Boxes(usize);
+
+impl Boxes {
+    pub(crate) fn new(sigma: f32) -> Boxes {
+        let window = f64::from(sigma) * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5;
+        Boxes((window.floor() as usize).max(1))
+    }
+
+    /// How much longer a row becomes at each end.
+    pub(crate) fn reach(&self) -> usize {
+        match self.0 {
+            window if window % 2 == 1 => 3 * ((window - 1) / 2),
+            window => 3 * (window / 2) - 1,
+        }
+    }
+
+    pub(crate) fn row(&self, from: &[u8]) -> Vec<u8> {
+        let window = self.0;
+        let last = window + usize::from(window.is_multiple_of(2));
+        let mut row: Vec<u64> = from.iter().map(|v| u64::from(*v)).collect();
+        for size in [window, window, last] {
+            let mut sum = 0;
+            let one = |x: usize| {
+                sum += row.get(x).copied().unwrap_or(0);
+                if x >= size {
+                    sum -= row.get(x - size).copied().unwrap_or(0);
+                }
+                sum
+            };
+            row = (0..row.len() + size - 1).map(one).collect();
+        }
+        let length = from.len() + 2 * self.reach();
+        debug_assert_eq!(row.len(), length, "three boxes reach as far as it says");
+        let divisor = (window * window * last) as f64;
+        let weight = ((1u64 << 32) as f64 / divisor).round() as u64;
+        let whole = |sum: u64| ((sum * weight + (1 << 31)) >> 32) as u8;
+        row.into_iter().map(whole).collect()
+    }
+}
+
 /// How far a blur reaches, and one of a row that is longer by that at both ends.
 enum Blur {
     /// Weights in parts of 2^16, from the middle on.
     Narrow(Vec<u32>),
-    /// PlanGauss: three boxes behind each other.
-    Wide(usize),
+    Wide(Boxes),
 }
 
 impl Blur {
@@ -135,58 +175,35 @@ impl Blur {
         if sigma < 2.0 {
             return Blur::Narrow(narrow(f64::from(sigma)));
         }
-        let window = f64::from(sigma) * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5;
-        Blur::Wide((window.floor() as usize).max(1))
+        Blur::Wide(Boxes::new(sigma))
     }
 
     fn reach(&self) -> usize {
         match self {
             Blur::Narrow(weights) => weights.len() - 1,
-            Blur::Wide(window) if window % 2 == 1 => 3 * ((window - 1) / 2),
-            Blur::Wide(window) => 3 * (window / 2) - 1,
+            Blur::Wide(boxes) => boxes.reach(),
         }
     }
 
     fn row(&self, from: &[u8]) -> Vec<u8> {
+        let weights = match self {
+            Blur::Narrow(weights) => weights,
+            Blur::Wide(boxes) => return boxes.row(from),
+        };
         let reach = self.reach();
-        let length = from.len() + 2 * reach;
-        match self {
-            Blur::Narrow(weights) => {
-                let at = |x: isize| match usize::try_from(x) {
-                    Ok(x) => from.get(x).copied().map_or(0, u32::from),
-                    Err(_) => 0,
-                };
-                let one = |x: usize| {
-                    let x = x as isize - reach as isize;
-                    let sides = weights.iter().zip(0..).skip(1);
-                    // In parts of 256, each product without what it has beyond them.
-                    let part = |v: u32, weight: u32| (v * weight) >> 8;
-                    let sides = sides.map(|(w, by)| part(at(x - by), *w) + part(at(x + by), *w));
-                    ((part(at(x), weights[0]) + sides.sum::<u32>() + 128) >> 8).min(255) as u8
-                };
-                (0..length).map(one).collect()
-            }
-            Blur::Wide(window) => {
-                let last = window + usize::from(window % 2 == 0);
-                let mut row: Vec<u64> = from.iter().map(|v| u64::from(*v)).collect();
-                for size in [*window, *window, last] {
-                    let mut sum = 0;
-                    let one = |x: usize| {
-                        sum += row.get(x).copied().unwrap_or(0);
-                        if x >= size {
-                            sum -= row.get(x - size).copied().unwrap_or(0);
-                        }
-                        sum
-                    };
-                    row = (0..row.len() + size - 1).map(one).collect();
-                }
-                debug_assert_eq!(row.len(), length, "three boxes reach as far as it says");
-                let divisor = (window * window * last) as f64;
-                let weight = ((1u64 << 32) as f64 / divisor).round() as u64;
-                let whole = |sum: u64| ((sum * weight + (1 << 31)) >> 32) as u8;
-                row.into_iter().map(whole).collect()
-            }
-        }
+        let at = |x: isize| match usize::try_from(x) {
+            Ok(x) => from.get(x).copied().map_or(0, u32::from),
+            Err(_) => 0,
+        };
+        let one = |x: usize| {
+            let x = x as isize - reach as isize;
+            let sides = weights.iter().zip(0..).skip(1);
+            // In parts of 256, each product without what it has beyond them.
+            let part = |v: u32, weight: u32| (v * weight) >> 8;
+            let sides = sides.map(|(w, by)| part(at(x - by), *w) + part(at(x + by), *w));
+            ((part(at(x), weights[0]) + sides.sum::<u32>() + 128) >> 8).min(255) as u8
+        };
+        (0..from.len() + 2 * reach).map(one).collect()
     }
 }
 

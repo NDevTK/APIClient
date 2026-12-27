@@ -17,9 +17,11 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Chromium | 159.0.8154.112 | `audio/src`, from `third_party/blink/renderer/platform/audio` (its buses, filters, convolvers, samplers, compressor, panners and delays, with their loops for SSE2 and AVX) and `third_party/blink/renderer/modules/webaudio` (the handlers of the nodes, `periodic_wave_handler.cc`, `audio_param_handler.cc`, `realtime_analyser.cc`); `renderer/web/src/audio`'s limits, refusals and order, from the nodes and contexts of the second | BSD-3-Clause, and of some files BSD-2-Clause: see "Chromium `third_party/blink/renderer/platform/audio`" |
 | RustFFT | 6.4.1 | `audio/src/fft.rs`'s plans and butterflies, from `src/avx` | MIT |
 | V8 | ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `renderer/js/src/date.rs`'s reading of the dates that are not in the standard's format, from `src/date/{dateparser-inl.h,dateparser.cc,dateparser.h}` | BSD-3-Clause |
-| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `glyph.rs` and `glyph/embedded.rs`, from `src/ports/SkTypeface_fontations.cpp` and `src/ports/fontations/src/bitmap.rs`, and `glyph/sample.rs`, from `src/core/{SkMipmap,SkMipmapAccessor,SkMipmapHQDownSampler,SkBitmapProcState,SkBitmapProcState_matrixProcs}.cpp`; `fonts/src/drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`; `raster/src`: `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs` and `hair.rs`, from `src/core/{SkScan_Antihair,SkScan_Hairline}.cpp`, `stroke.rs`, from `src/core/{SkStroke,SkStrokerPriv}.cpp`, `bend.rs`, from `src/core/SkGeometry.cpp`, `arc.rs`, from `src/core/SkPathBuilder.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`, `shadow.rs`, from `src/core/{SkBlurMask,SkMaskBlurFilter,SkGaussFilter}.cpp`, `repeat.rs`, from `src/shaders/SkPictureShader.cpp`, `mode.rs`, from `src/core/SkBlendMode.cpp` and `src/opts/SkRasterPipeline_opts.h`, `dash.rs`, from `src/utils/SkDashPath.cpp` and `src/core/SkContourMeasure.cpp`, `circles.rs`, from `src/shaders/gradients/SkConicalGradient.cpp`, `middle.rs`, from `src/core/{SkScan_Path,SkEdge}.cpp`, `tiled.rs` and `image.rs`'s smaller copies, from `src/core/{SkMipmap,SkBitmapProcState}.cpp`, and `holds.rs`, from `src/core/SkPath.cpp`; `renderer/canvas/src/arcs.rs`, from `src/core/{SkGeometry,SkPath}.cpp`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
+| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`; `fonts/src`: `drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`, and `strikes.rs`, from `src/ports/fontations/src/bitmap.rs`; `raster/src`: `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs` and `hair.rs`, from `src/core/{SkScan_Antihair,SkScan_Hairline}.cpp`, `stroke.rs`, from `src/core/{SkStroke,SkStrokerPriv}.cpp`, `bend.rs`, from `src/core/SkGeometry.cpp`, `arc.rs`, from `src/core/SkPathBuilder.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`, `shadow.rs`, from `src/core/{SkBlurMask,SkMaskBlurFilter,SkGaussFilter}.cpp`, `repeat.rs`, from `src/shaders/SkPictureShader.cpp`, `mode.rs`, from `src/core/SkBlendMode.cpp` and `src/opts/SkRasterPipeline_opts.h`, `dash.rs`, from `src/utils/SkDashPath.cpp` and `src/core/SkContourMeasure.cpp`, `circles.rs`, from `src/shaders/gradients/SkConicalGradient.cpp`, `middle.rs`, from `src/core/{SkScan_Path,SkEdge}.cpp`, `tiled.rs` and `image.rs`'s smaller copies, from `src/core/{SkMipmap,SkBitmapProcState}.cpp`, and `holds.rs`, from `src/core/SkPath.cpp`; `renderer/canvas/src/arcs.rs`, from `src/core/{SkGeometry,SkPath}.cpp`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
 | fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
-| emoji-segmenter | 0.4.0 | `host/images/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
+| emoji-segmenter | 0.4.0 | `renderer/faces/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
+| HarfBuzz | 15.0.0 | `fonts/src/shape.rs` and `fonts/src/shape`, for what the OpenType specification leaves to a shaper: the stages, the fallbacks for a font without marks or tables, and the limits, from `src/hb-ot-{map,shape}.cc`, `src/hb-ot-shape-{normalize,fallback}.cc`, `src/hb-ot-shaper-{arabic,hangul,hebrew,thai}.cc` and `src/hb-ot-layout-gsubgpos.hh`; the glyphs in `fonts/tests/shapes.txt` are its answers | Old MIT |
+| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc` | BSD-3-Clause |
 | skcms, as Skia carries it | Skia 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/images/src/color/{convert,curve,matrix}.rs`, whose arithmetic follows `modules/skcms/{skcms.cc,src/Transform_inl.h}`, and the sample bytes of `host/images/src/color.rs`'s `TRIED` | BSD-3-Clause |
 | fontconfig | 2.15.0 | `host/fonts/src/{face,folding,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
 | The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
@@ -83,7 +85,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-73 drafts of the CSS Working Group and other W3C groups, each
+76 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -118,6 +120,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Inline Layout Module Level 3, <https://drafts.csswg.org/css-inline-3/> (fetched 2026-09-03)
 - CSS Lists and Counters Module Level 3, <https://drafts.csswg.org/css-lists-3/> (fetched 2026-10-03)
 - CSS Logical Properties and Values Module Level 1, <https://drafts.csswg.org/css-logical-1/> (fetched 2026-09-19)
+- CSS Masking Module Level 1, <https://drafts.csswg.org/css-masking-1/> (fetched 2026-12-24)
 - CSS Multi-column Layout Module Level 1, <https://drafts.csswg.org/css-multicol-1/> (fetched 2026-12-27)
 - CSS Nesting Module Level 1, <https://drafts.csswg.org/css-nesting-1/> (fetched 2026-09-06)
 - CSS Object Model (CSSOM), <https://drafts.csswg.org/cssom/> (fetched 2026-09-03)
@@ -126,6 +129,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Positioned Layout Module Level 4, <https://drafts.csswg.org/css-position-4/> (fetched 2026-09-03)
 - CSS Properties and Values API Level 1, <https://drafts.css-houdini.org/css-properties-values-api-1/> (fetched 2026-09-06)
 - CSS Shadow Module Level 1, <https://drafts.csswg.org/css-shadow-1/> (fetched 2026-09-06)
+- CSS Shapes Module Level 1, <https://drafts.csswg.org/css-shapes-1/> (fetched 2026-12-24)
 - CSS Syntax Module Level 3, <https://drafts.csswg.org/css-syntax-3/> (fetched 2026-09-03)
 - CSS Table Module Level 3, <https://drafts.csswg.org/css-tables-3/> (fetched 2026-10-11)
 - CSS Text Module Level 3, <https://drafts.csswg.org/css-text-3/> (fetched 2026-09-03)
@@ -140,6 +144,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSSOM View Module, <https://drafts.csswg.org/cssom-view/> (fetched 2026-09-06)
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
+- Filter Effects Module Level 1, <https://drafts.csswg.org/filter-effects-1/> (fetched 2026-12-24)
 - Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)
@@ -1639,4 +1644,51 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+```
+
+### HarfBuzz
+
+```text
+HarfBuzz is licensed under the so-called "Old MIT" license.  Details follow.
+For parts of HarfBuzz that are licensed under different licenses see individual
+files names COPYING in subdirectories where applicable.
+
+Copyright © 2010-2022  Google, Inc.
+Copyright © 2015-2020  Ebrahim Byagowi
+Copyright © 2019,2020  Facebook, Inc.
+Copyright © 2012,2015  Mozilla Foundation
+Copyright © 2011  Codethink Limited
+Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+Copyright © 2009  Keith Stribley
+Copyright © 2011  Martin Hosken and SIL International
+Copyright © 2007  Chris Wilson
+Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+Copyright © 1998-2005  David Turner and Werner Lemberg
+Copyright © 2016  Igalia S.L.
+Copyright © 2022  Matthias Clasen
+Copyright © 2018,2021  Khaled Hosny
+Copyright © 2018,2019,2020  Adobe, Inc
+Copyright © 2013-2015  Alexei Podtelezhnikov
+
+For full copyright notices consult the individual files in the package.
+
+
+Permission is hereby granted, without written agreement and without
+license or royalty fees, to use, copy, modify, and distribute this
+software and its documentation for any purpose, provided that the
+above copyright notice and the following two paragraphs appear in
+all copies of this software.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE TO ANY PARTY FOR
+DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
+ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN
+IF THE COPYRIGHT HOLDER HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+
+THE COPYRIGHT HOLDER SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
+PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 ```

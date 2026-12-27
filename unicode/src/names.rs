@@ -885,13 +885,13 @@ pub(crate) static BINARY: &[(&str, u32)] = &[
 
 /// Binary properties of strings.
 pub(crate) static STRINGS: &[(&str, u32)] = &[
-    ("Basic_Emoji", 163697),
-    ("Emoji_Keycap_Sequence", 169750),
-    ("RGI_Emoji", 201345),
-    ("RGI_Emoji_Flag_Sequence", 169835),
-    ("RGI_Emoji_Modifier_Sequence", 171650),
-    ("RGI_Emoji_Tag_Sequence", 176277),
-    ("RGI_Emoji_ZWJ_Sequence", 176344),
+    ("Basic_Emoji", 197246),
+    ("Emoji_Keycap_Sequence", 203299),
+    ("RGI_Emoji", 234894),
+    ("RGI_Emoji_Flag_Sequence", 203384),
+    ("RGI_Emoji_Modifier_Sequence", 205199),
+    ("RGI_Emoji_Tag_Sequence", 209826),
+    ("RGI_Emoji_ZWJ_Sequence", 209893),
 ];
 
 pub(crate) const UPPERCASE: u32 = 54356;
@@ -904,13 +904,48 @@ pub(crate) const COMPATIBILITY: u32 = 85711;
 pub(crate) const CLASSES: u32 = 103183;
 pub(crate) const IDNA: u32 = 106933;
 /// Two code points and the one they become.
-pub(crate) const PAIRS: u32 = 158209;
+pub(crate) const PAIRS: u32 = 191758;
 /// Runs of code points: twice the number of a line breaking class, one more for East Asian ones, and how many.
 pub(crate) const BREAKS: u32 = 136558;
 /// Runs of the classes of UAX #29, and how many code points each has.
 pub(crate) const GRAPHEMES: u32 = 142280;
 pub(crate) const WORDS: u32 = 146693;
 pub(crate) const SENTENCES: u32 = 151403;
+/// Runs of what character.rs and bidi.rs have, and how many code points each has.
+pub(crate) const CATEGORY: u32 = 158209;
+pub(crate) const SCRIPT: u32 = 166589;
+pub(crate) const JOINS: u32 = 171202;
+pub(crate) const BIDI: u32 = 173131;
+/// The scripts of a character that has several, by their numbers.
+pub(crate) const ALSO: u32 = 175777;
+/// The other half of a bracket: twice the code point, one more where this one opens.
+pub(crate) const BRACKETS: u32 = 190223;
+/// What a code point is apart in one canonical step: one, or two.
+pub(crate) const STEPS: u32 = 179094;
+pub(crate) const MIRRORS: u32 = 190862;
+/// ISO 15924's codes of the scripts, by their numbers.
+pub(crate) static SCRIPT_CODES: &[[u8; 4]] = &[
+    *b"Adlm", *b"Aghb", *b"Ahom", *b"Arab", *b"Armi", *b"Armn", *b"Avst", *b"Bali", *b"Bamu",
+    *b"Bass", *b"Batk", *b"Beng", *b"Berf", *b"Bhks", *b"Bopo", *b"Brah", *b"Brai", *b"Bugi",
+    *b"Buhd", *b"Cakm", *b"Cans", *b"Cari", *b"Cham", *b"Cher", *b"Chrs", *b"Copt", *b"Cpmn",
+    *b"Cprt", *b"Cyrl", *b"Deva", *b"Diak", *b"Dogr", *b"Dsrt", *b"Dupl", *b"Egyp", *b"Elba",
+    *b"Elym", *b"Ethi", *b"Gara", *b"Geor", *b"Glag", *b"Gong", *b"Gonm", *b"Goth", *b"Gran",
+    *b"Grek", *b"Gujr", *b"Gukh", *b"Guru", *b"Hang", *b"Hani", *b"Hano", *b"Hatr", *b"Hebr",
+    *b"Hira", *b"Hluw", *b"Hmng", *b"Hmnp", *b"Hung", *b"Ital", *b"Java", *b"Kali", *b"Kana",
+    *b"Kawi", *b"Khar", *b"Khmr", *b"Khoj", *b"Kits", *b"Knda", *b"Krai", *b"Kthi", *b"Lana",
+    *b"Laoo", *b"Latn", *b"Lepc", *b"Limb", *b"Lina", *b"Linb", *b"Lisu", *b"Lyci", *b"Lydi",
+    *b"Mahj", *b"Maka", *b"Mand", *b"Mani", *b"Marc", *b"Medf", *b"Mend", *b"Merc", *b"Mero",
+    *b"Mlym", *b"Modi", *b"Mong", *b"Mroo", *b"Mtei", *b"Mult", *b"Mymr", *b"Nagm", *b"Nand",
+    *b"Narb", *b"Nbat", *b"Newa", *b"Nkoo", *b"Nshu", *b"Ogam", *b"Olck", *b"Onao", *b"Orkh",
+    *b"Orya", *b"Osge", *b"Osma", *b"Ougr", *b"Palm", *b"Pauc", *b"Perm", *b"Phag", *b"Phli",
+    *b"Phlp", *b"Phnx", *b"Plrd", *b"Prti", *b"Rjng", *b"Rohg", *b"Runr", *b"Samr", *b"Sarb",
+    *b"Saur", *b"Sgnw", *b"Shaw", *b"Shrd", *b"Sidd", *b"Sidt", *b"Sind", *b"Sinh", *b"Sogd",
+    *b"Sogo", *b"Sora", *b"Soyo", *b"Sund", *b"Sunu", *b"Sylo", *b"Syrc", *b"Tagb", *b"Takr",
+    *b"Tale", *b"Talu", *b"Taml", *b"Tang", *b"Tavt", *b"Tayo", *b"Telu", *b"Tfng", *b"Tglg",
+    *b"Thaa", *b"Thai", *b"Tibt", *b"Tirh", *b"Tnsa", *b"Todr", *b"Tols", *b"Toto", *b"Tutg",
+    *b"Ugar", *b"Vaii", *b"Vith", *b"Wara", *b"Wcho", *b"Xpeo", *b"Xsux", *b"Yezi", *b"Yiii",
+    *b"Zanb", *b"Zinh", *b"Zyyy", *b"Zzzz",
+];
 /// Sets.
 pub(crate) const DISALLOWED: u32 = 48351;
 pub(crate) const BIDI_L: u32 = 49936;

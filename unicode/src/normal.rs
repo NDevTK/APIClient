@@ -22,8 +22,25 @@ pub fn class(code_point: u32) -> u8 {
     classes.get(code_point).map_or(0, |class| class[0] as u8)
 }
 
+/// What a code point is made of in one step of its canonical decomposition: another, or one with a mark or a jamo behind it.
+pub fn parted(code_point: u32) -> Option<(u32, Option<u32>)> {
+    static STEPS: OnceLock<Texts> = OnceLock::new();
+    if code_point < 0xA0 {
+        return None;
+    }
+    if let Some([Some(first), Some(vowel), last]) = hangul::decomposed(code_point) {
+        return Some(match last {
+            Some(last) => (code_point - (last - hangul::T), Some(last)),
+            None => (first, Some(vowel)),
+        });
+    }
+    let steps = STEPS.get_or_init(|| Texts::new(names::STEPS));
+    let parts = steps.get(code_point)?;
+    Some((parts[0], parts.get(1).copied()))
+}
+
 /// The one that two become, by the first and the second.
-fn composed(first: u32, second: u32) -> Option<u32> {
+pub fn composed(first: u32, second: u32) -> Option<u32> {
     static PAIRS: OnceLock<Box<[(u32, u32, u32)]>> = OnceLock::new();
     if let Some(syllable) = hangul::composed(first, second) {
         return Some(syllable);
@@ -46,7 +63,7 @@ mod hangul {
     const S: u32 = 0xAC00;
     const L: u32 = 0x1100;
     const V: u32 = 0x1161;
-    const T: u32 = 0x11A7;
+    pub const T: u32 = 0x11A7;
     const VS: u32 = 21;
     const TS: u32 = 28;
     const LS: u32 = 19;

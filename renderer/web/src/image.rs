@@ -3,7 +3,7 @@
 
 use crate::address::{self, Resolved};
 use crate::given::Given;
-use crate::member::{Act, Built, FACTORY, Thread, does, steps, thread, web};
+use crate::member::{Act, Built, FACTORY, ReadsImage, Thread, does, steps, thread, web};
 use crate::rendering;
 use crate::request::{self, How, ImageFile, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
@@ -176,6 +176,12 @@ pub fn asked_by(
     (image != Value::HOLE || mem.get(first).answer == Value::HOLE).then_some(first)
 }
 
+/// Who decodes the images of the page, if anyone does.
+pub fn reads<'a>(interpreter: &'a Interpreter<'_>) -> Option<&'a ReadsImage> {
+    let thread = interpreter.thread.downcast_ref::<Thread>()?;
+    thread.images.as_deref()
+}
+
 /// The answer of `other` as this request has it, whose address may name another part of the same file.
 pub fn part(
     interpreter: &Interpreter<'_>,
@@ -190,9 +196,7 @@ pub fn part(
         return answer;
     };
     let whole = ImageFile::read(mem, mem.get(row).cells);
-    let reads = interpreter.thread.downcast_ref::<Thread>();
-    let reads = reads.and_then(|thread| thread.images.as_ref());
-    match reads.filter(|_| whole.sides.is_some()) {
+    match reads(interpreter).filter(|_| whole.sides.is_some()) {
         Some(reads) => {
             let part = reads.part(whole.name, &own);
             part.map_or(Value::NULL, |part| request::image(mem, &part))

@@ -7,17 +7,14 @@ use std::sync::OnceLock;
 use unicode::{Property, property};
 
 /// How a token is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
-    Text = 0,
-    Emoji = 1,
+    Text,
+    Emoji,
     /// By a variation selector, which a font without colour does not answer.
-    EmojiSelected = 2,
-    TextSelected = 3,
+    EmojiSelected,
+    TextSelected,
 }
-
-/// Set in the first character of a token beside its kind.
-pub const BEGINS: u8 = 0x80;
 
 /// The scanner's categories, as Blink's GetEmojiSegmentationCategory gives them. The ones it needs no word for are None.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +94,8 @@ fn class(c: u32) -> Option<Class> {
     })
 }
 
-/// The token that begins where `text` answers a character's place from: its length and kind.
-fn token(text: impl Fn(usize) -> Option<u32>) -> (usize, Kind) {
+/// The token that a text begins with, whose characters `text` has by their places: its length and kind.
+pub fn token(text: impl Fn(usize) -> Option<u32>) -> (usize, Kind) {
     use Class::*;
     let at = |i| text(i).and_then(class);
     let any = |i| {
@@ -145,19 +142,6 @@ fn token(text: impl Fn(usize) -> Option<u32>) -> (usize, Kind) {
         _ => Kind::Text,
     };
     (len, kind)
-}
-
-/// The kind of each character of the text whose `i`th is `text(i)`, from the token at `from` on, to the first token that begins
-/// `most` or more further.
-pub fn segment(text: impl Fn(usize) -> Option<u32>, from: usize, most: usize) -> Vec<u8> {
-    let mut kinds = Vec::new();
-    while kinds.len() < most && text(from + kinds.len()).is_some() {
-        let at = from + kinds.len();
-        let (len, kind) = token(|i| text(at + i));
-        kinds.push(kind as u8 | BEGINS);
-        kinds.extend(std::iter::repeat_n(kind as u8, len - 1));
-    }
-    kinds
 }
 
 #[cfg(test)]
@@ -233,23 +217,5 @@ mod tests {
         );
         let flags = "\u{1f1eb}\u{1f1f7}\u{1f1eb}";
         assert_eq!(split(flags), [(2, Emoji), (1, Text)]);
-    }
-
-    /// The same in parts as at once.
-    #[test]
-    fn in_parts() {
-        let text: Vec<u32> = "a\u{1f44d}\u{1f3fd}\u{1f1eb}\u{1f1f7}\u{2600}\u{fe0f}b"
-            .chars()
-            .map(u32::from)
-            .collect();
-        let whole = |most| {
-            let mut kinds = Vec::new();
-            while kinds.len() < text.len() {
-                kinds.extend(segment(|i| text.get(i).copied(), kinds.len(), most));
-            }
-            kinds
-        };
-        assert_eq!(whole(1), [0x80, 0x81, 1, 0x81, 1, 0x82, 2, 0x80]);
-        assert_eq!(whole(usize::MAX), whole(1));
     }
 }

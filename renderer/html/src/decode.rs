@@ -1,4 +1,4 @@
-//! Encoding §8.1.1 UTF-8 decoder: from the bytes of a reply to the texts a parser reads.
+//! Encoding §6 "UTF-8 decode", with §8.1.1 UTF-8 decoder: from the bytes of a reply to the texts a parser reads.
 
 use renderer_base::Text;
 
@@ -11,10 +11,15 @@ const PIECE: usize = 16 * 1024;
 pub struct Decoder {
     kept: [u8; 3],
     count: usize,
+    /// Whether a character came: a byte order mark before the first is no part of the text.
+    has_begun: bool,
 }
 
 impl Decoder {
     /// The texts of `bytes`, which follow those given before. With `last`, what is left of a character is an error.
+    ///
+    /// Residual: a mark of UTF-16 names no other encoding. The decoders of the other encodings come behind one `decode` that looks at the
+    /// mark first; until then a document in UTF-16 is one of characters that are none.
     pub fn decode(&mut self, bytes: &[u8], last: bool) -> Vec<Text> {
         let joined;
         let bytes = if self.count == 0 {
@@ -26,6 +31,20 @@ impl Decoder {
         self.count = 0;
         let mut texts = Vec::with_capacity(bytes.len() / PIECE + 1);
         let mut at = 0;
+        if !self.has_begun {
+            const MARK: &[u8] = b"\xEF\xBB\xBF";
+            if bytes.len() < MARK.len() && MARK.starts_with(bytes) && !last {
+                self.kept[..bytes.len()].copy_from_slice(bytes);
+                self.count = bytes.len();
+                return texts;
+            }
+            self.has_begun = true;
+            at = if bytes.starts_with(MARK) {
+                MARK.len()
+            } else {
+                0
+            };
+        }
         while at < bytes.len() {
             let mut end = bytes.len().min(at + PIECE);
             // A piece ends before a character, so that only the last can end inside one.
@@ -158,6 +177,19 @@ mod tests {
         for cut in 0..=text.len() {
             assert_eq!(whole(text.as_bytes(), cut), text);
         }
+    }
+
+    #[test]
+    fn a_mark_before_the_text_is_no_part_of_it() {
+        for cut in 0..=5 {
+            assert_eq!(whole(b"\xEF\xBB\xBF<p", cut), "<p");
+        }
+        for cut in 0..=6 {
+            assert_eq!(whole(b"\xEF\xBB\xBF\xEF\xBB\xBF", cut), "\u{FEFF}");
+        }
+        assert_eq!(whole(b"a\xEF\xBB\xBF", 2), "a\u{FEFF}");
+        assert_eq!(whole(b"\xEF\xBB", 1), "\u{FFFD}");
+        assert_eq!(whole(b"\xEF\xBB<", 1), "\u{FFFD}<");
     }
 
     #[test]

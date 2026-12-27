@@ -126,6 +126,7 @@ impl Vectors {
                             opacity: f32::from(of.alpha) / 255.0,
                             begins_below: false,
                             is_light: false,
+                            filters: None,
                             mode: item.mode,
                             clip: item.clip,
                         });

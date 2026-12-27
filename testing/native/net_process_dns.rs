@@ -198,7 +198,7 @@ mod linux {
     fn an_answer_over_udp(client: &Rc<Client>, address: &str) {
         let (at, queries) = nameserver(address, |q| Some(q.response(0, true)));
         let (mut ids, mut ports) = (BTreeSet::new(), BTreeSet::new());
-        for _ in 0..8 {
+        for _ in 0..24 {
             assert_eq!(client.look_up(&[at], 1), (OK, Some(1)));
             let query = queries.recv().expect("one query");
             assert_is_chromes_query(&query.bytes);
@@ -207,7 +207,7 @@ mod linux {
             ports.insert(query.from.port());
         }
         assert!(queries.try_recv().is_err(), "one query each");
-        assert!(ids.len() >= 7 && ports.len() >= 7, "{ids:?} {ports:?}");
+        assert!(ids.len() >= 22 && ports.len() >= 22, "{ids:?} {ports:?}");
         // The OS's own ports come from its ephemeral range; a random bind's come from outside it too.
         let range = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
             .expect("the ephemeral range");
