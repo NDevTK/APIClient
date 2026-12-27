@@ -65,7 +65,7 @@ impl Through {
             let Ground {
                 place, area, texts, ..
             } = &mut self.grounds[*of];
-            let (space, clip) = *place;
+            let (space, _) = *place;
             if space.transform != transform || area.meet(bounds).is_empty() {
                 continue;
             }
@@ -80,7 +80,11 @@ impl Through {
     }
 
     /// Puts all of them into the list. `befores`: other places in it, each by how many runs come before it.
-    pub fn fill<'a>(mut self, runs: &mut Shared<Run>, befores: impl Iterator<Item = &'a mut usize>) {
+    pub fn fill<'a>(
+        mut self,
+        runs: &mut Shared<Run>,
+        befores: impl Iterator<Item = &'a mut usize>,
+    ) {
         self.grounds.retain(|of| !of.texts.is_empty());
         if self.grounds.is_empty() {
             return;
