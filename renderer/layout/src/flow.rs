@@ -21,7 +21,7 @@ use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     Align, Aligned, BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT,
-    Side, Sides, Size, TOP, TextAlign, TextStyle,
+    Side, Sides, Size, Standing, TOP, TextAlign, TextStyle,
 };
 use crate::tree::{BoxNode, Content, Inline, InnerSize, Item, Natural};
 use crate::unit::LayoutUnit;
@@ -291,6 +291,11 @@ pub(crate) struct State {
     asked: Space,
     /// `justify-items`, and what its text has for the blocks in it.
     justify: Option<Aligned>,
+    /// Of a box whose children are blocks, lines or columns: see `BoxStyle::standing`.
+    ///
+    /// Residual. Not covered: one that columns cut. The next diff builds: the first part with its height, whose content is what goes down
+    /// in it. Absence shows as: in columns a box with `align-content: center` has what is in it at its top.
+    standing: Option<(Standing, bool)>,
     divides: bool,
     align: TextAlign,
 }
@@ -385,6 +390,7 @@ fn is_context(style: &BoxStyle) -> bool {
         || style.is_out_of_flow()
         || style.is_alone
         || style.container[0]
+        || style.standing.is_some()
         || style.outer == crate::style::Outer::Inline
 }
 
@@ -1406,6 +1412,14 @@ impl Layouter {
             broken: Broken::new(space.page),
             asked: space,
             justify: node.style.justify_items,
+            standing: node.style.standing.filter(|_| {
+                let is_block = matches!(
+                    node.content,
+                    Content::Blocks(_) | Content::Lines(_) | Content::Columns(_)
+                );
+                let is_cell = style.part() == Some(Part::Cell);
+                is_block && !is_cell && node.field.is_none() && space.page.is_none()
+            }),
             divides: node.text.divides,
             align: node.text.align,
             tried: None,
@@ -2214,6 +2228,46 @@ impl State {
         }
     }
 
+    /// css-align-3 §5.1.1: what is in the box goes down in it as one, by how much of its height that leaves free. How far that is.
+    fn stand(
+        &mut self,
+        (standing, is_unsafe): (Standing, bool),
+        free: LayoutUnit,
+        lines: &mut [Line],
+    ) -> LayoutUnit {
+        let free = if is_unsafe { free } else { free.or_zero() };
+        let by = match standing {
+            Standing::Top | Standing::Baseline => LayoutUnit::ZERO,
+            Standing::Middle => free.half(),
+            Standing::Bottom => free,
+        };
+        if by.is_zero() {
+            return by;
+        }
+        let down = |at: &mut Point| at[1] += by;
+        self.kids.iter_mut().for_each(|(at, _)| down(at));
+        for line in lines {
+            line.top += by;
+            line.baseline += by;
+            line.pieces.iter_mut().for_each(|piece| down(&mut piece.at));
+        }
+        for waits in &mut self.held {
+            waits.loose = waits.loose.moved([LayoutUnit::ZERO, by]);
+            down(&mut waits.around[0]);
+        }
+        for loose in &mut self.loose {
+            *loose = loose.moved([LayoutUnit::ZERO, by]);
+        }
+        self.baselines = self.baselines.map(|of| of.map(|of| of + by));
+        self.end = self.end.map(|of| of + by);
+        if self.first[1] != LayoutUnit::MAX {
+            self.first[1] += by;
+        }
+        self.reach.from[1] = self.first[1].min(LayoutUnit::ZERO);
+        self.reach.to[1] = (self.reach.to[1] + by).or_zero();
+        by
+    }
+
     /// The left of a box that is so wide and begins so far from where the border box does, whose text goes from there.
     fn left_from(&self, start: LayoutUnit, width: LayoutUnit) -> LayoutUnit {
         match self.is_rtl {
@@ -2414,11 +2468,16 @@ impl State {
         &mut self,
         space: Space,
         content: LayoutUnit,
-        lines: Option<Vec<crate::fragment::Line>>,
+        mut lines: Option<Vec<Line>>,
     ) -> Fragment {
         let own = self.style.clone();
         let style: &BoxStyle = &own;
         let own = Strut::of(margin(style, BOTTOM, space.width));
+        let filled = match lines {
+            Some(_) => self.edges[TOP] + content,
+            None => content + self.open.sum(),
+        };
+        let filled = self.floats.end().map_or(filled, |end| end.max(filled));
         let mut end = match (style.contained[1], &lines) {
             (Some(height), _) => {
                 self.open = Strut::default();
@@ -2443,6 +2502,11 @@ impl State {
         let height = self
             .settled
             .unwrap_or_else(|| self.outer_height(space, content));
+        if let Some(standing) = self.standing {
+            let free = height - (filled + self.edges[BOTTOM] + self.bars[1]);
+            let by = self.stand(standing, free, lines.as_deref_mut().unwrap_or_default());
+            end += by;
+        }
         let said = height_of(style, space, &self.edges);
         // The margins of the last child go out below only where the box ends with it.
         if height != content || said.is_some() {
