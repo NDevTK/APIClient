@@ -7,6 +7,7 @@ mod breaks;
 pub mod caret;
 pub mod columns;
 mod counters;
+mod features;
 pub mod fields;
 mod flex;
 pub mod floats;

@@ -3,6 +3,7 @@
 
 use crate::columns::style::{Breaks, ColumnStyle};
 use crate::counters::{self, Says};
+use crate::features;
 use crate::fragment::{Extent, Point};
 use crate::grid::style::{Grid, GridLine, Lines};
 use crate::store::{One, Ones};
@@ -494,6 +495,8 @@ pub struct Font {
     pub is_optical: bool,
     /// §8.3 `font-variation-settings`: axes and their values.
     pub axes: Vec<([u8; 4], Float)>,
+    /// §6: features and their values, of which the last of a tag counts.
+    pub features: Vec<([u8; 4], u32)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -1234,10 +1237,11 @@ impl TextStyle {
             Some((times, _)) => LineHeight::Times(Float::of(times)),
             None => LineHeight::Normal,
         };
+        let letter_spacing = spacing("letter-spacing");
         TextStyle {
-            font: Font::of(store, style, faces),
+            font: Font::of(store, style, faces, letter_spacing.get() != 0.0),
             line_height: height("line-height"),
-            letter_spacing: spacing("letter-spacing"),
+            letter_spacing,
             word_spacing: spacing("word-spacing"),
             collapse: match word(style, "white-space-collapse") {
                 "preserve" => Collapse::Preserve,
@@ -1282,7 +1286,7 @@ fn axes(style: &Style) -> Vec<([u8; 4], Float)> {
 }
 
 impl Font {
-    fn of(store: &Store, style: &Style, faces: &PageFaces) -> Font {
+    fn of(store: &Store, style: &Style, faces: &PageFaces, is_spaced: bool) -> Font {
         let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
         let families = style.named("font-family");
         let names = &Grammar::get().keywords;
@@ -1302,6 +1306,7 @@ impl Font {
             is_italic: word(style, "font-style") != "normal",
             is_optical: word(style, "font-optical-sizing") == "auto",
             axes: axes(style),
+            features: features::of(style, is_spaced),
         };
         let own = font.families.iter().map(|family| match family {
             Family::Named(name) => faces.matching(name, &font),
