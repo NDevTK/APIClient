@@ -267,6 +267,7 @@ impl Step<'_> {
     /// HTML §13.2.6.2: "generic raw text element parsing algorithm" and its like, by the state the tokenizer switches to.
     pub fn insert_text_element(&mut self, tag: Name, state: State) -> Next {
         self.insert_html(tag);
+        self.set(flag::TEXT_BEGINS, matches!(tag, Name::SCRIPT | Name::STYLE));
         self.state = state;
         self.original = self.mode;
         self.mode = Mode::Text;
@@ -1085,7 +1086,9 @@ impl Step<'_> {
         for pair in pairs.as_chunks::<2>().0 {
             let name = QName::of_value(pair[0]).expect("a name stands before its value");
             let old = node::attributes(self.mem, node);
-            if renderer_dom::Attributes::find(self.mem, old, name).is_none() {
+            // Chrome 159 leaves out a nonce, which markup that hangs open would have taken from the element behind it.
+            let is_nonce = self.store.name("nonce") == name.local();
+            if !is_nonce && renderer_dom::Attributes::find(self.mem, old, name).is_none() {
                 renderer_dom::attributes::set(self.store, self.mem, node, name, pair[1]);
             }
         }

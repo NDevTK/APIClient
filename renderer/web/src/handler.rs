@@ -327,7 +327,7 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
             s.read_function(&name, parameters, body, scopes, CODE, 2)
         }
         2 => {
-            let (objects, shown) = (around(s, s.object(B)), window::shown(s));
+            let (objects, shown) = (around(s, s.object(B)), window::shown(s.interpreter, s.mem));
             match s.read_code(CODE, &objects, shown) {
                 Ok(function) => {
                     let function = Value::object(function);

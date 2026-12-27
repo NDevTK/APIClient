@@ -6,9 +6,11 @@
 //!
 //! Residual. Not covered: `createParserOptions` with its TrustedHTMLParserOptions, and `getTypeMapping`. The next diff builds: the options of
 //! `setHTMLUnsafe` with the Sanitizer API, which the first makes. Absence shows as: a policy with `createParserOptions` alone whose
-//! `setHTMLUnsafe` of a text throws. Neither is `execCommand`, whose "insertHTML" is a sink, as this crate has none.
+//! `setHTMLUnsafe` of a text throws. Nor is the text of a script that another script changes while the parser reads it, which counts as the
+//! parser's. Neither is `execCommand`, whose "insertHTML" is a sink, as this crate has none.
 
 use crate::attr;
+use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::member::{self, Built, does, steps, web};
@@ -72,6 +74,11 @@ fn plain(mem: &Mem, v: Value) -> Value {
     found.next().unwrap_or(v)
 }
 
+/// `Tables::code_of`: HostGetCodeForEval of the proposal Dynamic Code Brand Checks.
+pub fn code_of(mem: &Mem, v: Value) -> Value {
+    data(mem, v, Kind::Script).unwrap_or(v)
+}
+
 fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind, text: Value) -> Value {
     Value::object(platform::make(interpreter, mem, kind.home(), text))
 }
@@ -130,6 +137,17 @@ pub fn takes(home: Home, name: &str, given: &[Arguments]) -> Takes {
     found.next().unwrap_or(Takes::None)
 }
 
+/// The event handler content attributes that Chrome 159 has and nothing here calls.
+const UNBUILT: [&str; 7] = [
+    "onbegin",
+    "onencrypted",
+    "onend",
+    "onfullscreenchange",
+    "onfullscreenerror",
+    "onrepeat",
+    "onwaitingforkey",
+];
+
 /// §3.10 "Get Trusted Type data for attribute": the kind, and the name of the sink.
 fn of_attribute(
     interpreter: &mut Interpreter<'_>,
@@ -138,9 +156,9 @@ fn of_attribute(
 ) -> Option<(Kind, String)> {
     let store = interpreter.store;
     let local = store.text(attribute.local_name(store)).to_string();
-    if matches!(element.space(), Space::Html | Space::Svg | Space::MathMl)
-        && handler::is_name(interpreter, attribute)
-    {
+    let is_handler = handler::is_name(interpreter, attribute)
+        || attribute.space() == Space::None && UNBUILT.contains(&&local[..]);
+    if matches!(element.space(), Space::Html | Space::Svg | Space::MathMl) && is_handler {
         return Some((Kind::Script, format!("Element {local}")));
     }
     let tag = store.text(element.local_name(store)).to_string();
@@ -196,7 +214,8 @@ fn next_sink(
                 Some(name) => Name(name),
                 None => store.intern(text::whole(store, s.mem, v)),
             };
-            let is_html = s.mem.get(this).name().is_html();
+            let is_html = s.mem.get(this).name().is_html()
+                && node::is_html_document(s.mem, s.mem.get(this).owner());
             let name = match at {
                 1 if is_html => QName::plain(crate::element::lowered(store, name(given[0]))),
                 1 => QName::plain(name(given[0])),
@@ -216,12 +235,7 @@ fn next_sink(
                 true => this,
                 false => platform::state(s.mem, this).as_object()?,
             };
-            let node = node::of_value(given[0]);
-            // One that is another element's is refused by the member.
-            if !node::attribute_element(s.mem, node).is_none() {
-                return None;
-            }
-            let name = s.mem.get(node).name();
+            let name = s.mem.get(node::of_value(given[0])).name();
             (of_element(s, element, name), 0)
         }
         Takes::Value => {
@@ -241,9 +255,41 @@ fn next_sink(
     (at < given.len()).then_some(Sink { kind, name, at })
 }
 
+/// The document whose policies judge what an attribute gets: that of its element. None: those of the window that runs do.
+fn judging(mem: &Mem, how: Takes, this: Ref<Object>) -> Option<Ref<Node>> {
+    let node = match how {
+        Takes::None | Takes::One(..) | Takes::Each(_) | Takes::Joined | Takes::Animated => {
+            return None;
+        }
+        Takes::Node if !mem.get(this).is_node() => platform::state(mem, this).as_object()?,
+        Takes::Attribute(_) | Takes::Node | Takes::Value => this,
+    };
+    Some(mem.get(node).owner()).filter(|document| !document.is_none())
+}
+
+/// Runs this in the realm of the window that shows the document, or in the one that runs where none does.
+fn within<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Option<Ref<Node>>,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+) -> R {
+    match document {
+        Some(document) => frames::within_that_of(interpreter, mem, document, run),
+        None => run(interpreter, mem),
+    }
+}
+
 /// What a function was given, as its algorithm gets it; `Stop::Run` where the page's policies are asked first, and `judged` runs it then.
 pub fn judge(call: &mut Call<'_, '_>, given: &[Value]) -> Result<Vec<Value>, Stop> {
-    if security_policy::requires_types(call.interpreter, call.mem) {
+    let store = call.interpreter.store;
+    let number = web(store).number_of(store, call.mem, call.callee);
+    let this = call.this.as_object();
+    let document =
+        this.and_then(|this| judging(call.mem, web(store).sinks[usize::from(number)], this));
+    if within(call.interpreter, call.mem, document, |interpreter, mem| {
+        security_policy::requires_types(interpreter, mem)
+    }) {
         let row = List::default().extend(call.mem, given.iter().copied());
         let row = Row::value(Row::of(call.mem, row));
         let given = operands([Value::object(call.callee), call.this, row, call.new_target]);
@@ -289,7 +335,8 @@ pub fn judged(s: &mut Step<'_, '_>) -> Next {
             }
             if how == Takes::Node {
                 let node = node::of_value(given[0]);
-                if got != attributes::value_of(s.mem, node) {
+                // One that is an element's by now is refused by the member, or is there already.
+                if node::attribute_element(s.mem, node).is_none() {
                     attr::set_value(s.interpreter, s.mem, node, got);
                 }
             } else {
@@ -317,7 +364,8 @@ pub fn judged(s: &mut Step<'_, '_>) -> Next {
             Value::NULL | Value::HOLE => Value::name(Name::EMPTY.0),
             v => v,
         };
-        return ask(s, v, sink.kind, &sink.name, GOT, ASKED);
+        let document = judging(s.mem, how, this).map_or(Value::HOLE, Value::object);
+        return ask_by(s, v, sink.kind, (&sink.name, document), GOT, ASKED);
     }
     let given: Vec<Value> = given.iter().map(|v| plain(s.mem, *v)).collect();
     let (this, new_target) = (s.at(B), s.at(D));
@@ -335,14 +383,26 @@ fn refusal(kind: Kind, came: Value) -> String {
 
 /// Runs `comply` on a text for the sink of this name. The cell gets the text that goes there, or what is none where it is refused.
 pub fn ask(s: &mut Step<'_, '_>, v: Value, kind: Kind, sink: &str, into: usize, then: i32) -> Next {
+    ask_by(s, v, kind, (sink, Value::HOLE), into, then)
+}
+
+/// The same by the policies of the window that shows the document, or of the one that runs for a hole.
+fn ask_by(
+    s: &mut Step<'_, '_>,
+    v: Value,
+    kind: Kind,
+    (sink, document): (&str, Value),
+    into: usize,
+    then: i32,
+) -> Next {
     let store = s.interpreter.store;
     let sink = Value::name(store.name(sink).0);
-    let comply = web(store).comply;
-    s.run(comply, [v, Value::int(kind as i32), sink], into, then)
+    let given = [v, Value::int(kind as i32), sink, document];
+    s.run(web(store).comply, given, into, then)
 }
 
 /// §3.5 "Get Trusted Type compliant string" of a text that is of no trusted object, by the `Kind` in `B` for the sink whose name is in `C`,
-/// where a policy requires one: null where it is refused because no policy could judge it, and false where the default policy gave nothing.
+/// where a policy requires one, by those of the document in `D`: null where it is refused because no policy could judge it, and false where the default policy gave nothing.
 pub fn comply(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const GAVE: i32 = 1;
@@ -351,13 +411,19 @@ pub fn comply(s: &mut Step<'_, '_>) -> Next {
         let (sink, source) = (s.at(C), s.frame[A]);
         let sink = Name(sink.as_name().expect("the name of a sink"));
         let sink = s.interpreter.store.text(sink).to_string();
-        let blocks = security_policy::blocks_sink(s.interpreter, s.mem, &sink, source);
+        let document = s.at(D).as_object();
+        let blocks = within(s.interpreter, s.mem, document, |interpreter, mem| {
+            security_policy::blocks_sink(interpreter, mem, &sink, source)
+        });
         Next::Return(if blocks { why } else { source })
     };
     match s.stage() {
         // §3.7 "Process value with a default policy".
         0 => {
-            let policy = security_policy::default_types(s.interpreter, s.mem).as_object();
+            let document = s.at(D).as_object();
+            let policy = within(s.interpreter, s.mem, document, |interpreter, mem| {
+                security_policy::default_types(interpreter, mem).as_object()
+            });
             let kind = kind_at(s, B);
             let function = policy.map(|policy| function_of(s.mem, policy, kind));
             let Some(function) = function.filter(|v| *v != Value::HOLE) else {

@@ -639,7 +639,7 @@ pub fn of_element(
 /// address that no server is asked for. `is_scanned`: no element asks as yet, so that no violation is reported, and what a policy blocks is
 /// not asked for.
 pub fn ask_ahead(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     address: Value,
@@ -715,10 +715,31 @@ fn is_image(purpose: Use) -> bool {
 }
 
 /// Sends the request, unless a policy of its document blocks it, which is a network error.
-pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    security_policy::upgrade(interpreter, mem, r);
-    let is_blocked = security_policy::blocks(interpreter, mem, r);
+pub fn ask(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let is_blocked = by_its_client(interpreter, mem, r, |interpreter, mem| {
+        security_policy::upgrade(interpreter, mem, r);
+        security_policy::blocks(interpreter, mem, r)
+    });
     send(interpreter, mem, r, is_blocked);
+}
+
+/// Runs this in the realm of its "client": the one that runs, or that of its worker's owner for one that the owner asks.
+pub fn by_its_client<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+    run: impl FnOnce(&mut Interpreter<'_>, &mut Mem) -> R,
+) -> R {
+    match client(interpreter, mem, r) {
+        realm if realm == interpreter.realm => run(interpreter, mem),
+        realm => frames::within(interpreter, mem, realm, run),
+    }
+}
+
+pub fn client(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Ref<Realm> {
+    let worker = worker::of_realm(mem, interpreter.realm);
+    let worker = worker.filter(|_| mem.get(r).is_owners != 0);
+    worker.map_or(interpreter.realm, |of| worker::owner(mem, of))
 }
 
 /// `is_blocked`: it is not sent, and its answer is a network error.
@@ -917,14 +938,14 @@ pub fn is_said(mem: &mut Mem, r: Ref<Request>) {
 
 /// Nobody waits for the answer of the request any more, and who sends it is told so. The answer of an image is for others that ask for
 /// the same.
-pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+pub fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     if is_left(interpreter, mem, r) {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
 }
 
 /// The same as the document that asked for it goes away, which one whose "keepalive" is set outlives.
-pub fn orphans(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+pub fn orphans(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     if is_left(interpreter, mem, r) && mem.get(r).keepalive == 0 {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
@@ -953,7 +974,7 @@ fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> boo
 /// Has who runs the page hear what the page does with the request `r`. A message over a socket has no method: `SEND` tells it from the
 /// opening in what is said of a page's requests.
 pub fn does(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Request>,
     says: Says,

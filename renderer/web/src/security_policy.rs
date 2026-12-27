@@ -1,8 +1,8 @@
 //! Content Security Policy Level 3 §2.2 "Policies" of a document: the policies of its `policy container` (HTML §7.1.7), which its response,
 //! a `meta` element and the document that it comes from state. What they say is `csp`'s to read.
 //!
-//! Residual. Not covered: `sandbox`, the reports that `report-to` names and `ReportingObserver`, and the place of a violation that a parser
-//! came to. The next diff builds: the flags of HTML §7.1.5 from `sandbox`, by which the zone gives the document an origin of its own. Absence
+//! Residual. Not covered: `sandbox`, the reports that `report-to` names and `ReportingObserver`, and the place of a violation by an element of the
+//! markup that is neither a script nor a style. The next diff builds: the flags of HTML §7.1.5 from `sandbox`, by which the zone gives the document an origin of its own. Absence
 //! shows as: a page whose policy has `sandbox` alone and whose scripts run.
 
 use crate::address::{self, Resolved};
@@ -17,6 +17,7 @@ use crate::html_element;
 use crate::member::{Thread, web};
 use crate::request::{self, How, Request, SourceGuard, Use};
 use crate::script;
+use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::tree::is_connected;
 use crate::trusted_types;
@@ -34,7 +35,7 @@ use renderer_js::assumed::Assumed;
 use renderer_js::builtins::function_::Compiles;
 use renderer_js::builtins::json;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
@@ -94,8 +95,8 @@ fn container(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Container> {
 }
 
 /// The policies of the window's document.
-fn list(interpreter: &Interpreter<'_>, mem: &Mem) -> List<Value> {
-    let container = mem.get(window::window(interpreter, mem)).container;
+fn list(mem: &Mem, window: Ref<Window>) -> List<Value> {
+    let container = mem.get(window).container;
     container
         .some()
         .map_or(List::default(), |of| mem.get(of).policies)
@@ -142,13 +143,30 @@ pub fn of_reply(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) 
     }
 }
 
+/// What 'self' of a new policy is: the origin of the document's address, also where the document has an opaque one, as in a sandbox. A
+/// document whose address has none has that of the policies it inherited.
+fn own_of(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Value {
+    let own = window::origin(interpreter, mem);
+    if text::whole(interpreter.store, mem, own).to_string() != "null" {
+        return own;
+    }
+    let address = window::visited(interpreter, mem, "location.href");
+    let url = Url::parse(&address, None).filter(|url| matches!(url.scheme(), "http" | "https"));
+    if let Some(url) = url {
+        let origin = url.origin().to_string();
+        return Value::name(interpreter.store.name(&origin).0);
+    }
+    let inherited = list(mem, window::window(interpreter, mem)).get(mem, 0);
+    inherited.map_or(own, |of| mem.get(at(of)).own)
+}
+
 fn add(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     text: &str,
     (is_enforced, is_meta): (bool, bool),
 ) {
-    let own = window::origin(interpreter, mem);
+    let own = own_of(interpreter, mem);
     let (r, new) = mem.make::<Policy>(0);
     (new.is_enforced, new.is_meta) = (is_enforced.into(), is_meta.into());
     new.text = Value::name(interpreter.store.name(text).0);
@@ -185,7 +203,15 @@ fn is_in_head(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
 
 /// The policies of the window's document, each with what it says.
 fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Policy>, Arc<Parsed>)> {
-    let all = list(interpreter, mem);
+    all_of(interpreter, mem, window::window(interpreter, mem))
+}
+
+fn all_of(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    window: Ref<Window>,
+) -> Vec<(Ref<Policy>, Arc<Parsed>)> {
+    let all = list(mem, window);
     let all = all.iter(mem).map(at);
     all.map(|r| (r, parsed(interpreter, mem, r))).collect()
 }
@@ -253,7 +279,7 @@ fn judge(
 }
 
 fn has_none(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    list(interpreter, mem).is_empty()
+    list(mem, window::window(interpreter, mem)).is_empty()
 }
 
 const POLICY: u32 = 0;
@@ -271,11 +297,7 @@ fn violates(
     (r, parsed): (Ref<Policy>, &Parsed),
     act: &Act,
 ) {
-    let place = interpreter.wants_place.get().some().unwrap_or_else(|| {
-        let row = Row::of(mem, List::default());
-        interpreter.wants_place.set(row);
-        row
-    });
+    let place = wanted_place(interpreter, mem);
     let is_told = matches!(act.directive, SINKS | TYPES) || parsed.samples(act.directive);
     let source = act.source.as_ref().filter(|_| is_told);
     let sink = act
@@ -355,8 +377,23 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
         "securitypolicyviolation",
     );
     let new = event::create(s.interpreter, s.mem, home, kind, flags, &given);
-    let given = [Value::object(new), Value::object(target), Value::int(0)];
+    let given = [
+        Value::object(new),
+        Value::object(target),
+        Value::int(OUTSIDE),
+    ];
     s.run(web(s.interpreter.store).dispatch, given, OWN, 1)
+}
+
+/// The address of a script as Chrome 159 says it, which leaves its query out too, and says nothing of what is no address.
+fn source_file(address: String) -> String {
+    match Url::parse(&address, None) {
+        None => String::new(),
+        Some(_) => {
+            let whole = stripped(&address);
+            whole.split('?').next().expect("a first part").to_owned()
+        }
+    }
 }
 
 /// What the event and the report say of a violation, by the names of the event's members.
@@ -393,11 +430,8 @@ fn fields(s: &mut Step<'_, '_>, policy: Ref<Policy>) -> Fields {
             ("violatedDirective", directive.clone()),
             ("effectiveDirective", directive),
             ("originalPolicy", text(s.mem.get(policy).text)),
-            (
-                "disposition",
-                if is_enforced { "enforce" } else { "report" }.to_owned(),
-            ),
-            ("sourceFile", reports(source)),
+            ("disposition", disposition(is_enforced)),
+            ("sourceFile", source_file(source)),
         ],
         sample: at(SAMPLE),
         numbers: [
@@ -431,31 +465,88 @@ fn sends(s: &mut Step<'_, '_>, policy: Ref<Policy>) {
     s.mem.edit(container).reported = sent;
     let base = window::visited(s.interpreter, s.mem, "location.href");
     let base = Url::parse(&base, None);
-    for word in &to.value {
-        let Some(url) = Url::parse(word, base.as_ref()) else {
+    send_to(s.interpreter, s.mem, (&to.value, base.as_ref()), body, None);
+}
+
+/// §5.3 "Obtain the deprecated serialization of violation" goes to each of these addresses. `policy`: the referrer policy, where it is not the
+/// document's.
+fn send_to(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (addresses, base): (&[String], Option<&Url>),
+    body: Name,
+    policy: Option<&str>,
+) {
+    let store: &Store = interpreter.store;
+    for word in addresses {
+        let url = Url::parse(word, base).filter(|url| matches!(url.scheme(), "http" | "https"));
+        let Some(url) = url else {
             continue;
         };
-        if !matches!(url.scheme(), "http" | "https") {
-            continue;
-        }
         let how = How {
             mode: How::NO_CORS,
             redirect: 1,
             ..How::FETCH
         };
         let to = Value::name(store.name(&url.to_string()).0);
-        let r = Request::new(s.interpreter, s.mem, to, how);
-        let headers = s.mem.get(r).headers;
-        body::typed(store, s.mem, headers, "application/csp-report");
+        let r = Request::new(interpreter, mem, to, how);
+        let headers = mem.get(r).headers;
+        body::typed(store, mem, headers, "application/csp-report");
         let text = store.text(body).to_string();
         let bytes: Vec<u16> = text.bytes().map(u16::from).collect();
-        let bytes = text::of_units(s.mem, &bytes);
-        let new = s.mem.edit(r);
+        let bytes = text::of_units(mem, &bytes);
+        let new = mem.edit(r);
         (new.method, new.body) = (Value::name(store.name("POST").0), bytes);
         new.keepalive = 1;
+        if let Some(policy) = policy {
+            new.policy = Value::name(store.name(policy).0);
+        }
         new.set_purpose(Use::Report);
-        request::ask(s.interpreter, s.mem, r);
+        request::ask(interpreter, mem, r);
     }
+}
+
+/// The same where `frame-ancestors` of the document that came for a frame, at `own`, forbids those around it: no event tells of it, and the
+/// report names no address but the document's origin.
+pub fn reports_frame(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (is_enforced, text, policy): &(bool, String, Parsed),
+    own: &Url,
+    status: u16,
+) {
+    let Some(to) = policy
+        .directive("report-uri")
+        .filter(|_| policy.directive("report-to").is_none())
+    else {
+        return;
+    };
+    let (origin, directive) = (format!("{}/", own.origin()), "frame-ancestors".to_owned());
+    let fields = Fields {
+        texts: [
+            ("documentURI", origin.clone()),
+            ("referrer", String::new()),
+            ("blockedURI", origin),
+            ("violatedDirective", directive.clone()),
+            ("effectiveDirective", directive),
+            ("originalPolicy", text.clone()),
+            ("disposition", disposition(*is_enforced)),
+            ("sourceFile", String::new()),
+        ],
+        sample: Value::name(Name::EMPTY.0),
+        numbers: [
+            ("statusCode", Some(status.into())),
+            ("lineNumber", None),
+            ("columnNumber", None),
+        ],
+    };
+    let body = interpreter.store.name(&body_of(&fields, &Text::from("")));
+    let to = (&to.value[..], Some(own));
+    send_to(interpreter, mem, to, body, Some("no-referrer"));
+}
+
+fn disposition(is_enforced: bool) -> String {
+    if is_enforced { "enforce" } else { "report" }.to_owned()
 }
 
 fn quoted(text: &Text) -> String {
@@ -677,6 +768,20 @@ pub fn blocks(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> 
 
 /// Whether a policy would block what is asked for ahead of its element, of which nobody is told: the element's own request is judged.
 pub fn blocks_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    is_against(interpreter, mem, r, |of| of.is_enforced != 0)
+}
+
+/// Whether the request violates a policy, one that only reports too, of which nobody is told either.
+pub fn would_violate(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    is_against(interpreter, mem, r, |_| true)
+}
+
+fn is_against(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    r: Ref<Request>,
+    counts: impl Fn(&Policy) -> bool,
+) -> bool {
     let asked = Asked::of(interpreter.store, mem, r);
     let blocks = |directive: &&'static str| {
         let Some(load) = asked.load(directive) else {
@@ -686,7 +791,7 @@ pub fn blocks_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -
         all.any(|(r, parsed)| {
             let own = text::whole(interpreter.store, mem, mem.get(r).own).to_string();
             let own = Url::parse(&own, None);
-            mem.get(r).is_enforced != 0 && parsed.blocks_load(&load, own.as_ref())
+            counts(mem.get(r)) && parsed.blocks_load(&load, own.as_ref())
         })
     };
     asked.directives.iter().any(blocks)
@@ -696,10 +801,11 @@ pub fn blocks_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -
 fn guarding(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
+    window: Ref<Window>,
     asked: &Asked,
 ) -> Vec<(Ref<Policy>, Arc<Parsed>, &'static str)> {
     let mut found = Vec::new();
-    for (r, parsed) in all(interpreter, mem) {
+    for (r, parsed) in all_of(interpreter, mem, window) {
         for directive in asked.directives {
             let load = asked.load(directive);
             if load.is_some_and(|load| parsed.guard(&load).is_some()) {
@@ -712,11 +818,12 @@ fn guarding(
 
 /// [`Sent::guards`](crate::request::Sent::guards).
 pub fn guards(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Vec<SourceGuard> {
-    if has_none(interpreter, mem) {
+    let window = window::of_realm(mem, request::client(interpreter, mem, r));
+    if list(mem, window).is_empty() {
         return Vec::new();
     }
     let asked = Asked::of(interpreter.store, mem, r);
-    let all = guarding(interpreter, mem, &asked).into_iter();
+    let all = guarding(interpreter, mem, window, &asked).into_iter();
     let all = all.map(|(r, parsed, directive)| {
         let load = asked.load(directive).expect("it has an address");
         let of = parsed.guard(&load).expect("it guards the request");
@@ -731,16 +838,54 @@ pub fn guards(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Vec<
 
 /// An address that a redirect led the request to did not match these of its guards. §2.4.2: the violation names the address that the page
 /// asked for, and never the other, which the page is not to learn.
-pub fn violated(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, which: &[u32]) {
+pub fn violated(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, which: &[u32]) {
     if which.is_empty() {
         return;
     }
-    let asked = Asked::of(interpreter.store, mem, r);
-    let all = guarding(interpreter, mem, &asked);
-    for which in which {
-        let (policy, parsed, directive) = &all[*which as usize];
-        violates(interpreter, mem, (*policy, parsed), &asked.act(directive));
+    request::by_its_client(interpreter, mem, r, |interpreter, mem| {
+        let asked = Asked::of(interpreter.store, mem, r);
+        let window = window::window(interpreter, mem);
+        let all = guarding(interpreter, mem, window, &asked);
+        for which in which {
+            let (policy, parsed, directive) = &all[*which as usize];
+            violates(interpreter, mem, (*policy, parsed), &asked.act(directive));
+        }
+    });
+}
+
+/// What is judged next stands where the parser met the text of the element.
+fn stands_in_markup(interpreter: &Interpreter<'_>, mem: &mut Mem, element: Ref<Node>) {
+    let place = element.some().and_then(|of| node::text_place(mem, of));
+    if let Some(place) = place {
+        let address = window::visited(interpreter, mem, "location.href");
+        let [line, column] = place.map(|of| Value::int(of as i32));
+        let cells = [text::of_str(mem, &address), line, column];
+        let cells = List::default().extend(mem, cells);
+        interpreter.wants_place.set(Row::of(mem, cells));
     }
+}
+
+/// Where what runs stands, for what it leads to in a task of its own: a `Row` for `comes_from`, or a hole where no policy would ask.
+pub fn stands_here(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Value {
+    if has_none(interpreter, mem) {
+        return Value::HOLE;
+    }
+    Row::value(wanted_place(interpreter, mem))
+}
+
+pub fn comes_from(interpreter: &Interpreter<'_>, place: Value) {
+    if place != Value::HOLE {
+        interpreter.wants_place.set(Row::at(place));
+    }
+}
+
+/// The `Row` that `Interpreter::place_of_step` fills at the end of the step.
+fn wanted_place(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Row> {
+    interpreter.wants_place.get().some().unwrap_or_else(|| {
+        let row = Row::of(mem, List::default());
+        interpreter.wants_place.set(row);
+        row
+    })
 }
 
 /// §4.2.3 "Should element's inline type behavior be blocked by Content Security Policy?", and for a `javascript:` address what §4.2.4 asks.
@@ -753,6 +898,9 @@ pub fn blocks_inline(
 ) -> bool {
     if has_none(interpreter, mem) {
         return false;
+    }
+    if is_parsers {
+        stands_in_markup(interpreter, mem, element);
     }
     let nonce = element
         .some()
@@ -900,16 +1048,13 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         return;
     }
     base(interpreter, mem, r);
-    let all = list(interpreter, mem);
+    let all = list(mem, window::window(interpreter, mem));
     if all.iter(mem).any(|v| mem.get(at(v)).is_meta == 0) {
         html_element::hide_nonce(interpreter, mem, r);
     }
 }
 
 /// The nonce of an element that §6.7.3.1 "Is element nonceable?" finds one: HTML §3.2.3 "[[CryptographicNonce]]".
-///
-/// Residual. Not covered: a start tag with an attribute twice. The next diff builds: a flag that the tokenizer sets. Absence shows as: a
-/// script that runs by a nonce behind such an attribute.
 pub fn nonce_of(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -918,6 +1063,9 @@ pub fn nonce_of(
     let nonce = html_element::nonce(interpreter, mem, element)?;
     let store: &Store = interpreter.store;
     if script::is_script(mem, element) {
+        if node::has_twice(mem, element) {
+            return None;
+        }
         let is_hanging = |text: String| {
             let text = text.to_ascii_lowercase();
             ["<link", "<script", "<style"]
@@ -1129,8 +1277,7 @@ pub fn blocks_wasm(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Strin
     })
 }
 
-/// `Tables::may_compile`: §4.4.1 "EnsureCSPDoesNotBlockStringCompilation" and §4.5.1. An object that is no trusted script is returned as it
-/// is, which `eval` then does too.
+/// `Tables::may_compile`: §4.4.1 "EnsureCSPDoesNotBlockStringCompilation" and §4.5.1.
 ///
 /// In Chrome 159 the text of `Function` is judged as one, whatever its parts were.
 pub fn may_compile(s: &mut Step<'_, '_>) -> Next {
@@ -1143,12 +1290,8 @@ pub fn may_compile(s: &mut Step<'_, '_>) -> Next {
         let said = directive.map(|of| text::of_str(s.mem, &of));
         return Next::Return(said.unwrap_or(Value::UNDEFINED));
     }
-    let trusted = trusted_types::data(s.mem, given, trusted_types::Kind::Script);
-    let source = trusted.unwrap_or(given);
-    if source.as_object().is_some() {
-        return Next::Return(source);
-    }
-    if trusted.is_none() && requires_types(s.interpreter, s.mem) {
+    let is_trusted = trusted_types::data(s.mem, s.at(C), trusted_types::Kind::Script).is_some();
+    if !is_trusted && requires_types(s.interpreter, s.mem) {
         if s.stage() == 0 {
             let sink = match by == Value::int(Compiles::Eval as i32) {
                 true => "eval",
@@ -1166,8 +1309,8 @@ pub fn may_compile(s: &mut Step<'_, '_>) -> Next {
             return s.error(Intrinsic::EvalErrorPrototype, why);
         }
     }
-    let Some(directive) = blocks_eval(s.interpreter, s.mem, source) else {
-        return Next::Return(source);
+    let Some(directive) = blocks_eval(s.interpreter, s.mem, given) else {
+        return Next::Return(given);
     };
     let why = format!(
         "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed \

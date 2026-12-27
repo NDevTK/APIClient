@@ -1055,6 +1055,11 @@ fn the_policies_of_headers_hold_as_in_chrome() {
 }
 
 #[test]
+fn an_inline_script_stands_in_its_document_as_in_chrome() {
+    check("inline-places");
+}
+
+#[test]
 fn what_takes_a_trusted_value_is_as_in_chrome() {
     check("trusted-types");
 }

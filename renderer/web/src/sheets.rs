@@ -422,8 +422,13 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
-    let answer = mem.get(request(kept.value)).answer;
-    let sheet = answer.as_handle::<{ tag::STATE }, Row>()?;
+    let asked = mem.get(request(kept.value));
+    if asked.answer == Value::NULL {
+        // One that nobody gave, or that a policy blocked, is there for Chrome 159, and is empty.
+        let encoding = Value::int(Encoding::UTF_8.number().into());
+        return Some([Value::name(Name::EMPTY.0), asked.address, encoding]);
+    }
+    let sheet = asked.answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = mem.get(sheet).cells;
     Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
 }
