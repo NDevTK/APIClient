@@ -12,7 +12,7 @@ use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{CONFIGURABLE, Name};
 use renderer_heap::{List, Mem, Record, Ref, Value};
-use renderer_wasm::{Heap, Type};
+use renderer_wasm::{Heap, Signature, Type};
 
 /// The function that a script has for one of an instance.
 pub const NATIVE: Native =
@@ -55,6 +55,8 @@ impl Interpreter<'_> {
     }
 }
 
+const NO_VALUE: &str = "type incompatibility when transforming from/to JS";
+
 /// How a script has the values of a type that is a number.
 fn element(of: Type) -> Element {
     match of {
@@ -62,7 +64,7 @@ fn element(of: Type) -> Element {
         Type::I64 => Element::BigInt64,
         Type::F32 => Element::Float32,
         Type::F64 => Element::Float64,
-        Type::Ref(..) => unreachable!("a reference is no number"),
+        Type::V128 | Type::Ref(..) => unreachable!("no script has a number of the type"),
     }
 }
 
@@ -172,9 +174,7 @@ pub fn give(s: &mut Step<'_, '_>) -> Next {
         match of {
             Type::I32 | Type::F32 | Type::F64 => return s.convert(Unary::Number, A, 1),
             Type::I64 => return s.convert(Unary::BigInt, A, 1),
-            Type::Ref(..) => {
-                return s.type_error("type incompatibility when transforming from/to JS");
-            }
+            Type::V128 | Type::Ref(..) => return s.type_error(NO_VALUE),
         }
     }
     let v = s.at(A);
@@ -211,8 +211,9 @@ fn places(of: &[Type], at: [u32; 2]) -> impl Iterator<Item = (Type, u32)> {
     let mut next = at;
     of.iter().map(move |of| {
         let next = &mut next[usize::from(of.is_reference())];
-        *next += 1;
-        (*of, *next - 1)
+        let at = *next;
+        *next += of.width();
+        (*of, at)
     })
 }
 
@@ -290,6 +291,9 @@ impl Runs {
                 machine::cell::INTO.into(),
                 CAME_BACK,
             );
+        }
+        if has_vectors(signature) {
+            return s.type_error(NO_VALUE);
         }
         let values = values(s, &signature.params, r, at);
         let (callee, arguments) = (s.mem.get(function).callee, Args::of_slice(s.mem, &values));
@@ -375,6 +379,11 @@ fn values(s: &mut Step<'_, '_>, of: &[Type], r: Ref<Activation>, at: [u32; 2]) -
     all.collect()
 }
 
+/// Whether no script can call the function or be called as it: none has a vector.
+fn has_vectors(of: &Signature) -> bool {
+    of.params.contains(&Type::V128) || of.results.contains(&Type::V128)
+}
+
 type Registers = (Ref<Activation>, [u32; 2]);
 
 fn copy(mem: &mut Mem, of: &[Type], (from, at): Registers, (into, to): Registers) {
@@ -384,9 +393,11 @@ fn copy(mem: &mut Mem, of: &[Type], (from, at): Registers, (into, to): Registers
             let row = mem.get(into).references;
             row.set(mem, to, v.expect("a register of the frame"));
         } else {
-            let v = mem.get(from).numbers.get(mem, at);
-            let row = mem.get(into).numbers;
-            row.set(mem, to, v.expect("a register of the frame"));
+            for i in 0..of.width() {
+                let v = mem.get(from).numbers.get(mem, at + i);
+                let row = mem.get(into).numbers;
+                row.set(mem, to + i, v.expect("a register of the frame"));
+            }
         }
     }
 }
@@ -408,6 +419,9 @@ fn called(s: &mut Step<'_, '_>) -> Next {
     let function = Function::at(callee);
     let signature = Function::signature(s.mem, store, function);
     if s.stage() >= 0 {
+        if has_vectors(signature) {
+            return s.type_error(NO_VALUE);
+        }
         if s.stage() == 0 {
             let r = Activation::new(s.mem, store, function);
             s.set(OWN, Activation::value(r));

@@ -608,7 +608,8 @@ impl Mem {
     /// Packs what this world made, copied or lost records of since the last fork, for the next one to share.
     pub(crate) fn pack(&mut self) {
         let loose = std::mem::take(&mut self.loose);
-        let made = self.unpacked..self.next.div_ceil(PLACES);
+        let end = self.next.div_ceil(PLACES);
+        let made = self.table.those_there(&self.heap.arena, self.unpacked, end);
         for block in loose.into_iter().chain(made) {
             self.table.pack(&self.heap.arena, &mut self.units, block);
         }

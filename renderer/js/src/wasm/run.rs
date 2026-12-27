@@ -4,6 +4,7 @@ use super::{Activation, Compiled, Function, Global, Instance, MOST_PAGES, Memory
 use crate::store::Store;
 use renderer_base::Work;
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_wasm::simd;
 use renderer_wasm::{Cell, Constant, Function as Code, Items, Trap, What};
 
 /// Registers that a frame has at most, so that no register's number is behind them.
@@ -195,6 +196,16 @@ impl Bytes {
     fn has(self, at: u64, count: u64) -> bool {
         at + count <= self.length
     }
+
+    /// Eight bytes there at most, as a number.
+    fn some(self, mem: &Mem, at: u64, count: u32) -> u64 {
+        match count {
+            1 => self.words.load::<1>(mem, at),
+            2 => self.words.load::<2>(mem, at),
+            4 => self.words.load::<4>(mem, at),
+            _ => self.words.load::<8>(mem, at),
+        }
+    }
 }
 
 /// Why the instructions between two calls stop.
@@ -241,6 +252,17 @@ fn within(
                 if left <= 0 {
                     break Stop::Work;
                 }
+            }};
+        }
+        /// The vector in a register and the next, or puts one there.
+        macro_rules! vector {
+            ($at:expr) => {{
+                let at = usize::from($at);
+                u128::from(r[at + 1]) << 64 | u128::from(r[at])
+            }};
+            ($at:expr, $v:expr) => {{
+                let (at, v): (usize, u128) = (usize::from($at), $v);
+                (r[at], r[at + 1]) = (v as u64, (v >> 64) as u64);
             }};
         }
         macro_rules! steps {
@@ -347,6 +369,94 @@ fn within(
                         }
                     )*
                     What::Constant => r[usize::from(op.a)] = op.k,
+                    What::MoveVector => vector!(op.a, vector!(op.b)),
+                    What::SelectVector => {
+                        let from = if r[usize::from(op.k as u16)] as u32 != 0 { op.b } else { op.c };
+                        vector!(op.a, vector!(from));
+                    }
+                    What::VectorOne => vector!(op.a, simd::one(op.low(), vector!(op.b))),
+                    What::VectorTwo => {
+                        vector!(op.a, simd::two(op.low(), vector!(op.b), vector!(op.c)));
+                    }
+                    What::VectorThree => {
+                        let third = vector!(op.high() as u16);
+                        vector!(op.a, simd::three(op.low(), vector!(op.b), vector!(op.c), third));
+                    }
+                    What::VectorShift => {
+                        let by = r[usize::from(op.c)] as u32;
+                        vector!(op.a, simd::shifted(op.low(), vector!(op.b), by));
+                    }
+                    What::VectorSplat => {
+                        vector!(op.a, simd::splat(op.low(), r[usize::from(op.b)]));
+                    }
+                    What::VectorExtract => {
+                        r[usize::from(op.a)] = simd::extracted(op.low(), vector!(op.b), op.high());
+                    }
+                    What::VectorReplace => {
+                        let with = r[usize::from(op.c)];
+                        vector!(op.a, simd::replaced(op.low(), vector!(op.b), op.high(), with));
+                    }
+                    What::VectorTest => {
+                        r[usize::from(op.a)] = simd::tested(op.low(), vector!(op.b)).into();
+                    }
+                    What::VectorShuffle => {
+                        let lanes = &function.tables[op.k as usize];
+                        let lanes = (0..4).map(|i| u128::from(lanes[i]) << (32 * i)).sum();
+                        vector!(op.a, simd::shuffled(vector!(op.b), vector!(op.c), lanes));
+                    }
+                    What::VectorLoad | What::VectorLoadLane => {
+                        let number = op.high() & 0xFFFF;
+                        let size = simd::size(number);
+                        let at = u64::from(r[usize::from(op.b)] as u32) + u64::from(op.low());
+                        if !bytes.has(at, size.into()) {
+                            break Stop::Trap(Trap::Memory);
+                        }
+                        let low = bytes.some(mem, at, size.min(8));
+                        let v = match op.what {
+                            What::VectorLoadLane => {
+                                simd::with_lane(size, vector!(op.c), op.high() >> 16, low)
+                            }
+                            _ if size == 16 => {
+                                let high = bytes.words.load::<8>(mem, at + 8);
+                                u128::from(high) << 64 | u128::from(low)
+                            }
+                            _ => simd::loaded(number, low),
+                        };
+                        vector!(op.a, v);
+                    }
+                    What::VectorStore => {
+                        let at = u64::from(r[usize::from(op.b)] as u32) + op.k;
+                        if !bytes.has(at, 16) {
+                            break Stop::Trap(Trap::Memory);
+                        }
+                        let from = usize::from(op.c);
+                        bytes.words.store::<8>(mem, at, r[from]);
+                        bytes.words.store::<8>(mem, at + 8, r[from + 1]);
+                    }
+                    What::VectorStoreLane => {
+                        let size = simd::size(op.high() & 0xFFFF);
+                        let at = u64::from(r[usize::from(op.b)] as u32) + u64::from(op.low());
+                        if !bytes.has(at, size.into()) {
+                            break Stop::Trap(Trap::Memory);
+                        }
+                        let v = simd::lane_of(size, vector!(op.c), op.high() >> 16);
+                        match size {
+                            1 => bytes.words.store::<1>(mem, at, v),
+                            2 => bytes.words.store::<2>(mem, at, v),
+                            4 => bytes.words.store::<4>(mem, at, v),
+                            _ => bytes.words.store::<8>(mem, at, v),
+                        }
+                    }
+                    What::GetGlobalVector => {
+                        let of = mem.get(global(mem, op.k));
+                        let at = usize::from(op.a);
+                        (r[at], r[at + 1]) = (of.number, of.high);
+                    }
+                    What::SetGlobalVector => {
+                        let (of, at) = (global(mem, op.k), usize::from(op.c));
+                        let of = mem.edit(of);
+                        (of.number, of.high) = (r[at], r[at + 1]);
+                    }
                     What::Move => r[usize::from(op.a)] = r[usize::from(op.b)],
                     What::Select => {
                         let from = if r[usize::from(op.k as u16)] as u32 != 0 { op.b } else { op.c };
@@ -825,11 +935,26 @@ pub fn number(mem: &Mem, globals: List<Value>, of: &[Constant]) -> u64 {
             Constant::Add64 => two(u64::wrapping_add),
             Constant::Sub64 => two(u64::wrapping_sub),
             Constant::Mul64 => two(u64::wrapping_mul),
-            Constant::Null | Constant::Function(_) => unreachable!("no number"),
+            Constant::Null | Constant::Function(_) | Constant::Vector(..) => {
+                unreachable!("no number")
+            }
         };
         stack.push(new);
     }
     stack.pop().expect("validation counted it")
+}
+
+/// The halves of the vector that a constant expression gives.
+pub fn vector(mem: &Mem, globals: List<Value>, of: &[Constant]) -> [u64; 2] {
+    match *of {
+        [Constant::Vector(low, high)] => [low, high],
+        [Constant::Global(k)] => {
+            let global = globals.get(mem, k).expect("validation saw it");
+            let global = mem.get(Global::at(global));
+            [global.number, global.high]
+        }
+        _ => unreachable!("no other expression makes a vector"),
+    }
 }
 
 /// The value of one that is a reference.

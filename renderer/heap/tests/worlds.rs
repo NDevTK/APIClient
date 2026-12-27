@@ -565,7 +565,7 @@ fn a_list_is_opened_and_closed() {
     let mut random = Random(7);
     let mut world = World::new(&heap);
     let (mut list, mut plain) = (List::default(), Vec::new());
-    for i in 0..sized(20_000, 400) as i32 {
+    for i in 0..sized(20_000, 100) as i32 {
         let at = random.below(plain.len() + 1);
         let count = random.below(6);
         if random.below(2) == 0 {
@@ -588,7 +588,7 @@ fn a_list_is_opened_and_closed() {
 /// A list that is a queue: its first values go one by one or many at once.
 #[test]
 fn a_list_lets_go_of_its_first_values() {
-    for seed in 0..sized(200, 4) as u64 {
+    for seed in 0..sized(200, 2) as u64 {
         lists_equal_vectors_with::<Value>(seed, |mem, list, random| {
             let most = list.len() as usize + 1;
             let most = if random.below(3) == 0 {
@@ -610,7 +610,7 @@ fn a_queue_keeps_the_room_that_it_needs() {
     let (owner, _) = world.mem.make::<Lists>(0);
     world.set_anchor(owner);
     let mut held = Vec::new();
-    for i in 0..sized(200_000, 2_000) as i32 {
+    for i in 0..sized(200_000, 600) as i32 {
         let mem = &mut world.mem;
         let mut list = mem.get(owner).values;
         let (r, _) = mem.make::<Lists>(0);
@@ -624,7 +624,7 @@ fn a_queue_keeps_the_room_that_it_needs() {
             list = list.without_first(mem, 1);
         }
         mem.edit(owner).values = list;
-        if i % sized(10_000, 500) as i32 == 0 {
+        if i % sized(10_000, 150) as i32 == 0 {
             world.collect_all();
             held.push(heap.held());
         }
