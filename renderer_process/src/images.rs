@@ -10,9 +10,9 @@ use raster::Pixel;
 use raster::image::Pixels;
 use raster::list::List;
 use renderer_faces::Shared;
-use renderer_page::ImageFile;
 use renderer_page::drawing::Drawings;
-use renderer_solver::{Images, Played};
+use renderer_page::{ImageFile, Played};
+use renderer_solver::Images;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
