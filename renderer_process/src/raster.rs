@@ -15,10 +15,10 @@ use raster::filter::Filter;
 use raster::image::Album;
 use raster::list::{Below, List as Items, Picture};
 use raster::matrix::Matrix;
-use raster::path::Area as Part;
+use raster::path::{Area as Part, Path, Rect};
 use raster::scroll_bar::Colors;
 use raster::{Pixel, Tile};
-use renderer_solver::{Moves, Picture as Page, Shown as New};
+use renderer_solver::{Further, Picture as Page, Shown as New};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -69,7 +69,9 @@ struct Now {
     /// What is below all of it.
     ground: u32,
     wheels: u32,
-    holds: Vec<Area>,
+    /// Where a turn of the wheel may be for something else than the page, each in the space of a transform, and the one that stands still.
+    holds: Vec<(Rect, Option<u32>)>,
+    still: Option<u32>,
     layers: Layers,
     list: Arc<Items>,
     picture: Arc<Picture<Arc<Items>>>,
@@ -159,17 +161,6 @@ impl Now {
             ..
         } = *page;
         let ground = painted.ground.map_or(0x00FF_FFFF, packed);
-        let area = |[left, top, right, bottom]: [u32; 4]| Area {
-            left,
-            top,
-            right,
-            bottom,
-        };
-        // Where there are more than a frame says, all of the page is one.
-        let holds = match holds.len() {
-            0..=HOLDS => holds.into_iter().map(area).collect(),
-            _ => vec![area([0, 0, size[0], size[1]])],
-        };
         let all = Part {
             left: 0,
             top: 0,
@@ -202,6 +193,7 @@ impl Now {
             ground,
             wheels,
             holds,
+            still: painted.still,
             layers,
             picture,
             list,
@@ -209,13 +201,26 @@ impl Now {
         }
     }
 
-    /// The same picture with these in it.
-    fn moved(&self, at: u32, moves: &Moves) -> Now {
-        let list = Arc::new(moves.of(&self.list));
-        let picture = Arc::new(self.picture.moved(list.clone(), moves));
+    /// The same picture with this in it.
+    fn moved(&self, at: u32, further: &Further) -> Now {
+        let mut moves = further.moves.clone();
+        if let Some(still) = self.still.filter(|_| self.layers.is_flat) {
+            let [x, y] = further.scrolled.map(|by| by as f32);
+            moves.matrices.push((still, Matrix::shift(x, y)));
+        }
+        let (list, picture) = match moves.matrices.is_empty() && moves.opacities.is_empty() {
+            true => (self.list.clone(), self.picture.clone()),
+            false => {
+                let list = Arc::new(moves.of(&self.list));
+                let picture = self.picture.moved(list.clone(), &moves);
+                (list, Arc::new(picture))
+            }
+        };
         let below = Kept::of(&self.layers, &picture);
         Now {
             at,
+            scrolled: further.scrolled,
+            wheels: further.wheels,
             holds: self.holds.clone(),
             layers: self.layers.clone(),
             picture,
@@ -223,6 +228,42 @@ impl Now {
             below,
             ..*self
         }
+    }
+
+    /// Where a turn of the wheel may be for something else than the page. All of the page, where there are more than a frame says.
+    fn holds(&self) -> Vec<Area> {
+        let area = |[left, top, right, bottom]: [f32; 4]| {
+            let [width, height] = self.size;
+            let side = |of: f32, most: u32| (of.max(0.0) as u32).min(most);
+            Area {
+                left: side(left, width),
+                top: side(top, height),
+                right: side(right, width),
+                bottom: side(bottom, height),
+            }
+        };
+        if self.holds.len() > HOLDS {
+            return vec![area([0.0, 0.0, f32::MAX, f32::MAX])];
+        }
+        let own = |(rect, space): &(Rect, Option<u32>)| {
+            let rect = Path::rect(*rect)
+                .mapped(&self.list.matrix(*space))
+                .bounds()?;
+            let parent = |at: &u32| self.list.transforms[*at as usize].parent;
+            let is_still = std::iter::successors(*space, parent).any(|at| Some(at) == self.still);
+            // Where it stands on the page as the window is.
+            let [x, y] = match is_still && !self.layers.is_flat {
+                true => self.scrolled.map(|by| by as f32),
+                false => [0.0; 2],
+            };
+            Some(area([
+                rect.left + x,
+                rect.top + y,
+                rect.right + x,
+                rect.bottom + y,
+            ]))
+        };
+        self.holds.iter().filter_map(own).collect()
     }
 
     /// Takes over what the picture before had drawn below its dialog, where that is the same.
@@ -559,7 +600,7 @@ impl Drawing {
             down: now.bars[1],
             thumb: packed(now.bar_colors.thumb),
             track: packed(now.bar_colors.track),
-            holds: List::new(now.holds.clone()).expect("no more than that"),
+            holds: List::new(now.holds()).expect("no more than that"),
             ground: now.ground,
             stills: (0..).zip(&now.layers.all).map(still).sum(),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),

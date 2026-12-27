@@ -17,6 +17,7 @@ use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
 use crate::reach::Reach;
+use crate::scrolls::{self, Scrolls};
 use crate::shadow;
 use crate::style::{Color, color, has, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -106,14 +107,15 @@ pub struct Painted {
     pub list: List,
     /// What was left out or drawn as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
-    /// The boxes that cut off what is in them, which scrolls in some, and where each is.
-    pub cuts: Vec<(Ref<Node>, Rect)>,
+    /// The boxes that cut off what is in them, which scrolls in some, and where each is in the space of a transform.
+    pub cuts: Vec<(Ref<Node>, Rect, list::Node)>,
     /// The boxes that show another document, in the order that they are painted.
     pub holes: Vec<Hole>,
     /// The boxes that `Page::moves` says something of, by which the list is the next one without another painting.
     pub moving: Vec<Moving>,
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
+    pub scrolls: Scrolls,
     /// What is below all of the page, if that is not what is below the window.
     pub ground: Option<Color>,
 }
@@ -169,6 +171,11 @@ pub struct Hole {
 }
 
 impl Hole {
+    /// The transform that its box is in.
+    pub fn space(&self) -> list::Node {
+        self.place.0.transform
+    }
+
     /// The window's size, in whole pixels.
     pub fn size(&self) -> [u32; 2] {
         let Rect {
@@ -560,13 +567,17 @@ fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attache
         return Attached::default();
     }
     let parent = |of: &u32| found.transforms[*of as usize].parent;
-    let mut around = std::iter::successors(unit.space.transform, parent);
-    let is_mapped = around.any(|of| Some(of) != found.still);
+    let around = std::iter::successors(unit.space.transform, parent);
     let [corner, window] = laid.outside(laid.document()).port;
-    let corner = match unit.space.transform.is_some() {
-        true => Point::default(),
-        false => corner,
-    };
+    // The window's corner in the space of the box, by which what scrolls it does not move the window.
+    let (mut corner, mut is_mapped) = (corner, false);
+    for at in around {
+        let is_scrolled = found.scrolled.iter().any(|of| of.transform == at);
+        is_mapped |= !is_scrolled && Some(at) != found.still;
+        let [.., [x, y, _]] = found.transforms[at as usize].map.0;
+        let by = [x, y].map(|side| LayoutUnit::of(side as f32));
+        corner = [0, 1].map(|axis: usize| corner[axis] - by[axis]);
+    }
     let (own, fragment) = (unit.style(laid), unit.fragment(laid));
     let scrolled = own.scrolls().then(|| {
         let ([start, _], area) = (fragment.port(own), fragment.area(own));
@@ -585,20 +596,6 @@ fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attache
         canvas: None,
         window: (!is_mapped).then(|| pixels(corner, window)),
         scrolled,
-    }
-}
-
-/// Where the window's corner is on the page for what is in this transform and stands still in the window.
-fn window(found: &Found, transform: Option<u32>) -> [f32; 2] {
-    // Those of a drawing are none of the page's boxes, and nothing in one stands still in the window.
-    let parent = |of: &u32| found.transforms.get(*of as usize)?.parent;
-    let mut around = std::iter::successors(transform, parent);
-    match found.still.filter(|still| around.any(|of| of == *still)) {
-        Some(still) => {
-            let [.., [x, y, _]] = found.transforms[still as usize].map.0;
-            [x as f32, y as f32]
-        }
-        None => [0.0; 2],
     }
 }
 
@@ -681,6 +678,7 @@ impl Painter {
             }
         };
         drawing.end_reaches(page);
+        drawing.painted.scrolls.ends(page.laid, &mut order.found);
         drawing.fold();
         let painted = &mut drawing.painted;
         let cuts = order.found.clips.iter();
@@ -691,10 +689,7 @@ impl Painter {
                     clip.of.shown(page.laid).of,
                     clip.of.fragment(page.laid).size,
                 );
-                let [x, y] = window(&order.found, clip.of.space.transform);
-                let own = pixels(clip.of.at, size);
-                let own = Rect::new(own.left + x, own.top + y, own.right + x, own.bottom + y);
-                (of, own)
+                (of, pixels(clip.of.at, size), clip.of.space.transform)
             })
             .collect();
         painted.list.clips = order.found.clips.iter().map(clip).collect();
@@ -751,14 +746,34 @@ impl Painter {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
         painted.still = moved.of(painted.still);
+        painted.scrolls.numbered(|of| moved.of(of));
+        for (.., of) in &mut painted.cuts {
+            *of = moved.of(*of);
+        }
         for of in &mut painted.moving {
             of.transform = moved.of(of.transform);
         }
         let swatches = std::mem::take(&mut drawing.swatches);
         let to = |of| moved.of(Some(of)).expect("it has a place");
         let taken = swatches.split(&mut painted.list, to);
-        for Hole { before, .. } in &mut painted.holes {
-            *before -= taken.partition_point(|at| *at < *before);
+        for Hole {
+            before,
+            place: (space, clip),
+            ..
+        } in &mut painted.holes
+        {
+            *clip = taken.clip(*clip);
+            *before = taken.before(*before);
+            (space.transform, space.group) =
+                (taken.transform(space.transform), taken.group(space.group));
+        }
+        painted.still = taken.transform(painted.still);
+        painted.scrolls.numbered(|of| taken.transform(of));
+        for (.., of) in &mut painted.cuts {
+            *of = taken.transform(*of);
+        }
+        for of in &mut painted.moving {
+            (of.transform, of.group) = (taken.transform(of.transform), taken.group(of.group));
         }
         Poll::Ready(std::mem::take(&mut drawing.painted))
     }
@@ -1348,7 +1363,7 @@ impl Drawing {
         }
         let own = unit.style(laid);
         if own.part().is_some_and(table::is_track) {
-            let attached = attached(laid, found, unit, style);
+            let attached = self.attached(laid, found, unit, style);
             return self.paint_track((style, page.image), unit, fragment, attached);
         }
         let is_collapsed = own.table.as_ref().is_some_and(|table| table.is_collapsed);
@@ -1407,7 +1422,7 @@ impl Drawing {
             let border = has_rules.then(|| own.border.map(LayoutUnit::float));
             let sizes = (area, padding, border);
             let of = (style, page.image);
-            let attached = attached(laid, found, unit, style);
+            let attached = self.attached(laid, found, unit, style);
             let gap = fragment.gap.map(|[at, size]| {
                 let at = [0, 1].map(|axis: usize| unit.at[axis] + at[axis]);
                 pixels(at, size)
@@ -1432,6 +1447,13 @@ impl Drawing {
         self.paint_parts(laid, unit, style, place_in);
     }
 
+    fn attached(&mut self, laid: Laid<'_>, found: &Found, of: Unit, style: &Style) -> Attached {
+        let attached = attached(laid, found, of, style);
+        let is_fixed = attached.window.is_some() || attached.scrolled.is_some();
+        self.painted.scrolls.is_fixed |= is_fixed;
+        attached
+    }
+
     /// The rules between the columns of a box, and its scroll bars.
     fn paint_parts(&mut self, laid: Laid<'_>, unit: Unit, style: &Style, place_in: In) {
         let (own, fragment) = (unit.style(laid), unit.fragment(laid));
@@ -1441,11 +1463,21 @@ impl Drawing {
             }
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
-            let scrolled = laid.gone(unit.shown(laid).of, own, fragment);
-            for (shape, color) in
-                bars::shapes(own, fragment, unit.at, scrolled, bars::colors(style))
-            {
+            let of = unit.shown(laid).of;
+            let scrolled = laid.gone(of, own, fragment);
+            let seen = bars::seen(own, fragment, unit.at, scrolled, bars::colors(style));
+            for (shape, color) in seen.below() {
                 self.put(place_in, shape, color);
+            }
+            for axis in [1, 0] {
+                let Some(shape) = seen.thumb_shape(axis) else {
+                    continue;
+                };
+                let by = scrolls::along(&seen, axis).map(f64::from);
+                let space = self.moved(place_in.0, Flat::shift(by));
+                self.put((space, place_in.1), shape, seen.colors.thumb);
+                let scrolls = &mut self.painted.scrolls;
+                scrolls.has_thumb(of, space.transform, axis, seen);
             }
         }
     }
@@ -1834,7 +1866,7 @@ impl Drawing {
                 };
                 let attached = Attached {
                     scrolled: None,
-                    ..attached(laid, found, unit, style)
+                    ..self.attached(laid, found, unit, style)
                 };
                 self.paint_box(
                     of,
