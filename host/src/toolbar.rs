@@ -227,12 +227,8 @@ impl Bar<'_> {
 
     /// What the solver has, beside the address on every page: the panel says the rest. Its left side.
     fn solver(&mut self, shown: &Shown, right: f32) -> f32 {
-        let (findings, requests) = (shown.findings, shown.requests);
-        let word = format!(
-            "{findings} proven \u{B7} {}",
-            counted(requests as u64, "request")
-        );
-        let (ink, ground) = match findings {
+        let word = has(shown.findings, shown.requests, shown.is_early);
+        let (ink, ground) = match shown.findings {
             0 => (BLUE, CHOSEN),
             _ => (RED, ALARM),
         };
@@ -327,6 +323,13 @@ impl Bar<'_> {
     }
 }
 
+/// What the solver has, in words.
+fn has(findings: usize, requests: usize, is_early: bool) -> String {
+    let requests = counted(requests as u64, "request");
+    let ends = if is_early { " \u{B7} ended early" } else { "" };
+    format!("{findings} proven \u{B7} {requests}{ends}")
+}
+
 /// An address with its host, which says whose the page is, darker than the rest.
 fn parts(address: &str) -> [(&str, u32); 3] {
     let from = address.find("://").map_or(0, |at| at + 3);
@@ -346,6 +349,16 @@ fn parts(address: &str) -> [(&str, u32); 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Numbers of a solver that did not run all that it could reach are said to be that.
+    #[test]
+    fn what_the_solver_has_says_that_it_ended_early() {
+        assert_eq!(has(3, 1, false), "3 proven \u{B7} 1 request");
+        assert_eq!(
+            has(3, 1, true),
+            "3 proven \u{B7} 1 request \u{B7} ended early"
+        );
+    }
 
     #[test]
     fn the_host_of_an_address_is_told_apart() {

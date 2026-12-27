@@ -6,8 +6,8 @@
 
 use crate::svg_path;
 use renderer_base::Text;
-use renderer_content::store::{Name, Symbol, SymbolSort};
-use renderer_dom::{Attributes, Node, Space, Tree, node};
+use renderer_content::store::Name;
+use renderer_dom::{Attributes, Node, Space, Tree, attributes, node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::object::ObjectValue;
 use renderer_js::property;
@@ -15,15 +15,18 @@ use renderer_js::store::Store;
 use renderer_js::text;
 use std::fmt::Write;
 
-/// SVG 2 §6.6: the attributes that are properties on every SVG element.
-const SVG: [&str; 58] = [
+/// SVG 2 §6.6: the attributes that are properties on every SVG element, which are not all of its table in Chrome 159.
+const SVG: [&str; 59] = [
     "alignment-baseline",
     "baseline-shift",
+    "buffered-rendering",
+    "clip",
     "clip-path",
     "clip-rule",
     "color",
     "color-interpolation",
     "color-interpolation-filters",
+    "color-rendering",
     "cursor",
     "direction",
     "display",
@@ -36,7 +39,6 @@ const SVG: [&str; 58] = [
     "flood-opacity",
     "font-family",
     "font-size",
-    "font-size-adjust",
     "font-stretch",
     "font-style",
     "font-variant",
@@ -72,7 +74,6 @@ const SVG: [&str; 58] = [
     "unicode-bidi",
     "vector-effect",
     "visibility",
-    "white-space",
     "word-spacing",
     "writing-mode",
 ];
@@ -108,13 +109,13 @@ struct Element<'a> {
     r: Ref<Node>,
     /// Its attributes without a namespace.
     all: Vec<(&'a Text, Value)>,
+    /// Whether an animation has some of them be others.
+    is_animated: bool,
 }
 
 /// The key under which an img element keeps the source of its picture that was chosen.
 pub fn sides_key(store: &Store) -> Name {
-    let description = Some(store.name("sides"));
-    let sort = SymbolSort::Private(None);
-    store.symbol_of(Symbol { description, sort })
+    property::own_key(store, "sides")
 }
 
 impl<'a> Element<'a> {
@@ -122,7 +123,10 @@ impl<'a> Element<'a> {
         let attributes = node::attributes(mem, r);
         let all = (0..).map_while(|at| Attributes::get(mem, attributes, at));
         let all = all.filter(|(name, _)| name.space() == Space::None);
+        let is_animated = mem.get(r).name().space() == Space::Svg
+            && property::kept(store, mem, r, attributes::animated_key(store)).is_some();
         Element {
+            is_animated,
             store,
             mem,
             r,
@@ -138,6 +142,16 @@ impl<'a> Element<'a> {
         let value = self.all.iter().find(|(own, _)| is(own))?.1;
         let units = text::units(self.store, self.mem, value);
         Some(String::from_utf16_lossy(&units))
+    }
+
+    /// The attribute of an element of a drawing, where an animation may have it be another.
+    fn animated(&self, name: &str) -> Option<String> {
+        let (store, mem) = (self.store, self.mem);
+        let made = self.is_animated.then(|| store.name(name));
+        match made.and_then(|name| attributes::animated(store, mem, self.r, name)) {
+            Some(value) => Some(text::whole(store, mem, value).to_string()),
+            None => self.attribute(name),
+        }
     }
 
     /// HTML §4.8.4.1 "dimension attribute source" of an img element: a source of its picture that has the width or the height, or itself.
@@ -188,6 +202,10 @@ pub fn hints(store: &Store, mem: &Mem, r: Ref<Node>) -> String {
     let mut to = String::new();
     let node = mem.get(r);
     let name = node.name();
+    if name.space() == Space::Svg {
+        svg(&Element::new(store, mem, r), &mut to);
+        return to;
+    }
     if node::attributes(mem, r) == Default::default()
         && !matches!(store.text(name.local()).to_string().as_str(), "td" | "th")
     {
@@ -199,8 +217,6 @@ pub fn hints(store: &Store, mem: &Mem, r: Ref<Node>) -> String {
     }
     if name.is_html() {
         html(&element, &mut to);
-    } else if name.space() == Space::Svg {
-        svg(&element, &mut to);
     }
     to
 }
@@ -230,11 +246,17 @@ fn is_plain(value: &str) -> bool {
 }
 
 fn svg(element: &Element<'_>, to: &mut String) {
+    if element.all.is_empty() && !element.is_animated {
+        return;
+    }
+    if let Some(lang) = element.attribute("lang") {
+        locale(&lang, to);
+    }
     let tag = element.tag();
     let mut all: Vec<&str> = SVG.to_vec();
     all.extend(geometry(&tag));
     for name in all {
-        let Some(value) = element.attribute(name).filter(|value| is_plain(value)) else {
+        let Some(value) = element.animated(name).filter(|value| is_plain(value)) else {
             continue;
         };
         let value = value.trim();
@@ -246,7 +268,7 @@ fn svg(element: &Element<'_>, to: &mut String) {
         }
     }
     if tag == "path"
-        && let Some(path) = element.attribute("d")
+        && let Some(path) = element.animated("d")
     {
         let units: Vec<u16> = path.encode_utf16().collect();
         let (segments, _) = svg_path::begun(&units);
@@ -264,7 +286,7 @@ fn svg(element: &Element<'_>, to: &mut String) {
         _ => "transform",
     };
     if let Some(transform) = element
-        .attribute(attribute)
+        .animated(attribute)
         .and_then(|text| transform(&text))
     {
         put(to, "transform", &transform);

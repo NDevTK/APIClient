@@ -7,6 +7,7 @@
 use crate::block::{Declaration, Of, ValueReader};
 use crate::compute::{Context, Environment};
 use crate::counter_style::CounterStyle;
+use crate::keywords;
 use crate::media::Media;
 use crate::media::container::Queries;
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
@@ -989,19 +990,12 @@ impl Making<'_> {
 
 /// css-values-4 §4.2: a custom ident is none of the wide keywords, `default` or, for a keyframes rule and a counter style, `none`.
 fn is_reserved<U: Unit>(text: Text<'_, U>, at: u32) -> bool {
-    let words = [
-        "none",
-        "default",
-        "inherit",
-        "initial",
-        "unset",
-        "revert",
-        "revert-layer",
-    ];
     let token = text.tokens[at as usize];
-    token.kind == Kind::Ident
-        && !token.has(flag::UNCLOSED)
-        && words.iter().any(|w| text.source.is(token, w))
+    let is_name = token.kind == Kind::Ident && !token.has(flag::UNCLOSED);
+    is_name && {
+        let name = text.source.name_text(token).to_string();
+        name.eq_ignore_ascii_case("none") || keywords::is_reserved(&name)
+    }
 }
 
 /// css-counter-styles-3 §3: the styles that no rule can define again.

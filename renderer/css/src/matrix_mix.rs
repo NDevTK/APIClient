@@ -185,9 +185,22 @@ pub fn turned(from: [f64; 4], to: [f64; 4], share: f64) -> [f64; 4] {
     std::array::from_fn(|i| from[i] * own + to[i] * by)
 }
 
-/// Whether a matrix has no parts to be made of again.
-pub fn is_flat(of: &Matrix) -> bool {
-    Parts::of(of).is_none()
+/// css-transforms-2 §15: the parts of the second put to those of the first, where a scale of 1 does nothing, or none where one of the two is
+/// flat.
+pub fn accumulated(from: &Matrix, to: &Matrix) -> Option<Matrix> {
+    let (from, to) = (Parts::of(from)?, Parts::of(to)?);
+    let [.., whole] = to.perspective;
+    let mut perspective: [f64; 4] =
+        std::array::from_fn(|i| from.perspective[i] + to.perspective[i]);
+    perspective[3] = from.perspective[3] + whole - 1.0;
+    let own = Parts {
+        shift: combined(from.shift, to.shift, 1.0),
+        scale: combined(from.scale, to.scale, 1.0).map(|side| side - 1.0),
+        skew: combined(from.skew, to.skew, 1.0),
+        perspective,
+        turn: both(from.turn, to.turn),
+    };
+    Some(own.whole())
 }
 
 /// Between two matrices, or none where one of them is flat.

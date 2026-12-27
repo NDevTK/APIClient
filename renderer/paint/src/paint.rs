@@ -24,13 +24,13 @@ use crate::swatches::Swatches;
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
-use raster::list::{self, Item, List, Paint, Shape};
+use raster::list::{self, Item, List, Moves, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
-use renderer_css::transform::Flat;
+use renderer_css::transform::{self, Flat};
 use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
@@ -77,6 +77,15 @@ pub struct Page<'a> {
     pub canvases: &'a Canvases,
     /// Of a document in a frame whether the element that shows it is of the dark scheme.
     pub around: Option<bool>,
+    /// What animations change of an element, where that is no more than this says.
+    pub moves: &'a dyn Fn(Ref<Node>) -> Option<Changing>,
+}
+
+/// Whether animations change the map of an element, and how much of it is seen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Changing {
+    pub is_mapped: bool,
+    pub is_faded: bool,
 }
 
 /// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
@@ -101,10 +110,51 @@ pub struct Painted {
     pub cuts: Vec<(Ref<Node>, Rect)>,
     /// The boxes that show another document, in the order that they are painted.
     pub holes: Vec<Hole>,
+    /// The boxes that `Page::moves` says something of, by which the list is the next one without another painting.
+    pub moving: Vec<Moving>,
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
     /// What is below all of the page, if that is not what is below the window.
     pub ground: Option<Color>,
+}
+
+/// A box with the transform that is its own, if one of its animations changes it, and the group that its opacity is of, likewise.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Moving {
+    pub of: Ref<Node>,
+    transform: Option<u32>,
+    group: Option<u32>,
+    /// Its corner in the space around it, and its size.
+    at: [f64; 2],
+    size: [f64; 2],
+    /// Whether its transform only moved it, by which its corner is at no whole pixel.
+    is_shift: bool,
+}
+
+impl Moving {
+    /// Has the list with this style of its own. Whether it stays the same list but for that.
+    pub fn follows(&self, style: &Style, to: &mut Moves) -> bool {
+        if let Some(at) = self.transform {
+            let map = transform::of(style, self.size).map_or(Flat::IDENTITY, |map| map.flat());
+            let [x, y, shift] = map.at(self.at).0.map(|column| column.map(|v| v as f32));
+            if map.is_shift() != self.is_shift || [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
+                return false;
+            }
+            let matrix = Matrix {
+                a: x[0],
+                b: x[1],
+                c: y[0],
+                d: y[1],
+                e: shift[0],
+                f: shift[1],
+            };
+            to.matrices.push((at, matrix));
+        }
+        if let Some(group) = self.group {
+            to.opacities.push((group, opacity(style) as f32));
+        }
+        true
+    }
 }
 
 /// The box of an element that shows another document, as wide and as high as the window of that.
@@ -369,6 +419,8 @@ struct Held {
     is_open: bool,
     /// Its element has a filter, whose group is in it.
     is_filtered: bool,
+    /// An animation changes its opacity.
+    is_faded: bool,
     /// filter-effects-2 §3.2 Backdrop Root Triggers: nothing in it is laid on what is below by a filter of that.
     is_root: bool,
 }
@@ -699,6 +751,9 @@ impl Painter {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
         painted.still = moved.of(painted.still);
+        for of in &mut painted.moving {
+            of.transform = moved.of(of.transform);
+        }
         let swatches = std::mem::take(&mut drawing.swatches);
         let to = |of| moved.of(Some(of)).expect("it has a place");
         let taken = swatches.split(&mut painted.list, to);
@@ -788,7 +843,8 @@ impl Drawing {
         }
         let (mut space, mut clip) = (unit.space, unit.clip);
         let opacity = opacity(style) as f32;
-        if opacity <= 0.0 {
+        let changing = (page.moves)(unit.shown(laid).of).filter(|_| unit.part.is_none());
+        if opacity <= 0.0 && !changing.is_some_and(|of| of.is_faded) {
             return None;
         }
         // compositing-1 §3.4.3 `mix-blend-mode`.
@@ -807,9 +863,29 @@ impl Drawing {
         self.held[group].is_root = !is(style.named("clip-path"), "none")
             || !is(style.named("filter"), "none")
             || stacking::will_change(laid.store, style, will);
-        let is_one = opacity < 1.0 || is_masked || mode != Mode::SrcOver || has_backdrop;
+        let changing = changing.filter(|_| !has_backdrop);
+        let is_faded = changing.is_some_and(|of| of.is_faded);
+        let is_one =
+            opacity < 1.0 || is_masked || mode != Mode::SrcOver || has_backdrop || is_faded;
         if is_one {
             self.isolate(space.group);
+        }
+        self.held[group].is_faded = is_faded;
+        if let Some(of) = changing {
+            let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
+            let own = transform::of(style, size).filter(|_| of.is_mapped);
+            self.painted.moving.push(Moving {
+                of: unit.shown(laid).of,
+                transform: own.and(space.transform),
+                group: is_faded.then_some(group as u32),
+                at: unit.at.map(LayoutUnit::pixels),
+                size,
+                is_shift: own.is_some_and(|own| own.flat().is_shift()),
+            });
+            // One that has no map now would have to have one in its place.
+            if of.is_mapped && own.is_none() {
+                self.painted.moving.pop();
+            }
         }
         // css-masking-1 §5.1: what is one picture is cut as that, and else each thing in it, as Blink's tree of clips has it.
         match is_one {
@@ -1076,6 +1152,7 @@ impl Drawing {
             has,
             is_open: true,
             is_filtered: false,
+            is_faded: false,
             is_root: false,
         });
         space
@@ -1157,6 +1234,9 @@ impl Drawing {
             let Has::Item(item) = held.has else {
                 continue;
             };
+            if held.is_faded {
+                continue;
+            }
             if group.mode != Mode::SrcOver || group.filters.is_some() || group.clip.is_some() {
                 continue;
             }

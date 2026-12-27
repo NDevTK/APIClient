@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use std::task::Poll;
 
 /// What a declaration is of: a longhand by its place in `LONGHANDS`, `all`, which is kept as one, or a custom property.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Of {
     Property(Property),
     Custom(Name),
@@ -38,6 +38,9 @@ pub struct Block {
 impl Of {
     /// The property of this name, in whatever case where it is not a custom one.
     pub fn named(store: &Store, name: &[u16]) -> Option<Of> {
+        if name == [0x2D, 0x2D] {
+            return None;
+        }
         if name.starts_with(&[0x2D, 0x2D]) {
             return Some(Of::Custom(
                 store.intern(renderer_base::Text::from_units(name)),
@@ -237,6 +240,9 @@ impl Block {
     }
 
     /// The same with numbers that say all that they are, for a block that is to be read again.
+    ///
+    /// Residual. Not covered: a value that ends within an open block or string, which takes what is written behind it with it. The next
+    /// diff builds: the ends of what is open. Absence shows as: a custom property set by a script to `(a` reads as `(a;`.
     pub fn exact_text(&self, store: &Store) -> Vec<u16> {
         self.whole(store, true)
     }
