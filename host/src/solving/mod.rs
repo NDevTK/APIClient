@@ -1012,6 +1012,12 @@ impl Solving {
         is_new
     }
 
+    /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
+    pub fn is_active(&self, page: PageId) -> bool {
+        let pressed = self.pages.get(&page).and_then(|page| page.pressed);
+        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+    }
+
     /// The page asked for another in its place.
     pub fn asks_to_go(&mut self, page: PageId) {
         if let Some(page) = self.pages.get_mut(&page) {
@@ -1202,6 +1208,12 @@ impl Solving {
         }
         .unwrap_or((id, Navigable::OWN));
         self.person_at(id, (window, DOCUMENT), input)
+    }
+
+    /// The person pastes a text into the page: into the document that has the focus.
+    pub fn pastes(&mut self, id: PageId, text: &str) {
+        let id = self.windows.focused(id).map_or(id, |(id, _)| id);
+        self.does(id, |renderer, at| renderer.pastes(DOCUMENT, at, text));
     }
 
     /// The page has such a window from now on, and what is in its frames is seen where that is.

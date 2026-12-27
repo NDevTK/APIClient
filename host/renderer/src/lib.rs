@@ -190,6 +190,16 @@ impl Renderer {
         });
     }
 
+    /// Brings a document a text that the person pastes.
+    pub fn pastes(&mut self, document: Document, at: u32, text: &str) {
+        self.pieces(text.as_bytes(), |bytes, last| ToRenderer::Pasted {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
     /// How many messages to it the channel has not taken whole.
     pub fn unsent(&self) -> usize {
         self.peer.unsent()

@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments } from './host_session.mjs';
-import { RELOAD, TOP } from './window_places.mjs';
+import { ADDRESS, RELOAD, TOP } from './window_places.mjs';
 
 const args = hostArguments('window_acts_native.mjs', ['host'], ' [--only <name>]');
 const KINDS = ['copy', 'cut', 'paste', 'contextmenu', 'auxclick', 'dblclick', 'dragstart', 'drop', 'click', 'change', 'input', 'fullscreenchange', 'keydown'];
@@ -52,15 +52,17 @@ const ROWS = [
   ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
   ['scrolling by the middle button', '', [...click(300, 300, 'auxiliary'), at(300, 500), 'wait 600'], /told scroll/, 'autoscroll'],
   ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90]), /told drop/, 'drags'],
-  ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/, 'text selection'],
-  ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m, 'text selection'],
-  ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/, 'text selection'],
-  ['all by Ctrl+A', '', [...click(300, 300), ...control('a')], /told selected alpha/, 'text selection'],
-  ['a selection beyond the edge', '<p class=at style="top: 1500px">far</p>', [at(...TEXT), 'press', at(100, 30), at(100, 900), 'wait 800', 'release'], /told scroll/, 'text selection'],
-  ['a copy', '', [...drag(TEXT, [100, 30], END), ...control('c')], /told copy/, 'the clipboard'],
-  ['a selection in a field', FIELD, drag([25, 90], [60, 90], [120, 90]), /told selected one/, 'selection by the pointer in a field'],
-  ['a selection by Shift and an arrow', FIELD, [...click(180, 90), ...shift(key('ArrowLeft', 'ArrowLeft', 37))], /told selected o/, 'selection by keys'],
-  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste/, 'the clipboard'],
+  ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/],
+  ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m],
+  ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/],
+  ['all by Ctrl+A', '', [...click(300, 300), ...control('a')], /told selected alpha/],
+  ['a selection beyond the edge', '<p class=at style="top: 1500px">far</p>', [at(...TEXT), 'press', at(100, 30), at(100, 900), 'wait 800', 'release'], /told scroll/],
+  ['a copy', '', [...drag(TEXT, [100, 30], END), ...control('c')], /told copy/],
+  ['a selection in a field', FIELD, drag([25, 90], [60, 90], [120, 90]), /told selected one/],
+  ['a selection by Shift and an arrow', FIELD, [...click(180, 90), ...shift(key('ArrowLeft', 'ArrowLeft', 37))], /told selected o/],
+  ['a copied address in the address bar', "<p id=to class='at a'></p><script>to.textContent = `http://127.0.0.1:${location.port}/two`</script>",
+    [...click(60, 90), 'press', 'release', 'press', 'release', ...control('c'), ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
+  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste/, 'the paste into a page'],
   ['typing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x')], /told input/],
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/, 'undo'],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/, 'editing'],
