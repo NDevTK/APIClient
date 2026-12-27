@@ -470,6 +470,9 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
+    for of in &a.made_up {
+        l.field("rests on", &format!("a made up reply to {of}"));
+    }
     let reachable = row_parts::attack(a).is_some();
     if reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
@@ -903,6 +906,7 @@ pub fn tests_row() -> ApiRow {
         operations_by_example: false,
         sent_here: Default::default(),
         provenance: Provenance::Observed,
+        made_up: vec![],
         door: "fetch".to_owned(),
         attacker: None,
         credentials: vec![],
