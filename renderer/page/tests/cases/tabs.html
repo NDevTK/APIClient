@@ -1,0 +1,15 @@
+<!doctype html><style>*{margin:0}body{font:10px/10px Ahem;width:400px}div{width:97px}i{display:inline-block;width:7px;height:5px}</style><div id=r></div><script>
+/*print*/
+const r = document.getElementById("r"), n = v => +v.toFixed(3);
+// Where each letter of a line begins, as far as it is not behind the one before it, and where the line ends.
+const letters = () => { const g = document.createRange(), out = [], w = document.createTreeWalker(r, 5); let end = null, y = null, e;
+  while (e = w.nextNode()) { if (e.nodeType == 1) { if (e.localName == "i") { const q = e.getBoundingClientRect(); out.push("i" + n(q.x)); end = null; } continue; }
+    for (let i = 0; i < e.length; i++) { g.setStart(e, i); g.setEnd(e, i + 1); const q = g.getClientRects(); if (!q.length) continue; const b = q[q.length - 1]; if (b.y !== y) { out.push("/"); y = b.y; end = null; } if (end === null || Math.abs(b.x - end) > .02) out.push(e.data[i].trim().replace("\u00ad", "~") + n(b.x) + (e.data[i].trim() ? "" : ":" + n(b.width))); end = b.right; } } return out.join(" "); };
+const lays = (name, html, css = "") => { r.innerHTML = html; r.style.cssText = css; print(name + " => " + letters() + " | " + [...r.querySelectorAll("b,u")].map(e => [...e.getClientRects()].map(q => e.localName + n(q.x) + "," + n(q.width)).join(" ")).join(" ") + " h" + r.offsetHeight + "," + r.scrollWidth); };
+for (const css of ["", "white-space:pre-wrap", "white-space:break-spaces", "white-space:pre-line", "tab-size:4", "tab-size:0", "tab-size:3.5", "tab-size:23px", "tab-size:0px", "tab-size:4;letter-spacing:2px", "tab-size:4;word-spacing:3px", "text-indent:15px", "text-align:center", "direction:rtl", "font-size:9.7px", "tab-size:4;white-space:pre-wrap;text-align:justify", "tab-size:4;white-space:pre-wrap;text-align:justify;text-align-last:justify", "width:max-content", "width:min-content;white-space:pre-wrap", "width:max-content;tab-size:3"])
+  for (const [name, text] of [["one", "a\tb"], ["more", "\taa\t\tb\tccccccc\td"], ["spaces", "a \t b\t c"], ["lines", "\ta\n\t\tb\nccc\td"], ["long", "aaa\tbb\tccc\tdd eee\tf\tggg"]]) lays(css + " " + name, text, "white-space:pre;" + css);
+const P = "white-space:pre;tab-size:4"; lays("boxes", "a<b>\tb</b>\t<u>c\t</u>d", P); lays("own size", "a<b style='tab-size:2'>\tb</b>\tc", P); lays("own font", "a<b style='font-size:15px'>\tb</b>\tc", P); lays("edges", "a<b style='padding:0 7px'>\tb</b>\tc", P); lays("box", "a<i></i>\tb<i></i>\tc", P);
+lays("float", "<p style='float:left;width:13px;height:10px'></p>a\tb\n\tc", P); lays("near a stop", "<i style='width:36px'></i>\tb", P); lays("nearer a stop", "<i style='width:35px'></i>\tb", P); lays("behind a negative one", "<i style='margin-left:-15px'></i>\tb", P); lays("bidi", "a\t<bdo dir=rtl>b\tcc\td</bdo>\te", P);
+r.innerHTML = "a\tb\tc"; r.style.cssText = P; const all = []; for (let x = 1; x < 100; x += 7) { const p = document.caretPositionFromPoint(x, 5); all.push(p ? p.offset : "-"); } print(all.join());
+r.innerHTML = "<table style='border-spacing:0'><td style='padding:0'>a\tb<td style='padding:0'>\tc</table>"; print([...r.querySelectorAll("td")].map(e => e.offsetWidth).join());
+</script>

@@ -392,7 +392,7 @@ impl Places {
             element: if of_text { laid.mem.get(r).parent() } else { r },
             shown,
             of: match piece.shows {
-                Shows::Text(..) => Of::Text,
+                Shows::Text(..) | Shows::Hyphen(_) => Of::Text,
                 _ => Of::Inline,
             },
         });

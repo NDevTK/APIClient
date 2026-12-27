@@ -4,6 +4,7 @@
 //! classes that `strict` and `loose` move; and a dictionary for Thai, Lao, Khmer and Burmese. Absence shows as: a Thai paragraph that
 //! is one line.
 
+use crate::stops::TAB;
 use crate::style::{Collapse, TextStyle};
 use crate::tree::{Inline, Item, OBJECT};
 use unicode::line_break;
@@ -32,7 +33,7 @@ pub fn opportunities(inline: &Inline) -> Vec<bool> {
             } else {
                 style
             };
-            *may_end = at > 0 && own.wraps && between(units, at, style, &standard);
+            *may_end = at > 0 && own.wraps && between(units, at, (own, style), &standard);
         }
         last = Some(style);
     }
@@ -60,13 +61,22 @@ fn standard(units: &[u16]) -> Vec<bool> {
     all
 }
 
-/// Whether a line may end between the unit at `at` and the one before it.
-fn between(units: &[u16], at: usize, style: &TextStyle, standard: &[bool]) -> bool {
+/// Whether a line may end between the unit at `at` and the one before it, by the styles of that one and of this.
+fn between(
+    units: &[u16],
+    at: usize,
+    (own, style): (&TextStyle, &TextStyle),
+    standard: &[bool],
+) -> bool {
     let (before, behind) = (units[at - 1], units[at]);
-    if behind == 0x20 {
-        return before == 0x20 && style.collapse == Collapse::BreakSpaces;
+    if before == 0xAD && !own.is_hyphened {
+        return false;
     }
-    if before == 0x20 && behind < 0x7F {
+    let is_blank = |unit: u16| matches!(unit, 0x20 | TAB);
+    if is_blank(behind) {
+        return is_blank(before) && style.collapse == Collapse::BreakSpaces;
+    }
+    if is_blank(before) && behind < 0x7F {
         return true;
     }
     let is_text = |unit: u16| char::from_u32(unit.into()).is_none_or(char::is_alphanumeric);

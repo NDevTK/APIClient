@@ -47,6 +47,7 @@ use renderer_layout::order::{
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
+use renderer_layout::stops;
 use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP};
 use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown, ShownId};
 use renderer_layout::unit::LayoutUnit;
@@ -1947,6 +1948,9 @@ impl Drawing {
             };
             let mut all = Vec::new();
             faces.advances(text, &inline.units, piece.units(), &mut all);
+            if let Some(spread) = &lines[line].spread {
+                spread.widen(from, &mut all);
+            }
             let own = faces.metrics(text);
             let before = &all[..(caret.at - from) as usize];
             let before = LayoutUnit::of(before.iter().sum::<f32>());
@@ -1967,9 +1971,16 @@ impl Drawing {
                 let ascent = faces.metrics(text).ascent;
                 let place = [at[0].float(), (at[1] + ascent).float()];
                 let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
-                let of = (faces, page.pictures);
-                let glyphs =
-                    glyphs::drawn(of, text, &inline.units, piece.units(), place, current[3]);
+                let of = (&mut *faces, page.pictures);
+                let spread = lines[line].spread.as_deref();
+                let glyphs = glyphs::drawn(
+                    of,
+                    text,
+                    &inline.units,
+                    piece.units(),
+                    place,
+                    (current[3], spread),
+                );
                 let along = ([at[0], at[1]], piece.size[0], ascent);
                 self.paint_glyphs(
                     laid,
@@ -1979,6 +1990,17 @@ impl Drawing {
                     glyphs,
                     along,
                 );
+            }
+            (Shows::Hyphen(_), OfText::Text(.., text)) => {
+                let ascent = faces.metrics(text).ascent;
+                let from = [at[0].float(), (at[1] + ascent).float()];
+                let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+                let said = stops::hyphen(text, faces);
+                let (drawn, _) = faces.line(text, &said);
+                let glyphs = glyphs::placed(drawn, text, page.pictures, from, current[3]);
+                let along = (at, piece.size[0], ascent);
+                let of = (style, own.decoration(piece.item));
+                self.paint_glyphs(laid, found, own, of, glyphs, along);
             }
             // The part of a line that ends there.
             (Shows::Text(..), OfText::Break(_)) => {}
