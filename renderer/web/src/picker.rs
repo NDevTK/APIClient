@@ -5,10 +5,14 @@
 //! selects as it goes, a release chooses, and the keys go to it while it is open, wherever the focus is.
 //!
 //! Residual. Not covered: the fonts that the page brings, which its own document alone has; an option that a script adds, changes or takes
-//! away while the list is open; a select of several that drops down; and the pickers of dates, colours, files and suggestions. The next diffs
+//! away while the list is open; a select of several that drops down; and the pickers of colours, files and suggestions. The next diffs
 //! build: the faces of the field's document for the picker's; its document made again behind a change in the select; and the documents of
-//! the others. Absence shows as: a list in another font than its field, and a click on a date that opens nothing.
+//! the others. Absence shows as: a list in another font than its field, and a click on a colour that opens nothing.
 
+mod dates;
+pub use self::dates::Dates;
+
+use self::dates::{Does as Then, Given};
 use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::select_type::{self, Does, Fires};
@@ -16,7 +20,10 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::tree::is_connected;
 use crate::visit::{Act, Happened, Keys, Pointer, Window, happened};
-use crate::{boxes, computed, control, event, loading, page_focus, tasks, view, window};
+use crate::{
+    boxes, computed, control, document, event, loading, markup, page_focus, tasks, tree, view,
+    window,
+};
 use renderer_css::block::Of;
 use renderer_css::properties::Property;
 use renderer_dom::control::flag;
@@ -48,6 +55,10 @@ record! {
         /// 1 once it stands in its window as it is to be seen.
         is_ready: u32,
         gap: u32,
+        /// How that of a date stands, or none for a list. With it the value that its field had, and where the pointer was in it last.
+        dates: Ref<Dates>,
+        before: Value,
+        at: [f64; 2],
     }
 }
 
@@ -134,10 +145,15 @@ fn drops_down(states: States<'_>, select: Ref<Node>) -> bool {
         && !states.has(select, "multiple")
 }
 
-/// The machine that opens the list of the select in `A`.
+/// Whether the field may have a picker now.
+fn may_have(states: States<'_>, field: Ref<Node>) -> bool {
+    drops_down(states, field) || states.temporal(field).is_some() && states.is_written(field)
+}
+
+/// The machine that opens the picker of the field in `A`.
 pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let select = s.object(A);
-    let is_one = drops_down(states_of(s.interpreter, s.mem), select);
+    let is_one = may_have(states_of(s.interpreter, s.mem), select);
     if !is_one || open(s.interpreter, s.mem).is_some() {
         return Next::Return(Value::UNDEFINED);
     }
@@ -145,7 +161,12 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(Value::UNDEFINED);
     };
     let is_dark = need!(view::asked(s, select, |view| view.style(select).is_dark));
-    let markup = Written::of(s, select).whole(is_dark.unwrap_or(false));
+    let is_dark = is_dark.unwrap_or(false);
+    let (markup, dates) = match states_of(s.interpreter, s.mem).temporal(select) {
+        None => (Written::of(s, select).whole(is_dark), Ref::NONE),
+        Some(_) => dated(s, select, is_dark),
+    };
+    let before = control::value(s.interpreter.store, s.mem, select);
     s.work.charge(markup.len() as u64 / 16);
     let frame = shows(s.interpreter, s.mem, &markup);
     let document = s.mem.get(select).owner();
@@ -158,6 +179,7 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
     let (picker, new) = s.mem.make::<Picker>(0);
     (new.frame, new.of, new.goes_to) = (frame, select, Value::HOLE);
     (new.number, new.is_focused) = (number, is_focused.into());
+    (new.dates, new.before, new.at) = (dates, before, [-1.0; 2]);
     s.mem.edit(site).picker = picker;
     node::control_mut(s.mem, select).set(flag::OPEN, true);
     Changes::note(s.mem, select);
@@ -171,6 +193,34 @@ pub fn opens(s: &mut Step<'_, '_>) -> Next {
         );
     });
     Next::Return(Value::UNDEFINED)
+}
+
+/// The picker of a date as it begins, and its document but for what is in the body: see `draws`.
+fn dated(s: &mut Step<'_, '_>, field: Ref<Node>, is_dark: bool) -> (String, Ref<Dates>) {
+    let now = tasks::now(s.interpreter, s.mem);
+    let now = now + s.interpreter.person.offset(now);
+    let states = states_of(s.interpreter, s.mem);
+    let kind = states.temporal(field).expect("a control for a date");
+    let value = states.input_value(field);
+    let [has_seconds, has_millis] = states.has_parts_of_minute(field);
+    let given = Given {
+        kind,
+        value: &value,
+        ends: ["min", "max"].map(|name| states.text(field, name)),
+        step: states.step(field),
+        has_seconds,
+        has_millis,
+        field: states.field_with_focus(field),
+        now,
+    };
+    let dates = s.mem.make::<Dates>(0).0;
+    s.mem.edit(dates).begins(&given);
+    let scheme = if is_dark { "dark" } else { "light" };
+    let markup = format!(
+        "<!doctype html><meta name=\"color-scheme\" content=\"only {scheme}\"><style>{}</style><body>",
+        dates::SHEET
+    );
+    (markup, dates)
 }
 
 /// Has a window of its own show a document with this text.
@@ -384,6 +434,11 @@ fn list(s: &Step<'_, '_>) -> Option<Ref<Node>> {
 /// `fixWindowSize_`: the picker says how large it wants to be, once its document is parsed. `A`: how wide its field is.
 pub fn fits(s: &mut Step<'_, '_>) -> Next {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem));
+    if let Some(dates) = dates(s) {
+        let size = s.mem.get(dates).size();
+        need!(wants(s, picker.expect("it has dates"), size, (0, false)));
+        return Next::Return(Value::UNDEFINED);
+    }
     let (Some(picker), Some(list)) = (picker, list(s)) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -403,14 +458,7 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
         let scrolls = view.scroller(list).is_some_and(|port| port.goes()[1]);
         Some((own, (ends[1] - ends[0]).max(0.0), scrolls))
     }));
-    let Picker {
-        of: field, number, ..
-    } = *s.mem.get(picker);
     let Some(Some(([_, _, width, most], content, scrolls))) = found else {
-        ends(s.interpreter, s.mem, None, End::Left);
-        return Next::Return(Value::UNDEFINED);
-    };
-    let Some((area, root)) = need!(place(s, field)) else {
         ends(s.interpreter, s.mem, None, End::Left);
         return Next::Return(Value::UNDEFINED);
     };
@@ -429,17 +477,36 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
     let is_rtl = need!(view::asked(s, list, |view| {
         renderer_layout::style::word(&view.style(list), "direction") == "rtl"
     }));
+    let whole = |side: f64| side.ceil().max(1.0) as u32;
+    let (size, bar) = ([whole(width), whole(height)], bar as u32);
+    need!(wants(s, picker, size, (bar, is_rtl.unwrap_or(false))));
+    Next::Return(Value::UNDEFINED)
+}
+
+/// Asks who runs the page for a window of this size by the field. `bar`: how much narrower the list is where it is not cut.
+fn wants(
+    s: &mut Step<'_, '_>,
+    picker: Ref<Picker>,
+    size: [u32; 2],
+    (bar, is_rtl): (u32, bool),
+) -> Early<()> {
+    let Picker {
+        of: field, number, ..
+    } = *s.mem.get(picker);
+    let Some((area, root)) = place(s, field)? else {
+        ends(s.interpreter, s.mem, None, End::Left);
+        return Ok(());
+    };
     frames::within_that_of(s.interpreter, s.mem, root, |interpreter, mem| {
-        let whole = |side: f64| side.ceil().max(1.0) as u32;
         happened(interpreter, mem, || Happened::Picks {
             number,
             field: area.map(|side| side.round().max(0.0) as u32),
-            size: [whole(width), whole(height)],
-            bar: bar as u32,
-            is_rtl: is_rtl.unwrap_or(false),
+            size,
+            bar,
+            is_rtl,
         });
     });
-    Next::Return(Value::UNDEFINED)
+    Ok(())
 }
 
 /// Who runs the page shows the picker of this number in a window of this size, which has a number too, as a document of that number from now on.
@@ -511,7 +578,7 @@ pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             frames::is_alive(mem, frame)
                 && frames::realm_here(mem, frame) == node::realm_of(mem, document)
         })
-        && drops_down(states_of(interpreter, mem), of);
+        && may_have(states_of(interpreter, mem), of);
     let has_focus = || {
         focus::focused(mem, document) == Some(of)
             && page_focus::focused(interpreter, mem).is_some_and(|frame| {
@@ -527,6 +594,9 @@ pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 pub fn shows_chosen(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const READY: i32 = 2;
+    if dates(s).is_some() {
+        return s.run_last(web(s.interpreter.store).picker_draws, []);
+    }
     let Some(list) = list(s).filter(|_| is_own(s.interpreter, s.mem)) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -571,6 +641,9 @@ pub fn brings_chosen(s: &mut Step<'_, '_>) -> Next {
 /// An act of the pointer in the picker whose realm runs, but for a turn of the wheel: the option that it is over is selected, and a release
 /// chooses it. The page hears of neither.
 pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
+    if let Some(dates) = dates(s) {
+        return points_at_dates(s, dates, act);
+    }
     let over = match act.act {
         Act::Move | Act::Release(0, _) => need!(view::on_top(s, act.at)),
         _ => None,
@@ -586,6 +659,10 @@ pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
 
 /// A key in the picker whose realm runs, which types this. The page hears of none.
 pub fn types(s: &mut Step<'_, '_>, (key, text): (&str, &str), keys: Keys) -> Next {
+    if let Some(dates) = dates(s) {
+        let does = s.mem.edit(dates).key(key, keys);
+        return happens(s, does);
+    }
     if let Some(list) = list(s).filter(|_| !ends_by(s, key, keys.alt)) {
         let mut does = need!(select_type::keydown(s, list, key, keys));
         if does.is_none() && !text.is_empty() {
@@ -656,6 +733,188 @@ fn ends_by(s: &mut Step<'_, '_>, key: &str, is_alt: bool) -> bool {
     true
 }
 
+/// Whether an act of the pointer is the picker's whose realm runs, as all are but a turn of the wheel over a list, which scrolls that.
+pub fn takes(s: &Step<'_, '_>, act: &Act) -> bool {
+    is_own(s.interpreter, s.mem) && (!matches!(act, Act::Wheel(_)) || dates(s).is_some())
+}
+
+/// How the picker whose realm runs stands, where it is one of a date.
+fn dates(s: &Step<'_, '_>) -> Option<Ref<Dates>> {
+    let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem))?;
+    s.mem.get(picker).dates.some()
+}
+
+/// What of the picker of a date an element is in, by the attribute that `Dates::markup` gives it.
+fn named(s: &Step<'_, '_>, at: Ref<Node>) -> String {
+    let states = states_of(s.interpreter, s.mem);
+    let mut around = std::iter::successors(Some(at), |r| states.parent(*r));
+    let found = around.find_map(|r| {
+        let is_element = s.mem.get(r).is_a(Kind::Element);
+        is_element.then(|| states.text(r, "data-on")).flatten()
+    });
+    found.unwrap_or_default()
+}
+
+fn points_at_dates(s: &mut Step<'_, '_>, dates: Ref<Dates>, act: &Pointer) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let store = s.interpreter.store;
+    let over = match act.act {
+        Act::Leave => None,
+        _ => need!(view::on_top(s, act.at)).map(|top| top.element),
+    };
+    let picker = open(s.interpreter, s.mem).expect("its window is there");
+    s.mem.edit(picker).at = act.at;
+    pointed::set_over(store, s.mem, document, over);
+    let name = over.map_or(String::new(), |over| named(s, over));
+    let does = match act.act {
+        Act::Press(0, _) => {
+            pointed::edit(s.mem, document).pressed = over.unwrap_or(Ref::NONE);
+            s.mem.edit(dates).goes_down(&name)
+        }
+        Act::Release(0, _) => {
+            // What was pressed may have been drawn again since: it is the one of the same name.
+            let pressed = pointed::edit(s.mem, document).pressed;
+            pointed::edit(s.mem, document).pressed = Ref::NONE;
+            match pressed.some().is_some_and(|r| named(s, r) == name) {
+                true => s.mem.edit(dates).clicks(&name),
+                false => Then::Nothing,
+            }
+        }
+        Act::Wheel(by) => s.mem.edit(dates).wheel(&name, by[1]),
+        _ => Then::Nothing,
+    };
+    happens(s, does)
+}
+
+/// PagePopupController.setValue and closePopup: what an act in the picker of a date leads to.
+fn happens(s: &mut Step<'_, '_>, does: Then) -> Next {
+    let (value, is_over) = match does {
+        Then::Nothing => return Next::Return(Value::UNDEFINED),
+        Then::Draws => (None, false),
+        Then::Sets(value) => (Some(value), false),
+        Then::Takes(value) => (Some(value), true),
+        Then::Closes => (None, true),
+    };
+    let picker = open(s.interpreter, s.mem).expect("its window is there");
+    let Picker {
+        of: field, number, ..
+    } = *s.mem.get(picker);
+    let document = s.mem.get(field).owner();
+    if let Some(value) = value {
+        frames::within_that_of(s.interpreter, s.mem, document, |interpreter, mem| {
+            let value = text::of_str(mem, &value);
+            // It is there as the page hears of its last value.
+            let ends = if is_over {
+                Value::number(number.into())
+            } else {
+                Value::HOLE
+            };
+            let given = [Value::object(field), value, ends];
+            tasks::queue(interpreter, mem, web(interpreter.store).picker_sets, given);
+        });
+        if is_over {
+            return Next::Return(Value::UNDEFINED);
+        }
+    }
+    if is_over {
+        ends(s.interpreter, s.mem, None, End::Left);
+        return Next::Return(Value::UNDEFINED);
+    }
+    s.run_last(web(s.interpreter.store).picker_draws, [])
+}
+
+/// Has the document of the picker of a date be what it stands as, with the focus where that says and what is under the pointer known.
+pub fn draws(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const DRAWN: i32 = 1;
+    const LOOKS: i32 = 2;
+    let Some(dates) = dates(s) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    let picker = open(s.interpreter, s.mem).expect("its window is there");
+    let document = window::document(s.interpreter, s.mem);
+    let store = s.interpreter.store;
+    if s.stage() == 0 {
+        let Some(body) = document::body(s.mem, document).some() else {
+            return Next::Return(Value::UNDEFINED);
+        };
+        let markup = s.mem.get(dates).markup();
+        s.work.charge(markup.len() as u64 / 16);
+        let new = markup::of_browser(s.interpreter, s.mem, body, &markup);
+        return tree::fill(s, new, body, GOT, DRAWN);
+    }
+    if s.stage() == LOOKS {
+        let at = s.mem.get(picker).at;
+        let over = need!(view::on_top(s, at)).map(|top| top.element);
+        pointed::set_over(store, s.mem, document, over);
+        s.mem.edit(picker).is_ready = 1;
+        Changes::note(s.mem, document);
+        return Next::Return(Value::UNDEFINED);
+    }
+    let states = states_of(s.interpreter, s.mem);
+    let name = format!("p{}", s.mem.get(dates).focus);
+    let mut all = states.tree(document);
+    let found = all.find(|r| {
+        s.mem.get(*r).is_a(Kind::Element) && states.text(*r, "id").as_ref() == Some(&name)
+    });
+    drop(all);
+    let is_seen = focus::is_visible(s.mem, document);
+    if let Some(r) = found {
+        focus::set(s.mem, document, r, is_seen);
+    }
+    s.to(LOOKS)
+}
+
+/// MultipleFieldsTemporalInputTypeView::PickerIndicatorChooseValue: the control in `A` has the value in `B`, and the page hears `input`.
+/// `C`: the number of the picker that ends with it.
+pub fn sets(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const TOLD: i32 = 1;
+    let (field, value) = (s.object(A), s.at(B));
+    if s.stage() == TOLD {
+        if let Some(number) = s.at(C).as_number() {
+            is_refused(s.interpreter, s.mem, number as u32);
+        }
+        return Next::Return(Value::UNDEFINED);
+    }
+    let store = s.interpreter.store;
+    let old = control::value(store, s.mem, field);
+    // As in Chrome 159 an empty value is another than none, once.
+    let had_none = states_of(s.interpreter, s.mem).has_no_value(field);
+    if !had_none && text::whole(store, s.mem, old) == text::whole(store, s.mem, value) {
+        return s.to(TOLD);
+    }
+    control::set_value(s.mem, field, value);
+    fires(s, field, "input", event::flag::COMPOSED, (GOT, TOLD))
+}
+
+/// DidEndChooser: the page hears `change` of the control in `A`, if its value is another than the one in `B`, from before.
+pub fn closed(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() != 0 {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let field = s.object(A);
+    let store = s.interpreter.store;
+    let now = control::value(store, s.mem, field);
+    if text::whole(store, s.mem, now) == text::whole(store, s.mem, s.at(B)) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    fires(s, field, "change", 0, (OWN, 1))
+}
+
+fn fires(
+    s: &mut Step<'_, '_>,
+    at: Ref<Node>,
+    kind: &str,
+    flags: u16,
+    (into, then): (usize, i32),
+) -> Next {
+    let flags = flags | event::flag::BUBBLES;
+    let event = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
+    let given = [Value::object(event), Value::object(at), Value::int(OUTSIDE)];
+    s.run(web(s.interpreter.store).dispatch, given, into, then)
+}
+
 /// `handleChange_`: a key went to another option of the picker's list.
 fn goes_to(s: &mut Step<'_, '_>, list: Ref<Node>) {
     let at = chosen(states_of(s.interpreter, s.mem), list);
@@ -682,6 +941,8 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         of,
         goes_to,
         number,
+        dates,
+        before,
         ..
     } = *mem.get(picker);
     let site = window::site(interpreter, mem);
@@ -701,7 +962,12 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         let given = [Value::object(of), at, Value::int(end as i32)];
         happened(interpreter, mem, || Happened::PickerGone(number));
         pointed::set_active(interpreter.store, mem, document, None);
-        tasks::queue(interpreter, mem, web(interpreter.store).picker_chose, given);
+        let web = web(interpreter.store);
+        if dates.is_none() {
+            tasks::queue(interpreter, mem, web.picker_chose, given);
+        } else {
+            tasks::queue(interpreter, mem, web.picker_closed, [given[0], before]);
+        }
     });
 }
 

@@ -52,7 +52,7 @@ impl States<'_> {
     }
 
     /// Whether `readonly` holds the control.
-    fn is_locked(self, r: Ref<Node>) -> bool {
+    pub fn is_locked(self, r: Ref<Node>) -> bool {
         const FREE: [&str; 9] = [
             "hidden", "range", "color", "checkbox", "radio", "file", "submit", "reset", "button",
         ];
