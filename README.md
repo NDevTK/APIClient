@@ -139,7 +139,7 @@ solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) 
 | `renderer/` | The engine: JavaScript, DOM, HTML, CSS, the event loop and the solver, in Rust, built so that a page's whole state can be forked, parked and resumed (`docs/renderer-design.md`). |
 | `renderer_process/`, `messages/` | The engine as a program that seals itself in the sandbox, and the typed messages between it and the host. |
 | `audio/` | What Web Audio renders, for the engine: each kind of node, as Blink computes it. |
-| `raster/`, `fonts/`, `url/`, `unicode/`, `cookies/`, `mime_sniff/`, `crypto/`, `math/` | What the engine and the host both build with: the rasterizer, the reader of fonts, the one parser of addresses, Unicode's tables, the rules of cookies, the types of files, cryptography ported from BoringSSL, and Math's functions. |
+| `raster/`, `fonts/`, `url/`, `unicode/`, `cookies/`, `mime_sniff/`, `encoding/`, `crypto/`, `math/` | What the engine and the host both build with: the rasterizer, the reader of fonts, the one parser of addresses, Unicode's tables, the rules of cookies, the types of files, the encodings of texts, cryptography ported from BoringSSL, and Math's functions. |
 | `host/` | The program itself: the window and session (`src/`, `window`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
 | `testing/` | Real-site runs, comparisons against real Chrome, and the CI scripts. `testing/README.md` is the guide. |
 | `tools/` | Build, check and publish tools (Node). None of it ships. |

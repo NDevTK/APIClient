@@ -4,20 +4,18 @@
 use std::time::Instant;
 
 use apiclient_messages::streams::{Ends, Wants};
-use apiclient_messages::{Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect};
+use apiclient_messages::{Cache, Credentials, Destination, Filter, Mode, Redirect};
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::Origin;
 
 use url::Url;
 
 use super::streams::{Begun, is_sniffed};
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
-use apiclient_net::Header;
 
 /// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
 fn is_token(bytes: &[u8]) -> bool {
@@ -35,20 +33,16 @@ fn is_value(bytes: &[u8]) -> bool {
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
 /// which rule of Fetch the renderer broke that a page cannot break.
 ///
-/// Residual. Not covered: a referrer policy that a `<meta>` or the init of `fetch()` states. The next diff builds: both in the renderer, whose
-/// word for the policy this takes. Absence shows as: a `Referer` where the page asks for none.
+/// Residual: a referrer policy that a `<meta>`, the request itself or an element states is not looked at, which `Ask` has no place
+/// for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
 ///
-/// `namer`: what names what is asked for, by the zone's own record. Chrome 159 has a sheet or a script that it imports by the document's policy
-/// where nothing states one, and a font or an image by the default one.
-///
-/// Residual. Not covered: a module worker of a `data:` address, for whose first imports Chrome 159 sends the page's origin and no cookies; here
-/// they carry those of its page. The next diff builds: a client that has an origin and no site for cookies. Absence shows as: a `Cookie` on a
-/// request with `Sec-Fetch-Dest: worker` that Chrome's lacks.
+/// `sheet`: the style sheet that names what is asked for, by the zone's own record. Chrome 159 has one that it imports by the document's
+/// policy where its reply states none, and a font or an image by the default one.
 ///
 /// `is_visits`: whether the renderer that asks runs the visit, whose requests are the person's.
 pub fn request(
     asked: &Asked,
-    (document, namer): (&DocumentRecord, Option<&Namer>),
+    (document, sheet): (&DocumentRecord, Option<&Sheet>),
     is_visits: bool,
     not_before: Instant,
 ) -> Result<FetchRequest, String> {
@@ -90,17 +84,6 @@ pub fn request(
     if own && (asked.way.forced || asked.way.pinned) {
         return Err("a request of another path from the visit's renderer".into());
     }
-    // Its referrer is its own address, and Referrer Policy §8.4 has none of one with a local scheme.
-    let is_itself = asked.client == Client::Itself;
-    let referrer = namer.map_or(&document.url, |namer| &namer.address);
-    let client = DocumentRecord {
-        origin: match asked.client {
-            Client::Itself | Client::Blob => document.origin.clone(),
-            Client::Data => Origin::Opaque(asked.request.0.into()),
-        },
-        is_worker: document.is_worker || !is_itself,
-        ..document.clone()
-    };
     let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
@@ -120,13 +103,12 @@ pub fn request(
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
         credentials: asked.credentials.clone(),
-        referrer: is_itself.then(|| referrer.clone()),
-        referrer_policy: match (stated(asked), namer) {
-            (Some(policy), None) => policy,
-            (None, None) => document.referrer_policy,
-            (own, Some(namer)) => namer.policy.or(own).unwrap_or(match asked.destination {
-                Destination::Image | Destination::Font => ReferrerPolicy::default(),
-                _ => document.referrer_policy,
+        referrer: Some(sheet.map_or(&document.url, |sheet| &sheet.address).clone()),
+        referrer_policy: match sheet {
+            None => document.referrer_policy,
+            Some(sheet) => sheet.policy.unwrap_or(match asked.destination {
+                Destination::Style => document.referrer_policy,
+                _ => ReferrerPolicy::default(),
             }),
         },
         page_headers,
@@ -163,7 +145,7 @@ pub fn request(
         streams: asked.wants != Wants::Whole,
         last_event_id,
         not_before,
-        client: Some(client),
+        client: Some(document.clone()),
         user_activation: false,
         asker: role.into(),
         asks_redirects: asked.redirect != Redirect::Follow,
@@ -220,58 +202,27 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
     is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
 }
 
-/// The referrer policy that the page states for the request itself.
-fn stated(asked: &Asked) -> Option<ReferrerPolicy> {
-    Some(match asked.policy {
-        Policy::Unstated => return None,
-        Policy::NoReferrer => ReferrerPolicy::NoReferrer,
-        Policy::NoReferrerWhenDowngrade => ReferrerPolicy::NoReferrerWhenDowngrade,
-        Policy::SameOrigin => ReferrerPolicy::SameOrigin,
-        Policy::Origin => ReferrerPolicy::Origin,
-        Policy::StrictOrigin => ReferrerPolicy::StrictOrigin,
-        Policy::OriginWhenCrossOrigin => ReferrerPolicy::OriginWhenCrossOrigin,
-        Policy::StrictOriginWhenCrossOrigin => ReferrerPolicy::StrictOriginWhenCrossOrigin,
-        Policy::UnsafeUrl => ReferrerPolicy::UnsafeUrl,
-    })
-}
-
-/// A style sheet or a script that a renderer was given, as the zone has it, for what it names.
+/// A style sheet that a renderer was given, as the zone has it.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Namer {
+pub struct Sheet {
     /// The last of its URL list, which a page does not learn of one of another origin.
     address: String,
-    /// What its reply states, or for a script HTML §8.1.4.1 "script fetch options" has from that which names it.
+    /// What its reply states.
     policy: Option<ReferrerPolicy>,
 }
 
-impl Namer {
-    /// The one that the outcome of a request brings, which was itself named by `by`.
-    pub fn of(asked: &Asked, outcome: &Outcome, by: Option<&Namer>) -> Option<Namer> {
+impl Sheet {
+    /// The one that the outcome of a request brings.
+    pub fn of(asked: &Asked, outcome: &Outcome) -> Option<Sheet> {
         let Outcome::Response(response) = outcome else {
             return None;
         };
-        let above = match asked.destination {
-            Destination::Style => None,
-            Destination::Script | Destination::Worker => {
-                by.and_then(|by| by.policy).or(stated(asked))
-            }
-            _ => return None,
-        };
-        Some(Namer {
+        let is_one = asked.destination == Destination::Style;
+        is_one.then(|| Sheet {
             address: response.url_list.last().cloned().expect("it has one"),
-            policy: stated_policy(&response.headers).or(above),
+            policy: stated_policy(&response.headers),
         })
     }
-}
-
-/// The referrer policy of the document that this is.
-pub fn policy_of(reply: &Reply) -> ReferrerPolicy {
-    let header = |(name, value): &(String, Vec<u8>)| Header {
-        name: name.clone().into_bytes(),
-        value: value.clone(),
-    };
-    let headers: Vec<Header> = reply.headers.iter().map(header).collect();
-    stated_policy(&headers).unwrap_or_default()
 }
 
 /// The destinations that a page's own requests have, among the standard's.
@@ -287,7 +238,6 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Font => To::Font,
         Destination::Track => To::Track,
         Destination::Frame => To::IFrame,
-        Destination::Worker => To::Worker,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
         Destination::Socket | Destination::Events => To::None,
@@ -398,14 +348,6 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
             },
             redirected: false,
             filter: Filter::Opaque,
-            // Whether a text is a script or a style sheet, and in what encoding.
-            headers: match asked.destination {
-                Destination::Script | Destination::Style => all
-                    .filter(|of| of.name.eq_ignore_ascii_case(b"content-type"))
-                    .map(|of| (text(&of.name), of.value.clone()))
-                    .collect(),
-                _ => Vec::new(),
-            },
             ..whole
         },
         tainting => unreachable!("no response is {tainting}"),
@@ -433,14 +375,12 @@ pub mod tests {
                 driven: false,
                 pinned: false,
             },
-            is_worker: false,
         }
     }
 
     pub fn asked() -> Asked {
         Asked {
             document: Document(1),
-            client: Client::Itself,
             request: Request(1),
             at: 0,
             way: Way {
@@ -454,8 +394,7 @@ pub mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
-            by: None,
-            policy: Policy::Unstated,
+            sheet: None,
             is_prefetch: false,
             frame: None,
             integrity: String::new(),
@@ -529,7 +468,7 @@ pub mod tests {
     fn a_sheet_is_where_what_it_names_comes_from() {
         let now = Instant::now();
         let of = |destination, policy| {
-            let sheet = Namer {
+            let sheet = Sheet {
                 address: "https://cdn.test/a.css".to_owned(),
                 policy,
             };
@@ -552,48 +491,6 @@ pub mod tests {
         let said = Some(ReferrerPolicy::NoReferrer);
         assert_eq!(of(Destination::Style, said), ReferrerPolicy::NoReferrer);
         assert_eq!(of(Destination::Font, said), ReferrerPolicy::NoReferrer);
-    }
-
-    /// A script has the policy for what it imports from its own reply, or from what imported it.
-    #[test]
-    fn a_script_hands_its_policy_down() {
-        let of = |policy: &Policy, stated: Option<&str>, by: Option<&Namer>| {
-            let asked = Asked {
-                destination: Destination::Script,
-                policy: policy.clone(),
-                ..asked()
-            };
-            let headers = stated.map(|value| Header {
-                name: b"Referrer-Policy".to_vec(),
-                value: value.as_bytes().to_vec(),
-            });
-            let mut brought = response("basic");
-            brought.headers = headers.into_iter().collect();
-            Namer::of(&asked, &Outcome::Response(brought), by).expect("a script names others")
-        };
-        let none = Policy::Unstated;
-        assert_eq!(of(&none, None, None).policy, None);
-        let root = of(&Policy::NoReferrer, None, None);
-        assert_eq!(root.policy, Some(ReferrerPolicy::NoReferrer));
-        assert_eq!(of(&none, None, Some(&root)).policy, root.policy);
-        let own = of(&Policy::NoReferrer, Some("unsafe-url"), Some(&root));
-        assert_eq!(own.policy, Some(ReferrerPolicy::UnsafeUrl));
-    }
-
-    /// A worker that is no document of its own has less than the document that made it, whatever its renderer says.
-    #[test]
-    fn a_worker_without_an_address_has_no_more_than_its_page() {
-        let of = |client| {
-            let asked = Asked { client, ..asked() };
-            let own = request(&asked, (&document(), None), true, Instant::now());
-            let own = own.expect("a request");
-            let client = own.client.expect("its document");
-            (own.referrer.is_some(), client.origin, client.is_worker)
-        };
-        let origin = document().origin;
-        assert_eq!(of(Client::Itself), (true, origin.clone(), false));
-        assert_eq!(of(Client::Blob), (false, origin, true));
-        assert_eq!(of(Client::Data), (false, Origin::Opaque(1), true));
     }
 
     /// A renderer that asks for what no page can is none of ours any more.
@@ -678,7 +575,7 @@ pub mod tests {
             ..asked()
         };
         let script = sent(&script, "opaque");
-        assert_eq!((script.status, names(&script)), (200, names(&cors)));
+        assert_eq!((script.status, names(&script).len()), (200, 0));
         assert_eq!((&script.address[..], &script.body[..]), ("", &b"body"[..]));
         let declined = answer(&asked(), Outcome::Declined("provenance=forced".to_owned()));
         assert_eq!(declined, Answer::Unsent);

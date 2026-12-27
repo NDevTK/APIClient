@@ -28,7 +28,7 @@ pub(crate) enum Does {
 }
 
 /// How many milliseconds behind the load of the page, or behind what was done to it last, somebody does something; then after twice as
-/// many, and so on. Before the load, and while the page waits for an answer or a worker computes, it is by the work of the path instead.
+/// many, and so on. Before the load, and while the page waits for an answer, it is by the work of the path instead.
 ///
 /// A placeholder: what a page does in its first moment, as taking up its markup, is done by then. What settles it is when the last listener of
 /// a load stands on the live pages, by their own clocks.
@@ -44,7 +44,7 @@ pub(crate) enum Stands {
     Over,
     /// It waits for its own clock, so many milliseconds.
     Passes(f64),
-    /// It waits for an answer, or none of its tasks runs, or a worker of it computes.
+    /// It waits for an answer, or none of its tasks runs.
     Between,
 }
 

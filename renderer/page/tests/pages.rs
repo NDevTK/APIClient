@@ -13,7 +13,7 @@ use renderer_js::store::Name;
 use renderer_js::text;
 use renderer_layout::lines::{Drawn, Metrics, Others, There, Units};
 use renderer_layout::style::TextStyle;
-use renderer_page::{Answer, By, Faces, Gives, Leaves, Pages, Rest, Visit};
+use renderer_page::{Answer, Behind, By, Faces, Gives, Leaves, Pages, Rest, Visit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -163,9 +163,9 @@ fn a_member_that_parses_says_where_its_text_goes() {
         quote: Some(b'\''),
     };
     let expected = [
-        (Gives::Inner, value),
-        (Gives::Outer, Place::Text(Name::TEXTAREA)),
-        (Gives::Adjacent, Place::Comment),
+        (Gives::Inner, Behind::Html(value)),
+        (Gives::Outer, Behind::Html(Place::Text(Name::TEXTAREA))),
+        (Gives::Adjacent, Behind::Html(Place::Comment)),
     ];
     assert_eq!(places, expected);
     let printed = &pages.interpreter.printed;

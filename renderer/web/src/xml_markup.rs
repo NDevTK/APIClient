@@ -4,7 +4,8 @@
 use crate::element;
 use crate::exception;
 use crate::given::Given;
-use crate::markup::{self, DONE, Escapes, FLAT, FROM, TEXT, UNITS};
+use crate::loading::Reads;
+use crate::markup::{self, DONE, Escapes, FLAT, FROM, Gives, TEXT, UNITS};
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::svg_load;
@@ -15,7 +16,7 @@ use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, E, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::property;
@@ -102,7 +103,7 @@ fn in_scope(store: &Store, mem: &Mem, context: Ref<Node>) -> Vec<Value> {
 }
 
 /// The fragment that the text in `C` makes in the context `A`, whose nodes have the document of the node in `B`. A text that is none
-/// throws for the member that `D` numbers.
+/// throws for the member that `D` numbers. `E` is which of `Gives` asks, and the host sees the parser before it reads.
 pub fn parse(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
     let store: &Store = s.interpreter.store;
@@ -112,15 +113,19 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         s.work.charge(spaces.len() as u64);
         let into = node::fragment(s.mem, document, s.mem.get(context).name());
         let parser = Parser::fragment(s.mem, into, &spaces);
-        let text = s.at(C);
-        Parser::feed(s.mem, parser, text);
-        Parser::close(s.mem, parser);
         s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
         s.set(A, Value::object(into));
-        s.enter(1);
+        let (by, text) = (Gives::of(s.at(E)), s.at(C));
+        return markup::tell_host(s, by, Reads::Xml(parser), text, E, 1);
     }
     let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
     let parser = parser.expect("made in the first stage");
+    if s.stage() == 1 {
+        let text = s.at(C);
+        Parser::feed(s.mem, parser, text);
+        Parser::close(s.mem, parser);
+        s.enter(2);
+    }
     let rest = Parser::parse(store, s.mem, parser, s.work);
     for new in Parser::take_made(s.mem, parser) {
         element::made(s.interpreter, s.mem, new);
@@ -129,7 +134,7 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         let all = Parser::take_ended(s.mem, parser);
         let ended = svg_load::heard(s.interpreter, s.mem, all);
         if ended != Value::HOLE {
-            return s.run(web(store).svg_loads, [ended, Value::TRUE], B, 1);
+            return s.run(web(store).svg_loads, [ended, Value::TRUE], B, 2);
         }
     }
     match rest {

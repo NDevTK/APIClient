@@ -10,7 +10,6 @@ use crate::platform;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
-use crate::worker;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
@@ -19,7 +18,7 @@ use renderer_js::bytes::Bytes;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, E, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
-use renderer_js::realm::{Intrinsic, Realm, realm_value};
+use renderer_js::realm::Intrinsic;
 use renderer_js::text;
 use url::Url;
 
@@ -33,8 +32,6 @@ record! {
         other: Value,
         /// Messages that wait for the queue to be enabled: by turns the value and a `Row` of the ports with it.
         waiting: List<Value>,
-        /// That of its object, in which what comes to it is made.
-        realm: Ref<Realm>,
     }
 }
 
@@ -45,7 +42,7 @@ fn of(mem: &Mem, r: Ref<Object>) -> Ref<Port> {
 
 fn port(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     let (r, new) = mem.make::<Port>(0);
-    (new.other, new.realm) = (Value::HOLE, interpreter.realm);
+    new.other = Value::HOLE;
     let state = Value::handle::<{ tag::STATE }, _>(r);
     platform::make(interpreter, mem, Home::MessagePort, state)
 }
@@ -77,7 +74,7 @@ fn port_of(call: &Call<'_, '_>, i: u32) -> Value {
 }
 
 pub const PORT: &[Built] = &[
-    steps("postMessage", 1, |s| post(s, Kind::Port)),
+    steps("postMessage", 4, |s| post(s, Kind::Port)),
     does("start", |call| {
         let this = call.this.as_object().expect("checked by who calls");
         start(call.interpreter, call.mem, this);
@@ -167,48 +164,28 @@ pub fn from_outside(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// Where a message goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
-pub enum Kind {
-    Port = 0,
+enum Kind {
+    Port,
     Window,
-    /// Nowhere: the copy is what structuredClone() gives.
+    /// structuredClone().
     Clone,
-    /// From who made a worker to the worker's global object, and back.
-    Worker,
-    Global,
 }
 
-/// The cells of the `Row` that says where: a `Kind`; the context of the member; what it was called on; the target; and of a message to a
-/// window its source and its origin.
-const KIND: u32 = 0;
-const CONTEXT: u32 = 1;
-const FROM: u32 = 2;
-const TARGET: u32 = 3;
-const SOURCE: u32 = 4;
-const ORIGIN: u32 = 5;
-
-/// postMessage() of a port, a window, a worker and its global object, and structuredClone(): the value's copy goes to the target, with what
-/// is transferred. It is made in the realm of who has it.
-pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
-    const GOT: usize = OWN;
-    const SENT: i32 = 1;
-    const THREW: i32 = 2;
-    match s.stage() {
-        0 => {}
-        SENT => return Next::Return(s.at(GOT)),
-        _ => {
-            let thrown = s.caught();
-            return Next::Throw(exception::brought(s, thrown));
-        }
-    }
-    let (this, home) = (s.at(B), s.interpreter.realm);
-    let mut transfer = s.given(1);
-    let mut to = [Value::HOLE; 3];
-    let mut realm = home;
-    match kind {
-        Kind::Window => {
+/// postMessage() of a port and of a window, and structuredClone(): the value's copy, with what is transferred.
+fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
+    /// The ports of the message, a `Row`.
+    const PORTS: usize = OWN;
+    const COPY: usize = OWN + 1;
+    /// Whether the message goes nowhere.
+    const LOST: usize = OWN + 2;
+    /// A `Row` of the buffers that are transferred, each with the new one, which has the bytes once the value is copied.
+    const BUFFERS: usize = OWN + 3;
+    let this = s.at(B);
+    if s.stage() == 0 {
+        let mut transfer = s.given(1);
+        s.set(LOST, Value::FALSE);
+        if kind == Kind::Window {
             let origin = if text::is_text(transfer) {
                 let origin = transfer;
                 transfer = s.given(2);
@@ -219,70 +196,14 @@ pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
                 transfer = s.given_field(1, 0);
                 origin
             };
-            let goes = match goes(s, origin) {
-                Ok(goes) => goes,
+            match goes(s, origin) {
+                Ok(goes) => s.set(LOST, Value::boolean(!goes)),
                 Err(next) => return next,
-            };
-            let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
-            let from = window::of_realm(s.mem, s.interpreter.caller);
-            let source = Value::object(s.mem.get(s.interpreter.caller).global);
-            let origin = window::origin_of(s.mem, from);
-            to = [if goes { global } else { Value::HOLE }, source, origin];
-        }
-        _ if is_dictionary(s, 1) => transfer = s.given_field(1, 0),
-        _ => {}
-    }
-    let object = this.as_object();
-    match kind {
-        Kind::Port => {
-            let me = of(s.mem, object.expect("a port"));
-            let other = s.mem.get(me).other;
-            if let Some(other) = other.as_object() {
-                to[0] = Value::object(other);
-                realm = s.mem.get(of(s.mem, other)).realm;
             }
+        } else if is_dictionary(s, 1) {
+            transfer = s.given_field(1, 0);
         }
-        Kind::Worker | Kind::Global => {
-            let worker = match kind {
-                Kind::Worker => worker::of(s.mem, object.expect("a worker")),
-                _ => s.mem.get(window::window(s.interpreter, s.mem)).worker,
-            };
-            (realm, to[0]) = worker::other_side(s.mem, worker, kind == Kind::Worker);
-        }
-        Kind::Window | Kind::Clone => {}
-    }
-    let web = web(s.interpreter.store);
-    let context = web.context_of(s.interpreter.store, s.mem, s.object(A));
-    let cells = [Value::int(kind as i32), Value::int(context), this];
-    let cells = List::default().extend(s.mem, cells.into_iter().chain(to));
-    let cells = Row::value(Row::of(s.mem, cells));
-    s.catch_at(THREW);
-    let given = [s.given(0), transfer, cells];
-    if realm == home {
-        return s.run(web.send, given, GOT, SENT);
-    }
-    let [value, transfer, cells] = given;
-    let send = Value::int(web.send.number());
-    let given = [realm_value(realm), send, value, transfer, cells];
-    s.run(Machine::InRealm, given, GOT, SENT)
-}
-
-/// The machine behind these members, in the realm of the target: the value, a `Row` of what is transferred or a hole, and where it goes.
-pub fn send(s: &mut Step<'_, '_>) -> Next {
-    /// The ports of the message, a `Row`.
-    const PORTS: usize = OWN;
-    const COPY: usize = OWN + 1;
-    /// A `Row` of the buffers that are transferred, each with the new one, which has the bytes once the value is copied.
-    const BUFFERS: usize = OWN + 2;
-    let to = s.mem.get(s.row(C)).cells;
-    let to = [KIND, CONTEXT, FROM, TARGET, SOURCE, ORIGIN]
-        .map(|i| to.get(s.mem, i).expect("each cell of where it goes"));
-    let kind = |of: Kind| to[KIND as usize] == Value::int(of as i32);
-    if s.stage() == 0 {
-        let context = to[CONTEXT as usize].as_int().expect("a context");
-        let fails =
-            |s: &mut Step<'_, '_>, why: &str| exception::next_of(s, context, "DataCloneError", why);
-        let list = match s.at(B) {
+        let list = match transfer {
             Value::HOLE | Value::UNDEFINED => List::default(),
             list => s.mem.get(Row::at(list)).cells,
         };
@@ -304,19 +225,19 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
                     buffers.extend([old, Value::object(new)]);
                     continue;
                 };
-                return fails(s, &why);
+                return exception::next(s, "DataCloneError", &why);
             }
             if platform::interface_of(store, s.mem, r) != Some(Home::MessagePort) {
                 let why = format!("Value at index {i} does not have a transferable type.");
-                return fails(s, &why);
+                return exception::next(s, "DataCloneError", &why);
             }
             if pairs.iter().any(|(old, _)| *old == r) {
                 let why = format!("Message port at index {i} is a duplicate of an earlier port.");
-                return fails(s, &why);
+                return exception::next(s, "DataCloneError", &why);
             }
-            if old == to[FROM as usize] {
+            if old == this {
                 let why = format!("Port at index {i} contains the source port.");
-                return fails(s, &why);
+                return exception::next(s, "DataCloneError", &why);
             }
             // The new port takes the place of the old one, with the messages that wait.
             let new = port(s.interpreter, s.mem);
@@ -340,8 +261,8 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         let buffers = Row::value(Row::of(s.mem, buffers));
         s.set(BUFFERS, buffers);
         let seen = clone::standing(s, &pairs);
-        let given = [s.at(A), to[CONTEXT as usize], seen];
-        return s.run(web(s.interpreter.store).clone, given, COPY, 1);
+        let value = s.given(0);
+        return clone::run(s, value, seen, COPY, 1);
     }
     let buffers = s.mem.get(s.row(BUFFERS)).cells;
     for i in (0..buffers.len()).step_by(2) {
@@ -350,37 +271,30 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         let bytes = Bytes::take(s.mem, Bytes::at(s.mem, old));
         Bytes::put(s.mem, new, bytes);
     }
-    let (data, ports, target) = (s.at(COPY), s.at(PORTS), to[TARGET as usize]);
-    if kind(Kind::Clone) {
-        return Next::Return(data);
-    }
-    let Some(object) = target.as_object() else {
-        return Next::Return(Value::UNDEFINED);
-    };
-    if kind(Kind::Port) {
-        let state = of(s.mem, object);
-        if s.mem.get(state).enabled == 0 {
-            let waiting = s.mem.get(state).waiting.extend(s.mem, [data, ports]);
-            s.mem.edit(state).waiting = waiting;
-            return Next::Return(Value::UNDEFINED);
+    let (data, ports) = (s.at(COPY), s.at(PORTS));
+    match kind {
+        Kind::Clone => return Next::Return(data),
+        Kind::Window if s.at(LOST) == Value::TRUE => {}
+        Kind::Window => {
+            let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
+            let from = window::of_realm(s.mem, s.interpreter.caller);
+            let source = Value::object(s.mem.get(s.interpreter.caller).global);
+            let origin = window::origin_of(s.mem, from);
+            let deliver = web(s.interpreter.store).deliver;
+            let given = [global, data, ports, source, origin];
+            tasks::queue(s.interpreter, s.mem, deliver, given);
         }
-    }
-    let web = web(s.interpreter.store);
-    let machine = match kind(Kind::Global) {
-        true => web.worker_says,
-        false => web.deliver,
-    };
-    let given = [
-        target,
-        data,
-        ports,
-        to[SOURCE as usize],
-        to[ORIGIN as usize],
-    ];
-    match kind(Kind::Worker) {
-        true => worker::hears(s.interpreter, s.mem, machine, given),
-        false => {
-            tasks::queue(s.interpreter, s.mem, machine, given);
+        Kind::Port => {
+            let me = of(s.mem, this.as_object().expect("a port"));
+            if let Some(other) = s.mem.get(me).other.as_object() {
+                let state = of(s.mem, other);
+                if s.mem.get(state).enabled != 0 {
+                    queue(s.interpreter, s.mem, Value::object(other), data, ports);
+                } else {
+                    let waiting = s.mem.get(state).waiting.extend(s.mem, [data, ports]);
+                    s.mem.edit(state).waiting = waiting;
+                }
+            }
         }
     }
     Next::Return(Value::UNDEFINED)
@@ -415,6 +329,6 @@ fn goes(s: &mut Step<'_, '_>, target: Value) -> Result<bool, Next> {
 }
 
 pub const WINDOW: &[Built] = &[
-    steps("postMessage", 1, |s| post(s, Kind::Window)),
-    steps("structuredClone", 1, |s| post(s, Kind::Clone)),
+    steps("postMessage", 4, |s| post(s, Kind::Window)),
+    steps("structuredClone", 4, |s| post(s, Kind::Clone)),
 ];

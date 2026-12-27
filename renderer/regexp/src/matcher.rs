@@ -80,6 +80,10 @@ pub enum Outcome {
 /// The numbers of a match beside its list.
 pub const PARTS: usize = 7;
 
+/// How many characters that only a set is asked of are looked at for one unit of work: together they take no longer than another
+/// instruction.
+const SPAN: u32 = 8;
+
 /// A register that was never written.
 const UNSET: u32 = u32::MAX;
 
@@ -348,7 +352,14 @@ impl Matcher {
                         }
                     }
                 }
-                Stage::Seek => self.seek(program, on),
+                Stage::Seek => {
+                    for _ in 0..SPAN {
+                        self.seek(program, on);
+                        if self.stage != Stage::Seek {
+                            break;
+                        }
+                    }
+                }
                 Stage::Run => self.instruction(program, on),
                 Stage::Fail => self.fail(program, on),
                 Stage::Ended(outcome) => return outcome,
@@ -497,7 +508,12 @@ impl Matcher {
                 greedy,
                 back,
             } => {
-                self.read_run(&program.sets[set as usize], (min, max), greedy, back, on);
+                for _ in 0..SPAN {
+                    self.read_run(&program.sets[set as usize], (min, max), greedy, back, on);
+                    if self.stage != Stage::Run || self.next != next {
+                        break;
+                    }
+                }
             }
             Instruction::Start { lines } => {
                 let before = on.backward(at);

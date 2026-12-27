@@ -64,15 +64,6 @@ By age alone a request that needs two parameters at once was not made within 8M 
 
 A new function and a new request count for one turn alone, and a finding for nothing beyond its place. A request is new where none went to its address by its method, or where a parameter, a header or a member of its body has a name that none had there, or it names another operation of its server; another value makes a record and nothing new. Before that each of 45 envelopes that error reports of forced paths sent to one address on the saved tldraw.com brought its path a turn before all others. Value as docs/spec/scheduler.md has it, against what all documents and sessions have shown, comes with the frontier.
 
-## The agents of one path
-
-`renderer/page/src/workers.rs`. The rules are in docs/renderer-design.md section 3. Two numbers are placeholders:
-
-- **A slice of 50,000 units** for an agent that computes while another can go on. It is short beside a task that a person would notice, and long beside the change of stacks. What settles it is how pages that compute in workers divide their work, by a count of the changes on real sites.
-- **100,000 units for a millisecond** of the clock that another agent's may pass by beside one that computes. On the solver's paths alone: the visit has real time. A page that gives its worker up after some seconds should do so where Chrome's would, so what settles it is the units that such tasks take here beside their time in Chrome.
-
-Acts of others come to a page whose worker computes as to one that waits for an answer: by the work of its path.
-
 ## What a unit of work costs
 
 `renderer/base/src/work.rs` has the unit: an instruction of the interpreter. Each machine charges for a piece as it does it, by its input alone, so that a path costs the same on every computer and when it is made again:

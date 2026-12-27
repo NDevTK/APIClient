@@ -145,7 +145,6 @@ pub mod view;
 pub mod visit;
 pub mod web_socket;
 pub mod window;
-pub mod worker;
 pub mod xml_markup;
 pub mod xpath;
 
@@ -197,7 +196,6 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<web_socket::Socket>(),
     Kind::of::<event_source::Source>(),
     Kind::of::<coming::Coming>(),
-    Kind::of::<worker::Worker>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
@@ -354,11 +352,6 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SpeechSynthesisVoice, &[]),
     (Home::StyleMedia, &[browser::STYLE_MEDIA]),
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
-    (Home::DedicatedWorkerGlobalScope, &[worker::DEDICATED]),
-    (Home::Worker, &[worker::WORKER]),
-    (Home::WorkerGlobalScope, &[worker::GLOBAL]),
-    (Home::WorkerLocation, &[]),
-    (Home::WorkerNavigator, &[]),
     (Home::DOMStringList, &[indexed_db::members::STRINGS]),
     (Home::IDBCursor, &[indexed_db::members::CURSOR]),
     (Home::IDBCursorWithValue, &[indexed_db::members::CURSOR_VALUE]),

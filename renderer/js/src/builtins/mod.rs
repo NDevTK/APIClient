@@ -101,8 +101,6 @@ pub struct Native {
     /// What the function reads with [`Call::data`] or [`Step::data`], where many share one `run`.
     pub data: u16,
     pub run: Run,
-    /// The kinds of realm that have it, as bits: see `Realm::kind`.
-    pub kinds: u8,
 }
 
 /// Arguments that a built-in has converted before it runs.
@@ -149,13 +147,7 @@ impl Native {
             gives: None,
             data: 0,
             run,
-            kinds: u8::MAX,
         }
-    }
-
-    pub const fn only_in(mut self, kinds: u8) -> Native {
-        self.kinds = kinds;
-        self
     }
 
     pub const fn role(mut self, role: Role) -> Native {
@@ -283,8 +275,8 @@ pub struct Tables {
     pub homes: Vec<Made>,
     pub natives: Vec<Native>,
     pub constants: Vec<(Home, &'static str, Constant, u8)>,
-    /// The class of the global object, and the prototype that it has in each kind of realm, which stands behind it.
-    pub global: (Class, Vec<(u8, Home)>),
+    /// The class of the global object, and its prototype, which stands behind it.
+    pub global: (Class, Home),
     /// The names of an object's property %Symbol.unscopables%.
     pub unscopables: Vec<(Home, Vec<&'static str>)>,
     pub exotic: Exotic,
@@ -354,10 +346,7 @@ impl Tables {
             homes: INTRINSICS.iter().map(made).collect(),
             natives: natives.concat(),
             constants: constants.concat().iter().map(constant).collect(),
-            global: (
-                Class::Ordinary,
-                vec![(u8::MAX, Intrinsic::ObjectPrototype as Home)],
-            ),
+            global: (Class::Ordinary, Intrinsic::ObjectPrototype as Home),
             unscopables: vec![(Intrinsic::ArrayPrototype as Home, UNSCOPABLES.to_vec())],
             exotic: Exotic {
                 own: |_, _, _, _| None,

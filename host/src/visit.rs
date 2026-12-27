@@ -152,7 +152,6 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
                 driven: false,
                 pinned: false,
             },
-            is_worker: false,
         },
         computed_type: response.computed_type,
         body: response.body,

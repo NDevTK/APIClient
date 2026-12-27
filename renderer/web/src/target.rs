@@ -17,7 +17,6 @@ use crate::sensors;
 use crate::tasks;
 use crate::tree::PIECE;
 use crate::window;
-use crate::worker;
 use renderer_dom::node::{self, Node};
 use renderer_dom::shadow;
 use renderer_dom::{Kind, Tree};
@@ -813,8 +812,6 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
     /// What the message says of the value; then what the dispatch gave.
     const GOT: usize = OWN;
     const TEXT: usize = OWN + 1;
-    /// A `Row` of the message, the address and the place.
-    const PARTS: usize = OWN + 2;
     const SAID: i32 = 1;
     const THREW: i32 = 2;
     const TOLD: i32 = 3;
@@ -860,10 +857,6 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
                 ("colno", number(place.column)),
                 ("error", s.at(A)),
             ];
-            let parts = [message, address, number(place.line), number(place.column)];
-            let parts = List::default().extend(s.mem, parts);
-            let parts = Row::value(Row::of(s.mem, parts));
-            s.set(PARTS, parts);
             let flags = event_flag::CANCELABLE;
             let (home, interpreter) = (Home::ErrorEvent, &mut *s.interpreter);
             let of = event::create(interpreter, s.mem, home, "error", flags, &given);
@@ -873,14 +866,6 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let is_reported = s.at(GOT) == Value::TRUE;
-            // What a worker does not handle is told to who made it.
-            if is_reported && worker::of_realm(s.mem, s.interpreter.realm).is_some() {
-                s.mem.edit(window).reports = 0;
-                let parts = s.mem.get(s.row(PARTS)).cells;
-                let parts = [0, 1, 2, 3].map(|i| parts.get(s.mem, i).expect("each of the parts"));
-                worker::fails(s.interpreter, s.mem, parts);
-                return Next::Return(Value::UNDEFINED);
-            }
             let window = s.mem.edit(window);
             window.reports = 0;
             window.thrown += u32::from(is_reported);
@@ -894,7 +879,7 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Tells who runs the page what was thrown, and prints it for who asks for that.
-pub(crate) fn print(s: &mut Step<'_, '_>, known: &str) {
+fn print(s: &mut Step<'_, '_>, known: &str) {
     thread(s.interpreter).threw.push(known.to_owned());
     if thread(s.interpreter).prints_errors {
         let line = format!("Uncaught {known}");

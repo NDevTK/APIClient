@@ -168,8 +168,8 @@ pub(crate) struct Given {
 pub(crate) struct Requests {
     /// How many it asked of each equal one, by `Equal::number`.
     counts: Table<u32>,
-    /// The place among the requests of all paths of each that asked for a style sheet or a script, by its number in the page.
-    named: Table<u32>,
+    /// The place among the requests of all paths of each that asked for a style sheet, by its number in the page.
+    sheets: Table<u32>,
     /// Those that asked for something and may have an answer to come, or more of one.
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
@@ -351,18 +351,15 @@ impl Explorer<'_> {
     pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
         let mut sent = self.pages.sent(&self.world, asked);
         // Paths that ask the same number their requests each in its own way.
-        sent.by = sent.by.map(|id| {
-            let known = here.way.requests.named.get(id).copied();
-            known.expect("a sheet or a script was asked for ahead of what it names")
+        sent.sheet = sent.sheet.map(|id| {
+            let known = here.way.requests.sheets.get(id).copied();
+            known.expect("a style sheet was asked for ahead of what it names")
         });
         if let Some(says) = sent.says {
             self.says(here, asked, says, sent);
             return true;
         }
-        let names = matches!(
-            sent.destination,
-            Destination::Style | Destination::Script | Destination::Worker
-        );
+        let is_sheet = sent.destination == Destination::Style;
         if !leaves(&sent) {
             self.pages
                 .answer(&mut self.world, asked.id, 0, Answer::Failed);
@@ -383,7 +380,7 @@ impl Explorer<'_> {
         let marks = Marks::of(&here.way);
         let reads = matches!(asked.purpose, Use::Fetch | Use::Exchange | Use::Pauses);
         let is_read = reads && sent.mode != "no-cors";
-        let at = self.pages.time_of(&self.world, asked.id);
+        let at = self.time();
         let since = self.since();
         let entry = self.network.entry(
             &mut here.way,
@@ -396,8 +393,8 @@ impl Explorer<'_> {
             here.brings |= self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
-            if names {
-                here.way.requests.named.set(asked.id, entry);
+            if is_sheet {
+                here.way.requests.sheets.set(asked.id, entry);
             }
             here.way.requests.open.push(Open {
                 id: asked.id,
@@ -549,25 +546,10 @@ impl Explorer<'_> {
         }
     }
 
-    /// An agent of the page computes, and the others may have the answers that come until this moment.
-    pub(crate) fn hears_until(&mut self, here: &mut Here, until: f64) {
-        let had = here.given_next();
-        let next = match here.is_made_again() {
-            true => had,
-            false => had.or_else(|| self.next_answer(here)),
-        };
-        let Some(given) = next.filter(|given| given.at <= until) else {
-            return;
-        };
-        match had.is_none() && self.is_unsent(given.open.entry) {
-            true => self.makes_up(here, given),
-            false => self.give_answer(here, given),
-        }
-    }
-
     /// The first answer that the path has of its requests, no sooner than now, as far as they are known. Those that did not leave are not
     /// open any more.
     pub(crate) fn next_answer(&mut self, here: &mut Here) -> Option<Given> {
+        let now = self.time();
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
         let mut unsent = of.unsent.clone();
@@ -575,7 +557,6 @@ impl Explorer<'_> {
         of.open.retain(|open| {
             let of = &entries[open.entry as usize];
             let mut comes = |took: f64| {
-                let now = self.pages.time_of(&self.world, open.id);
                 let at = (open.at + took).max(now);
                 if next.is_none_or(|next| at < next.at) {
                     let is_none = false;
@@ -684,8 +665,8 @@ impl Explorer<'_> {
         let of = &mut way.requests;
         of.given = of.given.with(given);
         of.count += 1;
-        let (id, at) = (given.open.id, given.at);
-        self.pages.passes_to(&mut self.world, id, at);
+        let passes = given.at - self.time();
+        self.pages.pass(&mut self.world, passes);
         let of = &mut way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
         if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {

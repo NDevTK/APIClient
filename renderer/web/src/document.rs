@@ -413,8 +413,10 @@ fn child_of(mem: &Mem, parent: Ref<Node>, names: &[Name]) -> Ref<Node> {
         .unwrap_or(Ref::NONE)
 }
 
+/// DOM §4.5: the name of the document's encoding.
 fn encoding(call: &Call<'_, '_>) -> Value {
-    Value::name(call.interpreter.store.name("UTF-8").0)
+    let of = node::encoding(call.mem, call.this_node());
+    Value::name(call.interpreter.store.name(of.name()).0)
 }
 
 /// HTML §3.1.5 "the html element", if the document element is one.

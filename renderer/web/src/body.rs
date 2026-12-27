@@ -23,10 +23,12 @@ use crate::search_params;
 use crate::streams::body as stream;
 use crate::tasks;
 use crate::window;
+use ::encoding::{Decoder, Encoding};
+use mime_sniff::MimeType;
 use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
-use renderer_html::Decoder;
+use renderer_html::encoding::{self as sniffed, Kind};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -84,6 +86,15 @@ pub fn encoded(store: &Store, mem: &mut Mem, v: Value) -> Value {
     text::of_latin1(mem, whole.to_string().as_bytes())
 }
 
+/// The same in the encoding of a form: HTML §4.10.22.7 Multipart form data has a character that it lacks as a reference.
+pub fn encoded_in(store: &Store, mem: &mut Mem, v: Value, encoding: Encoding) -> Value {
+    let whole = text::whole(store, mem, v);
+    if encoding == Encoding::UTF_8 || whole.units().all(|unit| unit < 0x80) {
+        return encoded(store, mem, v);
+    }
+    text::of_latin1(mem, &::encoding::encoded(encoding, &whole.to_string()))
+}
+
 pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
     let units = text::whole(store, mem, body);
     let byte = |unit| u8::try_from(unit).expect("a unit of a body is a byte");
@@ -94,22 +105,30 @@ pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
 pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes(store, mem, body);
     let of = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    spells(store, mem, body, of)
+    spells(store, mem, body, of, Encoding::UTF_8)
+}
+
+/// Encoding §6 "decode" of a body, with this encoding where no mark names another.
+pub fn decoded_as(store: &Store, mem: &mut Mem, body: Value, fallback: Encoding) -> Value {
+    let bytes = bytes(store, mem, body);
+    let (of, mark) = Encoding::of_mark(&bytes).unwrap_or((fallback, 0));
+    spells(store, mem, body, &bytes[mark..], of)
 }
 
 /// "UTF-8 decode without BOM".
 pub fn spelled(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes(store, mem, body);
-    spells(store, mem, body, &bytes)
+    spells(store, mem, body, &bytes, Encoding::UTF_8)
 }
 
 /// The text that these bytes of a body spell, which is the body itself where all of it is of ASCII.
-fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8]) -> Value {
-    if bytes.is_ascii() && bytes.len() as u32 == text::len(store, mem, body) {
+fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8], of: Encoding) -> Value {
+    let is_whole = bytes.len() as u32 == text::len(store, mem, body);
+    if is_whole && bytes.is_ascii() && encoding::keeps_ascii(of) {
         return body;
     }
-    let units = Decoder::default().decode(bytes, true);
-    let units: Vec<u16> = units.iter().flat_map(|text| text.units()).collect();
+    let mut units = Vec::with_capacity(bytes.len());
+    Decoder::new(of).decode(bytes, true, &mut units);
     match body.as_name() {
         Some(_) => Value::name(store.intern(Text::from_units(&units)).0),
         None => text::of_units(mem, &units),
@@ -323,9 +342,27 @@ pub fn refuses_frames(store: &Store, mem: &mut Mem, r: Ref<Response>) -> bool {
     options.split(',').any(|of| of.trim() == "deny")
 }
 
-/// The text of a document that came. Read as UTF-8, as `script_of` says.
-pub fn whole_text(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Value {
-    decoded(store, mem, mem.get(r).body)
+/// The charset of its Content-Type.
+fn charset(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<Encoding> {
+    let kind = MimeType::parse(&kind(store, mem, r)?)?;
+    Encoding::of_label(kind.parameter("charset")?)
+}
+
+/// The text of what came, and the encoding that it is in: see `renderer_html::encoding`. `around`: that of who asked, where it counts.
+pub fn text_of(
+    store: &Store,
+    mem: &mut Mem,
+    r: Ref<Response>,
+    kind: Kind,
+    around: Option<Encoding>,
+) -> (Value, Encoding) {
+    let (body, header) = (bytes_of(store, mem, r), charset(store, mem, r));
+    if body == Value::NULL {
+        return (Value::name(Name::EMPTY.0), Encoding::UTF_8);
+    }
+    let bytes = bytes(store, mem, body);
+    let (of, mark) = sniffed::of(&bytes, kind, header, around);
+    (spells(store, mem, body, &bytes[mark..], of), of)
 }
 
 /// Where the document that came for a request to the address is: at that, whose text says what of it is unknown, or where a redirect
@@ -341,16 +378,10 @@ pub fn shown_address(store: &Store, mem: &mut Mem, r: Ref<Response>, asked: Valu
     text::of_str(mem, &format!("{url}{fragment}"))
 }
 
-/// HTML §8.1.4.2 "fetch a classic script": the text of what came, or null where it is no script.
-///
-/// Residual: a script is read as UTF-8. The encoding is that of its Content-Type, of its element's `charset` or of the document,
-/// once decoders for others are built; until then its texts beyond ASCII are others than in Chrome.
-pub fn script_of(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) -> Value {
-    // Chrome 159 runs what has a status that is none of an error, where the standard asks for an ok one.
-    if mem.get(r).status >= 400 {
-        return Value::NULL;
-    }
-    decoded(interpreter.store, mem, mem.get(r).body)
+/// Whether a script or a sheet may be what came: Chrome 159 takes any status that is none of an error, where HTML §8.1.4.2 "fetch a
+/// classic script" asks for an ok one.
+pub fn is_taken(mem: &Mem, r: Ref<Response>) -> bool {
+    mem.get(r).status < 400
 }
 
 /// §2.2.3 "ok status".
@@ -418,7 +449,8 @@ pub fn extracted(
     }
     if platform::implements(store, mem, r, Home::FormData) {
         const FULL: Stop = Stop::Gap("a form of more units than a text has");
-        let (bytes, mark) = form_data::multipart(interpreter, mem, r).map_err(|_| FULL)?;
+        let (bytes, mark) =
+            form_data::multipart(interpreter, mem, r, Encoding::UTF_8).map_err(|_| FULL)?;
         return Ok((bytes, Some(format!("multipart/form-data; boundary={mark}"))));
     }
     match search_params::known(store, mem, r) {
@@ -516,12 +548,13 @@ impl Whose {
 
     fn is_used(self, mem: &Mem) -> bool {
         let used = match self {
-            Whose::Request(r) => mem.get(r).is_used != 0,
-            Whose::Response(r) => mem.get(r).is_used != 0,
+            Whose::Request(r) => mem.get(r).is_used,
+            Whose::Response(r) => mem.get(r).is_used,
         };
-        used || self
-            .stream(mem)
-            .is_some_and(|of| stream::is_disturbed(mem, of))
+        used != 0
+            || self
+                .stream(mem)
+                .is_some_and(|of| stream::is_disturbed(mem, of))
     }
 
     /// Whether nobody else can have its body: it is used, or a stream that is locked.
@@ -905,7 +938,7 @@ pub const RESPONSE: &[Built] = &[
     does("redirect", |call| {
         let address = call.text_of(0).expect("a USVString");
         let (document, given) = (window::document(call.interpreter, call.mem), call.given(0));
-        let found = address::resolve(call.interpreter, call.mem, document, given);
+        let found = address::resolve_in_utf_8(call.interpreter, call.mem, document, given);
         let Resolved::Is(place) = found else {
             return Err(type_error(
                 call,

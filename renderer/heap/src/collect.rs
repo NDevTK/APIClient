@@ -325,21 +325,20 @@ pub(crate) fn collect(
     for &place in roots {
         tracer.reach(place);
     }
-    let ((cells, below), others) = if all {
-        (stack.window(), stack.others(mem))
+    let (cells, below) = if all {
+        let (cells, low) = stack.window();
+        (cells, 0..low)
     } else {
-        (stack.unread(), stack.aside.clone())
+        stack.unread()
     };
     for place in cells.iter().filter_map(|cell| cell.place()) {
         tracer.reach(place);
     }
-    for (from, to) in std::iter::once((below.start, below.end)).chain(others) {
-        for block in from / PLACES..to.div_ceil(PLACES) {
-            let unit = stack.table.find(tracer.arena, block);
-            // A block of the stack that another world shares was written before the two parted.
-            if unit != ZERO && tracer.arena.alone(unit) {
-                tracer.cells(unit, (to - block * PLACES).min(PLACES));
-            }
+    for block in below.start / PLACES..below.end.div_ceil(PLACES) {
+        let unit = stack.table.find(tracer.arena, block);
+        // A block of the stack that another world shares was written before the two parted.
+        if unit != ZERO && tracer.arena.alone(unit) {
+            tracer.cells(unit, (below.end - block * PLACES).min(PLACES));
         }
     }
     if all {

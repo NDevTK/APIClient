@@ -205,26 +205,3 @@ Window.portalHost
 Window.pushManager
 Window.restore
 Window.setResizable
-Worker.onmessageerror
-worker FontFace.features
-worker FontFace.palettes
-worker FontFace.variations
-worker FontFaceSetLoadEvent
-worker MessagePort.onclose
-worker NetworkInformation.downlinkMax
-worker NetworkInformation.type
-worker Notification.navigate
-worker Performance.memory
-worker PerformanceEntry.id
-worker Permissions.request
-worker Permissions.revoke
-worker ReadableStream.from
-worker TextMetrics.emHeightAscent
-worker TextMetrics.emHeightDescent
-worker Worker.onmessageerror
-worker WorkerGlobalScope.onoffline
-worker WorkerGlobalScope.ononline
-worker WorkerNavigator.clearAppBadge
-worker WorkerNavigator.ml
-worker WorkerNavigator.serviceWorker
-worker WorkerNavigator.setAppBadge

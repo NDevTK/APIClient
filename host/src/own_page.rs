@@ -117,6 +117,7 @@ impl OwnPage {
         let opens = Opens {
             window,
             time: solving::now(),
+            charset: Str::new("utf-8").expect("it is short"),
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
@@ -131,7 +132,6 @@ impl OwnPage {
                     driven: false,
                     pinned: false,
                 },
-                is_worker: false,
             },
             opens,
             body: self.of.document.as_bytes().to_vec(),

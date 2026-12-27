@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+encoding.workspace = true
 fonts.workspace = true
 cookies.workspace = true
 audio.workspace = true

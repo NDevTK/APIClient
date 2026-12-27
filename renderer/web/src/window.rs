@@ -16,12 +16,10 @@ use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::platform;
 use crate::rendering;
-use crate::request::Client;
 use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visit::{Browser, Window as Sizes};
-use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::observe::Watch;
@@ -90,8 +88,6 @@ record! {
         pub extent: Ref<Extent>,
         /// The window whose origin, base URL and cookies it has: of a document at `about:blank` or `about:srcdoc` the one around it.
         creator: Ref<Window>,
-        /// The worker whose global object it stands for, whose document no script finds: it has the address of the worker. Else none.
-        pub worker: Ref<Worker>,
     }
 }
 
@@ -116,8 +112,6 @@ record! {
         pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.
         pub channels: List<Value>,
-        /// The `Worker`s that run or will, by the numbers of their stacks from 1 on, and holes.
-        pub workers: List<Value>,
         pub caches: Ref<Caches>,
         /// See `indexed_db`.
         pub databases: Ref<Factory>,
@@ -443,54 +437,6 @@ pub fn begin(
     document
 }
 
-/// Makes the interpreter's realm, which was just made, one of the worker that a script of the window `above` began, at the address: HTML
-/// §10.2.4 "run a worker".
-pub fn begin_worker(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    above: Ref<Window>,
-    worker: Ref<Worker>,
-    [name, address]: [Value; 2],
-) {
-    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
-    let held = placed(interpreter, mem, above, name, address);
-    // URL §4.7 Origin: that of a `blob:` address is the one within it.
-    let whole = text::whole(interpreter.store, mem, address).to_string();
-    let origin = Url::parse(&whole, None).map(|url| url.origin().to_string());
-    let origin = interpreter
-        .store
-        .name(&origin.expect("an address that was resolved"));
-    let place = SOURCES.iter().position(|of| of.0 == "location.origin");
-    let place = place.expect("one of the sources") as u32;
-    for place in [place, place + SOURCES.len() as u32] {
-        held.set(mem, place, Value::name(origin.0));
-    }
-    let tasks = tasks::new(interpreter, mem);
-    let shown = mem.get(mem.get(above).frame).shown;
-    let frame = frames::of_worker(mem, interpreter.realm, shown);
-    let (state, new) = mem.make::<Window>(0);
-    (new.tasks, new.document, new.held) = (tasks, document, held);
-    (new.frame, new.worker) = (frame, worker);
-    (new.event, new.address) = (Value::UNDEFINED, Value::HOLE);
-    (new.storages, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
-    let of = mem.get(above);
-    let (browser, hints, site, extent) = (of.browser, of.hints, of.site, of.extent);
-    let new = mem.edit(state);
-    (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
-    let global = interpreter.intrinsic(mem, Intrinsic::Global);
-    let value = Value::handle::<{ tag::STATE }, _>(state);
-    platform::set(mem, global, Home::DedicatedWorkerGlobalScope, value);
-    let location = platform::make(interpreter, mem, Home::WorkerLocation, Value::HOLE);
-    mem.edit(state).location = Value::object(location);
-    node::set_address(mem, document, address);
-    if text::has_parts(interpreter.store, mem, address) {
-        set_address(interpreter, mem, address);
-    }
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
-}
-
 /// HTML §7.4.5 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
 /// initial `about:blank`, so it stays for the document at the address.
 pub fn begin_again(
@@ -692,8 +638,7 @@ pub fn principal_part(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> S
     text::whole(interpreter.store, mem, held_by(mem, window, name)).to_string()
 }
 
-/// What the window has for one of `SOURCES`.
-pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
+fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);
     let held = mem.get(window).held;
     let place = place.expect("one of the sources") as u32;
@@ -868,17 +813,9 @@ pub fn is_of_https(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     principal_part(interpreter, mem, "location.protocol") == "https:"
 }
 
-/// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes. A worker whose address holds its script
-/// is as its owner.
+/// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes.
 pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let mut window = window(interpreter, mem);
-    while let Some(worker) = mem.get(window).worker.some()
-        && worker::client(interpreter.store, mem, worker) != Client::Itself
-    {
-        window = of_realm(mem, worker::owner(mem, worker));
-    }
-    let window = principal(mem, window);
-    let of = |name| text::whole(interpreter.store, mem, held_by(mem, window, name)).to_string();
+    let of = |name| principal_part(interpreter, mem, name);
     match &of("location.protocol")[..] {
         // A page of no address is one of the engine's own.
         "https:" | "file:" | "about:" => true,

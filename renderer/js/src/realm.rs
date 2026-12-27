@@ -14,8 +14,7 @@ record! {
     pub struct Realm = 4 {
         /// 1 for one that is not the first of its path: see `Interpreter::enter_realm`.
         pub is_inner: u16,
-        /// One bit, which says what of the tables it has (`Native::kinds`): 1 for the first of a path.
-        pub kind: u32,
+        gap: u32,
         pub global: Ref<Object>,
         /// ECMAScript §9.1.1.4 Global Environment Records, [[DeclarativeRecord]]: an object without a prototype whose keys
         /// are the names that the scripts' `let`, `const` and `class` declare, and whose values are `Lexical`s.
@@ -394,19 +393,19 @@ impl Interpreter<'_> {
         r
     }
 
-    /// A new realm of the kind beside the one that runs, and goes on to.
-    pub fn another_realm(&mut self, mem: &mut Mem, kind: u8) -> Ref<Realm> {
+    /// A new realm beside the one that runs, and goes on to.
+    pub fn another_realm(&mut self, mem: &mut Mem) -> Ref<Realm> {
         let home = (self.realm, self.is_inner);
-        let new = self.make_realm(mem, true, kind);
+        let new = self.make_realm(mem, true);
         (self.realm, self.is_inner) = home;
         new
     }
 
     /// ECMAScript §9.3.1 InitializeHostDefinedRealm ( ), which it leaves as the interpreter's. `is_inner`: the path has others that
     /// were there before.
-    pub fn make_realm(&mut self, mem: &mut Mem, is_inner: bool, kind: u8) -> Ref<Realm> {
+    pub fn make_realm(&mut self, mem: &mut Mem, is_inner: bool) -> Ref<Realm> {
         let (realm, new) = mem.make::<Realm>(0);
-        (new.is_inner, new.kind) = (is_inner.into(), kind.into());
+        new.is_inner = is_inner.into();
         (self.realm, self.is_inner) = (realm, is_inner);
         let tables = &self.store.tables;
         let list = List::of_defaults(mem, tables.homes.len() as u32);
@@ -467,10 +466,7 @@ impl Interpreter<'_> {
             made(mem, Intrinsic::TextPrototype as Home),
         );
         let global = made(mem, Intrinsic::Global as Home);
-        let mut above = tables.global.1.iter();
-        let above = above.find(|(kinds, _)| kinds & kind != 0);
-        let (_, above) = above.expect("a prototype for each kind of global object");
-        mem.edit(global).prototype = made(mem, *above);
+        mem.edit(global).prototype = made(mem, tables.global.1);
         let empty = self.roots[0];
         let (lexicals, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
         let templates = crate::map::Map::new(mem);
@@ -480,9 +476,6 @@ impl Interpreter<'_> {
         (new.array_prototype, new.text_prototype) = (array, text);
         new.templates = templates;
         for (number, native) in tables.natives.iter().enumerate() {
-            if native.kinds & kind == 0 {
-                continue;
-            }
             self.install(mem, list, number as u32, native);
         }
         for i in 0..INTRINSICS.len() as u32 {
@@ -493,10 +486,6 @@ impl Interpreter<'_> {
         }
         for constant in &tables.constants {
             let (home, name, constant, attributes) = *constant;
-            // Of a constructor that a realm of this kind has not.
-            if list.get(mem, home.into()).is_none_or(|v| v == Value::HOLE) {
-                continue;
-            }
             let value = match constant {
                 Constant::Number(v) => Value::number(v),
                 Constant::Text(text) => Value::name(self.store.name(text).0),
@@ -506,11 +495,7 @@ impl Interpreter<'_> {
                 Constant::Home(of) => Value::object(made(mem, of)),
                 Constant::SameAs(home, name) => {
                     let (from, name) = (made(mem, home), key_of(self.store, name));
-                    let same = self.get_now(mem, from, Key::of(self.store, name));
-                    if same == Value::UNDEFINED {
-                        continue;
-                    }
-                    same
+                    self.get_now(mem, from, Key::of(self.store, name))
                 }
                 Constant::Same(home, name) => {
                     let (from, name) = (made(mem, home as Home), key_of(self.store, name));

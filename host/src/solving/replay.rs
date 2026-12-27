@@ -1,7 +1,7 @@
 //! The requests of a visit, for the solver's own run of the same path in another renderer: a request that the visit made too has the
 //! visit's answer, which took as long, so the two paths go on alike (renderer/solver/src/network.rs). Nothing leaves a second time.
 
-use super::requests::Namer;
+use super::requests::Sheet;
 use apiclient_messages::Request;
 use apiclient_messages::sockets::Hears;
 use apiclient_renderer::{Answer, Asked, Comes};
@@ -16,8 +16,8 @@ pub enum Came {
 /// One that the visit made.
 struct Made {
     asked: Asked,
-    /// With how many milliseconds it took, and the style sheet or script that it brought.
-    answer: Option<(Answer, u32, Option<Namer>)>,
+    /// With how many milliseconds it took, and the style sheet that it brought.
+    answer: Option<(Answer, u32, Option<Sheet>)>,
     /// Whether the solver's path made it too.
     is_taken: bool,
     /// What came of it, one thing after another, and the solver was not told, each so many milliseconds behind the asking, and the
@@ -29,8 +29,8 @@ struct Made {
 /// What a request of the solver's path has.
 #[derive(PartialEq, Eq, Debug)]
 pub enum Has {
-    /// The answer to the visit's, how long it took, and the style sheet or script that it is.
-    Answer(Answer, u32, Option<Namer>),
+    /// The answer to the visit's, how long it took, and the style sheet that it is.
+    Answer(Answer, u32, Option<Sheet>),
     /// What `Replay::heard` says from now on.
     More,
     /// No visit made it, so it is the solver's own.
@@ -56,7 +56,7 @@ fn is_same(a: &Asked, b: &Asked) -> bool {
         request: b.request,
         way: b.way.clone(),
         at: b.at,
-        by: b.by,
+        sheet: b.sheet,
         ..a.clone()
     };
     a.address == b.address && as_b() == *b
@@ -76,8 +76,8 @@ impl Replay {
         self.made.len() - 1
     }
 
-    pub fn answered(&mut self, place: usize, answer: Answer, took: u32, namer: Option<Namer>) {
-        let was = self.made[place].answer.replace((answer, took, namer));
+    pub fn answered(&mut self, place: usize, answer: Answer, took: u32, sheet: Option<Sheet>) {
+        let was = self.made[place].answer.replace((answer, took, sheet));
         debug_assert!(was.is_none(), "a request of the visit was answered twice");
     }
 
@@ -141,8 +141,8 @@ impl Replay {
             // A visit that is past the moment without it will not make it any more.
             let is_past = place.is_none() && self.at > asked.at;
             match answer {
-                Some((answer, took, namer)) => {
-                    known.push((asked, Has::Answer(answer, took, namer)));
+                Some((answer, took, sheet)) => {
+                    known.push((asked, Has::Answer(answer, took, sheet)));
                 }
                 None if self.is_over || is_past => known.push((asked, Has::Nothing)),
                 None => waits.push((asked, place)),

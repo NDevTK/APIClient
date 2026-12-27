@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
-use url::Url;
+use url::Base;
 
 /// The places of the longhands that others ask for.
 struct Ids {
@@ -913,7 +913,7 @@ impl Making<'_> {
         longhand: u16,
         from: &Values,
         items: &[Item],
-        base: Option<&Url>,
+        base: Option<&Base>,
     ) -> Computed {
         let mut computing = Computing {
             context: &self.context,

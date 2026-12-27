@@ -46,11 +46,7 @@ fn main() {
         let rest = pages.run(&mut world, &mut work);
         done += work.charged();
         let gap = match rest {
-            Rest::Frame
-            | Rest::Between
-            | Rest::Quantum
-            | Rest::Turn(_)
-            | Rest::Script(Script::Quantum) => None,
+            Rest::Frame | Rest::Between | Rest::Quantum | Rest::Script(Script::Quantum) => None,
             Rest::Full | Rest::Script(Script::Full) => {
                 world.collect();
                 assert!(heap.has_room(), "the page takes 2 GB");

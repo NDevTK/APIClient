@@ -5,8 +5,6 @@
 //   node renderer/idl/idl.mjs                    # writes the table
 //   node renderer/idl/idl.mjs --check            # compares, and writes nothing
 //   node renderer/idl/idl.mjs --ask <chrome>     # writes lacks.txt, and names what Chrome has beside the files
-//
-// What a window lacks stands in lacks.txt by its name, and what a dedicated worker does behind `worker `.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -116,7 +114,6 @@ const INTERFACES = `
   DataTransfer
   DataTransferItem
   DataTransferItemList
-  DedicatedWorkerGlobalScope
   DelayNode
   DeprecatedStorageQuota
   DeviceMotionEvent
@@ -306,10 +303,6 @@ const INTERFACES = `
   WebSocket
   WheelEvent
   Window
-  Worker
-  WorkerGlobalScope
-  WorkerLocation
-  WorkerNavigator
   WritableStream
   WritableStreamDefaultController
   WritableStreamDefaultWriter
@@ -415,17 +408,11 @@ function pick(node) {
 const wanted = new RegExp(`^(${INTERFACES.map(name => name.replace("*", ".*")).join("|")})$`);
 
 const attribute = (of, name) => of.extAttrs.find(attribute => attribute.name === name);
-
-// Web IDL §3.3.7 [Exposed], as the bits of `global` in src/lib.rs: in which kinds of global object something is. A worklet is none yet.
-const GLOBALS = { Window: 1, DedicatedWorker: 2, SharedWorker: 4, ServiceWorker: 8, Worker: 14 }, WORKERS = 14;
-function exposure(node) {
+const isOnWindow = node => {
   const exposed = attribute(node, "Exposed");
-  if (!exposed) return 0;
-  if (exposed.rhs.type === "*") return 15;
-  return [exposed.rhs.value].flat().reduce((bits, value) => bits | (GLOBALS[value.value ?? value] ?? 0), 0);
-}
-// Without what Chrome lacks. What a dedicated worker lacks the others are taken to lack too, as nobody asked them.
-const less = (bits, name) => bits & ~(lacks.has(name) ? 1 : 0) & ~(bits & 2 && lacks.has(`worker ${name}`) ? WORKERS : 0);
+  if (!exposed) return false;
+  return exposed.rhs.type === "*" || [exposed.rhs.value].flat().some(value => (value.value ?? value) === "Window");
+};
 const declared = (type, name) => all.filter(node => node.type === type && node.name === name).map(({ node }) => node);
 
 // Interfaces, a parent before what has it.
@@ -438,8 +425,9 @@ function place(name) {
   homes.push(node);
 }
 const names = all
-  .filter(({ type, partial, name, node }) => type.endsWith("interface") && !partial && wanted.test(name) && less(exposure(node), name))
-  .map(({ name }) => name);
+  .filter(({ type, partial, name, node }) => type.endsWith("interface") && !partial && wanted.test(name) && isOnWindow(node))
+  .map(({ name }) => name)
+  .filter(name => !lacks.has(name));
 for (const name of INTERFACES) names.filter(found => new RegExp(`^${name.replace("*", ".*")}$`).test(found)).sort().forEach(place);
 const isHome = name => homes.some(home => home.name === name);
 
@@ -621,12 +609,10 @@ function reflects(home, member) {
 
 const FLAGS = { CEReactions: "REACTIONS", Unscopable: "UNSCOPABLE", LegacyUnforgeable: "UNFORGEABLE", LegacyLenientThis: "LENIENT_THIS",
   SameObject: "SAME_OBJECT", NewObject: "NEW_OBJECT", SecureContext: "SECURE" };
-// `hidden`: the kinds of global object in which its interface is, and it is not.
-function flags(home, member, hidden) {
+function flags(home, member) {
   const found = Object.keys(FLAGS).filter(name => attribute(member, name)).map(name => `flag::${FLAGS[name]}`);
   if (member.special === "static") found.push("flag::STATIC");
   if (home && attribute(home, "SecureContext") && !found.includes("flag::SECURE")) found.push("flag::SECURE");
-  if (hidden) found.push(`flag::hidden(${hidden})`);
   return found.join(" | ") || "0";
 }
 
@@ -636,20 +622,18 @@ for (const home of homes) {
   const parts = [...declared("interface", home.name), ...declared("callback interface", home.name)];
   const mixed = all.filter(({ type, node }) => type === "includes" && node.target === home.name).map(({ node }) => node.includes);
   for (const mixin of new Set(mixed)) parts.push(...declared("interface mixin", mixin));
-  const constants = [], members = new Map(), constructors = [], on = new Map();
+  const constants = [], members = new Map(), constructors = [];
   const put = (key, value) => {
     if (members.has(key)) throw new Error(`${home.name}.${key} is declared twice`);
     members.set(key, value);
   };
   const indexed = [];
-  const everywhere = less(exposure(home), home.name);
   for (const part of parts) {
+    if (attribute(part, "Exposed") && !isOnWindow(part)) continue;
     for (const member of part.members) {
-      const exposed = [part, member].filter(of => attribute(of, "Exposed")).reduce((bits, of) => bits & exposure(of), everywhere);
-      const found = less(exposed, `${home.name}.${member.name}`);
-      if (!found) continue;
-      const bits = flags(part.partial || part.type === "interface mixin" ? part : null, member, everywhere & ~found);
-      if (member.name) on.set(member.name, on.get(member.name) | found);
+      if (attribute(member, "Exposed") && !isOnWindow(member)) continue;
+      if (asked < 0 && lacks.has(`${home.name}.${member.name}`)) continue;
+      const bits = flags(part.partial || part.type === "interface mixin" ? part : null, member);
       switch (member.type) {
         case "const": constants.push(`(${quote(member.name)}, ${number(member.value.value)})`); break;
         case "constructor":
@@ -720,14 +704,13 @@ for (const home of homes) {
   }
   if (attribute(home, "LegacyOverrideBuiltIns")) indexed.push("overrides: true");
   if (attribute(home, "LegacyUnenumerableNamedProperties")) indexed.push("names_hidden: true");
-  for (const name of members.keys()) if (!on.has(name.trim())) on.set(name.trim(), everywhere);
-  declaredOf.set(home.name, on);
+  declaredOf.set(home.name, [...[...members.keys()].map(name => name.trim()), ...constants.map(row => JSON.parse(row.slice(1, row.indexOf(","))))]);
   const factory = attribute(home, "LegacyFactoryFunction");
   const made = factory ? `Some((${quote(factory.rhs.value)}, ${argumentsOf(factory)}))` : "None";
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
     : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
-    name: ${quote(home.name)}, parent: ${parentOf(home) ? `Some(Home::${parentOf(home)})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")}, exposed: ${everywhere}, is_global: ${!!attribute(home, "Global")},
+    name: ${quote(home.name)}, parent: ${parentOf(home) ? `Some(Home::${parentOf(home)})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")},
     constructors: ${list("", constructors)}, factory: ${made},
     constants: ${list("", constants)},
     special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },
@@ -739,29 +722,22 @@ for (const name of ["UnderlyingSource"]) typeNumber(parse(`interface X { attribu
 for (const name of Object.keys(KNOWN)) if (!known.has(name) && !lacks.has(name)) throw new Error(`no interface has the enumerated attribute ${name}`);
 
 if (asked >= 0) {
-  const says = `
+  const answer = await ask(process.argv[asked + 1], `
     const names = of => Reflect.ownKeys(of).filter(name => typeof name === "string");
-    const answer = ${JSON.stringify(homes.map(home => home.name))}.map(name => {
-      if (!(name in self)) return null;
-      const instance = { Window: self, DedicatedWorkerGlobalScope: self, Location: self.location, Document: self.document }[name];
-      const event = self[name].prototype instanceof Event || name === "Event";
-      return [self[name].prototype, instance, event && new Event("x")].filter(Boolean).flatMap(names)
-        .concat(names(self[name]).filter(name => !["length", "name", "prototype", "arguments", "caller"].includes(name)));
-    });`;
+    return ${JSON.stringify(homes.map(home => home.name))}.map(name => {
+      if (!(name in window)) return null;
+      const instance = { Window: window, Location: location, Document: document }[name];
+      const event = window[name].prototype instanceof Event || name === "Event";
+      return [window[name].prototype, instance, event && new Event("x")].filter(Boolean).flatMap(names)
+        .concat(names(window[name]).filter(name => !["length", "name", "prototype", "arguments", "caller"].includes(name)));
+    });`);
   const missing = [];
-  const answers = await ask(process.argv[asked + 1], `
-    ${says}
-    const worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`{${says}; postMessage(answer); }`)}])));
-    return [answer, await new Promise(resolve => { worker.onmessage = event => resolve(event.data); })];`);
-  for (const [bit, before] of [[1, ""], [2, "worker "]]) homes.forEach((home, i) => {
-    const all = exposure(home), answer = answers[bit - 1][i];
-    if (!(all & bit)) return answer && console.log(`${before}${home.name} is there`);
-    if (!answer) return attribute(home, "LegacyNoInterfaceObject") || missing.push(before + home.name);
-    const has = new Set(answer), here = [...declaredOf.get(home.name)];
-    missing.push(...here.filter(([name, on]) => on & bit && !has.has(name)).map(([name]) => `${before}${home.name}.${name}`));
-    const known = new Set(here.filter(([, on]) => on & bit).map(([name]) => name));
-    const more = answer.filter(name => !known.has(name) && name !== "constructor");
-    if (more.length && !attribute(home, "Global")) console.log(`${before}${home.name} has beside the files: ${[...new Set(more)].join(" ")}`);
+  homes.forEach((home, i) => {
+    if (!answer[i]) return missing.push(home.name);
+    const has = new Set(answer[i]), here = declaredOf.get(home.name);
+    missing.push(...here.filter(name => !has.has(name)).map(name => `${home.name}.${name}`));
+    const more = answer[i].filter(name => !here.includes(name) && name !== "constructor");
+    if (more.length && home.name !== "Window") console.log(`${home.name} has beside the files: ${[...new Set(more)].join(" ")}`);
   });
   const version = execFileSync(process.argv[asked + 1], ["--version"], { encoding: "utf8" }).trim();
   writeFileSync(here("lacks.txt"), `# What ${version} lacks of the Web IDL files: written by idl.mjs --ask.\n${missing.sort().join("\n")}\n`);

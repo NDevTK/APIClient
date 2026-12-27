@@ -20,7 +20,7 @@ use crate::given::Given;
 use crate::history;
 use crate::image;
 use crate::javascript;
-use crate::loading::{self, Comes};
+use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::remote;
@@ -30,17 +30,16 @@ use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Happened};
 use crate::window::{self, Window};
-use crate::worker;
+use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_base::Work;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::{Parser, Start};
-use renderer_idl::global;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
@@ -127,13 +126,6 @@ pub fn number(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
 
 pub fn is_top(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(current(interpreter, mem)).element.is_none()
-}
-
-/// What stands for the navigable of a worker's window, which has none: its realm, and the number of the document that asked for it.
-pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
-    let (r, new) = mem.make::<Frame>(0);
-    (new.realm, new.shown) = (realm, shown);
-    r
 }
 
 /// The window around a frame.
@@ -247,7 +239,7 @@ fn attribute_of(
 }
 
 /// Runs this in another realm.
-pub(crate) fn within<R>(
+fn within<R>(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     realm: Ref<Realm>,
@@ -363,14 +355,13 @@ fn begin(
         None => own_name(interpreter, mem, frame),
     };
     let name = Value::name(interpreter.store.name(&name).0);
-    let realm = interpreter.another_realm(mem, global::WINDOW);
+    let realm = interpreter.another_realm(mem);
     if let Some(proxy) = mem.get(frame).proxy.some() {
         let new = mem.get(realm).global;
         interpreter.exchange_globals(mem, proxy, old, (new, Some(realm)));
     }
     if let Some(old) = old {
         drop_requests(interpreter, mem, old);
-        worker::is_left(interpreter, mem, old);
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, (name, address), kind);
@@ -399,7 +390,7 @@ fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Fram
 }
 
 /// Nobody waits any more for what a realm asked for.
-pub(crate) fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
+fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
     let requests = mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
@@ -587,7 +578,13 @@ fn process(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
                 return asks(interpreter, mem, frame, r);
             }
             let number = number(interpreter, mem);
-            show(interpreter, mem, frame, (address, text), number);
+            show(
+                interpreter,
+                mem,
+                frame,
+                (address, text, Encoding::UTF_8),
+                number,
+            );
         }
         Goal::Address(to) => {
             let aim = aim_of(interpreter, mem, element);
@@ -657,9 +654,9 @@ pub fn told(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, of which the host is told where
-/// a script made it for `srcdoc`, or one that is not in this
-/// renderer: the one that is there hears of it first.
+/// The task that shows another document in the frame in `A`, at the address in `B` and with the text in `C`, whose bytes were in the
+/// encoding of the number in `D`, or one that is not in this renderer: the one that is there hears of it first. The host is told of a
+/// text that a script made for `srcdoc`.
 pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let (frame, address, text) = (at(s.at(A)), s.at(B), s.at(C));
     let of = s.mem.get(frame);
@@ -675,14 +672,16 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     }
     if address != Value::HOLE {
         if s.stage() < 2 {
-            comes_in(s.interpreter, s.mem, frame, address);
+            let number = s.at(D).as_int().expect("its number");
+            let encoding = Encoding::of_number(number as u8);
+            comes_in(s.interpreter, s.mem, frame, (address, encoding));
             let is_srcdoc = address == about_srcdoc(s.interpreter);
             if !is_srcdoc || !text::has_parts(s.interpreter.store, s.mem, text) {
                 loading::feed(s.interpreter, s.mem, frame, text);
                 return Next::Return(Value::UNDEFINED);
             }
             let parser = s.mem.get(frame).parser;
-            return markup::tell_host(s, Gives::Srcdoc, parser, text, OWN, 2);
+            return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
         loading::feed(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
@@ -713,14 +712,20 @@ fn show(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
-    (address, text): (Value, Value),
+    (address, text, encoding): (Value, Value, Encoding),
     number: u32,
 ) {
     let of = mem.edit(frame);
     (of.comes, of.is_far) = (number, of.is_far & !COMES);
     of.kind = Value::HOLE;
     let machine = web(interpreter.store).frame_shows;
-    tasks::queue(interpreter, mem, machine, [value(frame), address, text]);
+    let encoding = Value::int(encoding.number().into());
+    tasks::queue(
+        interpreter,
+        mem,
+        machine,
+        [value(frame), address, text, encoding],
+    );
 }
 
 /// The document that another renderer has is loaded, as the container is to say.
@@ -766,7 +771,13 @@ pub fn navigate(
         let whole = text::whole(store, mem, to).to_string();
         if whole.starts_with("about:") {
             let (empty, number) = (Value::name(Name::EMPTY.0), number(interpreter, mem));
-            return show(interpreter, mem, frame, (to, empty), number);
+            return show(
+                interpreter,
+                mem,
+                frame,
+                (to, empty, Encoding::UTF_8),
+                number,
+            );
         }
         if whole.starts_with("javascript:") {
             // It runs in the window that it goes to, which this makes.
@@ -873,18 +884,28 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let is_media = ["image/", "audio/", "video/"]
         .iter()
         .any(|of| kind.starts_with(of));
-    let (kind, text) = match Comes::of(&kind) {
-        Some(Comes::Picture) => (&kind[..], answer),
-        Some(_) => (&kind[..], body::whole_text(store, mem, reply)),
+    // A document of the same origin goes by the encoding of the one around it: Chrome 159.
+    let around = window::document(interpreter, mem);
+    let url = body::address(store, mem, reply);
+    let url = text::whole(store, mem, url).to_string();
+    let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
+    let around = address::is_of_origin(&url, &origin).then(|| node::encoding(mem, around));
+    let (kind, (text, encoding)) = match Comes::of(&kind) {
+        Some(Comes::Picture) => (&kind[..], (answer, Encoding::UTF_8)),
+        Some(of) => (
+            &kind[..],
+            body::text_of(store, mem, reply, of.into(), around),
+        ),
         None if is_media || kind == "application/pdf" => {
-            (loading::HTML, Value::name(Name::EMPTY.0))
+            let empty = Value::name(Name::EMPTY.0);
+            (loading::HTML, (empty, Encoding::UTF_8))
         }
         // It is saved, and what is there stays.
         None => return is_there(interpreter, mem, frame),
     };
     // Where a redirect led is where the document is; what the page asked for is told as it wrote it.
     let to = body::shown_address(store, mem, reply, mem.get(r).address);
-    show(interpreter, mem, frame, (to, text), number);
+    show(interpreter, mem, frame, (to, text, encoding), number);
     set_kind(store, mem, frame, kind);
 }
 
@@ -897,12 +918,17 @@ pub fn commit(
     text: Value,
 ) {
     mem.edit(frame).kind = Value::HOLE;
-    comes_in(interpreter, mem, frame, address);
+    comes_in(interpreter, mem, frame, (address, Encoding::UTF_8));
     loading::feed(interpreter, mem, frame, text);
 }
 
 /// The new document of the frame, and its parser before it was given a text.
-fn comes_in(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, address: Value) {
+fn comes_in(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    frame: Ref<Frame>,
+    (address, encoding): (Value, Encoding),
+) {
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
     of.shown = of.comes;
@@ -919,6 +945,8 @@ fn comes_in(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>,
     }
     let realm = mem.get(frame).realm;
     within(interpreter, mem, realm, |interpreter, mem| {
+        let document = window::document(interpreter, mem);
+        node::set_encoding(mem, document, encoding);
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);
         (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);

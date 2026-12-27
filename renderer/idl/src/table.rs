@@ -98,8 +98,6 @@ pub enum Home {
     DataTransfer,
     DataTransferItem,
     DataTransferItemList,
-    WorkerGlobalScope,
-    DedicatedWorkerGlobalScope,
     DelayNode,
     DeprecatedStorageQuota,
     DeviceMotionEvent,
@@ -462,9 +460,6 @@ pub enum Home {
     WebSocket,
     WheelEvent,
     Window,
-    Worker,
-    WorkerLocation,
-    WorkerNavigator,
     WritableStream,
     WritableStreamDefaultController,
     WritableStreamDefaultWriter,
@@ -574,8 +569,6 @@ pub const HOMES: &[Home] = &[
     Home::DataTransfer,
     Home::DataTransferItem,
     Home::DataTransferItemList,
-    Home::WorkerGlobalScope,
-    Home::DedicatedWorkerGlobalScope,
     Home::DelayNode,
     Home::DeprecatedStorageQuota,
     Home::DeviceMotionEvent,
@@ -938,9 +931,6 @@ pub const HOMES: &[Home] = &[
     Home::WebSocket,
     Home::WheelEvent,
     Home::Window,
-    Home::Worker,
-    Home::WorkerLocation,
-    Home::WorkerNavigator,
     Home::WritableStream,
     Home::WritableStreamDefaultController,
     Home::WritableStreamDefaultWriter,
@@ -1484,11 +1474,7 @@ pub enum T {
     MediaTrackConstraintSet,
     MediaTrackConstraints,
     MediaTrackSupportedConstraints,
-    MemoryAttribution,
-    MemoryAttributionContainer,
-    MemoryBreakdownEntry,
     MemoryInfo,
-    MemoryMeasurement,
     MessageEventInit,
     MessagePort,
     MimeType,
@@ -1627,7 +1613,6 @@ pub enum T {
     PromiseOfMIDIAccess,
     PromiseOfMediaKeySystemAccess,
     PromiseOfMediaStream,
-    PromiseOfMemoryMeasurement,
     PromiseOfNavigationHistoryEntry,
     PromiseOfNotificationPermission,
     PromiseOfPermissionState,
@@ -1795,8 +1780,6 @@ pub enum T {
     SequenceOfMediaKeySystemConfiguration,
     SequenceOfMediaKeySystemMediaCapability,
     SequenceOfMediaTrackConstraintSet,
-    SequenceOfMemoryAttribution,
-    SequenceOfMemoryBreakdownEntry,
     SequenceOfMessagePort,
     SequenceOfMutationRecord,
     SequenceOfNavigationHistoryEntry,
@@ -1900,7 +1883,6 @@ pub enum T {
     TrustedHTMLOrTrustedScriptOrTrustedScriptURLOrDOMString,
     TrustedScript,
     TrustedScriptURL,
-    TrustedScriptURLOrUSVString,
     TrustedTypePolicyFactory,
     UADataValues,
     UALowEntropyJSON,
@@ -1961,11 +1943,6 @@ pub enum T {
     WindowProxyOrMessagePortOrServiceWorker,
     WindowProxyOrMessagePortOrServiceWorkerOrNull,
     WindowProxyOrNull,
-    WorkerGlobalScope,
-    WorkerLocation,
-    WorkerNavigator,
-    WorkerOptions,
-    WorkerType,
     WritableStream,
     WritableStreamDefaultWriter,
     XMLDocument,
@@ -2499,11 +2476,7 @@ pub static TYPES: &[Type] = &[
     Fields(&MEDIA_TRACK_CONSTRAINT_SET),
     Fields(&MEDIA_TRACK_CONSTRAINTS),
     Fields(&MEDIA_TRACK_SUPPORTED_CONSTRAINTS),
-    Fields(&MEMORY_ATTRIBUTION),
-    Fields(&MEMORY_ATTRIBUTION_CONTAINER),
-    Fields(&MEMORY_BREAKDOWN_ENTRY),
     Is(Home::MemoryInfo),
-    Fields(&MEMORY_MEASUREMENT),
     Fields(&MESSAGE_EVENT_INIT),
     Is(Home::MessagePort),
     Is(Home::MimeType),
@@ -2642,7 +2615,6 @@ pub static TYPES: &[Type] = &[
     Promise(T::MIDIAccess as _),
     Promise(T::MediaKeySystemAccess as _),
     Promise(T::MediaStream as _),
-    Promise(T::MemoryMeasurement as _),
     Promise(T::NavigationHistoryEntry as _),
     Promise(T::NotificationPermission as _),
     Promise(T::PermissionState as _),
@@ -2810,8 +2782,6 @@ pub static TYPES: &[Type] = &[
     Sequence(T::MediaKeySystemConfiguration as _),
     Sequence(T::MediaKeySystemMediaCapability as _),
     Sequence(T::MediaTrackConstraintSet as _),
-    Sequence(T::MemoryAttribution as _),
-    Sequence(T::MemoryBreakdownEntry as _),
     Sequence(T::MessagePort as _),
     Sequence(T::MutationRecord as _),
     Sequence(T::NavigationHistoryEntry as _),
@@ -2915,7 +2885,6 @@ pub static TYPES: &[Type] = &[
     Union(&[T::TrustedHTML as _, T::TrustedScript as _, T::TrustedScriptURL as _, T::DOMString as _]),
     Unbuilt("TrustedScript"),
     Unbuilt("TrustedScriptURL"),
-    Union(&[T::TrustedScriptURL as _, T::USVString as _]),
     Unbuilt("TrustedTypePolicyFactory"),
     Fields(&UADATA_VALUES),
     Fields(&UALOW_ENTROPY_JSON),
@@ -2976,11 +2945,6 @@ pub static TYPES: &[Type] = &[
     Union(&[T::WindowProxy as _, T::MessagePort as _, T::ServiceWorker as _]),
     Nullable(T::WindowProxyOrMessagePortOrServiceWorker as _),
     Nullable(T::WindowProxy as _),
-    Is(Home::WorkerGlobalScope),
-    Is(Home::WorkerLocation),
-    Is(Home::WorkerNavigator),
-    Fields(&WORKER_OPTIONS),
-    Enumeration("WorkerType", &["classic", "module"]),
     Is(Home::WritableStream),
     Is(Home::WritableStreamDefaultWriter),
     Is(Home::XMLDocument),
@@ -3691,24 +3655,6 @@ static MEDIA_TRACK_SUPPORTED_CONSTRAINTS: Dictionary = Dictionary { name: "Media
     ("width", T::Boolean as _, Default(Literal::Boolean(true))),
     ("zoom", T::Boolean as _, Default(Literal::Boolean(true))),
 ] };
-static MEMORY_ATTRIBUTION: Dictionary = Dictionary { name: "MemoryAttribution", parent: None, members: &[
-    ("container", T::MemoryAttributionContainer as _, Optional),
-    ("scope", T::DOMString as _, Optional),
-    ("url", T::USVString as _, Optional),
-] };
-static MEMORY_ATTRIBUTION_CONTAINER: Dictionary = Dictionary { name: "MemoryAttributionContainer", parent: None, members: &[
-    ("id", T::DOMString as _, Optional),
-    ("src", T::USVString as _, Optional),
-] };
-static MEMORY_BREAKDOWN_ENTRY: Dictionary = Dictionary { name: "MemoryBreakdownEntry", parent: None, members: &[
-    ("attribution", T::SequenceOfMemoryAttribution as _, Optional),
-    ("bytes", T::UnsignedLongLong as _, Optional),
-    ("types", T::SequenceOfDOMString as _, Optional),
-] };
-static MEMORY_MEASUREMENT: Dictionary = Dictionary { name: "MemoryMeasurement", parent: None, members: &[
-    ("breakdown", T::SequenceOfMemoryBreakdownEntry as _, Optional),
-    ("bytes", T::UnsignedLongLong as _, Optional),
-] };
 static MESSAGE_EVENT_INIT: Dictionary = Dictionary { name: "MessageEventInit", parent: Some(&EVENT_INIT), members: &[
     ("data", T::Any as _, Default(Literal::Null)),
     ("lastEventId", T::DOMString as _, Default(Literal::Text(""))),
@@ -4233,15 +4179,10 @@ static WHEEL_EVENT_INIT: Dictionary = Dictionary { name: "WheelEventInit", paren
 static WINDOW_POST_MESSAGE_OPTIONS: Dictionary = Dictionary { name: "WindowPostMessageOptions", parent: Some(&STRUCTURED_SERIALIZE_OPTIONS), members: &[
     ("targetOrigin", T::USVString as _, Default(Literal::Text("/"))),
 ] };
-static WORKER_OPTIONS: Dictionary = Dictionary { name: "WorkerOptions", parent: None, members: &[
-    ("credentials", T::RequestCredentials as _, Default(Literal::Text("same-origin"))),
-    ("name", T::DOMString as _, Default(Literal::Text(""))),
-    ("type", T::WorkerType as _, Default(Literal::Text("classic"))),
-] };
 
 pub static INTERFACES: &[Interface] = &[
 Interface {
-    name: "AbortController", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "AbortController", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4251,7 +4192,7 @@ Interface {
     ],
 },
 Interface {
-    name: "EventTarget", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "EventTarget", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4263,7 +4204,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AbortSignal", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "AbortSignal", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4278,7 +4219,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AbstractRange", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AbstractRange", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4289,7 +4230,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioNode", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioNode", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4305,7 +4246,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AnalyserNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AnalyserNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::AnalyserOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4322,7 +4263,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Animation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Animation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::AnimationEffectOrNull as _, Default(Literal::Null)), (T::AnimationTimelineOrNull as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4353,7 +4294,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AnimationEffect", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AnimationEffect", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4364,7 +4305,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Event", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Event", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::EventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[("NONE", 0.0), ("CAPTURING_PHASE", 1.0), ("AT_TARGET", 2.0), ("BUBBLING_PHASE", 3.0)],
     special: Special { ..Special::NONE },
@@ -4390,7 +4331,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AnimationEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AnimationEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::AnimationEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4402,7 +4343,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AnimationPlaybackEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AnimationPlaybackEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::AnimationPlaybackEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4412,7 +4353,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AnimationTimeline", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AnimationTimeline", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4422,7 +4363,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Node", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Node", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("ELEMENT_NODE", 1.0), ("ATTRIBUTE_NODE", 2.0), ("TEXT_NODE", 3.0), ("CDATA_SECTION_NODE", 4.0), ("ENTITY_REFERENCE_NODE", 5.0), ("ENTITY_NODE", 6.0), ("PROCESSING_INSTRUCTION_NODE", 7.0), ("COMMENT_NODE", 8.0), ("DOCUMENT_NODE", 9.0), ("DOCUMENT_TYPE_NODE", 10.0), ("DOCUMENT_FRAGMENT_NODE", 11.0), ("NOTATION_NODE", 12.0), ("DOCUMENT_POSITION_DISCONNECTED", 1.0), ("DOCUMENT_POSITION_PRECEDING", 2.0), ("DOCUMENT_POSITION_FOLLOWING", 4.0), ("DOCUMENT_POSITION_CONTAINS", 8.0), ("DOCUMENT_POSITION_CONTAINED_BY", 16.0), ("DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32.0)],
     special: Special { ..Special::NONE },
@@ -4459,7 +4400,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Attr", parent: Some(Home::Node), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Attr", parent: Some(Home::Node), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4474,7 +4415,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioBuffer", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioBuffer", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::AudioBufferOptions as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4489,7 +4430,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioScheduledSourceNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioScheduledSourceNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4500,7 +4441,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioBufferSourceNode", parent: Some(Home::AudioScheduledSourceNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioBufferSourceNode", parent: Some(Home::AudioScheduledSourceNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::AudioBufferSourceOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4515,7 +4456,7 @@ Interface {
     ],
 },
 Interface {
-    name: "BaseAudioContext", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "BaseAudioContext", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4550,7 +4491,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioContext", parent: Some(Home::BaseAudioContext), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioContext", parent: Some(Home::BaseAudioContext), is_callback: false, is_nameless: false,
     constructors: &[&[(T::AudioContextOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4572,7 +4513,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioDestinationNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioDestinationNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4581,7 +4522,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioListener", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioListener", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4600,7 +4541,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioParam", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioParam", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4620,7 +4561,7 @@ Interface {
     ],
 },
 Interface {
-    name: "AudioProcessingEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "AudioProcessingEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::AudioProcessingEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4631,7 +4572,7 @@ Interface {
     ],
 },
 Interface {
-    name: "BarProp", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "BarProp", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4640,7 +4581,7 @@ Interface {
     ],
 },
 Interface {
-    name: "BatteryManager", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "BatteryManager", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4656,7 +4597,7 @@ Interface {
     ],
 },
 Interface {
-    name: "BeforeUnloadEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "BeforeUnloadEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4665,7 +4606,7 @@ Interface {
     ],
 },
 Interface {
-    name: "BiquadFilterNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "BiquadFilterNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::BiquadFilterOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4679,7 +4620,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Blob", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Blob", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::SequenceOfInt8ArrayOrInt16ArrayOrInt32ArrayOrUint8ArrayOrUint16ArrayOr3c8fc434 as _, Optional), (T::BlobPropertyBag as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4695,7 +4636,7 @@ Interface {
     ],
 },
 Interface {
-    name: "BroadcastChannel", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "BroadcastChannel", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4708,7 +4649,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ByteLengthQueuingStrategy", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ByteLengthQueuingStrategy", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::QueuingStrategyInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4718,7 +4659,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CanvasGradient", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CanvasGradient", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4727,7 +4668,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CanvasPattern", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CanvasPattern", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4736,7 +4677,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CanvasRenderingContext2D", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CanvasRenderingContext2D", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4817,7 +4758,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CharacterData", parent: Some(Home::Node), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CharacterData", parent: Some(Home::Node), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4838,7 +4779,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Text", parent: Some(Home::CharacterData), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Text", parent: Some(Home::CharacterData), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Default(Literal::Text("")))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4849,7 +4790,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CDATASection", parent: Some(Home::Text), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CDATASection", parent: Some(Home::Text), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4857,7 +4798,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Cache", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Cache", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4872,7 +4813,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CaretPosition", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CaretPosition", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4883,7 +4824,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CacheStorage", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CacheStorage", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4896,7 +4837,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ChannelMergerNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ChannelMergerNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::ChannelMergerOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4904,7 +4845,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ChannelSplitterNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ChannelSplitterNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::ChannelSplitterOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4912,7 +4853,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ChapterInformation", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ChapterInformation", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4923,7 +4864,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ClipboardEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ClipboardEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::ClipboardEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4932,7 +4873,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CloseEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CloseEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::CloseEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4943,7 +4884,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CloseWatcher", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CloseWatcher", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::CloseWatcherOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4956,7 +4897,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CommandEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CommandEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::CommandEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4966,7 +4907,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Comment", parent: Some(Home::CharacterData), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Comment", parent: Some(Home::CharacterData), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Default(Literal::Text("")))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4974,7 +4915,7 @@ Interface {
     ],
 },
 Interface {
-    name: "UIEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "UIEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::UIEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4987,7 +4928,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CompositionEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CompositionEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::CompositionEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -4997,7 +4938,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ConstantSourceNode", parent: Some(Home::AudioScheduledSourceNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ConstantSourceNode", parent: Some(Home::AudioScheduledSourceNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::ConstantSourceOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5006,7 +4947,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ConvolverNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ConvolverNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::ConvolverOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5016,7 +4957,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CookieChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CookieChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::CookieChangeEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5026,7 +4967,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CookieStore", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 9, is_global: false,
+    name: "CookieStore", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5035,11 +4976,11 @@ Interface {
         Member { name: "getAll", flags: 0, what: Operation(&[Signature { takes: &[(T::USVString as _, Required)], gives: T::PromiseOfSequenceOfCookieListItem as _ }, Signature { takes: &[(T::CookieStoreGetOptions as _, Default(Literal::Empty))], gives: T::PromiseOfSequenceOfCookieListItem as _ }]) },
         Member { name: "set", flags: 0, what: Operation(&[Signature { takes: &[(T::USVString as _, Required), (T::USVString as _, Required)], gives: T::PromiseOfUndefined as _ }, Signature { takes: &[(T::CookieInit as _, Required)], gives: T::PromiseOfUndefined as _ }]) },
         Member { name: "delete", flags: 0, what: Operation(&[Signature { takes: &[(T::USVString as _, Required)], gives: T::PromiseOfUndefined as _ }, Signature { takes: &[(T::CookieStoreDeleteOptions as _, Required)], gives: T::PromiseOfUndefined as _ }]) },
-        Member { name: "onchange", flags: flag::hidden(8), what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
+        Member { name: "onchange", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
     ],
 },
 Interface {
-    name: "CountQueuingStrategy", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CountQueuingStrategy", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::QueuingStrategyInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5049,7 +4990,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Crypto", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Crypto", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5060,7 +5001,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CryptoKey", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CryptoKey", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5072,7 +5013,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSAnimation", parent: Some(Home::Animation), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSAnimation", parent: Some(Home::Animation), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5081,7 +5022,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSRule", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSRule", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("KEYFRAMES_RULE", 7.0), ("KEYFRAME_RULE", 8.0), ("SUPPORTS_RULE", 12.0), ("COUNTER_STYLE_RULE", 11.0), ("FONT_FEATURE_VALUES_RULE", 14.0), ("STYLE_RULE", 1.0), ("CHARSET_RULE", 2.0), ("IMPORT_RULE", 3.0), ("MEDIA_RULE", 4.0), ("FONT_FACE_RULE", 5.0), ("PAGE_RULE", 6.0), ("MARGIN_RULE", 9.0), ("NAMESPACE_RULE", 10.0)],
     special: Special { ..Special::NONE },
@@ -5093,7 +5034,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSGroupingRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSGroupingRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5104,7 +5045,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSConditionRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSConditionRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5113,7 +5054,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSContainerRule", parent: Some(Home::CSSConditionRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSContainerRule", parent: Some(Home::CSSConditionRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5124,7 +5065,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSCounterStyleRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSCounterStyleRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5143,7 +5084,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSFontFaceRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSFontFaceRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5152,7 +5093,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSFontFeatureValuesRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSFontFeatureValuesRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5167,7 +5108,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSFontPaletteValuesRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSFontPaletteValuesRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5179,7 +5120,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSFunctionDeclarations", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSFunctionDeclarations", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5188,7 +5129,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSFunctionRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSFunctionRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5199,7 +5140,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSImportRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSImportRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5212,7 +5153,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSKeyframeRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSKeyframeRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5222,7 +5163,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSKeyframesRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSKeyframesRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -5236,7 +5177,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSLayerBlockRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSLayerBlockRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5245,7 +5186,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSLayerStatementRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSLayerStatementRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5254,7 +5195,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSMarginRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSMarginRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5264,7 +5205,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSMediaRule", parent: Some(Home::CSSConditionRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSMediaRule", parent: Some(Home::CSSConditionRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5273,7 +5214,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSNamespaceRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSNamespaceRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5283,7 +5224,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSNestedDeclarations", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSNestedDeclarations", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5292,7 +5233,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSPageRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSPageRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5302,7 +5243,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSPositionTryRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSPositionTryRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5312,7 +5253,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSPropertyRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSPropertyRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5324,7 +5265,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSRuleList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSRuleList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -5334,7 +5275,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSScopeRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSScopeRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5344,7 +5285,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSStartingStyleRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSStartingStyleRule", parent: Some(Home::CSSGroupingRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5352,7 +5293,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSStyleDeclaration", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSStyleDeclaration", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -5369,7 +5310,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSStyleRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSStyleRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5383,7 +5324,7 @@ Interface {
     ],
 },
 Interface {
-    name: "StyleSheet", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "StyleSheet", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5398,7 +5339,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSStyleSheet", parent: Some(Home::StyleSheet), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSStyleSheet", parent: Some(Home::StyleSheet), is_callback: false, is_nameless: false,
     constructors: &[&[(T::CSSStyleSheetInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5415,7 +5356,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSSupportsRule", parent: Some(Home::CSSConditionRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSSupportsRule", parent: Some(Home::CSSConditionRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5423,7 +5364,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSTransition", parent: Some(Home::Animation), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSTransition", parent: Some(Home::Animation), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5432,7 +5373,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CSSViewTransitionRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CSSViewTransitionRule", parent: Some(Home::CSSRule), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5442,7 +5383,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CustomElementRegistry", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "CustomElementRegistry", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5456,7 +5397,7 @@ Interface {
     ],
 },
 Interface {
-    name: "CustomEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "CustomEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::CustomEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5466,7 +5407,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DataTransfer", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DataTransfer", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5483,7 +5424,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DataTransferItem", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DataTransferItem", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5497,7 +5438,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DataTransferItemList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DataTransferItemList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -5509,60 +5450,7 @@ Interface {
     ],
 },
 Interface {
-    name: "WorkerGlobalScope", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 14, is_global: false,
-    constructors: &[], factory: None,
-    constants: &[],
-    special: Special { ..Special::NONE },
-    members: &[
-        Member { name: "self", flags: 0, what: Attribute(&[(T::WorkerGlobalScope as _, Required)], Never, None) },
-        Member { name: "location", flags: 0, what: Attribute(&[(T::WorkerLocation as _, Required)], Never, None) },
-        Member { name: "navigator", flags: 0, what: Attribute(&[(T::WorkerNavigator as _, Required)], Never, None) },
-        Member { name: "importScripts", flags: 0, what: Operation(&[Signature { takes: &[(T::TrustedScriptURLOrUSVString as _, Rest)], gives: T::Undefined as _ }]) },
-        Member { name: "onerror", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "onlanguagechange", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "onrejectionhandled", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "onunhandledrejection", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "fonts", flags: 0, what: Attribute(&[(T::FontFaceSet as _, Required)], Never, None) },
-        Member { name: "indexedDB", flags: flag::SAME_OBJECT, what: Attribute(&[(T::IDBFactory as _, Required)], Never, None) },
-        Member { name: "fetch", flags: flag::NEW_OBJECT, what: Operation(&[Signature { takes: &[(T::RequestOrUSVString as _, Required), (T::RequestInit as _, Default(Literal::Empty))], gives: T::PromiseOfResponse as _ }]) },
-        Member { name: "performance", flags: 0, what: Attribute(&[(T::Performance as _, Required)], Replaces, None) },
-        Member { name: "origin", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Replaces, None) },
-        Member { name: "isSecureContext", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
-        Member { name: "crossOriginIsolated", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
-        Member { name: "reportError", flags: 0, what: Operation(&[Signature { takes: &[(T::Any as _, Required)], gives: T::Undefined as _ }]) },
-        Member { name: "btoa", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::DOMString as _ }]) },
-        Member { name: "atob", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::ByteString as _ }]) },
-        Member { name: "setTimeout", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMStringOrCallbackOrTrustedScript as _, Required), (T::Long as _, Default(Literal::Number(0.0))), (T::Any as _, Rest)], gives: T::Long as _ }]) },
-        Member { name: "clearTimeout", flags: 0, what: Operation(&[Signature { takes: &[(T::Long as _, Default(Literal::Number(0.0)))], gives: T::Undefined as _ }]) },
-        Member { name: "setInterval", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMStringOrCallbackOrTrustedScript as _, Required), (T::Long as _, Default(Literal::Number(0.0))), (T::Any as _, Rest)], gives: T::Long as _ }]) },
-        Member { name: "clearInterval", flags: 0, what: Operation(&[Signature { takes: &[(T::Long as _, Default(Literal::Number(0.0)))], gives: T::Undefined as _ }]) },
-        Member { name: "queueMicrotask", flags: 0, what: Operation(&[Signature { takes: &[(T::Callback as _, Required)], gives: T::Undefined as _ }]) },
-        Member { name: "createImageBitmap", flags: 0, what: Operation(&[Signature { takes: &[(T::HTMLImageElementOrSVGImageElementOrHTMLVideoElementOrHTMLCan0c8830ca as _, Required), (T::ImageBitmapOptions as _, Default(Literal::Empty))], gives: T::PromiseOfImageBitmap as _ }, Signature { takes: &[(T::HTMLImageElementOrSVGImageElementOrHTMLVideoElementOrHTMLCan0c8830ca as _, Required), (T::Long as _, Required), (T::Long as _, Required), (T::Long as _, Required), (T::Long as _, Required), (T::ImageBitmapOptions as _, Default(Literal::Empty))], gives: T::PromiseOfImageBitmap as _ }]) },
-        Member { name: "structuredClone", flags: 0, what: Operation(&[Signature { takes: &[(T::Any as _, Required), (T::StructuredSerializeOptions as _, Default(Literal::Empty))], gives: T::Any as _ }]) },
-        Member { name: "scheduler", flags: 0, what: Attribute(&[(T::Scheduler as _, Required)], Replaces, None) },
-        Member { name: "caches", flags: flag::SAME_OBJECT | flag::SECURE, what: Attribute(&[(T::CacheStorage as _, Required)], Never, None) },
-        Member { name: "trustedTypes", flags: 0, what: Attribute(&[(T::TrustedTypePolicyFactory as _, Required)], Never, None) },
-        Member { name: "crypto", flags: flag::SAME_OBJECT, what: Attribute(&[(T::Crypto as _, Required)], Never, None) },
-    ],
-},
-Interface {
-    name: "DedicatedWorkerGlobalScope", parent: Some(Home::WorkerGlobalScope), is_callback: false, is_nameless: false, exposed: 2, is_global: true,
-    constructors: &[], factory: None,
-    constants: &[],
-    special: Special { ..Special::NONE },
-    members: &[
-        Member { name: "name", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Replaces, None) },
-        Member { name: "postMessage", flags: 0, what: Operation(&[Signature { takes: &[(T::Any as _, Required), (T::SequenceOfObject as _, Required)], gives: T::Undefined as _ }, Signature { takes: &[(T::Any as _, Required), (T::StructuredSerializeOptions as _, Default(Literal::Empty))], gives: T::Undefined as _ }]) },
-        Member { name: "close", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
-        Member { name: "onrtctransform", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "requestAnimationFrame", flags: 0, what: Operation(&[Signature { takes: &[(T::Callback as _, Required)], gives: T::UnsignedLong as _ }]) },
-        Member { name: "cancelAnimationFrame", flags: 0, what: Operation(&[Signature { takes: &[(T::UnsignedLong as _, Required)], gives: T::Undefined as _ }]) },
-        Member { name: "onmessage", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "onmessageerror", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-    ],
-},
-Interface {
-    name: "DelayNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DelayNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::DelayOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5571,7 +5459,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DeprecatedStorageQuota", parent: None, is_callback: false, is_nameless: true, exposed: 1, is_global: false,
+    name: "DeprecatedStorageQuota", parent: None, is_callback: false, is_nameless: true,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5581,7 +5469,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DeviceMotionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DeviceMotionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::DeviceMotionEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5594,7 +5482,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DeviceMotionEventAcceleration", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DeviceMotionEventAcceleration", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5605,7 +5493,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DeviceMotionEventRotationRate", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DeviceMotionEventRotationRate", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5616,7 +5504,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DeviceOrientationEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DeviceOrientationEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::DeviceOrientationEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5629,7 +5517,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Document", parent: Some(Home::Node), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Document", parent: Some(Home::Node), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { named_getter: true, ..Special::NONE },
@@ -5869,7 +5757,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DocumentFragment", parent: Some(Home::Node), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DocumentFragment", parent: Some(Home::Node), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5888,7 +5776,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DocumentTimeline", parent: Some(Home::AnimationTimeline), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DocumentTimeline", parent: Some(Home::AnimationTimeline), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DocumentTimelineOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5896,7 +5784,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DocumentType", parent: Some(Home::Node), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DocumentType", parent: Some(Home::Node), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5911,7 +5799,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMException", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMException", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Default(Literal::Text(""))), (T::DOMString as _, Default(Literal::Text("Error")))]], factory: None,
     constants: &[("INDEX_SIZE_ERR", 1.0), ("DOMSTRING_SIZE_ERR", 2.0), ("HIERARCHY_REQUEST_ERR", 3.0), ("WRONG_DOCUMENT_ERR", 4.0), ("INVALID_CHARACTER_ERR", 5.0), ("NO_DATA_ALLOWED_ERR", 6.0), ("NO_MODIFICATION_ALLOWED_ERR", 7.0), ("NOT_FOUND_ERR", 8.0), ("NOT_SUPPORTED_ERR", 9.0), ("INUSE_ATTRIBUTE_ERR", 10.0), ("INVALID_STATE_ERR", 11.0), ("SYNTAX_ERR", 12.0), ("INVALID_MODIFICATION_ERR", 13.0), ("NAMESPACE_ERR", 14.0), ("INVALID_ACCESS_ERR", 15.0), ("VALIDATION_ERR", 16.0), ("TYPE_MISMATCH_ERR", 17.0), ("SECURITY_ERR", 18.0), ("NETWORK_ERR", 19.0), ("ABORT_ERR", 20.0), ("URL_MISMATCH_ERR", 21.0), ("QUOTA_EXCEEDED_ERR", 22.0), ("TIMEOUT_ERR", 23.0), ("INVALID_NODE_TYPE_ERR", 24.0), ("DATA_CLONE_ERR", 25.0)],
     special: Special { ..Special::NONE },
@@ -5922,7 +5810,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMImplementation", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DOMImplementation", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -5934,7 +5822,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMMatrixReadOnly", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMMatrixReadOnly", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMStringOrSequenceOfUnrestrictedDouble as _, Optional)]], factory: None,
     constants: &[],
     special: Special { stringifier: Some(""), ..Special::NONE },
@@ -5986,7 +5874,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMMatrix", parent: Some(Home::DOMMatrixReadOnly), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMMatrix", parent: Some(Home::DOMMatrixReadOnly), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMStringOrSequenceOfUnrestrictedDouble as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6027,11 +5915,11 @@ Interface {
         Member { name: "skewXSelf", flags: 0, what: Operation(&[Signature { takes: &[(T::UnrestrictedDouble as _, Default(Literal::Number(0.0)))], gives: T::DOMMatrix as _ }]) },
         Member { name: "skewYSelf", flags: 0, what: Operation(&[Signature { takes: &[(T::UnrestrictedDouble as _, Default(Literal::Number(0.0)))], gives: T::DOMMatrix as _ }]) },
         Member { name: "invertSelf", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::DOMMatrix as _ }]) },
-        Member { name: "setMatrixValue", flags: flag::hidden(14), what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::DOMMatrix as _ }]) },
+        Member { name: "setMatrixValue", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::DOMMatrix as _ }]) },
     ],
 },
 Interface {
-    name: "DOMParser", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DOMParser", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6040,7 +5928,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMPointReadOnly", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMPointReadOnly", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(1.0)))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6055,7 +5943,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMPoint", parent: Some(Home::DOMPointReadOnly), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMPoint", parent: Some(Home::DOMPointReadOnly), is_callback: false, is_nameless: false,
     constructors: &[&[(T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(1.0)))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6068,7 +5956,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMRectReadOnly", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMRectReadOnly", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0)))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6086,7 +5974,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMRect", parent: Some(Home::DOMRectReadOnly), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMRect", parent: Some(Home::DOMRectReadOnly), is_callback: false, is_nameless: false,
     constructors: &[&[(T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0))), (T::UnrestrictedDouble as _, Default(Literal::Number(0.0)))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6099,7 +5987,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMRectList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DOMRectList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -6109,7 +5997,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMStringMap", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DOMStringMap", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { named_getter: true, named_setter: true, named_deleter: true, overrides: true, ..Special::NONE },
@@ -6117,7 +6005,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMStringList", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "DOMStringList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -6128,7 +6016,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DOMTokenList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DOMTokenList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, stringifier: Some("value"), iterable: Some(&[T::DOMString as _]), ..Special::NONE },
@@ -6145,7 +6033,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MouseEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MouseEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::MouseEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6178,7 +6066,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DragEvent", parent: Some(Home::MouseEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DragEvent", parent: Some(Home::MouseEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::DragEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6187,7 +6075,7 @@ Interface {
     ],
 },
 Interface {
-    name: "DynamicsCompressorNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "DynamicsCompressorNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::DynamicsCompressorOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6201,7 +6089,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Element", parent: Some(Home::Node), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Element", parent: Some(Home::Node), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6351,7 +6239,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ErrorEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ErrorEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::ErrorEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6364,7 +6252,7 @@ Interface {
     ],
 },
 Interface {
-    name: "EventSource", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "EventSource", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::USVString as _, Required), (T::EventSourceInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[("CONNECTING", 0.0), ("OPEN", 1.0), ("CLOSED", 2.0)],
     special: Special { ..Special::NONE },
@@ -6379,7 +6267,7 @@ Interface {
     ],
 },
 Interface {
-    name: "External", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "External", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6389,7 +6277,7 @@ Interface {
     ],
 },
 Interface {
-    name: "File", parent: Some(Home::Blob), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "File", parent: Some(Home::Blob), is_callback: false, is_nameless: false,
     constructors: &[&[(T::SequenceOfInt8ArrayOrInt16ArrayOrInt32ArrayOrUint8ArrayOrUint16ArrayOr3c8fc434 as _, Required), (T::USVString as _, Required), (T::FilePropertyBag as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6401,7 +6289,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FileList", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "FileList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -6411,7 +6299,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FileReader", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "FileReader", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[("EMPTY", 0.0), ("LOADING", 1.0), ("DONE", 2.0)],
     special: Special { ..Special::NONE },
@@ -6433,7 +6321,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FocusEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "FocusEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::FocusEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6442,7 +6330,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FontFace", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "FontFace", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::DOMStringOrInt8ArrayOrInt16ArrayOrInt32ArrayOrUint8ArrayOrUi46e3ec5a as _, Required), (T::FontFaceDescriptors as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6467,7 +6355,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FontFaceSet", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "FontFaceSet", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { iterable: Some(&[T::FontFace as _, T::FontFace as _]), is_set: true, ..Special::NONE },
@@ -6487,7 +6375,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FontFaceSetLoadEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "FontFaceSetLoadEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::FontFaceSetLoadEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6496,7 +6384,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FormData", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "FormData", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::HTMLFormElement as _, Optional), (T::HTMLElementOrNull as _, Default(Literal::Null))]], factory: None,
     constants: &[],
     special: Special { iterable: Some(&[T::USVString as _, T::FileOrUSVString as _]), ..Special::NONE },
@@ -6510,7 +6398,7 @@ Interface {
     ],
 },
 Interface {
-    name: "FormDataEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "FormDataEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::FormDataEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6519,7 +6407,7 @@ Interface {
     ],
 },
 Interface {
-    name: "GainNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "GainNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::GainOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6528,7 +6416,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HashChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HashChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::HashChangeEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6538,7 +6426,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Headers", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Headers", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::SequenceOfSequenceOfByteStringOrRecordOfByteStringToByteString as _, Optional)]], factory: None,
     constants: &[],
     special: Special { iterable: Some(&[T::ByteString as _, T::ByteString as _]), ..Special::NONE },
@@ -6552,7 +6440,7 @@ Interface {
     ],
 },
 Interface {
-    name: "History", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "History", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6568,7 +6456,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLElement", parent: Some(Home::Element), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLElement", parent: Some(Home::Element), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6713,7 +6601,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLAnchorElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLAnchorElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { stringifier: Some("href"), ..Special::NONE },
@@ -6746,7 +6634,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLAreaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLAreaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { stringifier: Some("href"), ..Special::NONE },
@@ -6775,7 +6663,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLMediaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLMediaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("NETWORK_EMPTY", 0.0), ("NETWORK_IDLE", 1.0), ("NETWORK_LOADING", 2.0), ("NETWORK_NO_SOURCE", 3.0), ("HAVE_NOTHING", 0.0), ("HAVE_METADATA", 1.0), ("HAVE_CURRENT_DATA", 2.0), ("HAVE_FUTURE_DATA", 3.0), ("HAVE_ENOUGH_DATA", 4.0)],
     special: Special { ..Special::NONE },
@@ -6824,7 +6712,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLAudioElement", parent: Some(Home::HTMLMediaElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLAudioElement", parent: Some(Home::HTMLMediaElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: Some(("Audio", &[(T::DOMString as _, Optional)])),
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6832,7 +6720,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLBRElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLBRElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6841,7 +6729,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLBaseElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLBaseElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6851,7 +6739,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLBodyElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLBodyElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6883,7 +6771,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLButtonElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLButtonElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6912,7 +6800,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLCanvasElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLCanvasElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6927,7 +6815,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6936,7 +6824,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDataElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDataElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6945,7 +6833,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDataListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDataListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6954,7 +6842,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDetailsElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDetailsElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6964,7 +6852,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDialogElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDialogElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6979,7 +6867,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDirectoryElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDirectoryElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6988,7 +6876,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDivElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDivElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -6997,7 +6885,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLEmbedElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLEmbedElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7012,7 +6900,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLFieldSetElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLFieldSetElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7031,7 +6919,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLFontElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLFontElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7042,7 +6930,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLFormElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLFormElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, overrides: true, names_hidden: true, ..Special::NONE },
@@ -7068,7 +6956,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLFrameElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLFrameElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7086,7 +6974,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLFrameSetElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLFrameSetElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7114,7 +7002,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLGeolocationElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLGeolocationElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7134,7 +7022,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLHRElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLHRElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7147,7 +7035,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLHeadElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLHeadElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7155,7 +7043,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLHeadingElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLHeadingElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7164,7 +7052,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLHtmlElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLHtmlElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7173,7 +7061,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLIFrameElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLIFrameElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7203,7 +7091,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLImageElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLImageElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: Some(("Image", &[(T::UnsignedLong as _, Optional), (T::UnsignedLong as _, Optional)])),
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7238,7 +7126,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLInputElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLInputElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7304,7 +7192,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLLIElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLLIElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7314,7 +7202,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLLabelElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLLabelElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7325,7 +7213,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLLegendElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLLegendElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7335,7 +7223,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLLinkElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLLinkElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7363,7 +7251,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLMapElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLMapElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7373,7 +7261,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLMarqueeElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLMarqueeElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7394,7 +7282,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLMenuElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLMenuElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7403,7 +7291,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLMetaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLMetaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7416,7 +7304,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLMeterElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLMeterElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7431,7 +7319,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLModElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLModElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7441,7 +7329,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLOListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLOListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7453,7 +7341,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLObjectElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLObjectElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7487,7 +7375,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLOptGroupElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLOptGroupElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7497,7 +7385,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLOptionElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLOptionElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: Some(("Option", &[(T::DOMString as _, Default(Literal::Text(""))), (T::DOMString as _, Optional), (T::Boolean as _, Default(Literal::Boolean(false))), (T::Boolean as _, Default(Literal::Boolean(false)))])),
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7513,7 +7401,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLOutputElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLOutputElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7534,7 +7422,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLParagraphElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLParagraphElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7543,7 +7431,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLParamElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLParamElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7555,7 +7443,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLPictureElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLPictureElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7563,7 +7451,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLPreElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLPreElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7572,7 +7460,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLProgressElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLProgressElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7584,7 +7472,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLQuoteElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLQuoteElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7593,7 +7481,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLScriptElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLScriptElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7616,7 +7504,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLSelectElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLSelectElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, indexed_setter: true, ..Special::NONE },
@@ -7649,7 +7537,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLSelectedContentElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLSelectedContentElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7657,7 +7545,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLSlotElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLSlotElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7669,7 +7557,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLSourceElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLSourceElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7684,7 +7572,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLSpanElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLSpanElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7692,7 +7580,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLStyleElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLStyleElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7705,7 +7593,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTableCaptionElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTableCaptionElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7714,7 +7602,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTableCellElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTableCellElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7737,7 +7625,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTableColElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTableColElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7751,7 +7639,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTableElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTableElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7782,7 +7670,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTableRowElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTableRowElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7800,7 +7688,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTableSectionElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTableSectionElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7815,7 +7703,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTemplateElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTemplateElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7830,7 +7718,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTextAreaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTextAreaElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7868,7 +7756,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTimeElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTimeElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7877,7 +7765,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTitleElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTitleElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7886,7 +7774,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLTrackElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLTrackElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[("NONE", 0.0), ("LOADING", 1.0), ("LOADED", 2.0), ("ERROR", 3.0)],
     special: Special { ..Special::NONE },
@@ -7901,7 +7789,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLUListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLUListElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7911,7 +7799,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLUnknownElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLUnknownElement", parent: Some(Home::HTMLElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7919,7 +7807,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLVideoElement", parent: Some(Home::HTMLMediaElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLVideoElement", parent: Some(Home::HTMLMediaElement), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7940,7 +7828,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLAllCollection", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLAllCollection", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, names_hidden: true, ..Special::NONE },
@@ -7951,7 +7839,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLCollection", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLCollection", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, names_hidden: true, ..Special::NONE },
@@ -7962,7 +7850,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLDocument", parent: Some(Home::Document), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLDocument", parent: Some(Home::Document), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -7970,7 +7858,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLFormControlsCollection", parent: Some(Home::HTMLCollection), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLFormControlsCollection", parent: Some(Home::HTMLCollection), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { named_getter: true, ..Special::NONE },
@@ -7979,7 +7867,7 @@ Interface {
     ],
 },
 Interface {
-    name: "HTMLOptionsCollection", parent: Some(Home::HTMLCollection), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "HTMLOptionsCollection", parent: Some(Home::HTMLCollection), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_setter: true, ..Special::NONE },
@@ -7991,7 +7879,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBCursor", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBCursor", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8009,7 +7897,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBCursorWithValue", parent: Some(Home::IDBCursor), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBCursorWithValue", parent: Some(Home::IDBCursor), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8018,7 +7906,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBDatabase", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBDatabase", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8037,7 +7925,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBFactory", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBFactory", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8049,7 +7937,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBIndex", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBIndex", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8070,7 +7958,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBKeyRange", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBKeyRange", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8087,7 +7975,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBObjectStore", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBObjectStore", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8115,7 +8003,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBRequest", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBRequest", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8130,7 +8018,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBOpenDBRequest", parent: Some(Home::IDBRequest), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBOpenDBRequest", parent: Some(Home::IDBRequest), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8140,7 +8028,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBRecord", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBRecord", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8151,7 +8039,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBTransaction", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBTransaction", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8170,7 +8058,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IDBVersionChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "IDBVersionChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::IDBVersionChangeEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8182,7 +8070,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IdleDeadline", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "IdleDeadline", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8192,7 +8080,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IIRFilterNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "IIRFilterNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::IIRFilterOptions as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8201,7 +8089,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ImageData", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ImageData", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::UnsignedLong as _, Required), (T::UnsignedLong as _, Required), (T::ImageDataSettings as _, Default(Literal::Empty))], &[(T::Uint8ClampedArrayOrFloat16Array as _, Required), (T::UnsignedLong as _, Required), (T::UnsignedLong as _, Optional), (T::ImageDataSettings as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8214,7 +8102,7 @@ Interface {
     ],
 },
 Interface {
-    name: "InputEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "InputEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::InputEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8227,7 +8115,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IntersectionObserver", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "IntersectionObserver", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Callback as _, Required), (T::IntersectionObserverInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8245,7 +8133,7 @@ Interface {
     ],
 },
 Interface {
-    name: "IntersectionObserverEntry", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "IntersectionObserverEntry", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::IntersectionObserverEntryInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8261,7 +8149,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Keyboard", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Keyboard", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8272,7 +8160,7 @@ Interface {
     ],
 },
 Interface {
-    name: "KeyboardEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "KeyboardEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::KeyboardEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[("DOM_KEY_LOCATION_STANDARD", 0.0), ("DOM_KEY_LOCATION_LEFT", 1.0), ("DOM_KEY_LOCATION_RIGHT", 2.0), ("DOM_KEY_LOCATION_NUMPAD", 3.0)],
     special: Special { ..Special::NONE },
@@ -8293,7 +8181,7 @@ Interface {
     ],
 },
 Interface {
-    name: "KeyboardLayoutMap", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "KeyboardLayoutMap", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { iterable: Some(&[T::DOMString as _, T::DOMString as _]), ..Special::NONE },
@@ -8304,7 +8192,7 @@ Interface {
     ],
 },
 Interface {
-    name: "KeyframeEffect", parent: Some(Home::AnimationEffect), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "KeyframeEffect", parent: Some(Home::AnimationEffect), is_callback: false, is_nameless: false,
     constructors: &[&[(T::ElementOrNull as _, Required), (T::ObjectOrNull as _, Required), (T::UnrestrictedDoubleOrKeyframeEffectOptions as _, Default(Literal::Empty))], &[(T::KeyframeEffect as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8317,7 +8205,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Location", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Location", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { stringifier: Some("href"), ..Special::NONE },
@@ -8338,7 +8226,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Lock", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Lock", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8348,7 +8236,7 @@ Interface {
     ],
 },
 Interface {
-    name: "LockManager", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "LockManager", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8358,7 +8246,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MathMLElement", parent: Some(Home::Element), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MathMLElement", parent: Some(Home::Element), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8472,7 +8360,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MediaDevices", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MediaDevices", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8486,7 +8374,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MediaMetadata", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MediaMetadata", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::MediaMetadataInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8499,7 +8387,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MediaSession", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MediaSession", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8513,7 +8401,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MediaError", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MediaError", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("MEDIA_ERR_ABORTED", 1.0), ("MEDIA_ERR_NETWORK", 2.0), ("MEDIA_ERR_DECODE", 3.0), ("MEDIA_ERR_SRC_NOT_SUPPORTED", 4.0)],
     special: Special { ..Special::NONE },
@@ -8523,7 +8411,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MediaQueryList", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MediaQueryList", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8536,7 +8424,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MediaQueryListEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MediaQueryListEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::MediaQueryListEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8546,7 +8434,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MemoryInfo", parent: None, is_callback: false, is_nameless: true, exposed: 1, is_global: false,
+    name: "MemoryInfo", parent: None, is_callback: false, is_nameless: true,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8557,7 +8445,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MessageChannel", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "MessageChannel", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8567,7 +8455,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MessageEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "MessageEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::MessageEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8581,7 +8469,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MessagePort", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "MessagePort", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8594,7 +8482,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MimeType", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MimeType", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8606,7 +8494,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MimeTypeArray", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MimeTypeArray", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, names_hidden: true, ..Special::NONE },
@@ -8617,7 +8505,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MutationObserver", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MutationObserver", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Callback as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8628,7 +8516,7 @@ Interface {
     ],
 },
 Interface {
-    name: "MutationRecord", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "MutationRecord", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8645,7 +8533,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NamedNodeMap", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NamedNodeMap", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, names_hidden: true, ..Special::NONE },
@@ -8661,7 +8549,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigateEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigateEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::NavigateEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8682,7 +8570,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Navigation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Navigation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8706,7 +8594,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigationActivation", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigationActivation", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8717,7 +8605,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigationCurrentEntryChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigationCurrentEntryChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::NavigationCurrentEntryChangeEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8727,7 +8615,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigationDestination", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigationDestination", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8741,7 +8629,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigationHistoryEntry", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigationHistoryEntry", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8756,7 +8644,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigationPrecommitController", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigationPrecommitController", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8766,7 +8654,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigationTransition", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NavigationTransition", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8779,7 +8667,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Navigator", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Navigator", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8853,7 +8741,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NavigatorUAData", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "NavigatorUAData", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8866,7 +8754,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NetworkInformation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "NetworkInformation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8879,7 +8767,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NodeFilter", parent: None, is_callback: true, is_nameless: false, exposed: 1, is_global: false,
+    name: "NodeFilter", parent: None, is_callback: true, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("FILTER_ACCEPT", 1.0), ("FILTER_REJECT", 2.0), ("FILTER_SKIP", 3.0), ("SHOW_ALL", 4294967295.0), ("SHOW_ELEMENT", 1.0), ("SHOW_ATTRIBUTE", 2.0), ("SHOW_TEXT", 4.0), ("SHOW_CDATA_SECTION", 8.0), ("SHOW_ENTITY_REFERENCE", 16.0), ("SHOW_ENTITY", 32.0), ("SHOW_PROCESSING_INSTRUCTION", 64.0), ("SHOW_COMMENT", 128.0), ("SHOW_DOCUMENT", 256.0), ("SHOW_DOCUMENT_TYPE", 512.0), ("SHOW_DOCUMENT_FRAGMENT", 1024.0), ("SHOW_NOTATION", 2048.0)],
     special: Special { ..Special::NONE },
@@ -8887,7 +8775,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NodeIterator", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NodeIterator", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8903,7 +8791,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NodeList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NodeList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, iterable: Some(&[T::Node as _]), ..Special::NONE },
@@ -8913,7 +8801,7 @@ Interface {
     ],
 },
 Interface {
-    name: "NodeRange", parent: Some(Home::AbstractRange), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "NodeRange", parent: Some(Home::AbstractRange), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8923,13 +8811,13 @@ Interface {
     ],
 },
 Interface {
-    name: "Notification", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Notification", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::NotificationOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
     members: &[
         Member { name: "permission", flags: flag::STATIC, what: Attribute(&[(T::NotificationPermission as _, Required)], Never, None) },
-        Member { name: "requestPermission", flags: flag::STATIC | flag::hidden(14), what: Operation(&[Signature { takes: &[(T::Callback as _, Optional)], gives: T::PromiseOfNotificationPermission as _ }]) },
+        Member { name: "requestPermission", flags: flag::STATIC, what: Operation(&[Signature { takes: &[(T::Callback as _, Optional)], gives: T::PromiseOfNotificationPermission as _ }]) },
         Member { name: "maxActions", flags: flag::STATIC, what: Attribute(&[(T::UnsignedLong as _, Required)], Never, None) },
         Member { name: "onclick", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
         Member { name: "onshow", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
@@ -8954,7 +8842,7 @@ Interface {
     ],
 },
 Interface {
-    name: "OfflineAudioCompletionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "OfflineAudioCompletionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::OfflineAudioCompletionEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8963,7 +8851,7 @@ Interface {
     ],
 },
 Interface {
-    name: "OfflineAudioContext", parent: Some(Home::BaseAudioContext), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "OfflineAudioContext", parent: Some(Home::BaseAudioContext), is_callback: false, is_nameless: false,
     constructors: &[&[(T::OfflineAudioContextOptions as _, Required)], &[(T::UnsignedLong as _, Required), (T::UnsignedLong as _, Required), (T::Float as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8977,7 +8865,7 @@ Interface {
     ],
 },
 Interface {
-    name: "OscillatorNode", parent: Some(Home::AudioScheduledSourceNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "OscillatorNode", parent: Some(Home::AudioScheduledSourceNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::OscillatorOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8989,7 +8877,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PageTransitionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PageTransitionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::PageTransitionEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -8998,7 +8886,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PannerNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PannerNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::PannerOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9022,7 +8910,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Path2D", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Path2D", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Path2DOrDOMString as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9041,19 +8929,18 @@ Interface {
     ],
 },
 Interface {
-    name: "Performance", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Performance", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
     members: &[
-        Member { name: "eventCounts", flags: flag::SAME_OBJECT | flag::hidden(14), what: Attribute(&[(T::EventCounts as _, Required)], Never, None) },
-        Member { name: "interactionCount", flags: flag::hidden(14), what: Attribute(&[(T::UnsignedLongLong as _, Required)], Never, None) },
+        Member { name: "eventCounts", flags: flag::SAME_OBJECT, what: Attribute(&[(T::EventCounts as _, Required)], Never, None) },
+        Member { name: "interactionCount", flags: 0, what: Attribute(&[(T::UnsignedLongLong as _, Required)], Never, None) },
         Member { name: "now", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Double as _ }]) },
         Member { name: "timeOrigin", flags: 0, what: Attribute(&[(T::Double as _, Required)], Never, None) },
         Member { name: "toJSON", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Object as _ }]) },
-        Member { name: "timing", flags: flag::SAME_OBJECT | flag::hidden(14), what: Attribute(&[(T::PerformanceTiming as _, Required)], Never, None) },
-        Member { name: "navigation", flags: flag::SAME_OBJECT | flag::hidden(14), what: Attribute(&[(T::PerformanceNavigation as _, Required)], Never, None) },
-        Member { name: "measureUserAgentSpecificMemory", flags: flag::hidden(3), what: Operation(&[Signature { takes: &[], gives: T::PromiseOfMemoryMeasurement as _ }]) },
+        Member { name: "timing", flags: flag::SAME_OBJECT, what: Attribute(&[(T::PerformanceTiming as _, Required)], Never, None) },
+        Member { name: "navigation", flags: flag::SAME_OBJECT, what: Attribute(&[(T::PerformanceNavigation as _, Required)], Never, None) },
         Member { name: "getEntries", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::SequenceOfPerformanceEntry as _ }]) },
         Member { name: "getEntriesByType", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::SequenceOfPerformanceEntry as _ }]) },
         Member { name: "getEntriesByName", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required), (T::DOMString as _, Optional)], gives: T::SequenceOfPerformanceEntry as _ }]) },
@@ -9064,11 +8951,11 @@ Interface {
         Member { name: "clearMarks", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Optional)], gives: T::Undefined as _ }]) },
         Member { name: "measure", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required), (T::DOMStringOrPerformanceMeasureOptions as _, Default(Literal::Empty)), (T::DOMString as _, Optional)], gives: T::PerformanceMeasure as _ }]) },
         Member { name: "clearMeasures", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Optional)], gives: T::Undefined as _ }]) },
-        Member { name: "memory", flags: flag::SAME_OBJECT | flag::hidden(14), what: Attribute(&[(T::MemoryInfo as _, Required)], Never, None) },
+        Member { name: "memory", flags: flag::SAME_OBJECT, what: Attribute(&[(T::MemoryInfo as _, Required)], Never, None) },
     ],
 },
 Interface {
-    name: "PerformanceEntry", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PerformanceEntry", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9082,7 +8969,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PerformanceMark", parent: Some(Home::PerformanceEntry), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PerformanceMark", parent: Some(Home::PerformanceEntry), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::PerformanceMarkOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9091,7 +8978,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PerformanceMeasure", parent: Some(Home::PerformanceEntry), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PerformanceMeasure", parent: Some(Home::PerformanceEntry), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9100,7 +8987,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PerformanceNavigation", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PerformanceNavigation", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("TYPE_NAVIGATE", 0.0), ("TYPE_RELOAD", 1.0), ("TYPE_BACK_FORWARD", 2.0), ("TYPE_RESERVED", 255.0)],
     special: Special { ..Special::NONE },
@@ -9111,7 +8998,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PerformanceObserver", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PerformanceObserver", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Callback as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9123,7 +9010,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PerformanceObserverEntryList", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PerformanceObserverEntryList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9134,7 +9021,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PerformanceTiming", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PerformanceTiming", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9164,7 +9051,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PeriodicWave", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PeriodicWave", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::PeriodicWaveOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9172,7 +9059,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Permissions", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Permissions", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9181,7 +9068,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PermissionsPolicy", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PermissionsPolicy", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9193,7 +9080,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PermissionStatus", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PermissionStatus", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9204,7 +9091,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Plugin", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Plugin", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, names_hidden: true, ..Special::NONE },
@@ -9218,7 +9105,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PluginArray", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PluginArray", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, named_getter: true, names_hidden: true, ..Special::NONE },
@@ -9230,7 +9117,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PointerEvent", parent: Some(Home::MouseEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PointerEvent", parent: Some(Home::MouseEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::PointerEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9253,7 +9140,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PopStateEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "PopStateEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::PopStateEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9263,7 +9150,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ProcessingInstruction", parent: Some(Home::CharacterData), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ProcessingInstruction", parent: Some(Home::CharacterData), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::DOMString as _, Default(Literal::Text("")))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9280,7 +9167,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ProgressEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ProgressEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::ProgressEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9291,7 +9178,7 @@ Interface {
     ],
 },
 Interface {
-    name: "PromiseRejectionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "PromiseRejectionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::PromiseRejectionEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9301,7 +9188,7 @@ Interface {
     ],
 },
 Interface {
-    name: "RadioNodeList", parent: Some(Home::NodeList), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "RadioNodeList", parent: Some(Home::NodeList), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9310,7 +9197,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Range", parent: Some(Home::NodeRange), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Range", parent: Some(Home::NodeRange), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[("START_TO_START", 0.0), ("START_TO_END", 1.0), ("END_TO_END", 2.0), ("END_TO_START", 3.0)],
     special: Special { stringifier: Some(""), ..Special::NONE },
@@ -9342,7 +9229,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ReadableByteStreamController", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ReadableByteStreamController", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9355,7 +9242,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ReadableStream", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ReadableStream", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Any as _, Optional), (T::Any as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9370,7 +9257,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ReadableStreamBYOBReader", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ReadableStreamBYOBReader", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::ReadableStream as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9382,7 +9269,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ReadableStreamBYOBRequest", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ReadableStreamBYOBRequest", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9393,7 +9280,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ReadableStreamDefaultController", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ReadableStreamDefaultController", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9405,7 +9292,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ReadableStreamDefaultReader", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "ReadableStreamDefaultReader", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::ReadableStream as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9417,7 +9304,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Request", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Request", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::RequestOrUSVString as _, Required), (T::RequestInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9452,7 +9339,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ResizeObserver", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ResizeObserver", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Callback as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9463,7 +9350,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ResizeObserverEntry", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ResizeObserverEntry", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9476,7 +9363,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ResizeObserverSize", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ResizeObserverSize", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9486,7 +9373,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Response", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Response", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::ReadableStreamOrBlobOrInt8ArrayOrInt16ArrayOrInt32ArrayOrUin85fc3ba0OrNull as _, Default(Literal::Null)), (T::ResponseInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9514,7 +9401,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Scheduler", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "Scheduler", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9524,7 +9411,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Screen", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Screen", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9543,7 +9430,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ScreenOrientation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ScreenOrientation", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9556,7 +9443,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ScriptProcessorNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ScriptProcessorNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9566,7 +9453,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SecurityPolicyViolationEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "SecurityPolicyViolationEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::SecurityPolicyViolationEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9586,7 +9473,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Selection", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Selection", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { stringifier: Some(""), ..Special::NONE },
@@ -9622,7 +9509,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ShadowRoot", parent: Some(Home::DocumentFragment), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ShadowRoot", parent: Some(Home::DocumentFragment), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9651,7 +9538,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SpeechSynthesis", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SpeechSynthesis", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9668,7 +9555,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SpeechSynthesisEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SpeechSynthesisEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::SpeechSynthesisEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9681,7 +9568,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SpeechSynthesisErrorEvent", parent: Some(Home::SpeechSynthesisEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SpeechSynthesisErrorEvent", parent: Some(Home::SpeechSynthesisEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::SpeechSynthesisErrorEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9690,7 +9577,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SpeechSynthesisUtterance", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SpeechSynthesisUtterance", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9711,7 +9598,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SpeechSynthesisVoice", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SpeechSynthesisVoice", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9724,7 +9611,7 @@ Interface {
     ],
 },
 Interface {
-    name: "StaticRange", parent: Some(Home::NodeRange), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "StaticRange", parent: Some(Home::NodeRange), is_callback: false, is_nameless: false,
     constructors: &[&[(T::StaticRangeInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9732,7 +9619,7 @@ Interface {
     ],
 },
 Interface {
-    name: "StereoPannerNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "StereoPannerNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::StereoPannerOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9741,7 +9628,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Storage", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Storage", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { named_getter: true, named_setter: true, named_deleter: true, ..Special::NONE },
@@ -9755,7 +9642,7 @@ Interface {
     ],
 },
 Interface {
-    name: "StorageEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "StorageEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::StorageEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9769,19 +9656,19 @@ Interface {
     ],
 },
 Interface {
-    name: "StorageManager", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "StorageManager", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
     members: &[
         Member { name: "getDirectory", flags: flag::SECURE, what: Operation(&[Signature { takes: &[], gives: T::PromiseOfFileSystemDirectoryHandle as _ }]) },
         Member { name: "persisted", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::PromiseOfBoolean as _ }]) },
-        Member { name: "persist", flags: flag::hidden(14), what: Operation(&[Signature { takes: &[], gives: T::PromiseOfBoolean as _ }]) },
+        Member { name: "persist", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::PromiseOfBoolean as _ }]) },
         Member { name: "estimate", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::PromiseOfStorageEstimate as _ }]) },
     ],
 },
 Interface {
-    name: "StyleMedia", parent: None, is_callback: false, is_nameless: true, exposed: 1, is_global: false,
+    name: "StyleMedia", parent: None, is_callback: false, is_nameless: true,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9791,7 +9678,7 @@ Interface {
     ],
 },
 Interface {
-    name: "StyleSheetList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "StyleSheetList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -9801,7 +9688,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SubmitEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SubmitEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::SubmitEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9810,7 +9697,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SubtleCrypto", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "SubtleCrypto", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9837,7 +9724,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGElement", parent: Some(Home::Element), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGElement", parent: Some(Home::Element), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9954,7 +9841,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGGraphicsElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGGraphicsElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9970,7 +9857,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -9987,7 +9874,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAngle", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAngle", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_ANGLETYPE_UNKNOWN", 0.0), ("SVG_ANGLETYPE_UNSPECIFIED", 1.0), ("SVG_ANGLETYPE_DEG", 2.0), ("SVG_ANGLETYPE_RAD", 3.0), ("SVG_ANGLETYPE_GRAD", 4.0)],
     special: Special { ..Special::NONE },
@@ -10001,7 +9888,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimationElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimationElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10022,7 +9909,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimateElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimateElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10030,7 +9917,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimateMotionElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimateMotionElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10038,7 +9925,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimateTransformElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimateTransformElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10046,7 +9933,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedAngle", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedAngle", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10056,7 +9943,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedBoolean", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedBoolean", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10066,7 +9953,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedEnumeration", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedEnumeration", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10076,7 +9963,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedInteger", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedInteger", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10086,7 +9973,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedLength", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedLength", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10096,7 +9983,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedLengthList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedLengthList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10106,7 +9993,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedNumber", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedNumber", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10116,7 +10003,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedNumberList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedNumberList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10126,7 +10013,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedPreserveAspectRatio", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedPreserveAspectRatio", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10136,7 +10023,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedRect", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedRect", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10146,7 +10033,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedString", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedString", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10156,7 +10043,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGAnimatedTransformList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGAnimatedTransformList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10166,7 +10053,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGGeometryElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGGeometryElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10179,7 +10066,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGCircleElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGCircleElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10190,7 +10077,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGClipPathElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGClipPathElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10200,7 +10087,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGComponentTransferFunctionElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGComponentTransferFunctionElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_FECOMPONENTTRANSFER_TYPE_UNKNOWN", 0.0), ("SVG_FECOMPONENTTRANSFER_TYPE_IDENTITY", 1.0), ("SVG_FECOMPONENTTRANSFER_TYPE_TABLE", 2.0), ("SVG_FECOMPONENTTRANSFER_TYPE_DISCRETE", 3.0), ("SVG_FECOMPONENTTRANSFER_TYPE_LINEAR", 4.0), ("SVG_FECOMPONENTTRANSFER_TYPE_GAMMA", 5.0)],
     special: Special { ..Special::NONE },
@@ -10215,7 +10102,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGDefsElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGDefsElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10223,7 +10110,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGDescElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGDescElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10231,7 +10118,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGEllipseElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGEllipseElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10243,7 +10130,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEBlendElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEBlendElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_FEBLEND_MODE_UNKNOWN", 0.0), ("SVG_FEBLEND_MODE_NORMAL", 1.0), ("SVG_FEBLEND_MODE_MULTIPLY", 2.0), ("SVG_FEBLEND_MODE_SCREEN", 3.0), ("SVG_FEBLEND_MODE_DARKEN", 4.0), ("SVG_FEBLEND_MODE_LIGHTEN", 5.0), ("SVG_FEBLEND_MODE_OVERLAY", 6.0), ("SVG_FEBLEND_MODE_COLOR_DODGE", 7.0), ("SVG_FEBLEND_MODE_COLOR_BURN", 8.0), ("SVG_FEBLEND_MODE_HARD_LIGHT", 9.0), ("SVG_FEBLEND_MODE_SOFT_LIGHT", 10.0), ("SVG_FEBLEND_MODE_DIFFERENCE", 11.0), ("SVG_FEBLEND_MODE_EXCLUSION", 12.0), ("SVG_FEBLEND_MODE_HUE", 13.0), ("SVG_FEBLEND_MODE_SATURATION", 14.0), ("SVG_FEBLEND_MODE_COLOR", 15.0), ("SVG_FEBLEND_MODE_LUMINOSITY", 16.0)],
     special: Special { ..Special::NONE },
@@ -10259,7 +10146,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEColorMatrixElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEColorMatrixElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_FECOLORMATRIX_TYPE_UNKNOWN", 0.0), ("SVG_FECOLORMATRIX_TYPE_MATRIX", 1.0), ("SVG_FECOLORMATRIX_TYPE_SATURATE", 2.0), ("SVG_FECOLORMATRIX_TYPE_HUEROTATE", 3.0), ("SVG_FECOLORMATRIX_TYPE_LUMINANCETOALPHA", 4.0)],
     special: Special { ..Special::NONE },
@@ -10275,7 +10162,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEComponentTransferElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEComponentTransferElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10289,7 +10176,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFECompositeElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFECompositeElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_FECOMPOSITE_OPERATOR_UNKNOWN", 0.0), ("SVG_FECOMPOSITE_OPERATOR_OVER", 1.0), ("SVG_FECOMPOSITE_OPERATOR_IN", 2.0), ("SVG_FECOMPOSITE_OPERATOR_OUT", 3.0), ("SVG_FECOMPOSITE_OPERATOR_ATOP", 4.0), ("SVG_FECOMPOSITE_OPERATOR_XOR", 5.0), ("SVG_FECOMPOSITE_OPERATOR_ARITHMETIC", 6.0)],
     special: Special { ..Special::NONE },
@@ -10309,7 +10196,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEConvolveMatrixElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEConvolveMatrixElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_EDGEMODE_UNKNOWN", 0.0), ("SVG_EDGEMODE_DUPLICATE", 1.0), ("SVG_EDGEMODE_WRAP", 2.0), ("SVG_EDGEMODE_NONE", 3.0)],
     special: Special { ..Special::NONE },
@@ -10334,7 +10221,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEDiffuseLightingElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEDiffuseLightingElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10352,7 +10239,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEDisplacementMapElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEDisplacementMapElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_CHANNEL_UNKNOWN", 0.0), ("SVG_CHANNEL_R", 1.0), ("SVG_CHANNEL_G", 2.0), ("SVG_CHANNEL_B", 3.0), ("SVG_CHANNEL_A", 4.0)],
     special: Special { ..Special::NONE },
@@ -10370,7 +10257,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEDistantLightElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEDistantLightElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10380,7 +10267,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEDropShadowElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEDropShadowElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10399,7 +10286,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEFloodElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEFloodElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10412,7 +10299,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEFuncAElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEFuncAElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10420,7 +10307,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEFuncBElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEFuncBElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10428,7 +10315,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEFuncGElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEFuncGElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10436,7 +10323,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEFuncRElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEFuncRElement", parent: Some(Home::SVGComponentTransferFunctionElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10444,7 +10331,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEGaussianBlurElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEGaussianBlurElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10461,7 +10348,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEImageElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEImageElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10476,7 +10363,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEMergeElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEMergeElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10489,7 +10376,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEMergeNodeElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEMergeNodeElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10498,7 +10385,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEMorphologyElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEMorphologyElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_MORPHOLOGY_OPERATOR_UNKNOWN", 0.0), ("SVG_MORPHOLOGY_OPERATOR_ERODE", 1.0), ("SVG_MORPHOLOGY_OPERATOR_DILATE", 2.0)],
     special: Special { ..Special::NONE },
@@ -10515,7 +10402,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEOffsetElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEOffsetElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10531,7 +10418,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFEPointLightElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFEPointLightElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10542,7 +10429,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFESpecularLightingElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFESpecularLightingElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10561,7 +10448,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFESpotLightElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFESpotLightElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10577,7 +10464,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFETileElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFETileElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10591,7 +10478,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFETurbulenceElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFETurbulenceElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_TURBULENCE_TYPE_UNKNOWN", 0.0), ("SVG_TURBULENCE_TYPE_FRACTALNOISE", 1.0), ("SVG_TURBULENCE_TYPE_TURBULENCE", 2.0), ("SVG_STITCHTYPE_UNKNOWN", 0.0), ("SVG_STITCHTYPE_STITCH", 1.0), ("SVG_STITCHTYPE_NOSTITCH", 2.0)],
     special: Special { ..Special::NONE },
@@ -10610,7 +10497,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGFilterElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGFilterElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10625,7 +10512,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGForeignObjectElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGForeignObjectElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10637,7 +10524,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGGElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGGElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10645,7 +10532,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGGradientElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGGradientElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_SPREADMETHOD_UNKNOWN", 0.0), ("SVG_SPREADMETHOD_PAD", 1.0), ("SVG_SPREADMETHOD_REFLECT", 2.0), ("SVG_SPREADMETHOD_REPEAT", 3.0)],
     special: Special { ..Special::NONE },
@@ -10657,7 +10544,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGImageElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGImageElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10672,7 +10559,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGLength", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGLength", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_LENGTHTYPE_UNKNOWN", 0.0), ("SVG_LENGTHTYPE_NUMBER", 1.0), ("SVG_LENGTHTYPE_PERCENTAGE", 2.0), ("SVG_LENGTHTYPE_EMS", 3.0), ("SVG_LENGTHTYPE_EXS", 4.0), ("SVG_LENGTHTYPE_PX", 5.0), ("SVG_LENGTHTYPE_CM", 6.0), ("SVG_LENGTHTYPE_MM", 7.0), ("SVG_LENGTHTYPE_IN", 8.0), ("SVG_LENGTHTYPE_PT", 9.0), ("SVG_LENGTHTYPE_PC", 10.0)],
     special: Special { ..Special::NONE },
@@ -10686,7 +10573,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGLengthList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGLengthList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, indexed_setter: true, ..Special::NONE },
@@ -10703,7 +10590,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGLineElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGLineElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10715,7 +10602,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGLinearGradientElement", parent: Some(Home::SVGGradientElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGLinearGradientElement", parent: Some(Home::SVGGradientElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10727,7 +10614,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGMPathElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGMPathElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10736,7 +10623,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGMarkerElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGMarkerElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_MARKERUNITS_UNKNOWN", 0.0), ("SVG_MARKERUNITS_USERSPACEONUSE", 1.0), ("SVG_MARKERUNITS_STROKEWIDTH", 2.0), ("SVG_MARKER_ORIENT_UNKNOWN", 0.0), ("SVG_MARKER_ORIENT_AUTO", 1.0), ("SVG_MARKER_ORIENT_ANGLE", 2.0)],
     special: Special { ..Special::NONE },
@@ -10755,7 +10642,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGMaskElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGMaskElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10771,7 +10658,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGMatrix", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGMatrix", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10796,7 +10683,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGMetadataElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGMetadataElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10804,7 +10691,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGNumber", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGNumber", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10813,7 +10700,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGNumberList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGNumberList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, indexed_setter: true, ..Special::NONE },
@@ -10830,7 +10717,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPathElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPathElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10838,7 +10725,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPatternElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPatternElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10858,7 +10745,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPoint", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPoint", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10869,7 +10756,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPointList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPointList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, indexed_setter: true, ..Special::NONE },
@@ -10886,7 +10773,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPolygonElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPolygonElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10896,7 +10783,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPolylineElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPolylineElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10906,7 +10793,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGPreserveAspectRatio", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGPreserveAspectRatio", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_PRESERVEASPECTRATIO_UNKNOWN", 0.0), ("SVG_PRESERVEASPECTRATIO_NONE", 1.0), ("SVG_PRESERVEASPECTRATIO_XMINYMIN", 2.0), ("SVG_PRESERVEASPECTRATIO_XMIDYMIN", 3.0), ("SVG_PRESERVEASPECTRATIO_XMAXYMIN", 4.0), ("SVG_PRESERVEASPECTRATIO_XMINYMID", 5.0), ("SVG_PRESERVEASPECTRATIO_XMIDYMID", 6.0), ("SVG_PRESERVEASPECTRATIO_XMAXYMID", 7.0), ("SVG_PRESERVEASPECTRATIO_XMINYMAX", 8.0), ("SVG_PRESERVEASPECTRATIO_XMIDYMAX", 9.0), ("SVG_PRESERVEASPECTRATIO_XMAXYMAX", 10.0), ("SVG_MEETORSLICE_UNKNOWN", 0.0), ("SVG_MEETORSLICE_MEET", 1.0), ("SVG_MEETORSLICE_SLICE", 2.0)],
     special: Special { ..Special::NONE },
@@ -10916,7 +10803,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGRadialGradientElement", parent: Some(Home::SVGGradientElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGRadialGradientElement", parent: Some(Home::SVGGradientElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10930,7 +10817,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGRect", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGRect", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10942,7 +10829,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGRectElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGRectElement", parent: Some(Home::SVGGeometryElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10956,7 +10843,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGSVGElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGSVGElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -10995,7 +10882,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGScriptElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGScriptElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11005,7 +10892,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGSetElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGSetElement", parent: Some(Home::SVGAnimationElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11013,7 +10900,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGStopElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGStopElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11022,7 +10909,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGStringList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGStringList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, indexed_setter: true, ..Special::NONE },
@@ -11039,7 +10926,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGStyleElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGStyleElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11052,7 +10939,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGSwitchElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGSwitchElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11060,7 +10947,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGSymbolElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGSymbolElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11070,7 +10957,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTextContentElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTextContentElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("LENGTHADJUST_UNKNOWN", 0.0), ("LENGTHADJUST_SPACING", 1.0), ("LENGTHADJUST_SPACINGANDGLYPHS", 2.0)],
     special: Special { ..Special::NONE },
@@ -11089,7 +10976,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTextPositioningElement", parent: Some(Home::SVGTextContentElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTextPositioningElement", parent: Some(Home::SVGTextContentElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11102,7 +10989,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTSpanElement", parent: Some(Home::SVGTextPositioningElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTSpanElement", parent: Some(Home::SVGTextPositioningElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11110,7 +10997,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTextElement", parent: Some(Home::SVGTextPositioningElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTextElement", parent: Some(Home::SVGTextPositioningElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11118,7 +11005,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTextPathElement", parent: Some(Home::SVGTextContentElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTextPathElement", parent: Some(Home::SVGTextContentElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("TEXTPATH_METHODTYPE_UNKNOWN", 0.0), ("TEXTPATH_METHODTYPE_ALIGN", 1.0), ("TEXTPATH_METHODTYPE_STRETCH", 2.0), ("TEXTPATH_SPACINGTYPE_UNKNOWN", 0.0), ("TEXTPATH_SPACINGTYPE_AUTO", 1.0), ("TEXTPATH_SPACINGTYPE_EXACT", 2.0), ("TEXTPATH_SIDETYPE_UNKNOWN", 0.0), ("TEXTPATH_SIDETYPE_LEFT", 1.0), ("TEXTPATH_SIDETYPE_RIGHT", 2.0)],
     special: Special { ..Special::NONE },
@@ -11131,7 +11018,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTitleElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTitleElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11139,7 +11026,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTransform", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTransform", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_TRANSFORM_UNKNOWN", 0.0), ("SVG_TRANSFORM_MATRIX", 1.0), ("SVG_TRANSFORM_TRANSLATE", 2.0), ("SVG_TRANSFORM_SCALE", 3.0), ("SVG_TRANSFORM_ROTATE", 4.0), ("SVG_TRANSFORM_SKEWX", 5.0), ("SVG_TRANSFORM_SKEWY", 6.0)],
     special: Special { ..Special::NONE },
@@ -11156,7 +11043,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGTransformList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGTransformList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, indexed_setter: true, ..Special::NONE },
@@ -11175,7 +11062,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGUnitTypes", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGUnitTypes", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("SVG_UNIT_TYPE_UNKNOWN", 0.0), ("SVG_UNIT_TYPE_USERSPACEONUSE", 1.0), ("SVG_UNIT_TYPE_OBJECTBOUNDINGBOX", 2.0)],
     special: Special { ..Special::NONE },
@@ -11183,7 +11070,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGUseElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGUseElement", parent: Some(Home::SVGGraphicsElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11196,7 +11083,7 @@ Interface {
     ],
 },
 Interface {
-    name: "SVGViewElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "SVGViewElement", parent: Some(Home::SVGElement), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11206,7 +11093,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TaskController", parent: Some(Home::AbortController), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TaskController", parent: Some(Home::AbortController), is_callback: false, is_nameless: false,
     constructors: &[&[(T::TaskControllerInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11215,7 +11102,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TaskPriorityChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TaskPriorityChangeEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::TaskPriorityChangeEventInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11224,7 +11111,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TaskSignal", parent: Some(Home::AbortSignal), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TaskSignal", parent: Some(Home::AbortSignal), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11235,7 +11122,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TextDecoder", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TextDecoder", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Default(Literal::Text("utf-8"))), (T::TextDecoderOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11247,7 +11134,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TextDecoderStream", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TextDecoderStream", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Default(Literal::Text("utf-8"))), (T::TextDecoderOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11260,7 +11147,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TextEncoder", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TextEncoder", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11271,7 +11158,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TextEncoderStream", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TextEncoderStream", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11282,7 +11169,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TextEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "TextEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11292,7 +11179,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TextMetrics", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TextMetrics", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11310,7 +11197,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TimeRanges", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "TimeRanges", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11321,7 +11208,7 @@ Interface {
     ],
 },
 Interface {
-    name: "VideoPlaybackQuality", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "VideoPlaybackQuality", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11333,7 +11220,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ToggleEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ToggleEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::ToggleEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11344,7 +11231,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Touch", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "Touch", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::TouchInit as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11364,7 +11251,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TouchEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "TouchEvent", parent: Some(Home::UIEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::TouchEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11379,7 +11266,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TouchList", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "TouchList", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { indexed_getter: true, ..Special::NONE },
@@ -11389,7 +11276,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TransformStream", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TransformStream", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Any as _, Optional), (T::Any as _, Optional), (T::Any as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11399,7 +11286,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TransformStreamDefaultController", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "TransformStreamDefaultController", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11411,7 +11298,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TransitionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "TransitionEvent", parent: Some(Home::Event), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::TransitionEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11423,7 +11310,7 @@ Interface {
     ],
 },
 Interface {
-    name: "TreeWalker", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "TreeWalker", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11442,13 +11329,13 @@ Interface {
     ],
 },
 Interface {
-    name: "URL", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "URL", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::USVString as _, Required), (T::USVString as _, Optional)]], factory: None,
     constants: &[],
     special: Special { stringifier: Some("href"), ..Special::NONE },
     members: &[
-        Member { name: "createObjectURL", flags: flag::STATIC | flag::hidden(8), what: Operation(&[Signature { takes: &[(T::BlobOrMediaSource as _, Required)], gives: T::DOMString as _ }]) },
-        Member { name: "revokeObjectURL", flags: flag::STATIC | flag::hidden(8), what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Undefined as _ }]) },
+        Member { name: "createObjectURL", flags: flag::STATIC, what: Operation(&[Signature { takes: &[(T::BlobOrMediaSource as _, Required)], gives: T::DOMString as _ }]) },
+        Member { name: "revokeObjectURL", flags: flag::STATIC, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Undefined as _ }]) },
         Member { name: "parse", flags: flag::STATIC, what: Operation(&[Signature { takes: &[(T::USVString as _, Required), (T::USVString as _, Optional)], gives: T::URLOrNull as _ }]) },
         Member { name: "canParse", flags: flag::STATIC, what: Operation(&[Signature { takes: &[(T::USVString as _, Required), (T::USVString as _, Optional)], gives: T::Boolean as _ }]) },
         Member { name: "href", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Yes, None) },
@@ -11467,7 +11354,7 @@ Interface {
     ],
 },
 Interface {
-    name: "URLSearchParams", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "URLSearchParams", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::SequenceOfSequenceOfUSVStringOrRecordOfUSVStringToUSVStringOrUSVString as _, Default(Literal::Text("")))]], factory: None,
     constants: &[],
     special: Special { iterable: Some(&[T::USVString as _, T::USVString as _]), stringifier: Some(""), ..Special::NONE },
@@ -11483,7 +11370,7 @@ Interface {
     ],
 },
 Interface {
-    name: "UserActivation", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "UserActivation", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11493,7 +11380,7 @@ Interface {
     ],
 },
 Interface {
-    name: "ValidityState", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "ValidityState", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11512,7 +11399,7 @@ Interface {
     ],
 },
 Interface {
-    name: "VisualViewport", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "VisualViewport", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11530,7 +11417,7 @@ Interface {
     ],
 },
 Interface {
-    name: "WaveShaperNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "WaveShaperNode", parent: Some(Home::AudioNode), is_callback: false, is_nameless: false,
     constructors: &[&[(T::BaseAudioContext as _, Required), (T::WaveShaperOptions as _, Default(Literal::Empty))]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11540,7 +11427,7 @@ Interface {
     ],
 },
 Interface {
-    name: "WebSocket", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "WebSocket", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[(T::USVString as _, Required), (T::DOMStringOrSequenceOfDOMString as _, Default(Literal::Empty))]], factory: None,
     constants: &[("CONNECTING", 0.0), ("OPEN", 1.0), ("CLOSING", 2.0), ("CLOSED", 3.0)],
     special: Special { ..Special::NONE },
@@ -11560,7 +11447,7 @@ Interface {
     ],
 },
 Interface {
-    name: "WheelEvent", parent: Some(Home::MouseEvent), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "WheelEvent", parent: Some(Home::MouseEvent), is_callback: false, is_nameless: false,
     constructors: &[&[(T::DOMString as _, Required), (T::WheelEventInit as _, Default(Literal::Empty))]], factory: None,
     constants: &[("DOM_DELTA_PIXEL", 0.0), ("DOM_DELTA_LINE", 1.0), ("DOM_DELTA_PAGE", 2.0)],
     special: Special { ..Special::NONE },
@@ -11576,7 +11463,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Window", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 1, is_global: true,
+    name: "Window", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { named_getter: true, names_hidden: true, ..Special::NONE },
@@ -11810,67 +11697,7 @@ Interface {
     ],
 },
 Interface {
-    name: "Worker", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 7, is_global: false,
-    constructors: &[&[(T::TrustedScriptURLOrUSVString as _, Required), (T::WorkerOptions as _, Default(Literal::Empty))]], factory: None,
-    constants: &[],
-    special: Special { ..Special::NONE },
-    members: &[
-        Member { name: "terminate", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
-        Member { name: "postMessage", flags: 0, what: Operation(&[Signature { takes: &[(T::Any as _, Required), (T::SequenceOfObject as _, Required)], gives: T::Undefined as _ }, Signature { takes: &[(T::Any as _, Required), (T::StructuredSerializeOptions as _, Default(Literal::Empty))], gives: T::Undefined as _ }]) },
-        Member { name: "onerror", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-        Member { name: "onmessage", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
-    ],
-},
-Interface {
-    name: "WorkerLocation", parent: None, is_callback: false, is_nameless: false, exposed: 14, is_global: false,
-    constructors: &[], factory: None,
-    constants: &[],
-    special: Special { stringifier: Some("href"), ..Special::NONE },
-    members: &[
-        Member { name: "href", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "origin", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "protocol", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "host", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "hostname", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "port", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "pathname", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "search", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "hash", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-    ],
-},
-Interface {
-    name: "WorkerNavigator", parent: None, is_callback: false, is_nameless: false, exposed: 14, is_global: false,
-    constructors: &[], factory: None,
-    constants: &[],
-    special: Special { ..Special::NONE },
-    members: &[
-        Member { name: "mediaCapabilities", flags: flag::SAME_OBJECT, what: Attribute(&[(T::MediaCapabilities as _, Required)], Never, None) },
-        Member { name: "permissions", flags: flag::SAME_OBJECT, what: Attribute(&[(T::Permissions as _, Required)], Never, None) },
-        Member { name: "serial", flags: flag::SAME_OBJECT | flag::SECURE | flag::hidden(12), what: Attribute(&[(T::Serial as _, Required)], Never, None) },
-        Member { name: "hid", flags: flag::SAME_OBJECT | flag::SECURE | flag::hidden(4), what: Attribute(&[(T::HID as _, Required)], Never, None) },
-        Member { name: "usb", flags: flag::SAME_OBJECT | flag::SECURE, what: Attribute(&[(T::USB as _, Required)], Never, None) },
-        Member { name: "deviceMemory", flags: flag::SECURE, what: Attribute(&[(T::Double as _, Required)], Never, None) },
-        Member { name: "globalPrivacyControl", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
-        Member { name: "appCodeName", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "appName", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "appVersion", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "platform", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "product", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "userAgent", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "language", flags: 0, what: Attribute(&[(T::DOMString as _, Required)], Never, None) },
-        Member { name: "languages", flags: 0, what: Attribute(&[(T::FrozenOfDOMString as _, Required)], Never, None) },
-        Member { name: "onLine", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
-        Member { name: "hardwareConcurrency", flags: 0, what: Attribute(&[(T::UnsignedLongLong as _, Required)], Never, None) },
-        Member { name: "connection", flags: flag::SAME_OBJECT, what: Attribute(&[(T::NetworkInformation as _, Required)], Never, None) },
-        Member { name: "storage", flags: flag::SAME_OBJECT | flag::SECURE, what: Attribute(&[(T::StorageManager as _, Required)], Never, None) },
-        Member { name: "storageBuckets", flags: flag::SAME_OBJECT | flag::SECURE, what: Attribute(&[(T::StorageBucketManager as _, Required)], Never, None) },
-        Member { name: "userAgentData", flags: flag::SECURE, what: Attribute(&[(T::NavigatorUAData as _, Required)], Never, None) },
-        Member { name: "locks", flags: flag::SECURE, what: Attribute(&[(T::LockManager as _, Required)], Never, None) },
-        Member { name: "gpu", flags: flag::SAME_OBJECT | flag::SECURE, what: Attribute(&[(T::GPU as _, Required)], Never, None) },
-    ],
-},
-Interface {
-    name: "WritableStream", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "WritableStream", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::Any as _, Optional), (T::Any as _, Optional)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11882,7 +11709,7 @@ Interface {
     ],
 },
 Interface {
-    name: "WritableStreamDefaultController", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "WritableStreamDefaultController", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11892,7 +11719,7 @@ Interface {
     ],
 },
 Interface {
-    name: "WritableStreamDefaultWriter", parent: None, is_callback: false, is_nameless: false, exposed: 15, is_global: false,
+    name: "WritableStreamDefaultWriter", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[(T::WritableStream as _, Required)]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11907,7 +11734,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XMLDocument", parent: Some(Home::Document), is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "XMLDocument", parent: Some(Home::Document), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11915,7 +11742,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XMLHttpRequestEventTarget", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false, exposed: 7, is_global: false,
+    name: "XMLHttpRequestEventTarget", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11930,7 +11757,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XMLHttpRequest", parent: Some(Home::XMLHttpRequestEventTarget), is_callback: false, is_nameless: false, exposed: 7, is_global: false,
+    name: "XMLHttpRequest", parent: Some(Home::XMLHttpRequestEventTarget), is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[("UNSENT", 0.0), ("OPENED", 1.0), ("HEADERS_RECEIVED", 2.0), ("LOADING", 3.0), ("DONE", 4.0)],
     special: Special { ..Special::NONE },
@@ -11954,11 +11781,11 @@ Interface {
         Member { name: "responseType", flags: 0, what: Attribute(&[(T::XMLHttpRequestResponseType as _, Required)], Yes, None) },
         Member { name: "response", flags: 0, what: Attribute(&[(T::Any as _, Required)], Never, None) },
         Member { name: "responseText", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
-        Member { name: "responseXML", flags: flag::hidden(6), what: Attribute(&[(T::DocumentOrNull as _, Required)], Never, None) },
+        Member { name: "responseXML", flags: 0, what: Attribute(&[(T::DocumentOrNull as _, Required)], Never, None) },
     ],
 },
 Interface {
-    name: "XMLHttpRequestUpload", parent: Some(Home::XMLHttpRequestEventTarget), is_callback: false, is_nameless: false, exposed: 7, is_global: false,
+    name: "XMLHttpRequestUpload", parent: Some(Home::XMLHttpRequestEventTarget), is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11966,7 +11793,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XMLSerializer", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "XMLSerializer", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11975,7 +11802,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XPathEvaluator", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "XPathEvaluator", parent: None, is_callback: false, is_nameless: false,
     constructors: &[&[]], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11986,7 +11813,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XPathExpression", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "XPathExpression", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[],
     special: Special { ..Special::NONE },
@@ -11995,7 +11822,7 @@ Interface {
     ],
 },
 Interface {
-    name: "XPathResult", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    name: "XPathResult", parent: None, is_callback: false, is_nameless: false,
     constructors: &[], factory: None,
     constants: &[("ANY_TYPE", 0.0), ("NUMBER_TYPE", 1.0), ("STRING_TYPE", 2.0), ("BOOLEAN_TYPE", 3.0), ("UNORDERED_NODE_ITERATOR_TYPE", 4.0), ("ORDERED_NODE_ITERATOR_TYPE", 5.0), ("UNORDERED_NODE_SNAPSHOT_TYPE", 6.0), ("ORDERED_NODE_SNAPSHOT_TYPE", 7.0), ("ANY_UNORDERED_NODE_TYPE", 8.0), ("FIRST_ORDERED_NODE_TYPE", 9.0)],
     special: Special { ..Special::NONE },

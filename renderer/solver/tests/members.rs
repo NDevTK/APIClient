@@ -119,7 +119,6 @@ impl<'s> Calls<'s> {
                 | Rest::Leaves(_)
                 | Rest::Goes { .. }
                 | Rest::Fired(_)
-                | Rest::Turn(_)
                 | Rest::Missed(_) => {}
                 rest if before.is_some() => {
                     let why = format!("{rest:?}").chars().take(12).collect();
