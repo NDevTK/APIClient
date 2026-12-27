@@ -850,8 +850,15 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
             let message = format!("Uncaught {}", s.show(known));
             let message = text::of_str(s.mem, &message);
             let place = s.interpreter.thrown_place(s.mem, s.at(A));
+            // A text without an address is the document's to Chrome 159, with its own lines.
+            let address = match &place {
+                None => text::of_str(s.mem, ""),
+                Some(place) => match place.address.as_deref() {
+                    None | Some("") => window::shown(s.interpreter, s.mem),
+                    Some(address) => text::of_str(s.mem, address),
+                },
+            };
             let place = place.unwrap_or_default();
-            let address = text::of_str(s.mem, &place.address.unwrap_or_default());
             let number = |of: u32| Value::number(f64::from(of));
             let given = [
                 ("message", message),

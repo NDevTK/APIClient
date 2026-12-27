@@ -1060,6 +1060,11 @@ fn an_inline_script_stands_in_its_document_as_in_chrome() {
 }
 
 #[test]
+fn a_text_is_wrong_where_it_is_in_chrome() {
+    check("syntax-errors");
+}
+
+#[test]
 fn what_takes_a_trusted_value_is_as_in_chrome() {
     check("trusted-types");
 }

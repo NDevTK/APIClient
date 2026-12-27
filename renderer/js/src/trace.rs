@@ -28,6 +28,8 @@ record! {
         pub message: Value,
         /// What `stack` is once someone asked for it or wrote it, and before that a hole.
         pub shown: Value,
+        /// Of the SyntaxError of a text: a `Row` of its address, the line and the column, and else a hole.
+        place: Value,
     }
 }
 
@@ -159,8 +161,35 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Where a value was thrown, if it was the last one that was.
-    pub fn thrown_place(&self, mem: &Mem, thrown: Value) -> Option<Place> {
+    /// The SyntaxError is of the text that `shown` says, as `Interpreter::root` has it, at this place in it.
+    pub fn stands_at(&mut self, mem: &mut Mem, error: Value, shown: Value, place: (u32, u32)) {
+        let trace = error.as_object().and_then(|r| Trace::of(self, mem, r));
+        let shown = Shown::of(mem, shown);
+        if let (Some(trace), Some(address)) = (trace, shown.address()) {
+            let (line, column) = shown.shift(place);
+            let address = text::of_str(mem, &self.address_text(mem, address));
+            let cells = [address, Value::int(line as i32), Value::int(column as i32)];
+            let cells = List::default().extend(mem, cells);
+            let place = Row::value(Row::of(mem, cells));
+            mem.edit(trace).place = place;
+        }
+    }
+
+    /// Where a value was thrown, if it was the last one that was, or where the text stands whose SyntaxError it is.
+    pub fn thrown_place(&mut self, mem: &mut Mem, thrown: Value) -> Option<Place> {
+        let trace = thrown.as_object().and_then(|r| Trace::of(self, mem, r));
+        let place = trace.map(|trace| mem.get(trace).place);
+        if let Some(place) = place.filter(|place| *place != Value::HOLE) {
+            let cells = mem.get(Row::at(place)).cells;
+            let [address, line, column] = [0, 1, 2].map(|i| cells.get(mem, i).expect("a place"));
+            let number = |of: Value| of.as_int().expect("a line or a column") as u32;
+            return Some(Place {
+                address: Some(self.address_text(mem, address)),
+                line: number(line),
+                column: number(column),
+                ..Place::default()
+            });
+        }
         let path = mem.get(self.path);
         let next = path.thrown_at.as_int().filter(|_| path.thrown == thrown)?;
         let call = Call {
