@@ -8,7 +8,7 @@ use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, steps
 use crate::call::{Args, Invoke};
 use crate::convert::{To, Unary};
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
-use crate::machine::{Next, Step};
+use crate::machine::{Next, Step, flatten};
 use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
@@ -119,9 +119,10 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "endsWith", 1, 1, |s| search(s, "endsWith")).gives(Sort::Boolean),
     steps(PROTOTYPE, "includes", 1, 1, |s| search(s, "includes")).gives(Sort::Boolean),
     counted("indexOf", 1, &[To::Text, To::Integer], |call| {
-        let (this, what) = (call.units(call.this), call.units(call.argument(0)));
-        let from = call.number(1).clamp(0.0, this.len() as f64) as usize;
-        Ok(index(find(&this, &what, from)))
+        let what = call.units(call.argument(0));
+        let from = call.number(1).clamp(0.0, call.length()) as u32;
+        let store = call.interpreter.store;
+        Ok(index(find_in(store, call.mem, call.this, &what, from)))
     }),
     method("isWellFormed", 0, &[], |call| {
         let units = call.units(call.this);
@@ -130,18 +131,17 @@ pub const NATIVES: &[Native] = &[
     })
     .gives(Sort::Boolean),
     counted("lastIndexOf", 1, &[To::Text, To::MaybeNumber], |call| {
-        let (this, what) = (call.units(call.this), call.units(call.argument(0)));
+        let (what, length) = (call.units(call.argument(0)), call.length() as u32);
         let from = match call.argument(1).as_number() {
-            Some(v) if !v.is_nan() => v.trunc().clamp(0.0, this.len() as f64) as usize,
-            _ => this.len(),
+            Some(v) if !v.is_nan() => v.trunc().clamp(0.0, f64::from(length)) as u32,
+            _ => length,
         };
-        let Some(last) = this.len().checked_sub(what.len()) else {
+        let Some(last) = length.checked_sub(what.len() as u32) else {
             return Ok(Value::int(-1));
         };
-        let found = (0..=last.min(from))
-            .rev()
-            .find(|at| this[*at..].starts_with(&what));
-        Ok(index(found))
+        let store = call.interpreter.store;
+        let last = last.min(from);
+        Ok(index(find_last_in(store, call.mem, call.this, &what, last)))
     }),
     counted("localeCompare", 1, &[To::Text], |call| {
         if [1, 2].iter().all(|i| call.argument(*i) == Value::UNDEFINED) {
@@ -331,8 +331,8 @@ pub fn push_character(units: &mut Vec<u16>, c: u32) {
     }
 }
 
-fn index(found: Option<usize>) -> Value {
-    found.map_or(Value::int(-1), |at| Value::number(at as f64))
+fn index(found: Option<u32>) -> Value {
+    found.map_or(Value::int(-1), |at| Value::number(f64::from(at)))
 }
 
 /// ECMAScript §6.1.4.1 StringIndexOf ( string, searchValue, fromIndex ).
@@ -352,9 +352,11 @@ pub fn find(units: &[u16], what: &[u16], from: usize) -> Option<usize> {
     None
 }
 
+/// How many places of a text are looked at with one reading.
+const WINDOW: usize = 512;
+
 /// `find` in a text, of which it reads no more than it looks at.
 fn find_in(store: &Store, mem: &Mem, of: Value, what: &[u16], from: u32) -> Option<u32> {
-    const WINDOW: usize = 512;
     let all = text::len(store, mem, of) as usize;
     let mut units = vec![0; WINDOW + what.len()];
     let mut at = from as usize;
@@ -366,6 +368,25 @@ fn find_in(store: &Store, mem: &Mem, of: Value, what: &[u16], from: u32) -> Opti
         }
         // What may begin here and end behind the window is looked for again.
         at += count + 1 - what.len();
+    }
+    None
+}
+
+/// Where the text has these units last, at `last` or before it, by the same windows from there back.
+fn find_last_in(store: &Store, mem: &Mem, of: Value, what: &[u16], last: u32) -> Option<u32> {
+    let mut units = vec![0; WINDOW + what.len()];
+    let mut end = last + 1;
+    while end > 0 {
+        let from = end.saturating_sub(WINDOW as u32);
+        // Each place from `from` to `end` with the units that would follow it.
+        let places = (end - from) as usize;
+        let units = &mut units[..places - 1 + what.len()];
+        text::read(store, mem, of, from, units);
+        let found = (0..places).rev().find(|at| units[*at..].starts_with(what));
+        if let Some(found) = found {
+            return Some(from + found as u32);
+        }
+        end = from;
     }
     None
 }
@@ -487,21 +508,33 @@ fn search(s: &mut Step<'_, '_>, name: &'static str) -> Next {
         }
         3 if s.at(B) == Value::UNDEFINED => s.to(4),
         3 => s.convert(Unary::Integer, B, 4),
+        4 => {
+            s.expect(OWN, 5);
+            flatten(s, THIS).unwrap_or(Next::More)
+        }
         _ => {
-            let store = s.interpreter.store;
-            let (this, what) = (
-                text::units(store, s.mem, s.at(THIS)),
-                text::units(store, s.mem, s.at(A)),
-            );
-            let length = this.len() as f64;
-            let at = s.at(B).as_number().map(|v| v.clamp(0.0, length) as usize);
-            s.work.charge(1 + (this.len() / 16) as u64);
-            let yes = match name {
-                "startsWith" => this[at.unwrap_or(0)..].starts_with(&what),
-                "endsWith" => this[..at.unwrap_or(this.len())].ends_with(&what),
-                _ => find(&this, &what, at.unwrap_or(0)).is_some(),
+            let (store, this) = (s.interpreter.store, s.at(THIS));
+            let what = text::units(store, s.mem, s.at(A));
+            let (length, count) = (text::len(store, s.mem, this), what.len() as u32);
+            let at = s.at(B).as_number();
+            let at = at.map(|v| v.clamp(0.0, f64::from(length)) as u32);
+            let from = match name {
+                "endsWith" => at.unwrap_or(length).checked_sub(count),
+                _ => Some(at.unwrap_or(0)),
             };
-            s.return_boolean(yes)
+            let Some(from) = from.filter(|from| count <= length - from) else {
+                return s.return_boolean(false);
+            };
+            if name == "includes" {
+                let found = find_in(store, s.mem, this, &what, from);
+                let end = found.unwrap_or(length);
+                s.work.charge(1 + u64::from((end - from) / 16));
+                return s.return_boolean(found.is_some());
+            }
+            let mut units = vec![0; what.len()];
+            text::read(store, s.mem, this, from, &mut units);
+            s.work.charge(1 + u64::from(count / 16));
+            s.return_boolean(units == what)
         }
     }
 }
@@ -688,7 +721,9 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
             s.set(OWN, Value::name(Name::EMPTY.0));
             s.set(AT, Value::int(0));
             s.set(DONE, Value::int(0));
-            s.to(8)
+            // Nothing reads what comes there.
+            s.expect(NOW, 8);
+            flatten(s, THIS).unwrap_or(Next::More)
         }
         // The next place, and the text up to it.
         8 => {
