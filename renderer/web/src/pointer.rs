@@ -252,6 +252,28 @@ fn common(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> Option<Ref<No
     all.find(|r| around.contains(r))
 }
 
+/// Has the selection go by an act at an element, and then the machine on.
+fn selects(
+    s: &mut Step<'_, '_>,
+    act: &Pointer,
+    (kind, at): (Goes, Ref<Node>),
+    [into, then]: [usize; 2],
+) -> Next {
+    let clicks = match act.act {
+        Act::Press(_, clicks) | Act::Release(_, clicks) => clicks,
+        _ => 0,
+    };
+    let given = selection_controller::Act {
+        kind,
+        at,
+        point: act.at,
+        clicks,
+        shift: act.keys.shift,
+    };
+    let given = selection_controller::given(s.mem, &given);
+    s.run(web(s.interpreter.store).selects, [given], into, then as i32)
+}
+
 /// The task of an act of the pointer: `A` has it, as `queue` wrote it.
 pub fn points(s: &mut Step<'_, '_>) -> Next {
     /// The `Row` of a `Plan`, how many of its events had their turn, and what the last one came to.
@@ -277,7 +299,6 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const PRESSES: i32 = 9;
     const DRAGS: i32 = 10;
     const RELEASES: i32 = 11;
-    const LETS: i32 = 12;
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
@@ -460,6 +481,13 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let Some(kind) = get(s, 0) else {
                 if matches!(act.act, Act::Release(..)) {
                     pointed::edit(s.mem, document).is_quiet = 0;
+                    // What was selected is let go of behind the click.
+                    if act.buttons & 1 == 0
+                        && selection_controller::is_pressed(s.interpreter, s.mem)
+                    {
+                        let at = pointed::over(s.mem, document).unwrap_or(document);
+                        return selects(s, &act, (Goes::Release, at), [GOT, TELLS as usize]);
+                    }
                 }
                 let turned = node::of_value(s.at(TURNED)).some();
                 let over = turned.or_else(|| pointed::over(s.mem, document));
@@ -541,6 +569,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if name == "pointerdown" && is_canceled {
                 pointed::edit(s.mem, document).is_quiet = 1;
             }
+            if name == "mouseup" && is_canceled {
+                selection_controller::ends(s.interpreter, s.mem);
+            }
             match &name[..] {
                 "pointerdown" | "pointerup" if raised::layers(s.mem, document).is_some() => {
                     let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
@@ -613,35 +644,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             s.run(web(store).refocus, [found, Value::int(flags)], GOT, then)
         }
         // What the event of the last one of the plan does to a select, and to what is selected.
-        stage @ (PRESSES | DRAGS | RELEASES | LETS) => {
+        stage @ (PRESSES | DRAGS | RELEASES) => {
             let last = s.number(DONE) as u32 - 1;
             let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, last * 3 + 1);
             let at = node::of_value(at.expect("a target"));
-            let chooses = |s: &mut Step<'_, '_>, kind: Goes, then: i32| {
-                let clicks = match act.act {
-                    Act::Press(_, clicks) | Act::Release(_, clicks) => clicks,
-                    _ => 0,
-                };
-                let given = selection_controller::given(
-                    s.mem,
-                    &selection_controller::Act {
-                        kind,
-                        at,
-                        point: act.at,
-                        clicks,
-                        shift: act.keys.shift,
-                    },
-                );
-                s.run(web(store).selects, [given], GOT, then)
-            };
             let goes_on = selection_controller::is_pressed(s.interpreter, s.mem);
             if stage == RELEASES {
-                return match goes_on {
-                    true => chooses(s, Goes::Release, LETS),
-                    false => s.to(LETS),
-                };
-            }
-            if stage == LETS {
                 return match need!(select_type::releases(s, at)) {
                     None | Some((_, Fires::Nothing)) => s.to(TELLS),
                     Some((select, fires)) => {
@@ -657,12 +665,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             match stage {
                 PRESSES => {
                     need!(select_type::presses(s, at, act.keys));
-                    chooses(s, Goes::Press, TELLS)
+                    selects(s, &act, (Goes::Press, at), [GOT, TELLS as usize])
                 }
                 _ => {
                     need!(select_type::drags(s, at));
                     match goes_on {
-                        true => chooses(s, Goes::Drag, TELLS),
+                        true => selects(s, &act, (Goes::Drag, at), [GOT, TELLS as usize]),
                         false => s.to(TELLS),
                     }
                 }

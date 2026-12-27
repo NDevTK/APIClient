@@ -14,7 +14,7 @@ use crate::style::{BoxStyle, Outer, word};
 use crate::tree::{Content, Inline, Item, OBJECT};
 use renderer_base::hash::Seeded;
 use renderer_dom::node::Node;
-use renderer_dom::ranges::index;
+use renderer_dom::ranges::{index, length};
 use renderer_dom::{Kind, QName, Tree, shadow};
 use renderer_heap::Ref;
 use std::collections::HashMap;
@@ -83,6 +83,8 @@ struct Run<'a> {
     is_beyond: bool,
     /// The space at its end is not shown.
     is_cut: bool,
+    /// It is a block of its own, or a place beside one.
+    is_apart: bool,
 }
 
 impl Run<'_> {
@@ -122,6 +124,16 @@ pub struct Flow<'a> {
     /// Where the walk goes on, unless it is at the end.
     before: Option<Cursor>,
     behind: Option<Cursor>,
+}
+
+/// A text or a box that lies between two places.
+pub struct Between<'a> {
+    /// The element that a text is in, or whose box it is.
+    pub of: Ref<Node>,
+    /// The units of its lines that are its own there, for a text and for a field.
+    pub lines: Option<(&'a Inline, [u32; 2])>,
+    /// It is the last of its block, and the other place is behind that.
+    pub goes_on: bool,
 }
 
 /// A line of a flow, by the lines that it is one of.
@@ -345,6 +357,7 @@ impl<'a> Walk<'a> {
                         lines: None,
                         is_beyond: false,
                         is_cut: false,
+                        is_apart: false,
                     })
                 }
                 Seen::Inside(_) | Seen::Nothing => None,
@@ -366,6 +379,7 @@ impl<'a> Walk<'a> {
             };
             run.is_beyond = is_beyond && is_on;
             is_beyond = false;
+            run.is_apart = ends;
             first = first.or(Some(last));
             runs.push(run);
             if ends {
@@ -396,6 +410,7 @@ impl<'a> Walk<'a> {
                 lines: Some((inline, first)),
                 is_beyond: false,
                 is_cut,
+                is_apart: false,
             });
         }
         let lines = lined.and_then(|lined| {
@@ -409,6 +424,7 @@ impl<'a> Walk<'a> {
             lines,
             is_beyond: false,
             is_cut: false,
+            is_apart: false,
         })
     }
 
@@ -477,15 +493,7 @@ impl<'a> Walk<'a> {
         };
         let (mut before, _, mut start) = self.gather(at, false, true);
         let (mut behind, _, mut end) = self.gather(at, true, true);
-        let is_edge = |runs: &[Run<'_>]| {
-            matches!(
-                runs,
-                [Run {
-                    of: Of::Edge(_),
-                    ..
-                }]
-            )
-        };
+        let is_edge = |runs: &[Run<'_>]| runs.first().is_some_and(|run| run.is_apart);
         if is_edge(&before) && own.is_some() {
             (before, start) = (Vec::new(), Some(at));
         }
@@ -581,6 +589,54 @@ impl<'a> Walk<'a> {
         self.beyond(at?, is_on)
     }
 
+    /// What lies between two places, the first in the tree's order.
+    pub fn between(&mut self, [start, end]: [Place; 2]) -> Vec<Between<'a>> {
+        let mut all = Vec::new();
+        let Some(((mut flow, first), (last_flow, last))) = self.around(start).zip(self.around(end))
+        else {
+            return all;
+        };
+        let (mut from, to) = (flow.stops[first].at, last_flow.stops[last].at);
+        let begins = |flow: &Flow<'_>| flow.runs.first().map(Run::node);
+        loop {
+            let is_last = begins(&flow) == begins(&last_flow);
+            let to = if is_last { to } else { flow.units.len() as u32 };
+            let count = flow.runs.len();
+            for (i, run) in flow.runs.iter().enumerate() {
+                let [first, last] = [from.max(run.start), to.min(run.start + run.count)];
+                if first >= last {
+                    continue;
+                }
+                let node = run.node();
+                let goes_on = !is_last && i + 1 == count;
+                let of = match run.of {
+                    Of::Text(..) => shadow::flat_parent(self.laid.store, self.laid.mem, node),
+                    _ => Some(node),
+                };
+                let (Some(of), Of::Text(..) | Of::Box(_) | Of::Field(_)) = (of, &run.of) else {
+                    continue;
+                };
+                let is_box = matches!(run.of, Of::Box(_)) && !self.is(node, &["br"]);
+                let inner = self.laid.field_lines(node).filter(|_| is_box);
+                let lines = match (inner, run.lines) {
+                    (Some(inner), _) => Some((inner.inline, [0, inner.inline.units.len() as u32])),
+                    (None, Some((inline, unit))) if !is_box => {
+                        Some((inline, [first, last].map(|at| unit + at - run.start)))
+                    }
+                    _ => None,
+                };
+                all.push(Between { of, lines, goes_on });
+            }
+            if is_last {
+                return all;
+            }
+            match self.next(&flow, true) {
+                Some(next) => (flow, from) = (next, 0),
+                None => return all,
+            }
+        }
+    }
+
     /// The first flow, or the last.
     pub fn end(&mut self, is_on: bool) -> Option<Flow<'a>> {
         let root = self.root;
@@ -599,6 +655,7 @@ impl<'a> Walk<'a> {
             lines: Some((lined.inline, 0)),
             is_beyond: false,
             is_cut: false,
+            is_apart: false,
         };
         Some(self.made(vec![run], None, None))
     }
@@ -906,6 +963,21 @@ impl<'a> Walk<'a> {
             let run = flow.runs.partition_point(|run| run.start < own.at) - 1;
             let run = &flow.runs[run];
             return run.place(self.laid, own.at - run.start, true);
+        }
+        // Behind what cannot be selected, that is at the end of it.
+        let run = flow
+            .runs
+            .iter()
+            .find(|run| run.start == own.at && run.is_beyond);
+        if let Some(run) = run.filter(|run| run.node() == own.place.node()) {
+            let mut at = Cursor::Before(run.node());
+            while let Some((r, enters, to)) = self.step(at, false) {
+                let is_text = self.laid.mem.get(r).is_a(Kind::Text);
+                if enters && is_text && self.seen(r) == Seen::Off {
+                    return Place::Tree((r, length(self.laid.store, self.laid.mem, r)));
+                }
+                at = to;
+            }
         }
         let Some(before) = flow
             .before

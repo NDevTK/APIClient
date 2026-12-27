@@ -313,6 +313,8 @@ pub struct Web {
     /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
     pub selects_all: Machine,
     pub selects: Machine,
+    /// `editing::selection_controller::autoscrolls`.
+    pub selection_scrolls: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -1290,6 +1292,12 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::editing::selection_controller::selects,
     );
+    let selection_scrolls = machine(
+        &mut tables,
+        "selection_scrolls",
+        0,
+        crate::editing::selection_controller::autoscrolls,
+    );
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let raised =
         toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
@@ -1495,6 +1503,7 @@ pub fn tables(is_asked: bool) -> Tables {
         selected,
         selects_all,
         selects,
+        selection_scrolls,
         streams,
         settings,
         idle,

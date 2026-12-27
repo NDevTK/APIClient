@@ -1,15 +1,19 @@
 //! What the pointer selects, as Blink's SelectionController: a press puts the caret or chooses a word or a paragraph, a drag goes on from
 //! there by the same, and a release behind a press on what is selected lets go of that. The orders are Chrome 159's.
 //!
+//! A drag scrolls what it began in while the pointer is near its edge or beyond.
+//!
 //! Residual. Not covered: what is selected as something to drag. The next diff builds: drags. Absence shows as: a selected text that stays
 //! where it is while the pointer goes.
 
+use crate::boxes::Port;
 use crate::editing::frame_selection::{self, State, adjusted, order};
 use crate::editing::steps::{self, By, Place};
 use crate::event;
 use crate::member::web;
 use crate::state::States;
-use crate::view::{self, asked_with};
+use crate::tasks;
+use crate::view::{self, asked, asked_with};
 use crate::window;
 use renderer_dom::Tree;
 use renderer_dom::node::{self, Node};
@@ -20,6 +24,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
+use renderer_layout::style::{Outer, word};
 
 /// What a press that goes on does: nothing, or it waits for a release where something is selected, or selects, which a listener may have
 /// refused until now.
@@ -50,6 +55,13 @@ pub struct Act {
 pub fn is_pressed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let state = frame_selection::found(interpreter, mem);
     state.is_some_and(|state| frame_selection::press(mem, state) != NOTHING)
+}
+
+/// The press ends without any of that.
+pub fn ends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    if let Some(state) = frame_selection::found(interpreter, mem) {
+        frame_selection::set_press(mem, state, NOTHING);
+    }
 }
 
 /// What the machine is given for an act, in its first cell.
@@ -127,10 +139,17 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
                 on: field,
             });
         }
-        let word =
-            |r: Ref<Node>| renderer_layout::style::word(&view.style(r), "user-select").to_owned();
+        let word = |r: Ref<Node>| self::word(&view.style(r), "user-select").to_owned();
         let is_control = states.is_one(act.at, &["button", "select", "input", "option"]);
-        if word(act.at) == "none" || is_control && own.is_none() {
+        // Nothing begins on what cannot be selected, and a drag goes by it in a block that can be.
+        let is_block = |r: &Ref<Node>| {
+            laid.own(*r)
+                .is_some_and(|own| own.style.outer != Outer::Inline)
+        };
+        let mut around =
+            std::iter::successors(Some(act.at), |r| shadow::flat_parent(laid.store, mem, *r));
+        let block = around.find(is_block).filter(|_| act.kind == Kind::Drag);
+        if word(block.unwrap_or(act.at)) == "none" || is_control && own.is_none() {
             return None;
         }
         if let Some(own) = own {
@@ -265,6 +284,11 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
                 frame_selection::set_press(s.mem, state, WAITS);
                 return done;
             }
+            // What the first press of two chose stays as it is.
+            if act.clicks == 2 && frame_selection::is_range(s.interpreter, s.mem, state) {
+                frame_selection::set_press(s.mem, state, SELECTS);
+                return done;
+            }
             frame_selection::set_press(s.mem, state, MAY);
             starts(s, &hit, GOT, STARTS, PUTS)
         }
@@ -313,9 +337,95 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
             frame_selection::put(s.interpreter, s.mem, state, chosen.poles);
             frame_selection::set_first(s.mem, state, chosen.first, chosen.by);
             frame_selection::set_press(s.mem, state, SELECTS);
+            let of = match frame_selection::dragged(s.mem, state) {
+                Some((of, _)) if act.kind == Kind::Drag => of,
+                _ => need!(scrolls(s, act.at)),
+            };
+            frame_selection::set_dragged(s.mem, state, of, act.point);
+            if act.kind == Kind::Drag && !frame_selection::turns(s.mem, state, true) {
+                turns_later(s);
+            }
             done
         }
     }
+}
+
+/// The time of a frame in milliseconds, and how far within the edge of what it scrolls a drag begins to: Blink's AutoscrollController.
+const FRAME: f64 = 1000.0 / 60.0;
+const BELT: f64 = 20.0;
+
+fn turns_later(s: &mut Step<'_, '_>) {
+    let machine = web(s.interpreter.store).selection_scrolls;
+    tasks::queue_later(s.interpreter, s.mem, machine, [], FRAME);
+}
+
+/// The nearest box around an element that a person can scroll, or the document for the window.
+fn scrolls(s: &mut Step<'_, '_>, from: Ref<Node>) -> Early<Ref<Node>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        let (store, mem) = (view.laid().store, view.mem());
+        let mut around = std::iter::successors(Some(from), |r| shadow::flat_parent(store, mem, *r));
+        around.find(|r| {
+            let goes = view.scroller(*r).map(|port| port.goes());
+            goes.is_some_and(|goes| {
+                let style = view.style(*r);
+                let is_open = |axis| !matches!(word(&style, axis), "hidden" | "clip");
+                goes[0] && is_open("overflow-x") || goes[1] && is_open("overflow-y")
+            })
+        })
+    })?;
+    Ok(found.flatten().unwrap_or(document))
+}
+
+/// The task of each frame while a drag selects: it scrolls by as far as the pointer is behind the edge or near to it, and selects on.
+pub fn autoscrolls(s: &mut Step<'_, '_>) -> Next {
+    let state = frame_selection::of_page(s.interpreter, s.mem);
+    let done = Next::Return(Value::UNDEFINED);
+    let goes_on = frame_selection::press(s.mem, state) == SELECTS;
+    let dragged = frame_selection::dragged(s.mem, state).filter(|_| goes_on);
+    let Some((of, point)) = dragged else {
+        frame_selection::turns(s.mem, state, false);
+        return done;
+    };
+    let document = window::document(s.interpreter, s.mem);
+    let by = need!(asked(s, document, |view| {
+        let [at, size] = match of == document {
+            true => {
+                let port = view.window();
+                [port.start, port.size].map(|of| of.map(|side| side.pixels()))
+            }
+            false => {
+                let (_, [left, top, width, height]) = view.port_of(of)?;
+                [[left, top], [width, height]]
+            }
+        };
+        Some([0, 1].map(|axis: usize| {
+            let (first, last) = (at[axis] + BELT, at[axis] + size[axis] - BELT);
+            match point[axis] {
+                at if at < first => at - first,
+                at if at >= last => at - last + 1.0,
+                _ => 0.0,
+            }
+        }))
+    }));
+    let by = by.flatten().unwrap_or_default();
+    let goal = |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis]));
+    let is_there = by == [0.0; 2] || need!(view::scroll(s, of, goal, "instant")).is_none();
+    if is_there {
+        frame_selection::turns(s.mem, state, false);
+        return done;
+    }
+    turns_later(s);
+    let top = need!(view::on_top(s, point)).map(|top| top.element);
+    let act = Act {
+        kind: Kind::Drag,
+        at: top.unwrap_or(of),
+        point,
+        clicks: 0,
+        shift: false,
+    };
+    let given = given(s.mem, &act);
+    s.run_last(web(s.interpreter.store).selects, [given])
 }
 
 /// `selectstart`, which the page hears of but in a field.

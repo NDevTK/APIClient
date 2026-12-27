@@ -48,8 +48,13 @@ enum Cell {
     First,
     From,
     To,
-    /// What a press of the pointer that goes on does to it: `selection_controller`.
+    /// What a press of the pointer that goes on does to it, the box that a drag scrolls, where the pointer is, and whether the next turn of
+    /// that scrolling is on its way: `selection_controller`.
     Press,
+    Scrolls,
+    PointX,
+    PointY,
+    Turns,
 }
 
 const BY: [By; 3] = [By::Character, By::Word, By::Paragraph];
@@ -63,11 +68,11 @@ pub fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
     if let Some(kept) = interpreter.own_name(mem, page, key) {
         return kept.value;
     }
-    let mut cells = [Value::HOLE; Cell::Press as usize + 1];
+    let mut cells = [Value::HOLE; Cell::Turns as usize + 1];
     for cell in [Cell::Range, Cell::Field] {
         cells[cell as usize] = Value::NULL;
     }
-    for cell in [Cell::Back, Cell::Waits, Cell::Given] {
+    for cell in [Cell::Back, Cell::Waits, Cell::Given, Cell::Turns] {
         cells[cell as usize] = Value::FALSE;
     }
     for cell in [Cell::By, Cell::From, Cell::To, Cell::Press] {
@@ -248,10 +253,10 @@ fn changes(
         Cell::Field,
         field.map_or(Value::NULL, Value::object),
     );
-    set_cell(mem, state, Cell::Across, Value::HOLE);
     set_cell(mem, state, Cell::By, Value::int(0));
     if places(interpreter, mem, state) != old {
-        Changes::note(mem, window::document(interpreter, mem));
+        set_cell(mem, state, Cell::Across, Value::HOLE);
+        window::drew(interpreter, mem);
         match field {
             Some(field) => tells_of(interpreter, mem, field),
             None => schedule(interpreter, mem, state),
@@ -360,10 +365,11 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, field: Ref<Node>
     changes(interpreter, mem, state, old, Some(field));
 }
 
-/// Another element has the focus by a press, by which a field lets go of the selection of the page: FocusController's ClearSelectionIfNeeded.
-pub fn leaves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+/// This element has the focus by a press, by which another that is a field lets go of the selection of the page: FocusController's
+/// ClearSelectionIfNeeded.
+pub fn leaves(interpreter: &Interpreter<'_>, mem: &mut Mem, new: Ref<Node>) {
     if let Some(state) = found(interpreter, mem)
-        && field(interpreter, mem, state).is_some()
+        && field(interpreter, mem, state).is_some_and(|field| field != new)
     {
         set_cell(mem, state, Cell::Range, Value::NULL);
         set_cell(mem, state, Cell::Field, Value::NULL);
@@ -420,6 +426,29 @@ pub fn press(mem: &Mem, state: State) -> i32 {
 
 pub fn set_press(mem: &mut Mem, state: State, press: i32) {
     set_cell(mem, state, Cell::Press, Value::int(press));
+}
+
+/// What a drag scrolls, and where the pointer is.
+pub fn dragged(mem: &Mem, state: State) -> Option<(Ref<Node>, [f64; 2])> {
+    let of = match cell(mem, state, Cell::Scrolls) {
+        Value::HOLE => return None,
+        of => node::of_value(of),
+    };
+    let side = |of| cell(mem, state, of).as_number().expect("a number");
+    Some((of, [side(Cell::PointX), side(Cell::PointY)]))
+}
+
+pub fn set_dragged(mem: &mut Mem, state: State, of: Ref<Node>, at: [f64; 2]) {
+    set_cell(mem, state, Cell::Scrolls, Value::object(of));
+    set_cell(mem, state, Cell::PointX, Value::number(at[0]));
+    set_cell(mem, state, Cell::PointY, Value::number(at[1]));
+}
+
+/// Whether the next turn of its scrolling is on its way, and has it be so or not.
+pub fn turns(mem: &mut Mem, state: State, to: bool) -> bool {
+    let was = cell(mem, state, Cell::Turns) == Value::TRUE;
+    set_cell(mem, state, Cell::Turns, Value::boolean(to));
+    was
 }
 
 /// Selection API §4.6 "schedule a selectionchange event" on the document.
@@ -479,7 +508,7 @@ pub fn changed_by(interpreter: &mut Interpreter<'_>, mem: &mut Mem, range: Value
         return;
     };
     if cell(mem, state, Cell::Range) == range && field(interpreter, mem, state).is_none() {
-        Changes::note(mem, window::document(interpreter, mem));
+        window::drew(interpreter, mem);
         schedule(interpreter, mem, state);
     }
 }
@@ -575,8 +604,9 @@ pub fn modify(s: &mut Step<'_, '_>, state: State, extends: bool, by: By, way: Wa
         false => [to, to],
     };
     put(s.interpreter, s.mem, state, poles);
-    let across = across.map_or(Value::HOLE, Value::number);
-    set_cell(s.mem, state, Cell::Across, across);
+    if let Some(across) = across {
+        set_cell(s.mem, state, Cell::Across, Value::number(across));
+    }
     Ok(())
 }
 

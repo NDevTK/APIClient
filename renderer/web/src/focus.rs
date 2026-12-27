@@ -651,7 +651,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             };
             let is_line = states.is_one(new, &["input"]);
             if !new.is_none() && flags & PRESSED != 0 {
-                frame_selection::leaves(s.interpreter, s.mem);
+                frame_selection::leaves(s.interpreter, s.mem, new);
             } else if !new.is_none() && frame_selection::takes(states, new) {
                 let length = states.written_in(new).len() as u32;
                 frame_selection::enters(s.interpreter, s.mem, new);
