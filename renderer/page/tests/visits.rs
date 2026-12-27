@@ -240,7 +240,11 @@ fn an_entry_keeps_its_names_through_its_bytes() {
 fn a_state_goes_through_its_bytes() {
     let sources = [("location.href", ADDRESS)];
     let script = "<script>var o = { a: [1, , 'x\\ud800', -0, NaN], m: new Map([[1, { k: null }], ['s', new Set([true, undefined])]]), d: new Date(5), r: /a+/gi, big: -(2n ** 70n), t: new Object('t'), e: new RangeError('why'), x: new DOMException('m', 'AbortError') };
-        o.self = o; o.a.more = o.m; o.a.length = 9; history.replaceState(o, '');</script>";
+        o.self = o; o.a.more = o.m; o.a.length = 9;
+        o.e.cause = o; o.w = new Uint16Array([1, 2, 513]).subarray(1); o.same = new DataView(o.w.buffer, 1, 3); o.left = new Uint8Array(new ArrayBuffer(2, { maxByteLength: 9 }));
+        o.i = new ImageData(new Uint8ClampedArray([1, 2, 3, 4, 5, 6, 7, 8]), 2); o.b = new Blob(['a\\u00e9'], { type: 'text/x' }); o.f = new File(['b'], 'n\\u0100', { lastModified: 7 });
+        o.bytes = o.i.data; o.none = new ArrayBuffer(0);
+        history.replaceState(o, '');</script>";
     let came = run(&plain(&sources), script, &[]);
     let Some(Happened::Entry { state, .. }) = came.happened.first() else {
         panic!("{:?}", came.happened);
@@ -253,14 +257,21 @@ fn a_state_goes_through_its_bytes() {
         ..plain(&sources)
     };
     let script = "<script>var o = history.state; print(o === history.state, o.self === o, o.a.more === o.m, o.a.length, 1 in o.a, o.a[2].charCodeAt(1), Object.is(o.a[3], -0), o.a[4]);
-        print(o.m.get(1).k, Array.from(o.m.get('s')).join(), +o.d, o.r, o.r.exec('baa')[0], o.big, typeof o.t, o.t + '', o.e instanceof RangeError, o.e.message, o.x.name, o.x.code, Object.keys(o).join());</script>";
+        print(o.m.get(1).k, Array.from(o.m.get('s')).join(), +o.d, o.r, o.r.exec('baa')[0], o.big, typeof o.t, o.t + '', o.e instanceof RangeError, o.e.message, o.x.name, o.x.code, Object.keys(o).join());
+        print(o.e.cause === o, o.w.join(), o.w.byteOffset, o.same.buffer === o.w.buffer, o.same.getUint8(1), o.same.byteLength, o.left.length, o.left.buffer.maxByteLength, o.none.byteLength);
+        print(o.i.width, o.i.height, o.i.data.join(), o.bytes.length, o.b.size, o.b.type, o.b instanceof File, o.f.name === 'n\\u0100', o.f.lastModified);
+        o.left.buffer.resize(5); print(o.left.length); o.f.text().then(print);</script>";
     let found = run(&visit, script, &[]).printed;
     let expected = [
         "true true true 9 false 55296 true NaN",
-        "null true, 5 /a+/gi aa -1180591620717411303424 object t true why AbortError 20 a,m,d,r,big,t,e,x,self",
+        "null true, 5 /a+/gi aa -1180591620717411303424 object t true why AbortError 20 a,m,d,r,big,t,e,x,self,w,same,left,i,b,f,bytes,none",
+        "true 2,513 2 true 2 3 2 9 0",
+        "2 1 1,2,3,4,5,6,7,8 8 3 text/x false true 7",
+        "5",
+        "b",
     ];
     assert_eq!(found, expected);
-    for end in (0..state.len()).step_by(17) {
+    for end in (0..state.len()).step_by(23) {
         let state = &state[..end];
         let visit = Visit {
             entry: Entry {
