@@ -13,7 +13,7 @@ use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, E, Machine, Next, OWN, Step};
@@ -187,8 +187,13 @@ struct Names<'s, 'a, 'b, 'c> {
 }
 
 impl Names<'_, '_, '_, '_> {
-    fn list(&self, cell: usize) -> List<Value> {
-        self.s.mem.get(Row::at(self.s.at(cell))).cells
+    fn list(&self, cell: usize) -> Cells<Value> {
+        *self.s.mem.get(Row::at(self.s.at(cell))).cells
+    }
+
+    fn take_list(&mut self, cell: usize) -> List<Value> {
+        let row = Row::at(self.s.at(cell));
+        std::mem::take(&mut self.s.mem.edit(row).cells)
     }
 
     fn set_list(&mut self, cell: usize, list: List<Value>) {
@@ -228,7 +233,7 @@ impl Names<'_, '_, '_, '_> {
     /// "Add" a prefix to the map.
     fn adds(&mut self, prefix: Name, uri: Name) {
         let new = [prefix, uri].map(|of| Value::name(of.0));
-        let list = self.list(SPACES).extend(self.s.mem, new);
+        let list = self.take_list(SPACES).extend(self.s.mem, new);
         self.set_list(SPACES, list);
     }
 
@@ -346,7 +351,7 @@ impl Names<'_, '_, '_, '_> {
         self.s.set(IGNORES, Value::boolean(ignores));
         self.s.set_number(INDEX, 0.0);
         let row = [around, inherited, Value::name(prefix.0)];
-        let open = self.list(OPEN).extend(self.s.mem, row);
+        let open = self.take_list(OPEN).extend(self.s.mem, row);
         self.set_list(OPEN, open);
     }
 
@@ -410,8 +415,8 @@ impl Names<'_, '_, '_, '_> {
         self.s.set(INHERITED, inherited);
         let around = around.as_number().expect("a count") as u32;
         let (spaces, open) = (
-            self.list(SPACES).cut(self.s.mem, around),
-            open.cut(self.s.mem, last),
+            self.take_list(SPACES).cut(self.s.mem, around),
+            self.take_list(OPEN).cut(self.s.mem, last),
         );
         self.set_list(SPACES, spaces);
         self.set_list(OPEN, open);

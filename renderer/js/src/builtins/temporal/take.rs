@@ -416,7 +416,7 @@ fn row(s: &mut Step<'_, '_>, count: usize) -> Value {
 }
 
 fn note(s: &mut Step<'_, '_>, at: usize, v: Value) {
-    let cells = s.mem.get(s.row(ROW)).cells;
+    let cells = *s.mem.get(s.row(ROW)).cells;
     cells.set(s.mem, at as u32, v);
 }
 

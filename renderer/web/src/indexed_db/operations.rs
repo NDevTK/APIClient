@@ -98,20 +98,20 @@ pub fn note(
     let cells = List::default().push(mem, Value::int(change as i32));
     let cells = cells.extend(mem, what);
     let change = Row::value(Row::of(mem, cells));
-    let undo = mem.get(of).undo.push(mem, change);
+    let undo = std::mem::take(&mut mem.edit(of).undo).push(mem, change);
     mem.edit(of).undo = undo;
 }
 
 /// Takes the last change back. False if there is none.
 pub fn undo(store: &Store, mem: &mut Mem, of: Ref<Transaction>) -> bool {
-    let all = mem.get(of).undo;
+    let all = *mem.get(of).undo;
     let Some(last) = all.len().checked_sub(1) else {
         return false;
     };
-    let cells = mem
+    let cells = *mem
         .get(Row::at(all.get(mem, last).expect("the last one")))
         .cells;
-    let rest = all.cut(mem, last);
+    let rest = std::mem::take(&mut mem.edit(of).undo).cut(mem, last);
     mem.edit(of).undo = rest;
     let cell = |mem: &Mem, i| cells.get(mem, i).expect("each cell of a change");
     let kind = cell(mem, 0).as_int().expect("the kind of a change");
@@ -139,27 +139,27 @@ pub fn undo(store: &Store, mem: &mut Mem, of: Ref<Transaction>) -> bool {
     } else if is(Change::MadeStore) {
         let of = of_store();
         let database = mem.get(of).database;
-        let stores = mem.get(database).stores;
+        let stores = std::mem::take(&mut mem.edit(database).stores);
         let stores = super::without(mem, stores, what);
         mem.edit(database).stores = stores;
         mem.edit(of).flags |= flag::GONE;
     } else if is(Change::DeletedStore) {
         let of = of_store();
         let database = mem.get(of).database;
-        let stores = mem.get(database).stores.push(mem, what);
+        let stores = std::mem::take(&mut mem.edit(database).stores).push(mem, what);
         mem.edit(database).stores = stores;
         mem.edit(of).flags &= !flag::GONE;
     } else if is(Change::MadeIndex) {
         let of = of_index();
         let above = mem.get(of).store;
-        let indexes = mem.get(above).indexes;
+        let indexes = std::mem::take(&mut mem.edit(above).indexes);
         let indexes = super::without(mem, indexes, what);
         mem.edit(above).indexes = indexes;
         mem.edit(of).flags |= flag::GONE;
     } else if is(Change::DeletedIndex) {
         let of = of_index();
         let above = mem.get(of).store;
-        let indexes = mem.get(above).indexes.push(mem, what);
+        let indexes = std::mem::take(&mut mem.edit(above).indexes).push(mem, what);
         mem.edit(above).indexes = indexes;
         mem.edit(of).flags &= !flag::GONE;
     } else if is(Change::Filled) {
@@ -183,7 +183,7 @@ pub fn undo(store: &Store, mem: &mut Mem, of: Ref<Transaction>) -> bool {
 /// Whether the records of its store are in the index from here on.
 fn set_filled(mem: &mut Mem, index: Ref<Index>, is_filled: bool) {
     let (store, value) = (mem.get(index).store, value_of(index));
-    let filled = mem.get(store).filled;
+    let filled = std::mem::take(&mut mem.edit(store).filled);
     let filled = match is_filled {
         true => filled.push(mem, value),
         false => super::without(mem, filled, value),
@@ -246,7 +246,7 @@ fn into_index(store: &Store, mem: &mut Mem, index: Ref<Index>, by: Value, key: V
 
 /// The records of what a request reads, as `source_of` names it, and of an index the store that has the values.
 fn records_of(mem: &Mem, source: Value) -> (Ref<Records>, Option<Ref<ObjectStore>>) {
-    let cells = mem.get(Row::at(source)).cells;
+    let cells = *mem.get(Row::at(source)).cells;
     let store = of_value::<ObjectStore>(cells.get(mem, 0).expect("the store"));
     match cells.get(mem, 1) {
         Some(index) => (mem.get(of_value::<Index>(index)).records, Some(store)),
@@ -289,13 +289,13 @@ const PIECE: u32 = 64;
 /// Performs the request in `A`. Returns what its result is; an error is thrown, behind which its changes are still to be taken back.
 pub fn operate(s: &mut Step<'_, '_>) -> Next {
     let r = of_value::<Request>(s.at(A));
-    let given = s.mem.get(Row::at(s.mem.get(r).given)).cells;
+    let given = *s.mem.get(Row::at(s.mem.get(r).given)).cells;
     let given = |s: &Step<'_, '_>, i| given.get(s.mem, i).expect("what the operation is given");
     match Op::of(s.mem.get(r).op) {
         Op::Open | Op::Delete => unreachable!("`open` sees to them"),
         Op::Put => put(s, r, given),
         Op::Remove => {
-            let source = s.mem.get(Row::at(given(s, 0))).cells;
+            let source = *s.mem.get(Row::at(given(s, 0))).cells;
             let of = of_value::<ObjectStore>(source.get(s.mem, 0).expect("the store"));
             let range = Range::of(s.mem, given(s, 1));
             remove(s, r, of, range)
@@ -584,7 +584,7 @@ fn fill(s: &mut Step<'_, '_>, r: Ref<Request>, index: Ref<Index>) -> Next {
     }
     if !keys.is_empty() {
         // The record has a list of its own from here on: a change that was noted has the one before.
-        let beside = s.mem.get(Row::at(entry.beside)).cells;
+        let beside = *s.mem.get(Row::at(entry.beside)).cells;
         let beside: Vec<Value> = beside.iter(s.mem).collect();
         let more = keys.iter().flat_map(|key| [value_of(index), *key]);
         let beside = List::default().extend(s.mem, beside.into_iter().chain(more));
@@ -625,10 +625,11 @@ fn many(s: &mut Step<'_, '_>, op: Op, given: impl Fn(&Step<'_, '_>, u32) -> Valu
         s.set(MADE, made);
         return s.give(DONE, Value::int(0), NEXT);
     }
-    let all = s.mem.get(s.row(ENTRIES)).cells;
+    let all = *s.mem.get(s.row(ENTRIES)).cells;
     let done = s.at(DONE).as_int().expect("a count") as u32;
     let Some(key) = all.get(s.mem, done * 3) else {
-        let made = s.mem.get(s.row(MADE)).cells;
+        let made = s.row(MADE);
+        let made = std::mem::take(&mut s.mem.edit(made).cells);
         return Next::Return(s.array(made));
     };
     let cell = |i| all.get(s.mem, done * 3 + i).expect("each cell of a record");

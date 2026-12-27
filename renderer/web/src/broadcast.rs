@@ -19,7 +19,7 @@ const NAME: u32 = 0;
 const CLOSED: u32 = 1;
 
 fn cell(mem: &Mem, r: Ref<Object>, i: u32) -> Value {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     cells.get(mem, i).expect("a channel's own")
 }
 
@@ -29,7 +29,7 @@ pub const CHANNEL: &[Built] = &[
         let state = Row::value(Row::of(call.mem, cells));
         let r = platform::make(call.interpreter, call.mem, Home::BroadcastChannel, state);
         let of = root::partition(call.interpreter, call.mem);
-        let all = call.mem.get(of).channels.push(call.mem, Value::object(r));
+        let all = std::mem::take(&mut call.mem.edit(of).channels).push(call.mem, Value::object(r));
         call.mem.edit(of).channels = all;
         platform::made(call, r)
     }),
@@ -37,14 +37,16 @@ pub const CHANNEL: &[Built] = &[
     steps("postMessage", 3, post),
     does("close", |call| {
         let this = call.this_node();
-        let cells = call.mem.get(Row::at(platform::state(call.mem, this))).cells;
+        let cells = *call.mem.get(Row::at(platform::state(call.mem, this))).cells;
         cells.set(call.mem, CLOSED, Value::TRUE);
         let of = root::partition(call.interpreter, call.mem);
-        let all = call.mem.get(of).channels;
+        let all = *call.mem.get(of).channels;
         let rest: Vec<Value> = all.iter(call.mem).collect();
         let rest = rest.into_iter().filter(|v| *v != Value::object(this));
         let rest: Vec<Value> = rest.collect();
-        let all = all.cut(call.mem, 0).extend(call.mem, rest);
+        let all = std::mem::take(&mut call.mem.edit(of).channels)
+            .cut(call.mem, 0)
+            .extend(call.mem, rest);
         call.mem.edit(of).channels = all;
         Ok(Value::UNDEFINED)
     }),

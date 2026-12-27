@@ -232,7 +232,7 @@ fn curve(s: &mut Step<'_, '_>) -> Next {
         return refuse(s, &why);
     }
     let row = renderer_js::object::Row::at(s.given(0));
-    let points = s.mem.get(row).cells;
+    let points = *s.mem.get(row).cells;
     if points.len() < 2 {
         let why = under("curve length", points.len().into(), 2.0);
         return exception::next(s, "InvalidStateError", &why);

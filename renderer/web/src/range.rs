@@ -590,7 +590,7 @@ pub fn whole(s: &mut Step<'_, '_>) -> Next {
         s.set_number(LAST_AT, end.1.into());
         return s.to(GOES_ON);
     }
-    let cells = s.mem.get(s.row(TASKS)).cells;
+    let cells = *s.mem.get(s.row(TASKS)).cells;
     let at = s.number(DONE) as u32 * EACH;
     if s.stage() == COPIED {
         let into = cells

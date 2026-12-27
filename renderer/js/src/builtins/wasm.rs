@@ -105,8 +105,8 @@ pub const NATIVES: &[Native] = &[
     accessor(WasmTablePrototype, "length", |call| {
         let r = this_of(call, Class::WasmTable, "Table.length()")?;
         let table = Table::at(call.mem.get(r).own_cell(0));
-        let Table { items, is_wide, .. } = *call.mem.get(table);
-        Ok(address_value(call.mem, items.len().into(), is_wide != 0))
+        let Table { items, is_wide, .. } = call.mem.get(table);
+        Ok(address_value(call.mem, items.len().into(), *is_wide != 0))
     }),
     method(WasmTablePrototype, "grow", 1, 1, grow_table),
     method(WasmTablePrototype, "set", 1, 0, set_element),
@@ -793,8 +793,8 @@ fn grow_table(s: &mut Step<'_, '_>) -> Next {
 /// The place that the first argument names, which is in the table.
 fn place(s: &mut Step<'_, '_>, r: Ref<Table>, name: &str) -> Early<u32> {
     let at = enforce(s, A, name, "Argument 0")?;
-    let Table { of, items, .. } = *s.mem.get(r);
-    let count = items.len();
+    let of = s.mem.get(r);
+    let (of, count) = (of.of, of.items.len());
     if at < count.into() {
         return Ok(at as u32);
     }

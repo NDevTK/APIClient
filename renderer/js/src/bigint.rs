@@ -40,7 +40,7 @@ fn trim(digits: &mut Vec<u32>) {
 
 fn read(mem: &Mem, r: Ref<BigInt>) -> Big {
     let of = mem.get(r);
-    let (negative, list) = (of.negative != 0, of.digits);
+    let (negative, list) = (of.negative != 0, *of.digits);
     let digits = (0..list.len()).filter_map(|i| list.get(mem, i)).collect();
     Big { negative, digits }
 }

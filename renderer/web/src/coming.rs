@@ -141,7 +141,7 @@ pub fn request(mem: &Mem, r: Ref<Coming>) -> Ref<Request> {
 
 /// A stream of it hears of what comes.
 pub fn is_streamed(mem: &mut Mem, r: Ref<Coming>, row: Value) {
-    let streams = mem.get(r).streams.push(mem, row);
+    let streams = std::mem::take(&mut mem.edit(r).streams).push(mem, row);
     mem.edit(r).streams = streams;
 }
 
@@ -167,9 +167,9 @@ pub fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Coming>,
         // No text is that long, as no string of Chrome's is.
         return ends(interpreter, mem, r, Ends::Failed);
     };
-    let pieces = of.pieces;
     let bytes = interpreter.store.intern(Text::Latin1(bytes.into()));
-    let pieces = pieces.extend(mem, [Value::name(bytes.0), Value::int(end as i32)]);
+    let pieces = std::mem::take(&mut mem.edit(r).pieces)
+        .extend(mem, [Value::name(bytes.0), Value::int(end as i32)]);
     let now = mem.get(interpreter.path).time;
     let of = mem.edit(r);
     if of.merged == u32::MAX && now >= of.starts {
@@ -194,7 +194,7 @@ pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Coming>, ho
     of.state = state as u16;
     let waits = std::mem::take(&mut of.waits);
     for wait in Vec::from_iter(waits.iter(mem)) {
-        let cells = mem.get(Row::at(wait)).cells;
+        let cells = *mem.get(Row::at(wait)).cells;
         let cell = |i| cells.get(mem, i).expect("a machine and its operands");
         let machine = Machine::of(cell(0).as_int().expect("the number of a machine"));
         let given = [1, 2, 3, 4].map(cell);
@@ -204,7 +204,7 @@ pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Coming>, ho
         return wakes(interpreter, mem, r);
     }
     // What nobody read is lost with the connection.
-    let streams = mem.get(r).streams;
+    let streams = *mem.get(r).streams;
     for row in Vec::from_iter(streams.iter(mem)) {
         let error = interpreter.type_error(mem, "network error");
         let source = streams::body::source_of(mem, row);
@@ -217,7 +217,7 @@ pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Coming>, ho
 /// Has the streams go on that wait for more, and those that have all of it.
 fn wakes(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Coming>) {
     let of = mem.get(r);
-    let streams = of.streams;
+    let streams = *of.streams;
     let end = (of.state == State::Whole as u16).then_some(of.length);
     for row in Vec::from_iter(streams.iter(mem)) {
         if streams::body::is_woken(mem, row, end) {
@@ -263,7 +263,7 @@ pub fn then(
     let cells = List::default().push(mem, Value::int(machine.number()));
     let cells = cells.extend(mem, given);
     let wait = Row::value(Row::of(mem, cells));
-    let waits = mem.get(r).waits.push(mem, wait);
+    let waits = std::mem::take(&mut mem.edit(r).waits).push(mem, wait);
     let of = mem.edit(r);
     of.waits = waits;
     let length = of.length;
@@ -352,7 +352,7 @@ fn place(mem: &Mem, r: Ref<Coming>, at: u32) -> u32 {
 
 /// The bytes between two places, of which all came.
 pub fn cut(store: &Store, mem: &mut Mem, r: Ref<Coming>, from: u32, to: u32) -> Value {
-    let pieces = mem.get(r).pieces;
+    let pieces = *mem.get(r).pieces;
     let mut all = Vec::new();
     let (mut piece, mut at) = (place(mem, r, from), from);
     while at < to {

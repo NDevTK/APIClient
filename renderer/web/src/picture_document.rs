@@ -175,7 +175,7 @@ fn fits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, of: &Sho
         element::change_of(interpreter, mem, r, name, Some(side));
     }
     let is_small = Value::boolean(is_large && wants);
-    let row = mem.get(of.row).cells;
+    let row = *mem.get(of.row).cells;
     row.set(mem, IS_SMALL, is_small);
 }
 
@@ -227,7 +227,7 @@ pub fn click(s: &mut Step<'_, '_>) -> Next {
             s.set_number([X, Y][axis], at / of.scale - half);
         }
         let wants = !is(s.mem, of.row, FITS);
-        let row = s.mem.get(of.row).cells;
+        let row = *s.mem.get(of.row).cells;
         row.set(s.mem, FITS, Value::boolean(wants));
         fits(s.interpreter, s.mem, r, &of);
         if wants {

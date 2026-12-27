@@ -37,7 +37,7 @@ pub fn of_attribute(call: &mut Call<'_, '_>, content: &str) -> Result<Value, Sto
 
 /// The element and the attribute's name.
 fn state(mem: &Mem, r: Ref<Object>) -> (Ref<Node>, QName) {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     let cell = |i| cells.get(mem, i).expect("an element and a name");
     let name = cell(1).as_name().expect("an attribute's name");
     (

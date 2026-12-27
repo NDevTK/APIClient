@@ -126,7 +126,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
     let Some(state) = state else {
         return s.type_error("Illegal invocation");
     };
-    let cells = s.mem.get(state).cells;
+    let cells = *s.mem.get(state).cells;
     let cell = |i| cells.get(s.mem, i).expect("an iterator's own");
     let Some(of) = implements(store, s.mem, cell(0), home) else {
         return s.type_error("Illegal invocation");

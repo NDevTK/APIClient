@@ -263,7 +263,7 @@ pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<(Ref<Environment>
     if !object.is(Class::Arguments) || object.own_cell(1) == Value::HOLE {
         return None;
     }
-    let cells = mem.get(Row::at(object.own_cell(1))).cells;
+    let cells = *mem.get(Row::at(object.own_cell(1))).cells;
     let cell = cells.get(mem, index).and_then(Value::as_int)?;
     Some((environment_of(object.own_cell(0)), cell as u32))
 }
@@ -281,7 +281,7 @@ pub fn shared_end(mem: &Mem, r: Ref<Object>) -> u32 {
 pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u16, cell: u32) {
     let index = u32::from(parameter);
     let of = elements(mem, r).expect("an `arguments` has elements");
-    let list = mem.get(of).list;
+    let list = *mem.get(of).list;
     if index >= list.len() {
         return;
     }
@@ -303,7 +303,7 @@ pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u16, 
 fn unshare(mem: &mut Mem, r: Ref<Object>, index: u32) {
     let (environment, cell) = shared(mem, r, index).expect("just found");
     let value = Environment::get(mem, environment, cell);
-    let cells = mem.get(Row::at(mem.get(r).own_cell(1))).cells;
+    let cells = *mem.get(Row::at(mem.get(r).own_cell(1))).cells;
     cells.set(mem, index, Value::HOLE);
     let of = elements(mem, r).expect("an `arguments` has elements");
     mem.get(of).list.set(mem, index, value);
@@ -892,7 +892,7 @@ impl Interpreter<'_> {
         let (len, sparse) = (elements.list.len(), elements.sparse.some());
         let room = len.saturating_add(GAP);
         if sparse.is_none() && attributes == PLAIN && index < room {
-            let mut list = elements.list;
+            let mut list = std::mem::take(&mut mem.edit(of).list);
             match index.cmp(&len) {
                 Ordering::Less => list.set(mem, index, value),
                 _ => {
@@ -919,7 +919,7 @@ impl Interpreter<'_> {
         if let Some(map) = elements.sparse.some() {
             return map;
         }
-        let (list, attributes) = (elements.list, PLAIN & !elements.lost);
+        let (list, attributes) = (*elements.list, PLAIN & !elements.lost);
         let map = Map::new(mem);
         for index in 0..list.len() {
             let value = list.get(mem, index).unwrap_or_default();
@@ -945,7 +945,7 @@ impl Interpreter<'_> {
         if elements.fixed_length != 0 {
             return false;
         }
-        let (list, lost, sparse) = (elements.list, elements.lost, elements.sparse.some());
+        let (list, lost, sparse) = (*elements.list, elements.lost, elements.sparse.some());
         let mut end = length;
         if let Some(map) = sparse {
             // Residual: this looks at every element of a sparse array in one step. The diff that makes a machine of it lets
@@ -974,7 +974,7 @@ impl Interpreter<'_> {
                 end = kept.next().map_or(length, |last| last + 1);
             }
             if end < list.len() {
-                let cut = list.cut(mem, end);
+                let cut = std::mem::take(&mut mem.edit(of).list).cut(mem, end);
                 mem.edit(of).list = cut;
             }
         }
@@ -1235,9 +1235,9 @@ impl Interpreter<'_> {
             (Place::Entry(map, position), _) => Map::remove(self.store, mem, map, position),
             (Place::Dense(index), _) => {
                 let of = elements(mem, r).expect("just found");
-                let list = mem.get(of).list;
+                let list = *mem.get(of).list;
                 if index + 1 == list.len() {
-                    let cut = list.cut(mem, index);
+                    let cut = std::mem::take(&mut mem.edit(of).list).cut(mem, index);
                     mem.edit(of).list = cut;
                 } else {
                     list.set(mem, index, Value::HOLE);

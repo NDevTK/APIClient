@@ -26,7 +26,7 @@ const SIGNAL: u32 = 4;
 const HELD: u32 = 5;
 
 fn cell(mem: &Mem, request: Value, i: u32) -> Value {
-    let cells = mem.get(Row::at(request)).cells;
+    let cells = *mem.get(Row::at(request)).cells;
     cells.get(mem, i).expect("each part of a request")
 }
 
@@ -43,9 +43,9 @@ fn all(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Row> {
 
 fn take_out(interpreter: &Interpreter<'_>, mem: &mut Mem, request: Value) {
     let row = all(interpreter, mem);
-    let list = mem.get(row).cells;
+    let list = *mem.get(row).cells;
     let rest: Vec<Value> = list.iter(mem).filter(|v| *v != request).collect();
-    let list = list.cut(mem, 0);
+    let list = std::mem::take(&mut mem.edit(row).cells).cut(mem, 0);
     mem.edit(row).cells = list.extend(mem, rest);
 }
 
@@ -190,7 +190,7 @@ pub const MANAGER: &[Built] = &[
         let row = all(call.interpreter, call.mem);
         let list: Vec<Value> = call.mem.get(row).cells.iter(call.mem).collect();
         let client = Value::name(call.interpreter.store.name(CLIENT).0);
-        let mut found = [List::default(); 2];
+        let mut found = [List::default(), List::default()];
         for request in list {
             let parts = [
                 ("clientId", client),
@@ -199,7 +199,7 @@ pub const MANAGER: &[Built] = &[
             ];
             let info = plain(call.interpreter, call.mem, &parts);
             let which = usize::from(cell(call.mem, request, HELD) != Value::TRUE);
-            found[which] = found[which].push(call.mem, info);
+            found[which] = std::mem::take(&mut found[which]).push(call.mem, info);
         }
         let [held, pending] = found.map(|list| call.interpreter.array(call.mem, list));
         let parts = [("held", held), ("pending", pending)];

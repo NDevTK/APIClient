@@ -36,7 +36,7 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
                 let name = s.interpreter.store.name(&format!("argument {}", has + 1));
                 return s.get_name(s.at(GIVEN), name, NEXT, 3);
             }
-            let given = s.mem.get(list).cells;
+            let given = *s.mem.get(list).cells;
             let given: Vec<Value> = (0..given.len())
                 .filter_map(|i| given.get(s.mem, i))
                 .collect();

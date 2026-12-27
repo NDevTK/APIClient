@@ -111,7 +111,7 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     }
     if let Some(new) = new {
         platform::keep(interpreter, mem, r, key, value(new));
-        let waits = mem.get(new).waits.push(mem, Value::object(r));
+        let waits = std::mem::take(&mut mem.edit(new).waits).push(mem, Value::object(r));
         mem.edit(new).waits = waits;
         if mem.get(new).document != Value::HOLE {
             tell(interpreter, mem, new);

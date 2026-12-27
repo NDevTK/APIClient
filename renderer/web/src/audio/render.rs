@@ -32,7 +32,7 @@ use audio::state::State;
 use audio::tools::Tools;
 use audio::wave::{Making, Shape, Wave};
 use renderer_base::hash::Seeded;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, D, Machine, Next, OWN, Step};
@@ -198,7 +198,7 @@ fn reached(mem: &Mem, of: &Context) -> Vec<Ref<Object>> {
     found
 }
 
-fn links(mem: &Mem, all: &[Ref<Object>], cells: List<Value>) -> Vec<Link> {
+fn links(mem: &Mem, all: &[Ref<Object>], cells: Cells<Value>) -> Vec<Link> {
     let cells: Vec<Value> = cells.iter(mem).collect();
     let link = |link: &[Value; 2]| {
         let from = link[0].as_object().expect("a node");
@@ -296,7 +296,7 @@ fn kind<'a>(
         },
         sort::IIR => {
             let weights = node::iir_weights(mem, r);
-            let back = mem.get(Row::at(setting(set::BACK))).cells;
+            let back = *mem.get(Row::at(setting(set::BACK))).cells;
             let back: Vec<f64> = back.iter(mem).filter_map(Value::as_number).collect();
             Kind::Iir {
                 tail: weights.tail(rate, iir::is_stable(&back)),
@@ -387,7 +387,7 @@ fn kind<'a>(
 fn wave((store, mem, own): (&Store, &Mem, &mut Made), r: Ref<Object>, rate: f32) -> Arc<Wave> {
     let custom = node::setting(mem, r, set::WAVE).as_object();
     if let Some(custom) = custom {
-        let cells = mem.get(Row::at(platform::state(mem, custom))).cells;
+        let cells = *mem.get(Row::at(platform::state(mem, custom))).cells;
         let part = |i| node::floats_of(mem, cells.get(mem, i).expect("a part"));
         let (real, imag) = (part(0), part(1));
         let is_kept = cells.get(mem, 2) == Some(Value::TRUE);
@@ -415,12 +415,12 @@ fn graph<'a>(
     let nodes = all.iter().zip(samples).map(|(r, samples)| {
         let unit = unit(mem, *r);
         let inputs = unit.inputs.iter(mem);
-        let inputs = inputs.map(|row| links(mem, all, mem.get(Row::at(row)).cells));
+        let inputs = inputs.map(|row| links(mem, all, *mem.get(Row::at(row)).cells));
         let controls = unit.params.iter(mem).map(|dial| {
             let r = dial.as_object().expect("a parameter");
             Control {
                 param: param::read(mem, r),
-                links: links(mem, all, mem.get(super::of::<Dial>(mem, r)).links),
+                links: links(mem, all, *mem.get(super::of::<Dial>(mem, r)).links),
             }
         });
         let outputs = match unit.sort {
@@ -499,7 +499,7 @@ pub fn renders(s: &mut Step<'_, '_>) -> Next {
             return Next::Return(Value::UNDEFINED);
         }
         if halt.is_some_and(|halt| halt <= of.frame) && of.frame < of.length {
-            let halts = of.halts;
+            let halts = *of.halts;
             let promise = halts.get(s.mem, 1).expect("each has its promise");
             let rest: Vec<Value> = halts.iter(s.mem).skip(2).collect();
             let rest = List::default().extend(s.mem, rest);
