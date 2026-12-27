@@ -7,7 +7,7 @@
 
 use crate::corners::Rounded;
 use crate::gradient::{self, between_commas};
-use crate::image::{own_size, part};
+use crate::image::part;
 use crate::paint::Images;
 use crate::style::Color;
 use raster::image::Source;
@@ -300,7 +300,7 @@ pub fn layers(
         };
         let room = [area.right - area.left, area.bottom - area.top];
         let repeat = repeats(of_layer(named("repeat"), layer));
-        let natural = file.as_ref().and_then(|of| own_size(of, room));
+        let natural = file.as_ref().and_then(|of| of.concrete(room));
         if natural.is_some_and(|size| size.iter().any(|side| *side <= 0.0)) {
             continue;
         }

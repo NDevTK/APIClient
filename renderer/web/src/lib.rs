@@ -605,6 +605,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGGeometryElement, &[svg_geometry::GEOMETRY]),
     (Home::SVGGraphicsElement, &[svg::GRAPHICS, svg_geometry::GRAPHICS]),
     (Home::SVGTextContentElement, &[svg_geometry::TEXT]),
+    (Home::SVGImageElement, &[image::IN_DRAWING]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
     (Home::SVGMarkerElement, &[svg::MARKER]),

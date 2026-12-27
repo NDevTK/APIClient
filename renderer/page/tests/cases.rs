@@ -1249,6 +1249,11 @@ fn a_document_that_is_a_drawing_has_boxes_in_it() {
 }
 
 #[test]
+fn images_of_drawings_load_as_in_chrome() {
+    check("svg-image");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }

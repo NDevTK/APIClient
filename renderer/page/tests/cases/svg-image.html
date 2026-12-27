@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<svg id="a" width="200" height="100"><image id="plain" href="wide.png?10" onload="told(event)" onerror="told(event)" /><image id="old" xlink:href="wide.png?20" width="30" onload="told(event)" /><image id="none" href="missing.png?60" width="20" height="20" onload="told(event)" onerror="told(event)" /><image id="empty" onload="told(event)" onerror="told(event)" /></svg>
+<script>
+  function told(event) { print(event.type, event.target.id || 'made', event.bubbles, box(event.target)); }
+  const id = (name) => document.getElementById(name), box = (r) => { const { x, y, width, height } = r.getBBox(); return [x, y, width, height].map((v) => +v.toFixed(2)).join(); };
+  const SVG = 'http://www.w3.org/2000/svg';
+  print(id('plain').href.baseVal, id('old').href.baseVal, id('empty').href.baseVal === '');
+  const lone = document.createElementNS(SVG, 'image'); lone.onload = lone.onerror = told; lone.setAttribute('href', 'wide.png?30');
+  const lazy = document.createElementNS(SVG, 'image'); lazy.id = 'lazy'; lazy.onload = told; lazy.setAttribute('loading', 'lazy'); lazy.setAttribute('href', 'wide.png?40');
+  addEventListener('load', () => {
+    print('window', box(id('plain')), box(id('old')), box(id('none')), id('plain').getBoundingClientRect().width);
+    id('plain').decode().then(() => print('decoded'), (e) => print(e.name)); id('none').decode().then(() => print('decoded'), (e) => print(e.name, e.message));
+    id('empty').setAttribute('href', 'wide.png'); id('old').setAttribute('href', 'missing.png?5'); id('old').onerror = told;
+    id('a').append(lone); print(box(lone)); lone.setAttribute('height', 10); print(box(lone));
+    id('plain').removeAttribute('href');
+    setTimeout(() => { print(box(id('old')), box(id('empty'))); }, 100);
+  });
+</script>
