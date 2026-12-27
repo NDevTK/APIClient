@@ -247,6 +247,8 @@ pub struct Solving {
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
+    /// `--disable-solver`: a page has its visit alone.
+    pub is_disabled: bool,
 }
 
 /// Milliseconds since 1970.
@@ -503,8 +505,12 @@ impl Solving {
         wants: Area,
         room: u64,
     ) -> Result<PageId, Refused> {
-        let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
-        let solver = solver.map_err(|why| crate::refused(&why)).ok();
+        let solver = if self.is_disabled {
+            None
+        } else {
+            let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
+            solver.map_err(|why| crate::refused(&why)).ok()
+        };
         self.begin(pump, page, wants, solver)
     }
 
