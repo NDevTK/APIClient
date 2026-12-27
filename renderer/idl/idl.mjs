@@ -151,6 +151,7 @@ const INTERFACES = `
   File
   FileList
   FileReader
+  FileReaderSync
   FocusEvent
   FontFace
   FontFaceSet

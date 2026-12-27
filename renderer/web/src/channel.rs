@@ -29,7 +29,8 @@ record! {
     pub struct Port = 50 {
         /// "Port message queue": 1 once it is enabled.
         enabled: u16,
-        gap: u32,
+        /// "[[Detached]]": 1 once another took its place.
+        is_detached: u32,
         /// The port it is entangled with, or a hole.
         other: Value,
         /// Messages that wait for the queue to be enabled: by turns the value and a `Row` of the ports with it.
@@ -335,6 +336,10 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
                 let why = format!("Message port at index {i} is a duplicate of an earlier port.");
                 return fails(s, &why);
             }
+            if s.mem.get(of(s.mem, r)).is_detached != 0 {
+                let why = format!("Port at index {i} is already neutered.");
+                return fails(s, &why);
+            }
             if old == to[FROM as usize] {
                 let why = format!("Port at index {i} contains the source port.");
                 return fails(s, &why);
@@ -344,7 +349,8 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
             let (from, to) = (of(s.mem, r), of(s.mem, new));
             let (other, waiting) = (s.mem.get(from).other, s.mem.get(from).waiting);
             s.mem.edit(from).other = Value::HOLE;
-            s.mem.edit(from).waiting = List::default();
+            let gone = s.mem.edit(from);
+            (gone.waiting, gone.is_detached) = (List::default(), 1);
             let into = s.mem.edit(to);
             (into.other, into.waiting) = (other, waiting);
             if let Some(other) = other.as_object() {

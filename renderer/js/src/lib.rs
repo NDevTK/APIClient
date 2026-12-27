@@ -38,10 +38,11 @@ pub mod trace;
 pub mod unknown;
 pub mod wasm;
 
+use crate::object::Row;
 use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
-use renderer_content::source::Entry;
-use renderer_heap::{Heap, Kind, Value, World};
+use renderer_content::source::{self, Entry};
+use renderer_heap::{Heap, Kind, List, Value, World};
 use std::sync::Arc;
 
 /// The records of this crate.
@@ -144,13 +145,19 @@ pub fn read(
     entry: Entry,
     quantum: u32,
 ) -> Result<(), &'static str> {
-    let mut compiler = Compiler::text(text, entry);
+    let mut compiler = Compiler::text(Arc::clone(&text), entry);
     let made = loop {
         match compiler.step(store, &mut Work::new(quantum)) {
             Step::More => {}
             Step::Done(code) => break Value::int(code as i32),
             Step::Gap(gap) => return Err(gap.what),
-            Step::Wrong(error) => break text::of_str(&mut world.mem, &error.reason),
+            Step::Wrong(error) => {
+                let (line, column) = source::position(&source::lines(&text), error.at as u32);
+                let reason = text::of_str(&mut world.mem, &error.reason);
+                let place = [line, column].map(|of| Value::int(of as i32));
+                let made = List::default().extend(&mut world.mem, [reason, place[0], place[1]]);
+                break Row::value(Row::of(&mut world.mem, made));
+            }
         }
     };
     machine::give_code(&mut world.stack, made);

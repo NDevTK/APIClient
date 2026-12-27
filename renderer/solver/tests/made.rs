@@ -19,7 +19,7 @@ fn within<T>(
     body: &str,
     take: impl Fn(&Explorer<'_>) -> T,
 ) -> T {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(VISIT));
     explorer.calls_uncalled = false;
