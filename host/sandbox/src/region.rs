@@ -66,7 +66,7 @@ impl Region {
         let (first, pairs, _) = unsafe { from.align_to::<AtomicU64>() };
         let (begin, rest) = to.split_at_mut(first.len());
         let (own, end) = rest.split_at_mut(2 * pairs.len());
-        for (to, from) in own.chunks_exact_mut(2).zip(pairs) {
+        for (to, from) in own.as_chunks_mut::<2>().0.iter_mut().zip(pairs) {
             let both = from.load(Ordering::Relaxed).to_ne_bytes();
             to.as_flattened_mut().copy_from_slice(&both);
         }

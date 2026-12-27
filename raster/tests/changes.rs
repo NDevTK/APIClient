@@ -259,7 +259,7 @@ fn a_mask_changes_what_is_masked() {
                 filters: None,
                 backdrop: None,
             };
-            list.groups.truncate(0);
+            list.groups.clear();
             list.groups
                 .extend([group(None, Mode::SrcOver), group(Some(0), Mode::DstIn)]);
             list.runs.truncate(12);
