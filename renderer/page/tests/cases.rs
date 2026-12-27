@@ -1399,3 +1399,8 @@ fn a_box_before_the_content_is_laid_out_as_in_chrome() {
 fn a_canvas_that_is_no_element_does_what_it_does_in_chrome() {
     check("offscreen");
 }
+
+#[test]
+fn a_canvas_shows_what_is_drawn_elsewhere_as_in_chrome() {
+    check("offscreen-control");
+}
