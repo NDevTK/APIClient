@@ -1139,9 +1139,15 @@ impl<'a> View<'a> {
         let this = &self.making.this;
         let mut kept = held(&self.making.places.0);
         let is_this = |of: &Weak<()>| std::ptr::eq(of.as_ptr(), Arc::as_ptr(this));
+        let is_alike = |hits: &Hits| hits.places.is_of(self.laid);
         let last = kept.iter().position(|(of, _)| is_this(of));
+        let is_other = last.is_none();
+        let last = last.or_else(|| kept.iter().position(|(_, hits)| is_alike(hits)));
         let last = last.map(|at| kept.remove(at).1);
-        let last = last.and_then(|last| Arc::try_unwrap(last).ok());
+        let mut last = last.and_then(|last| Arc::try_unwrap(last).ok());
+        if let Some(last) = last.as_mut().filter(|_| is_other) {
+            last.of_others();
+        }
         let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
         let hits = Arc::new(last.unwrap_or_else(|| Hits::new(self.laid)));
         kept.truncate(RECENT - 1);

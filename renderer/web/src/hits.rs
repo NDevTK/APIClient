@@ -49,6 +49,11 @@ impl Hits {
         }
     }
 
+    /// The same boxes with other styles: what is in a drawing may have moved by these.
+    pub fn of_others(&mut self) {
+        (self.drawings, self.foreign) = (Mutex::default(), Mutex::default());
+    }
+
     /// See `Places::follow`.
     pub fn follow(&mut self, laid: Laid<'_>) -> bool {
         let foreign = self
