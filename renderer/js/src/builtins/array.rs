@@ -500,6 +500,14 @@ pub fn at(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// Puts the object there that a value stands for of which IsArray said that it is one.
+fn as_list(s: &mut Step<'_, '_>, cell: usize) -> Early<()> {
+    s.take_for(cell, Sort::List)?;
+    let r = s.to_object(s.at(cell), "Array")?;
+    s.set(cell, Value::object(r));
+    Ok(())
+}
+
 /// §23.1.3.2 Array.prototype.concat ( ...items ).
 fn concat(s: &mut Step<'_, '_>) -> Next {
     const ITEM: usize = OWN + 4;
@@ -525,14 +533,17 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
             } else {
                 s.argument(at as usize)
             };
-            s.set_number(ITEMS, at + 1.0);
             s.set(ITEM, item);
-            // An unknown is spread where its example is.
+            s.set_number(ITEMS, at + 1.0);
+            // Of a value in a JSON text the path says whether it is a list, whatever stands there in the text at hand. Another unknown is spread where its example is.
+            if spot::of(s.mem, item).is_some() {
+                return s.run(Machine::IsArray, [item], NOW, 11);
+            }
             let object = unknown::example(s.mem, item).filter(|v| v.as_object().is_some());
-            let Some(object) = object else {
+            if object.is_none() {
                 return s.to(8);
-            };
-            need!(s.assume(item, Assumed::Object));
+            }
+            let object = need!(s.assume(item, Assumed::Object));
             s.set(ITEM, object);
             s.get_name(object, Name::IS_CONCAT_SPREADABLE, NOW, 2)
         }
@@ -545,6 +556,11 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
             let spread = s.at(NOW) == Value::TRUE;
             s.to(if spread { 4 } else { 8 })
         }
+        11 if s.at(NOW) == Value::TRUE => {
+            need!(as_list(s, ITEM));
+            s.get_name(s.at(ITEM), Name::IS_CONCAT_SPREADABLE, NOW, 2)
+        }
+        11 => s.to(8),
         4 => s.get_name(s.at(ITEM), Name::LENGTH, LENGTH, 5),
         5 => s.convert(Unary::Length, LENGTH, 6),
         6 => {
@@ -867,6 +883,7 @@ pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::IsArray, [v], machine::cell::INTO as usize, 6)
         }
         6 if s.at(machine::cell::INTO as usize) == Value::TRUE => {
+            need!(as_list(s, NOW));
             let row = s.row(WAITING);
             for cell in [B, LENGTH, AT] {
                 let v = s.at(cell);
