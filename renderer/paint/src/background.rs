@@ -1,9 +1,12 @@
 //! css-backgrounds-3 §2 Backgrounds: the layers of a box, each with its place, its size and its repetition, as BackgroundImageGeometry has
 //! them; and the layers of its mask, which css-masking-1 §3.1 has in the same way.
 //!
-//! Residual. Not covered: `background-attachment: fixed` and `local`, `background-clip: text`, and in a mask an element of another file or below another
-//! layer. The next diffs build: the window's place in a page; the texts of a box as a clip; and a drawing of the file that is asked for the
-//! element. Absence shows as: a pattern that goes with the page where it should stand, and a name among the gaps.
+//! Residual. Not covered: `background-clip: text`, and in a mask an element of another file or below another layer. The next diffs build: the
+//! texts of a box as a clip; and a drawing of the file that is asked for the element. Absence shows as: a name among the gaps.
+//!
+//! Residual. Not covered: a layer that stands still in the window below a box that goes by, for all but the page's own background. The next
+//! diff builds: a clip that goes by for a layer of the window's picture that stands. Absence shows as: a pattern in a box that goes with the
+//! page and then jumps back, as a person scrolls whose machine is slow.
 
 use crate::corners::Rounded;
 use crate::gradient::{self, between_commas};
@@ -44,6 +47,17 @@ impl Ground {
             _ => self.area,
         }
     }
+}
+
+/// §2.4 background-attachment: what the layers of a box may go by beside the box.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Attached {
+    /// The area that all of them fill, where they are the page's own.
+    pub canvas: Option<Rect>,
+    /// The window's, for `fixed`. None in a transform, where Chrome 159 has it as `scroll`.
+    pub window: Option<Rect>,
+    /// All that the box scrolls, as far as it is scrolled, with its borders around, for `local`.
+    pub scrolled: Option<Ground>,
 }
 
 /// What a longhand has for a layer: its list goes around.
@@ -244,13 +258,15 @@ pub struct Layer {
     pub mode: Mode,
     /// Whether only how light it is counts.
     pub is_light: bool,
+    /// Whether it stands still in the window.
+    pub is_fixed: bool,
 }
 
-/// The layers but for the colour, the lowest first. `canvas`: the area that all of them fill where they are the page's own.
+/// The layers but for the colour, the lowest first.
 pub fn layers(
     (style, image, kind): (&Style, Images<'_>, Kind),
     ground: Ground,
-    canvas: Option<Rect>,
+    attached: Attached,
     current: Color,
     gaps: &mut BTreeSet<&'static str>,
 ) -> Vec<Layer> {
@@ -278,24 +294,32 @@ pub fn layers(
             Kind::Background => (Mode::SrcOver, false),
             Kind::Mask => (laid(style, layer, all.len()), of("mode") == "luminance"),
         };
+        let attachment = match kind {
+            Kind::Background => of("attachment"),
+            Kind::Mask => "scroll",
+        };
+        let window = attached.window.filter(|_| attachment == "fixed");
+        let scrolled = attached.scrolled.filter(|_| attachment == "local");
         let mut found = |shape: Shape, paint: Paint| {
             found.push(Layer {
                 shape,
                 paint,
                 mode,
                 is_light,
+                is_fixed: window.is_some(),
             });
         };
-        if kind == Kind::Background && of("attachment") != "scroll" {
-            gaps.insert("`background-attachment`");
-        }
-        let area = ground.inside(of("origin")).rect;
-        let clip = match (canvas, of("clip")) {
-            (Some(canvas), _) => Rounded::square(canvas),
+        let area = match window {
+            Some(window) => window,
+            None => scrolled.unwrap_or(ground).inside(of("origin")).rect,
+        };
+        let clip = match (attached.canvas, of("clip")) {
+            (Some(canvas), _) => Rounded::square(window.unwrap_or(canvas)),
             (None, "text") => {
                 gaps.insert("`background-clip: text`");
                 continue;
             }
+            (None, _) if scrolled.is_some() => ground.inside("padding-box"),
             (None, clip) => ground.inside(clip),
         };
         let room = [area.right - area.left, area.bottom - area.top];

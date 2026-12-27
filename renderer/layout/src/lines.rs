@@ -1,9 +1,8 @@
 //! css-inline-3 §2 Inline Layout Model and css-text-3 §5 Line Breaking and Word Boundaries: the lines that an inline formatting context
 //! is cut into, and where on them each item stands.
 //!
-//! Residual. Not covered: a rest within one formatting context; `text-align: justify`; and hyphens. The next diffs build: the lines as a
-//! frame that rests at each; the spaces that a line of its own width shares out; and a hyphen where a word may be broken. Absence shows
-//! as: a paragraph with a ragged edge.
+//! Residual. Not covered: `text-align: justify`; and hyphens. The next diffs build: the spaces that a line of its own width shares out; and
+//! a hyphen where a word may be broken. Absence shows as: a paragraph with a ragged edge.
 
 use crate::breaks::opportunities;
 use crate::floats::{Floats, Mark};
@@ -18,8 +17,10 @@ use crate::tree::{Inline, Item};
 use crate::unit::LayoutUnit;
 use crate::visual::{self, Levels, Order, Part};
 use fonts::Face;
+use renderer_base::Work;
 use std::ops::Range;
 use std::sync::Arc;
+use std::task::Poll;
 
 /// What a line asks of the first face of a font, in whole pixels but for the last.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -169,16 +170,55 @@ pub struct Measured {
     others: Others,
 }
 
-impl Measured {
+/// How far the texts of a formatting context are measured. It rests between two items: a text of many lines has one for each that its author
+/// ended.
+///
+/// Residual. Not covered: a rest in a text that nothing ends. The next diff builds: `Faces::advances` as a machine, which rests where
+/// `fonts::shape::Shaping` does. Absence shows as: a turn that lasts long where a paragraph has a megabyte.
+pub(crate) struct Measuring {
+    levels: Levels,
+    /// The item that comes next, and its place in the text.
+    at: usize,
+    place: usize,
+    advances: Vec<f32>,
+    others: Others,
+}
+
+impl Measuring {
     /// Those of a block container whose own style is this.
-    pub fn new(inline: &Inline, style: &TextStyle, faces: &mut dyn Faces) -> Measured {
-        let levels = Levels::of(inline, style);
-        let mut advances = Vec::with_capacity(inline.units.len());
-        let mut others = Vec::new();
-        let mut place = 0;
-        for item in &inline.items {
+    pub fn new(inline: &Inline, style: &TextStyle) -> Measuring {
+        Measuring {
+            levels: Levels::of(inline, style),
+            at: 0,
+            place: 0,
+            advances: Vec::with_capacity(inline.units.len()),
+            others: Vec::new(),
+        }
+    }
+
+    pub fn step(
+        &mut self,
+        inline: &Inline,
+        faces: &mut dyn Faces,
+        work: &mut Work,
+    ) -> Poll<Measured> {
+        let Measuring {
+            levels,
+            at,
+            place,
+            advances,
+            others,
+        } = self;
+        // A turn that has no work left comes one item further, or it would have been for nothing.
+        let first = *at;
+        while let Some(item) = inline.items.get(*at) {
+            if *at > first && work.is_done() {
+                return Poll::Pending;
+            }
+            *at += 1;
             match item {
                 Item::Text(start, end, style) => {
+                    work.charge(1 + u64::from(end - start) / 4);
                     advances.resize(*start as usize, 0.0);
                     let mut at = *start;
                     for end in levels.ends((*start, *end)) {
@@ -186,31 +226,33 @@ impl Measured {
                             range: at as usize..end as usize,
                             is_rtl: levels.at(at) & 1 == 1,
                         };
-                        others.extend(faces.advances(style, &inline.units, units, &mut advances));
+                        others.extend(faces.advances(style, &inline.units, units, advances));
                         at = end;
                     }
                     debug_assert_eq!(advances.len(), *end as usize, "each unit has one");
-                    place = *end as usize;
+                    *place = *end as usize;
                 }
                 Item::Mark(mark, style) => {
                     let width = lists::width(*mark, faces.metrics(style), style.font.size.get());
-                    advances.resize(place, 0.0);
+                    advances.resize(*place, 0.0);
                     advances.push(width.float());
-                    place += 1;
+                    *place += 1;
                 }
-                Item::Atomic(_) | Item::Block(_) | Item::Break(_) => place += 1,
+                Item::Atomic(_) | Item::Block(_) | Item::Break(_) => *place += 1,
                 Item::Open(..) | Item::Close | Item::Aside(_) => {}
             }
         }
         advances.resize(inline.units.len(), 0.0);
-        Measured {
-            advances,
+        Poll::Ready(Measured {
+            advances: std::mem::take(advances),
             may_end: opportunities(inline),
-            levels,
-            others,
-        }
+            levels: std::mem::take(levels),
+            others: std::mem::take(others),
+        })
     }
+}
 
+impl Measured {
     fn others(&self, (start, end): (u32, u32)) -> impl Iterator<Item = Metrics> {
         let (start, end) = (start as usize, end as usize);
         // Those of a part that goes from the right stand in their order too, and each part has its own.
@@ -452,16 +494,21 @@ impl Breaker<'_> {
         faces: &mut dyn Faces,
         floats: &mut Floats,
         breaking: &mut Breaking,
-    ) -> Option<usize> {
+        work: &mut Work,
+    ) -> Poll<Option<usize>> {
+        let first = breaking.from;
         while let Some(item) = self.inline.items.get(breaking.from.0) {
             let place = match (item, breaking.block) {
                 (Item::Block(_), Some((item, Some(at)))) if item == breaking.from.0 => Some(at),
                 (Item::Block(_), _) => {
                     breaking.block = Some((breaking.from.0, None));
-                    return breaking.block();
+                    return Poll::Ready(breaking.block());
                 }
                 _ => None,
             };
+            if breaking.from != first && work.is_done() {
+                return Poll::Pending;
+            }
             let from = breaking.broken.height;
             let top = self.corner[1] + from;
             let room = floats.room(top, top + breaking.high, self.within());
@@ -489,6 +536,7 @@ impl Breaker<'_> {
             let gathered = self.line(breaking.from, indent, &mut raw, open, &mut beside);
             let Gathered { next, used, hung } = gathered;
             debug_assert!(next != breaking.from, "a line takes something");
+            work.charge(1 + u64::from(next.1.saturating_sub(unit)) / 16);
             let Beside {
                 room,
                 before,
@@ -568,7 +616,7 @@ impl Breaker<'_> {
             }
             breaking.broken.lines.push(line);
         }
-        None
+        Poll::Ready(None)
     }
 
     /// Gathers one line from a place on, and says what comes next and how much of the width is used.

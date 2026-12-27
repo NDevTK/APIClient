@@ -1,0 +1,17 @@
+<!DOCTYPE html><style>body{margin:0;font:10px/1 Ahem}#w{position:relative;width:400px;height:300px}#w>*{position:absolute;border-spacing:0}td{padding:0;width:50px;height:20px}</style>
+<div id=w>
+<table id=a style="left:10px;right:10px;top:5px;bottom:5px"><td>x</table>
+<table id=b style="inset:0;margin:auto"><td>x</table>
+<table id=c style="inset:0;margin:auto;width:50%;height:50%"><td>x</table>
+<div id=d style="display:table;inset:10px">x</div>
+<div id=e style="display:inline-table;inset:10px;height:auto;min-height:100px">x</div>
+<table id=f style="left:10px;right:10px;direction:rtl"><td>x</table>
+<table id=g style="inset:10px;width:stretch;height:stretch"><td>x</table>
+<table id=h style="inset:10px;border:3px solid;padding:4px;border-spacing:2px"><td>x</table>
+<div id=j style="display:flex;inset:10px">x</div>
+<canvas id=p style="inset:10px"></canvas>
+<table id=q style="inset:10px;height:100%"><caption style="height:30px">cap</caption><td>x</table>
+</div><script>/*print*/
+// A table between two insets is as large as what is in it, and any other box fills what they leave.
+for (const e of w.children) { const r = e.getBoundingClientRect(); print(e.id, r.x, r.y, r.width, r.height); }
+</script>

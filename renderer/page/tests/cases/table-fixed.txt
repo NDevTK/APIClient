@@ -1,0 +1,31 @@
+# Google Chrome for Testing 159.0.8154.112
+|padding:0 10px;width:50%| #   => 200 : 26.66 120 26.66 26.69 / 26.66 120 26.66
+padding:0 10px;|padding:0 10px;width:50%|padding:0 10px; #   => 200 : 26.66 120 26.66 26.69 / 26.66 120 26.66
+padding:0 10px;width:50%;box-sizing:border-box||| #   => 200 : 100 33.33 33.33 33.34 / 100 33.33 33.33 33.34
+padding:0 10px;width:50%|padding:0 10px;width:50%|| #   => 200 : 100 100 0 0 / 100 100 0 0
+padding:0 10px;width:80%|padding:0 10px;width:50%|| #   => 200 : 119.22 80.77 0 0.02 / 119.22 80.77 0 0.02
+padding:0 10px;width:20%|padding:0 10px;width:30px|| #   => 200 : 60 50 45 45 / 60 50 45 45
+padding:0 10px;width:20%|padding:0 10px;width:300px|| #   => 320 : 0 320 0 0 / 0 320 0 0
+padding:0 10px;width:120%||| #   => 200 : 200 0 0 0 / 200 0 0 0
+padding:0 10px;width:50%|width:50%|| #   => 200 : 109.08 90.91 0 0.02 / 109.08 90.91 0 0.02
+padding:0 10px;width:50%|width:50%|width:10px| #   => 200 : 103.63 86.36 10 0.02 / 103.63 86.36 10 0.02
+padding:0 10px;width:25%|width:25%|width:25%|width:25% #   => 200 : 63.63 45.45 45.45 45.47 / 63.63 45.45 45.45 45.47
+padding:0 10px;width:10%|width:20%|width:30%|width:10% #   => 200 : 50 50 75 25 / 50 50 75 25
+padding:0 10px;width:10%|width:20%|width:30%|width:10px #   => 200 : 40 40 60 60 / 40 40 60 60
+2:padding:0 10px;width:50%|| #   => 200 : 50 50 50 50 / 100 50 50
+2:padding:0 10px;width:50%|width:20px| #   => 200 : 50 50 20 80 / 100 20 80
+2:padding:0 10px;width:90%|width:20%| #   => 200 : 81.81 81.81 36.36 0.02 / 163.63 36.36 0.02
+|padding:0 10px;width:50%|| # border-spacing:4px  => 200 : 23.33 110 23.33 23.34 / 23.33 110 23.33 23.34
+padding:0 10px;width:20%||| #  col style="width:30%" => 200 : 60 46.66 46.66 46.69 / 60 46.66 46.66 46.69
+||| #  col style="width:30%;padding:9px"col style="width:90%" => 200 : 50 150 0 0 / 50 150 0 0
+border:5px solid;width:20%||| # border-collapse:collapse  => 200 : 44.5 51 51 51 / 44.5 51 51 51
+padding:0 10px;width:20%||| # width:0  => 0 : 0 0 0 0 / 0 0 0 0
+padding:0 10px;width:100%|padding:0 10px;|padding:0 10px;| #   => 200 : 200 0 0 0 / 200 0 0 0
+width:0%;padding:0 10px;||| #   => 200 : 20 60 60 60 / 20 60 60 60
+padding:0 10px;width:50%;min-width:150px||| #   => 200 : 120 26.66 26.66 26.69 / 120 26.66 26.66 26.69
+padding:0 10px;width:50%;max-width:50px||| #   => 200 : 120 26.66 26.66 26.69 / 120 26.66 26.66 26.69
+padding:0 10px;width:calc(50% - 10px)||| #   => 200 : 50 50 50 50 / 50 50 50 50
+padding:0 10px;width:60%|padding:0 10px;width:60%|padding:0 10px;width:60%|padding:0 10px;width:60% #   => 200 : 50 50 50 50 / 50 50 50 50
+padding:0 10px;width:10%|padding:0 10px;width:60%|padding:0 10px;width:60%| #   => 200 : 27.2 86.39 86.39 0.02 / 27.2 86.39 86.39 0.02
+padding:0 10px;width:10%|padding:0 10px;width:60%|padding:0 10px;width:60%|width:30px #   => 200 : 23.13 73.42 73.45 30 / 23.13 73.42 73.45 30
+padding:0 10px;width:0%|padding:0 10px;width:90%|padding:0 10px;width:10%| #   => 200 : 15.38 153.84 30.77 0.02 / 15.38 153.84 30.77 0.02
