@@ -28,6 +28,7 @@ use renderer_js::text;
 use renderer_layout::fragment::Point;
 use renderer_layout::order::Space as Within;
 use renderer_layout::place::Laid;
+use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::Arc;
@@ -642,7 +643,17 @@ impl Walk {
                 .or_else(|| is_by_size.then(|| group_bounds(tree, r, style, &place, canvas))?);
             place.clip = clip_of(tree, of, bounds, &place, canvas)?;
         } else if !is(style.named("clip-path"), "none") {
-            canvas.gap("`clip-path`");
+            let bounds = match has(style, "clip-path", "view-box") {
+                true => Rect::new(0.0, 0.0, port[0], port[1]),
+                false => figure
+                    .as_ref()
+                    .map(Figure::bounds)
+                    .or_else(|| group_bounds(tree, r, style, &place, canvas))?,
+            };
+            let edges = [bounds.left, bounds.top, bounds.right, bounds.bottom];
+            if let Some(Cut::Shape(of) | Cut::Box(of)) = shape::cut(style, || Edges::plain(edges)) {
+                place.clip = canvas.clipped(place.within, place.clip, shape_of(&of));
+            }
         }
         let has_group = opacity < 1.0 || mask.is_some();
         if has_group {
@@ -969,6 +980,54 @@ fn inner(
     }
     place.within = canvas.moved(place.within, map);
     Some(place)
+}
+
+/// A basic shape as a figure.
+pub fn shape_of(shape: &shape::Shape) -> Shape {
+    let rect = |[left, top, right, bottom]: shape::Rect| Rect::new(left, top, right, bottom);
+    let mut path = Path::new();
+    let mut rule = Rule::NonZero;
+    match shape {
+        shape::Shape::Rounded(of, radii) if *radii == [[0.0; 2]; 4] => {
+            return Shape::Rect(rect(*of));
+        }
+        shape::Shape::Rounded(of, radii) => path.add_rounded(rect(*of), *radii),
+        shape::Shape::Oval(of) => path.add_oval(rect(*of)),
+        shape::Shape::Path {
+            corner,
+            segments,
+            is_even_odd,
+        } => {
+            path = path_of(segments).mapped(&Matrix::shift(corner[0], corner[1]));
+            if *is_even_odd {
+                rule = Rule::EvenOdd;
+            }
+        }
+    }
+    Shape::Path(path, rule)
+}
+
+/// css-masking-1 §5.1: what the element of SVG that an address names leaves of another element's box, from whose corner its coordinates are.
+/// None where nothing is left.
+pub fn clip_box(
+    tree: &Tree<'_>,
+    (element, address): (Ref<Node>, &str),
+    [corner, size]: [[f32; 2]; 2],
+    (within, clip): (Within, Option<u32>),
+    canvas: &mut dyn Canvas,
+) -> Option<Option<u32>> {
+    let Some(of) = tree.named(element, address) else {
+        return Some(clip);
+    };
+    let place = Place {
+        used: None,
+        masks: None,
+        within: canvas.moved(within, Flat::shift(corner.map(f64::from))),
+        clip,
+        port: size,
+    };
+    let bounds = Rect::new(0.0, 0.0, size[0], size[1]);
+    clip_of(tree, of, Some(bounds), &place, canvas)
 }
 
 /// css-masking-1 §3.5 The clipPath element, as ClipPathClipper::PathBasedClip has it: the shapes in it as one. None where nothing is left.
