@@ -113,6 +113,10 @@ impl Interpreter<'_> {
             return convert::said_of(store, mem, a, is);
         }
         let v = unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))?;
+        if matches!(how, Unary::Text | Unary::Key) && unknown::sort(mem, a) == Some(Sort::Number) {
+            unknown::always(mem, v, Sort::Text);
+            unknown::is_said_of(mem, v, a);
+        }
         match how {
             Unary::Text => unknown::always(mem, v, Sort::Text),
             // What is no BigInt for sure becomes a number.
@@ -1043,6 +1047,7 @@ fn by_machine(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) ->
 }
 
 #[inline(never)]
+#[track_caller]
 pub fn decide(
     store: &Store,
     mem: &mut Mem,

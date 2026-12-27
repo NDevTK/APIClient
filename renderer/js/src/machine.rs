@@ -678,14 +678,13 @@ impl Step<'_, '_> {
             let error = self.interpreter.nothing_read(self.mem, from, key);
             return Next::Throw(error);
         }
-        if let Some(r) = from.as_object()
-            && key == Key::Name(Name::LENGTH)
-        {
-            need!(self.ask_end(r));
-        }
+        let has_end = key != Key::Name(Name::LENGTH)
+            || from.as_object().is_none_or(|r| !spot::is_open(self.mem, r));
         match self.interpreter.get_of(self.mem, from, key) {
+            // A step has done something before it reads, and does not run again for an answer: the machine asks.
+            Got::Ask(_) => self.run(Machine::GetValue, [from, key.kept(), receiver], into, then),
+            _ if !has_end => self.run(Machine::GetValue, [from, key.kept(), receiver], into, then),
             Got::Value(v) => self.give(into, v, then),
-            Got::Ask(question) => Next::Ask(question),
             Got::Absent => {
                 let lacks = from.as_object().and_then(|r| Spot::lacks(self.mem, r, key));
                 self.give(into, lacks.unwrap_or(Value::UNDEFINED), then)
@@ -710,10 +709,10 @@ impl Step<'_, '_> {
             return self.run(Machine::PutValue, operands, cell::INTO as usize, then);
         }
         match self.interpreter.put(self.mem, into, key, value, receiver) {
-            Put::Ask(question) => Next::Ask(question),
             Put::Done => self.to(then),
             Put::Setter(setter) => self.call(setter, receiver, &[value], cell::INTO as usize, then),
-            Put::Proxy(_) | Put::Length | Put::Element(..) => {
+            // As a read, so that no step runs again for an answer.
+            Put::Ask(_) | Put::Proxy(_) | Put::Length | Put::Element(..) => {
                 let operands = [receiver, key.kept(), value, Value::TRUE, receiver];
                 self.run(Machine::PutValue, operands, cell::INTO as usize, then)
             }
@@ -731,10 +730,9 @@ impl Step<'_, '_> {
 
     /// ECMAScript §7.3.8 DefinePropertyOrThrow ( O, P, desc ).
     pub fn define(&mut self, on: Ref<Object>, key: Key, to: Descriptor, then: i32) -> Next {
-        if let Some(question) = self.interpreter.asks_name(self.mem, on, key) {
-            return Next::Ask(question);
-        }
-        if !convert::needs_machine(self.mem, on, key, &to) {
+        // The machine asks what has to be asked first, so that no step runs again for the answer.
+        let asks = self.interpreter.asks_name(self.mem, on, key).is_some();
+        if !asks && !convert::needs_machine(self.mem, on, key, &to) {
             match self.interpreter.define(self.mem, on, key, &to) {
                 Put::Done => return self.to(then),
                 Put::Refused(why) => {
@@ -947,6 +945,7 @@ impl Step<'_, '_> {
     }
 
     /// The answer of the path to a question, which it is asked where it has none.
+    #[track_caller]
     pub fn ask_whether(&mut self, question: Question) -> Early<bool> {
         let answer = unknown::fixed(self.interpreter.store, self.mem, question);
         answer.ok_or(Next::Ask(question))

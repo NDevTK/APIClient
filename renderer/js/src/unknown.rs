@@ -3,8 +3,10 @@
 //! says what it came from; a question whose answer the path has not fixed is asked of the driver, which runs a world for
 //! each answer.
 
+use crate::machine::Machine;
 use crate::matching;
 use crate::measure::{self, Measure};
+use crate::number;
 use crate::object::tag;
 use crate::operate::{self, Fault, Kind};
 use crate::realm::Realm;
@@ -137,7 +139,8 @@ pub enum Question {
 const JSON: u32 = COMPARES.len() as u32 + 1;
 const IS: u32 = JSON + 1;
 const WORD: u32 = IS + SORTS.len() as u32;
-const MATCH: u32 = WORD + 1;
+const SAID: u32 = WORD + 1;
+const MATCH: u32 = SAID + 1;
 
 /// The comparisons in the order of their numbers.
 const COMPARES: [Compare; 8] = [
@@ -163,6 +166,7 @@ const _: () = {
 
 impl Question {
     /// The answer for values that are known, or why a machine finds it.
+    #[track_caller]
     pub fn of_known(self, store: &Store, mem: &Mem) -> Result<bool, Fault> {
         match self {
             Question::Truth(v) => Ok(operate::truthy(store, mem, v).expect("a value")),
@@ -194,10 +198,22 @@ impl Question {
         })
     }
 
+    /// Panics for a machine that asks for the units of what is no text.
+    pub fn check(self, mem: &Mem, by: Machine) {
+        if let Question::Match(_, v, _) | Question::Json(v) = self {
+            let is_text = example(mem, v).is_none_or(text::is_text);
+            assert!(
+                is_text,
+                "{by:?} asks for the units of what is no text: {self:?}"
+            );
+        }
+    }
+
     /// The answer the examples give, if every value has one.
+    #[track_caller]
     pub fn likely(self, store: &Store, mem: &Mem) -> Option<bool> {
-        self.map(|v| example(mem, v))
-            .and_then(|question| question.of_known(store, mem).ok())
+        let question = self.map(|v| example(mem, v))?;
+        question.of_known(store, mem).ok()
     }
 }
 
@@ -456,7 +472,7 @@ pub fn holds(mem: &Mem, v: Value) -> Holds {
 
 /// The question to ask for `question`, and whether its answer is the other one: where it is about a true or false that is
 /// itself an answer, the question behind that.
-pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
+pub fn behind(store: &Store, mem: &Mem, question: Question) -> (Question, bool) {
     if let Some(behind) = measure::behind(mem, question) {
         return behind;
     }
@@ -469,6 +485,9 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
                 _ => return (question, false),
             };
             if let Some(question) = of_word(mem, a, b).or_else(|| of_word(mem, b, a)) {
+                return (question, unequal);
+            }
+            if let Some(question) = of_number(store, mem, a, b) {
                 return (question, unequal);
             }
             match (known(mem, a), known(mem, b)) {
@@ -493,7 +512,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
         0 => Question::Truth(asked.a),
         JSON => Question::Json(asked.a),
         IS..WORD => Question::Is(asked.a, SORTS[(asked.how - IS) as usize]),
-        WORD => return (question, false),
+        WORD | SAID => return (question, false),
         MATCH.. => {
             let at = asked.b.as_int().expect("a match begins at a unit");
             Question::Match(asked.how - MATCH, asked.a, at as u32)
@@ -512,6 +531,47 @@ fn of_word(mem: &Mem, word: Value, with: Value) -> Option<Question> {
     (asked.how == WORD).then_some(Question::Is(asked.a, sort))
 }
 
+/// The unknown number that a text was made of by ToString, if it was.
+pub fn number_of(mem: &Mem, text: Value) -> Option<Value> {
+    let asked = mem.get(mem.get(as_unknown(text)?).asked.some()?);
+    (asked.how == SAID).then_some(asked.a)
+}
+
+/// Says of a text that it is what ToString gives for an unknown number, so that a comparison with it asks for the number.
+pub fn is_said_of(mem: &mut Mem, text: Value, number: Value) {
+    if let Some(r) = as_unknown(text) {
+        let (asked, new) = mem.make::<Asked>(0);
+        (new.how, new.a, new.b) = (SAID, number, Value::HOLE);
+        mem.edit(r).asked = asked;
+    }
+}
+
+/// The number that a text says as ToString does, or none.
+pub fn canonical(store: &Store, mem: &Mem, text: Value) -> Option<f64> {
+    let number = number::of_text(store, mem, text);
+    let is_said = number::text(number) == text::whole(store, mem, text).to_string();
+    is_said.then_some(number)
+}
+
+/// What it asks to compare the text of an unknown number with another text: the numbers are the same, or never are.
+fn of_number(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<Question> {
+    let equal = |a, b| Question::Compare(Compare::StrictEqual, a, b);
+    let (number, other) = match (number_of(mem, a), number_of(mem, b)) {
+        (Some(a), Some(b)) if a == b => return Some(equal(Value::NULL, Value::NULL)),
+        (Some(a), Some(b)) => return Some(equal(a, b)),
+        (Some(number), None) => (number, b),
+        (None, Some(number)) => (number, a),
+        (None, None) => return None,
+    };
+    let other = known(mem, other).filter(|v| text::is_text(*v))?;
+    match canonical(store, mem, other) {
+        // No comparison finds NaN.
+        Some(other) if other.is_nan() => None,
+        Some(other) => Some(equal(number, Value::number(other))),
+        None => Some(equal(Value::NULL, Value::UNDEFINED)),
+    }
+}
+
 /// ECMAScript §13.5.3 The typeof Operator of a value that is unknown.
 pub fn type_of(mem: &mut Mem, v: Value) -> Value {
     if let Some(word) = sort(mem, v).and_then(Sort::word) {
@@ -528,6 +588,7 @@ pub fn type_of(mem: &mut Mem, v: Value) -> Value {
 }
 
 /// The answer to `question` where the path knows its values or was asked it before.
+#[track_caller]
 pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     if let Some(known) = question.map(|v| known(mem, v)) {
         // An answer that was kept is one that did not throw, whatever the path learned of its values since.
@@ -560,7 +621,7 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
         _ => {}
     }
     // What was asked and kept is the question behind it.
-    let (question, negated) = behind(mem, question);
+    let (question, negated) = behind(store, mem, question);
     let answer = match question.map(|v| known(mem, v)) {
         Some(known) => known.of_known(store, mem).unwrap_or(false),
         None => settled(mem, question)?,
@@ -570,8 +631,9 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
 
 /// The answer to `question` as a value, or with `negated` the other one: true or false where the path knows it, or else an
 /// unknown that remembers the question.
+#[track_caller]
 pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -> Value {
-    let (question, turned) = behind(mem, question);
+    let (question, turned) = behind(store, mem, question);
     let negated = negated != turned;
     if let Some(answer) = fixed(store, mem, question) {
         return Value::boolean(answer != negated);
@@ -601,9 +663,10 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
 
 /// The answer to `question` on this path, if its values or an earlier answer fix it, or the driver just gave one, which
 /// the path then holds to.
+#[track_caller]
 #[inline(never)]
 pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
-    let (question, negated) = behind(mem, question);
+    let (question, negated) = behind(store, mem, question);
     if let Some(answer) = fixed(store, mem, question) {
         return Some(answer != negated);
     }
@@ -812,13 +875,33 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     }
 }
 
+/// Gives an unknown whose example an answer contradicts that the path was given the least value that has all which was settled of it.
+fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
+    let is = |sort: &Sort| settled(mem, Question::Is(v, *sort)) == Some(true);
+    let sort = SORTS.into_iter().find(is);
+    let truth = mem.get(r).truth;
+    let least = match (sort, truth) {
+        (Some(Sort::Text), 2) => Value::name(store.name("a").0),
+        (Some(Sort::Number), 2) => Value::int(1),
+        (Some(Sort::Boolean), 1) => Value::FALSE,
+        (Some(sort), _) => sort.least().unwrap_or(Value::HOLE),
+        (None, 1) => Value::NULL,
+        (None, _) => Value::TRUE,
+    };
+    let least = match sort {
+        Some(Sort::Text) => text::part(store, mem, r, least),
+        _ => least,
+    };
+    mem.edit(r).example = least;
+}
+
 pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Truth(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         mem.edit(r).truth = if yes { 2 } else { 1 };
         let shown = spot::of(mem, v).and_then(|_| example(mem, v));
         if shown.is_some_and(|v| operate::truthy(store, mem, v) != Some(yes)) {
-            mem.edit(r).example = if yes { Value::TRUE } else { Value::NULL };
+            stands_in(store, mem, v, r);
         }
         return;
     }
@@ -838,13 +921,7 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
         if yes && sort == Sort::Nothing {
             mem.edit(r).settled = Value::UNDEFINED;
         } else if yes && example(mem, v).is_some_and(|v| !sort.is_of(mem, v)) {
-            // The path was given the answer, and goes on with the least that has it.
-            let least = sort.least().unwrap_or(Value::HOLE);
-            let least = match sort {
-                Sort::Text => text::part(store, mem, r, least),
-                _ => least,
-            };
-            mem.edit(r).example = least;
+            stands_in(store, mem, v, r);
         }
         return;
     }
@@ -887,6 +964,11 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
 }
 
 impl Path {
+    /// Whether an answer was given that no step has taken.
+    pub fn is_answered(&self) -> bool {
+        self.answer != 0
+    }
+
     /// Gives the answer the path goes on with.
     pub fn answer(&mut self, yes: bool) {
         assert!(

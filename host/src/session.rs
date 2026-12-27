@@ -407,6 +407,11 @@ impl Session {
         self.zone.withdraw(&mut self.net, &fetches);
     }
 
+    /// Every page from now on has its visit and nobody who solves it.
+    pub fn disable_solver(&mut self) {
+        self.solving.is_disabled = true;
+    }
+
     /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
     fn solve(&mut self, document: visit::Document, state: &[u8]) {
         // MIME Sniffing §4 its essence, before its parameters.
@@ -465,6 +470,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
@@ -697,10 +703,10 @@ impl Session {
         for said in heard.said {
             self.keep(document.clone(), said);
         }
-        if let Some(slices) = heard.done {
+        if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "slices": slices)
+                json_object!("url": &document.url, "units": units)
             );
         }
     }

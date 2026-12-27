@@ -39,7 +39,7 @@ Four more read what a server is asked by a session without a window, each run as
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
-requests.
+requests. `connections_native` compares over how many connections they go.
 
 ## Real sites
 
@@ -87,3 +87,14 @@ it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all i
   learned before it died is a function of where the crash landed. The crash record is the
   stable fact.
 * The corpora (test262, WPT) belong to the main agent and run once a day on GitHub's machines.
+
+## The web platform tests
+
+`.github/workflows/wpt.yml` runs them once a day in the release programs; the table is `ci/<revision>/wpt.md` on the `ci-results` branch
+and on the results page. A few by hand, with a WPT checkout, its `python3 wpt manifest --path <manifest>` and Chrome's own results:
+
+```
+node testing/wpt/chrome_run.mjs <chrome.json>
+node testing/wpt/run.mjs <programs> <wpt checkout> <manifest> <out.jsonl> /dom/nodes/ /css/css-grid/
+node testing/wpt/table.mjs <chrome.json> <chrome version> <wpt revision> <out.jsonl>
+```

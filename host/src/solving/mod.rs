@@ -134,7 +134,7 @@ pub struct Heard {
     pub fonts: Vec<font_service::Asked>,
     /// Why the renderer ends that was to go on.
     pub gone: Option<Gone>,
-    /// The page has nothing left now, after so many slices of work, and had something before.
+    /// The page has nothing left now, after so much work, and had something before.
     pub done: Option<u64>,
 }
 
@@ -150,14 +150,16 @@ struct Worker {
     state: State,
     /// The zone's records of the documents that its frames have here.
     frames: HashMap<Document, DocumentRecord>,
-    /// How many slices of work it was given, and how many inputs of the person.
-    slices: u64,
+    /// How much work it did until it rested last, and how many inputs of the person it had.
+    done: u64,
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
+    /// An answer reached it since its slice began.
+    is_told: bool,
     /// How many requests of it have no answer, and questions about fonts.
     open: usize,
     crashed: Option<String>,
@@ -245,6 +247,8 @@ pub struct Solving {
     pages: BTreeMap<PageId, Visited>,
     /// The last page whose solver was ended for its room while the person had it before them.
     paused: Option<PageId>,
+    /// `--disable-solver`: a page has its visit alone.
+    pub is_disabled: bool,
 }
 
 /// Milliseconds since 1970.
@@ -324,20 +328,21 @@ impl Worker {
             renderer,
             state: State::Runs,
             frames: HashMap::new(),
-            slices: 1,
+            done: 0,
             holds: 0,
             at: 0,
             inputs: 0,
             taken: 0,
             open: 0,
+            is_told: false,
             crashed: None,
         })
     }
 
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
-        self.slices += 1;
         self.state = State::Runs;
+        self.is_told = false;
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
             work: SLICE,
@@ -405,8 +410,20 @@ impl Worker {
 
     /// An answer came that it may have rested for, and which may come before the moment that it rests until.
     fn goes_on(&mut self) {
-        if let State::Rests(Waits::Answers | Waits::Time { .. }) = self.state {
-            self.state = State::Rests(Waits::Paths);
+        match self.state {
+            State::Rests(Waits::Answers | Waits::Time { .. }) => {
+                self.state = State::Rests(Waits::Paths);
+            }
+            State::Runs => self.is_told = true,
+            _ => {}
+        }
+    }
+
+    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more.
+    fn rests(&mut self, waits: Waits) {
+        self.state = State::Rests(waits);
+        if std::mem::take(&mut self.is_told) {
+            self.goes_on();
         }
     }
 
@@ -487,8 +504,12 @@ impl Solving {
         wants: Area,
         room: u64,
     ) -> Result<PageId, Refused> {
-        let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
-        let solver = solver.map_err(|why| crate::refused(&why)).ok();
+        let solver = if self.is_disabled {
+            None
+        } else {
+            let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
+            solver.map_err(|why| crate::refused(&why)).ok()
+        };
         self.begin(pump, page, wants, solver)
     }
 
@@ -675,8 +696,8 @@ impl Solving {
         }
         let solver = page.solver.as_ref();
         let is_done = solver.is_some_and(Worker::is_done);
-        let slices = solver.map(|solver| solver.slices);
-        heard.done = slices.filter(|_| is_done && !page.is_told);
+        let done = solver.map(|solver| solver.done);
+        heard.done = done.filter(|_| is_done && !page.is_told);
         page.is_told = is_done;
         if page.visit.is_none() && page.solver.is_none() {
             self.pages.remove(&who.page);
@@ -760,14 +781,14 @@ impl Solving {
         all.flatten().min()
     }
 
-    /// The pages whose solvers would go on with more work now, each with the slices it had.
+    /// The pages whose solvers would go on with more work now, each with the work that it did.
     pub fn ready(&self, now: Instant) -> impl Iterator<Item = (PageId, u64)> {
         let is_due = move |page: &Visited, solver: &Worker| {
             solver.has_more() && solver.moment().is_none_or(|at| at <= page.at(now))
         };
         self.pages.iter().filter_map(move |(id, page)| {
             let solver = page.solver.as_ref()?;
-            is_due(page, solver).then_some((*id, solver.slices))
+            is_due(page, solver).then_some((*id, solver.done))
         })
     }
 
@@ -871,15 +892,14 @@ impl Solving {
         solvers.filter(|(_, of)| of.state == State::Runs).count()
     }
 
-    /// Ends every renderer, and says how far each solver came: in the solver's units, what it was given but for the slice it is at.
+    /// Ends every renderer, and says how far each solver came: in the solver's units, but for the slice it is at.
     pub fn end_all(&mut self) {
         for page in self.pages.values_mut() {
             if let Some(solver) = page.solver.as_ref().filter(|of| of.state != State::Ends) {
-                let given = solver.slices - u64::from(solver.state == State::Runs);
                 let open: Vec<&str> = page.replay.open().take(8).collect();
                 eprintln!(
                     "[host] @SOLVERWORK {}",
-                    json_object!("url": &page.document.url, "units": given * u64::from(SLICE), "memory": solver.holds,
+                    json_object!("url": &page.document.url, "units": solver.done, "memory": solver.holds,
                         "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
@@ -931,6 +951,7 @@ impl Visited {
                 at,
                 inputs,
                 memory,
+                done,
                 ..
             }) => {
                 if is_visits && let Waits::Time { at } = waits {
@@ -946,8 +967,8 @@ impl Visited {
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.taken = inputs;
                 let has_all = inputs == worker.inputs;
-                (worker.holds, worker.at) = (memory, at);
-                worker.state = State::Rests(if has_all { waits } else { Waits::Paths });
+                (worker.holds, worker.at, worker.done) = (memory, at, done);
+                worker.rests(if has_all { waits } else { Waits::Paths });
                 if is_visits {
                     self.replay.passes(at);
                 }

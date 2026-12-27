@@ -101,8 +101,8 @@ impl Wanted {
     /// See [`Fact::digest`].
     pub fn digest(&self, before: u64) -> u64 {
         let mut hasher = DefaultHasher::new();
-        let what = format!("{:?} {:?}", self.held.name, self.what);
-        (before, self.yes, what).hash(&mut hasher);
+        let what = format!("{:?}", self.what);
+        (before, self.yes, self.held.name, what).hash(&mut hasher);
         hasher.finish()
     }
 
@@ -195,14 +195,7 @@ impl Fact {
     /// The digest of a path's facts, which it had before this one.
     pub fn digest(&self, before: u64) -> u64 {
         let mut hasher = DefaultHasher::new();
-        // Residual: a fact is hashed by how it is printed, which costs its known units at each. The diff that names a long
-        // text by its content hashes names.
-        (
-            before,
-            self.yes,
-            format!("{:?} {:?}", self.test, self.steps),
-        )
-            .hash(&mut hasher);
+        (before, self.yes, &self.test, self.pattern, &self.steps).hash(&mut hasher);
         hasher.finish()
     }
 }
@@ -290,7 +283,7 @@ fn placed(
 }
 
 pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> Said {
-    let (question, negated) = unknown::behind(mem, question);
+    let (question, negated) = unknown::behind(store, mem, question);
     let yes = yes != negated;
     if let Some(wanted) = wanted(store, mem, question, yes) {
         return Said::Value(wanted);

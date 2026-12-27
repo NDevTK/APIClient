@@ -14,6 +14,7 @@ use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, UNASKED_REDIRECT, get, is_attachment, isomorphic,
     origin_of_url, stated_policy,
 };
+use crate::opener_policy;
 
 /// The name of the document at the root of the person's page.
 const ROOT: &str = "p1";
@@ -103,6 +104,8 @@ pub struct Document {
     pub referrer: String,
     /// The value of the header `Refresh`, or empty.
     pub refresh: String,
+    /// See `opener_policy::is_apart`.
+    pub is_apart: bool,
     pub computed_type: String,
     pub body: Vec<u8>,
 }
@@ -136,6 +139,7 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     Ok(Some(Document {
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
+        is_apart: opener_policy::is_apart(&response.headers, &origin),
         record: DocumentRecord {
             name: ROOT.to_owned(),
             url,
