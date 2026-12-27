@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; width: 700px; font: 16px Ahem; }
+  input { font-family: Ahem; }
+  ::file-selector-button { font-family: Ahem; }
+  b { font-weight: normal; }
+  .file::file-selector-button { border: 0; background: #eef; padding: 8px 16px; margin-right: 16px; border-radius: 9999px; font-weight: 600; font-size: 14px; }
+  .webkit::-webkit-file-upload-button { padding: 4px 9px; margin: 3px 20px 5px 7px; font: 20px Ahem; }
+  .none::file-selector-button { display: none; }
+  .block::file-selector-button { display: block; width: 100px; height: 40px; }
+  .float::file-selector-button { float: right; }
+  .hidden::file-selector-button { visibility: hidden; width: 0; }
+  .padded { padding: 3px 5px 7px 9px; border: 2px solid red; }
+  .huge::file-selector-button { width: 500px; }
+  .least::file-selector-button { min-width: 500px; margin: 0 30px; }
+  .share::file-selector-button { width: 50%; border: 0; }
+  .wide::file-selector-button { margin-inline-end: 1em; min-width: 6em; line-height: 2; }
+</style>
+<body>
+<script>
+/*print*/
+  const all = [
+    '<input type=file>', '<input type=file multiple>', '<input type=file disabled>', '<input type=file dir=rtl>',
+    '<input type=file class=file>', '<input type=file class=webkit>', '<input type=file class=none>', '<input type=file class=block>',
+    '<input type=file class=float>', '<input type=file class=hidden>', '<input type=file class=padded>', '<input type=file class=wide>',
+    '<input type=file class=huge>', '<input type=file class=least>', '<input type=file class=share>',
+    '<input type=file style="font: 30px Ahem">', '<input type=file style="width: 100px">', '<input type=file style="width: 100%">',
+    '<input type=file style="width: 100%; box-sizing: border-box; padding: 6px 12px; border: 1px solid" class=file>',
+    '<input type=file style="height: 60px">', '<input type=file style="height: 10px">', '<input type=file style="display: block">',
+    '<input type=file style="line-height: 40px">', '<input type=file style="white-space: normal; width: 90px">',
+    '<input type=file style="display: flex; gap: 10px">', '<input type=file style="opacity: 0; position: absolute">',
+    '<input type=file style="text-align: right; width: 400px">', '<input type=file style="font-family: Ahem">',
+    '<input type=file style="appearance: none">', '<input type=file style="min-width: 0; max-width: 60px">',
+    '<input type=file style="float: left">', '<input type=file title=x style="letter-spacing: 3px">', '<input type=file style="text-indent: 20px">',
+  ];
+  for (const text of all) {
+    const row = document.createElement('div');
+    row.innerHTML = text + '<b>x</b>';
+    document.body.append(row);
+    const [field, mark] = row.children;
+    const around = row.getBoundingClientRect();
+    const of = one => { const at = one.getBoundingClientRect(); return [at.x, at.y - around.y, at.width, at.height].map(n => +n.toFixed(2)); };
+    print(text, of(field), 'mark', of(mark).slice(0, 2), 'row', around.height, 'inside', field.clientWidth, field.clientHeight, field.scrollHeight);
+  }
+  const one = document.querySelector('.file');
+  for (const name of ['::file-selector-button', '::-webkit-file-upload-button', '::before', '::-webkit-foo']) {
+    const style = getComputedStyle(one, name);
+    print(name, style.display, style.paddingLeft, style.marginRight, style.backgroundColor, style.fontSize, style.fontWeight, style.borderTopWidth, style.color, style.cursor);
+  }
+  const plain = getComputedStyle(document.querySelector('input'), '::file-selector-button');
+  for (const name of ['display', 'padding', 'margin', 'border', 'background-color', 'font', 'color', 'cursor', 'white-space', 'box-sizing', 'text-align', 'user-select', 'appearance'])
+    print(name, plain.getPropertyValue(name));
+  const chosen = document.querySelector('input');
+  chosen.style.width = '10px';
+  const of = (...names) => {
+    const data = new DataTransfer();
+    names.forEach(name => data.items.add(new File(['x'], name)));
+    chosen.files = data.files;
+    print(names.length, chosen.scrollWidth, chosen.offsetWidth);
+  };
+  of('a.txt'); of('a.txt', 'b.txt'); of(); of('a  longer name.txt');
+  chosen.style.width = '';
+  print(chosen.offsetWidth);
+  chosen.value = '';
+  chosen.style.width = '10px';
+  print(chosen.scrollWidth);
+</script>

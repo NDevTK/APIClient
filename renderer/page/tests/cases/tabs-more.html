@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; }
+  div { white-space: pre-wrap; tab-size: 8; font: 10px Ahem; }
+  .j { text-align: justify; }
+</style>
+<body>
+<script>
+/*print*/
+  const spots = one => {
+    const range = document.createRange(), out = [], around = one.getBoundingClientRect();
+    const walk = document.createTreeWalker(one, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const text = walk.currentNode;
+      for (let i = 0; i < text.length; i++) {
+        range.setStart(text, i); range.setEnd(text, i + 1);
+        const at = range.getBoundingClientRect();
+        out.push([at.x - around.x, at.y - around.y, at.width].map(n => Math.round(n * 10) / 10).join());
+      }
+    }
+    return out.join(' ');
+  };
+  const add = (html, style, name = 'j') => {
+    const one = document.createElement('div');
+    one.className = name; one.style = style; one.innerHTML = html;
+    document.body.append(one);
+    print(JSON.stringify(html), style, name, spots(one));
+  };
+  for (const name of ['', 'j']) {
+    add('a b c\ttab 1\ttab 2\tjklmnop', 'width: 300px', name);
+    add('a b c\ttab 1\ttab 2\tjk mnop', 'width: 300px', name);
+    add('a b c\tt b', 'width: 85px', name);
+    add('one two three four five six seven', 'width: 120px', name);
+    add('one two  three four  five six', 'width: 120px', name);
+    add('a\tb', 'tab-size: 1em', name);
+    add('\t\t\t', 'tab-size: 0.4ch', name);
+    add('\t\t\t', 'tab-size: 0.8ch', name);
+    add('\t\t\t', 'tab-size: 0.5ch', name);
+    add('<span style="float: left; width: 40px; height: 10px"></span>a\tb\na\tb', 'tab-size: 4', name);
+    add('<span style="float: right; width: 40px; height: 10px"></span>a\tb\na\tb', 'tab-size: 4; direction: rtl', name);
+  }
+</script>

@@ -206,7 +206,7 @@ impl One {
                     boxes::image(store, mem, images, (address, by_cors))
                 },
                 pictures: &|of| reads.as_ref()?.glyph(of),
-                look: &|r| boxes::look(store, mem, r),
+                look: &|shown| boxes::look(store, mem, shown.of, shown.drawn),
                 laid: Laid {
                     base,
                     ..view.laid()

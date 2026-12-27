@@ -230,6 +230,12 @@ fn controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn the_parts_of_controls_are_drawn_in_both_schemes() {
+    let markup = include_str!("pictures/parts.html");
+    check(markup, include_str!("pictures/parts.txt"), 14);
+}
+
+#[test]
 fn ranges_and_progresses_are_drawn_in_both_schemes() {
     let markup = include_str!("pictures/gauges.html");
     // Their round ends.
