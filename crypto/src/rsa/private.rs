@@ -96,6 +96,7 @@ impl RsaWork {
 
 impl RsaPrivateKey {
     /// RSA_new_private_key or RSA_new_private_key_no_crt, with RSA_check_key.
+    /// testing/net_stack_constant_time.sh does not run the check, which branches on whether the factors fit.
     pub fn new(numbers: &RsaNumbers) -> Result<RsaPrivateKey, RsaError> {
         let public = Rsa::new_public_key(Bignum::bin2bn(&numbers.n), Bignum::bin2bn(&numbers.e))?;
         let (n, e) = (words(&numbers.n), words(&numbers.e));
