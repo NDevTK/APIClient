@@ -40,10 +40,12 @@ ${frame('b', 'around', 'left:20px;top:140px;width:240px;height:120px;border:3px 
 <div id=list><div style="height:60px"></div>${frame('c', 'plain#4', 'position:relative;margin-left:10px;height:250px')}<div style="height:300px"></div></div>
 <div style="color-scheme:dark">${frame('b', 'bare', 'left:280px;top:140px;height:230px')}</div>
 ${frame('b', 'bare', 'left:460px;top:260px')}
+${frame('c', 'quiet', 'left:640px;top:560px;width:140px;height:200px')}
 ${frame('c', 'plain#5', 'position:fixed;left:460px;top:400px')}
 <div style="position:absolute;left:240px;top:60px;width:300px;height:20px;background:#0a0"></div>
 ${frame('b', 'plain#6', 'left:20px;top:900px')}`,
   plain: `<!doctype html><body style="margin:0">${NOTES}${boxes('#fc0', 'rgb(0 0 200 / .5)')}<style>div:hover { background: #f0f !important }</style><p id=t style="margin:0;font:16px sans-serif">Some text</p><script>r0.onclick = () => { r0.style.background = "#000"; }</script>`,
+  quiet: '<!doctype html><body style="margin:0;background:#cdf"><div style="width:50px;height:50px;background:#06c"></div>',
   bare: `<!doctype html><body style="margin:0">${NOTES}<div style="width:50px;height:50px;background:#080"></div>`,
   tall: `<!doctype html><body style="margin:0">${NOTES}${boxes('#111', '#333', '#555', '#777', '#999', '#bbb', '#ddd', '#fff', '#c00')}`,
   around: `<!doctype html><body style="margin:0;background:#cfc">${NOTES}<iframe src="http://c.test:PORT/plain#7" style="position:absolute;left:60px;top:20px;width:150px;height:70px;border:0"></iframe>`,
@@ -63,7 +65,8 @@ const STEPS = [
   ['then the page', ['wheel 0 120']],
   ['a frame that does not scroll', ['move 400 60', 'wheel 0 120']],
   ['a list', ['move 60 100', 'wheel 0 120']],
-  ['to the last frame', ['move 700 300', 'wheel 0 600']],
+  ['one that hears nothing', ['move 700 350', 'wheel 0 120']],
+  ['to the last frame', ['move 230 480', 'wheel 0 600']],
   ['a click in what stands still', ['move 500 420', 'press', 'release']],
 ];
 

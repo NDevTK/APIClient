@@ -9,15 +9,18 @@ use renderer_solver::{
 
 fn click(at: [f64; 2]) -> [Input; 2] {
     let act = |act, buttons| {
-        Input::Pointer(0, Pointer {
-            number: 0,
-            act,
-            at,
-            screen: at,
-            moved: [0.0; 2],
-            buttons,
-            keys: Keys::default(),
-        })
+        Input::Pointer(
+            0,
+            Pointer {
+                number: 0,
+                act,
+                at,
+                screen: at,
+                moved: [0.0; 2],
+                buttons,
+                keys: Keys::default(),
+            },
+        )
     };
     [act(Act::Press(0, 1), 1), act(Act::Release(0, 1), 0)]
 }

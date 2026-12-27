@@ -67,6 +67,10 @@ pub enum Input {
         window: u32,
         is_on: bool,
     },
+    Holds {
+        window: u32,
+        is_held: bool,
+    },
     Turns {
         window: u32,
         delta: [f64; 2],
@@ -157,6 +161,10 @@ impl Input {
             Input::Tabs { window, is_on } => Changed::Tabs {
                 window: *window,
                 is_on: *is_on,
+            },
+            Input::Holds { window, is_held } => Changed::Holds {
+                window: *window,
+                is_held: *is_held,
             },
             Input::Turns { window, delta } => Changed::Turns {
                 window: *window,

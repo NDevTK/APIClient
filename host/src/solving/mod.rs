@@ -253,6 +253,8 @@ struct Shown {
     sizes: Window,
     /// The send that its bytes still come of, where it is not the first of its page.
     stream: Option<u64>,
+    /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
+    is_held: bool,
 }
 
 /// What a request for the document of a frame was asked among.
@@ -1070,39 +1072,55 @@ impl Solving {
         std::mem::take(&mut self.lost)
     }
 
-    /// The picture that a visit has now, where the window did not get it yet, or else when the next one is due.
+    /// The picture that a document has now, where the window did not get it yet, or else when the next one is due.
     pub fn next_picture(&mut self, now: Instant) -> Result<Picture, Option<Instant>> {
-        let mut next: Option<Instant> = None;
-        for (id, page) in &mut self.pages {
-            let due = page.frames.iter();
-            let due = due.take_while(|(_, of)| page.moment(of.at) <= now);
-            for _ in 0..due.count() {
-                let (document, frame) = page.frames.pop_front().expect("just seen");
-                let mut others = page.frames.iter();
-                let is_last =
-                    !others.any(|(of, new)| *of == document && page.moment(new.at) <= now);
-                let of = (*id, document);
-                let within = page.roots.get(&document).and_then(|shown| {
-                    let container = shown.around.page;
-                    let window = self.windows.number(container, (*id, shown.window))?;
-                    Some((container, window))
-                });
-                // Those before the last of a document are not seen any more, nor are those of one that is gone.
-                let is_page = of == (page.top, DOCUMENT);
-                let is_there = is_last && (is_page || within.is_some());
-                if let Some(visit) = page.visit.as_ref().filter(|_| is_there) {
-                    return Ok(Picture {
-                        of,
-                        within,
-                        memory: visit.renderer.memory().clone(),
-                        frame: frame.into(),
-                    });
-                }
+        let pages: Vec<PageId> = self.pages.keys().copied().collect();
+        let picture = pages.into_iter().find_map(|id| self.picture_of(id, now));
+        let Some(picture) = picture else {
+            let pages = self.pages.values();
+            let next = pages.filter_map(|page| Some(page.moment(page.frames.front()?.1.at)));
+            return Err(next.min());
+        };
+        if let Some((container, window)) = picture.within {
+            // A turn over a document that has no use for any is for the page around it at once.
+            let frame = &picture.frame;
+            let is_held = !frame.holds.is_empty()
+                || !frame.scrollers.is_empty()
+                || frame.across + frame.down > 0;
+            let shown = self.shown(picture.of).expect("it is in a frame");
+            if std::mem::replace(&mut shown.is_held, is_held) != is_held {
+                self.has(container, Input::Holds { window, is_held });
             }
-            let at = page.frames.front().map(|(_, of)| page.moment(of.at));
-            next = next.into_iter().chain(at).min();
         }
-        Err(next)
+        Ok(picture)
+    }
+
+    fn picture_of(&mut self, id: PageId, now: Instant) -> Option<Picture> {
+        let page = self.pages.get_mut(&id)?;
+        while page.moment(page.frames.front()?.1.at) <= now {
+            let (document, frame) = page.frames.pop_front().expect("just seen");
+            let mut others = page.frames.iter();
+            // Those before the last of a document are not seen any more, nor are those of one that is gone.
+            if others.any(|(of, new)| *of == document && page.moment(new.at) <= now) {
+                continue;
+            }
+            let within = page.roots.get(&document).and_then(|shown| {
+                let container = shown.around.page;
+                let window = self.windows.number(container, (id, shown.window))?;
+                Some((container, window))
+            });
+            let of = (id, document);
+            let is_there = of == (page.top, DOCUMENT) || within.is_some();
+            if let Some(visit) = page.visit.as_ref().filter(|_| is_there) {
+                return Some(Picture {
+                    of,
+                    within,
+                    memory: visit.renderer.memory().clone(),
+                    frame: frame.into(),
+                });
+            }
+        }
+        None
     }
 
     /// The window shows this of a page, whose renderer may be gone by now.
@@ -1428,6 +1446,7 @@ impl Solving {
                 window: Navigable::OWN,
                 sizes,
                 stream: document.stream,
+                is_held: true,
             };
             self.joins(page, shown, (document, &opens));
             return true;
@@ -1462,6 +1481,7 @@ impl Solving {
                     window: Navigable::OWN,
                     sizes,
                     stream: None,
+                    is_held: true,
                 };
                 page.roots.insert(DOCUMENT, shown);
                 Far::Is((id, DOCUMENT), Some(Instant::now()))

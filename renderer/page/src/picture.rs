@@ -504,6 +504,12 @@ impl Painting {
             });
             for (hole, scheme) in holes.into_iter().flatten() {
                 if let Some(number) = frames::far_at(interpreter, mem, hole.of) {
+                    let of = painting.all[own].shows.as_mut();
+                    if !frames::is_free(interpreter, mem, hole.of) {
+                        of.expect("it has a hole")
+                            .holds
+                            .push((hole.area, hole.space()));
+                    }
                     painting.far.push((own, hole, number));
                     continue;
                 }
@@ -556,10 +562,8 @@ impl Painting {
                     (hole, Filled::Here(inner.painted.into(), inner.seen))
                 });
                 let mut all: Vec<_> = near.collect();
-                for (hole, number) in far {
-                    of.holds.push((hole.area, hole.space()));
-                    all.push((hole, Filled::Elsewhere(number)));
-                }
+                let far = far.into_iter();
+                all.extend(far.map(|(hole, number)| (hole, Filled::Elsewhere(number))));
                 of.painted.fill(all);
                 of
             });

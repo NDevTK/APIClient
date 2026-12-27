@@ -374,12 +374,26 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 if matches!(act.act, Act::Release(..)) {
                     pointed::edit(s.mem, document).is_quiet = 0;
                 }
-                if matches!(act.act, Act::Wheel(_)) {
+                let turned = node::of_value(s.at(TURNED)).some();
+                let over = turned.or_else(|| pointed::over(s.mem, document));
+                let far = elsewhere(s, over).filter(|_| act.act != Act::Leave);
+                let far = match far {
+                    Some(window) => {
+                        let at = need!(at_in(s, over.expect("a container"), act.at));
+                        Some((window, at))
+                    }
+                    None => None,
+                };
+                if let Act::Wheel(delta) = act.act {
+                    let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
+                    if let Some(r) = over.filter(|_| far.is_some()).filter(is_its)
+                        && !need!(view::turn(s, r, delta))
+                    {
+                        turns_around(s, delta);
+                    }
                     let frames = rendering::of(s.interpreter, s.mem);
                     s.mem.edit(frames).wheels += 1;
                 }
-                let turned = node::of_value(s.at(TURNED)).some();
-                let over = turned.or_else(|| pointed::over(s.mem, document));
                 if act.act != Act::Leave
                     && let Some(inner) = inside(s, over)
                 {
@@ -390,9 +404,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let moved = if is_new { [0.0; 2] } else { act.moved };
                     return goes_in(s, inner, &Pointer { at, moved, ..act }, GOT, ENTERS);
                 }
-                let far = elsewhere(s, over).filter(|_| act.act != Act::Leave);
-                if let Some(window) = far {
-                    let at = need!(at_in(s, over.expect("a container"), act.at));
+                if let Some((window, at)) = far {
                     let enters = s.at(ENTERED) == Value::TRUE;
                     happened(s.interpreter, s.mem, || Happened::Passes {
                         act: act.number,
@@ -541,10 +553,12 @@ fn turns_over(
     });
 }
 
-/// The same, of a document of another renderer: the container of this window is what the wheel was turned over.
+/// The same, of a document of another renderer: the container of this window is what the wheel was turned over. One that has no use for
+/// any turn says so of each, and what is around it has had them.
 pub fn turned(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, delta: [f64; 2]) {
     let frame = others::find(interpreter, mem, window);
-    if let Some(container) = frame.and_then(|frame| mem.get(frame).element.some()) {
+    let container = frame.and_then(|frame| mem.get(frame).element.some());
+    if let Some(container) = container.filter(|r| !frames::is_free(interpreter, mem, *r)) {
         turns_over(interpreter, mem, container, delta);
     }
 }

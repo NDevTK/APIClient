@@ -232,6 +232,9 @@ choice! {
         Touches = 13,
         /// Another renderer has the next document of its window, or none is left there: it hears of that and is gone.
         Retires = 14,
+        /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
+        /// of turns and may cancel them. It may until this is said.
+        Holds { window: Navigable, is_held: bool, } = 15,
     }
 }
 

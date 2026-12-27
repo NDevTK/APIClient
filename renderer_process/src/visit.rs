@@ -172,6 +172,10 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: window.0,
             is_on: *is_on,
         },
+        Given::Holds { window, is_held } => Input::Holds {
+            window: window.0,
+            is_held: *is_held,
+        },
         Given::Turns { window, by } => Input::Turns {
             window: window.0,
             delta: [by.0, by.1],

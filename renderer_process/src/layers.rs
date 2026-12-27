@@ -7,9 +7,9 @@
 //! one picture with all that is below it, which stands still and is drawn again as the page is scrolled.
 //!
 //! Residual. Not covered: a group with an opacity that has some of two layers, which goes with what is first in it; a box that sticks, which the
-//! window does not move; and a box that scrolls in a transform, in such a group, or in a round box that cuts it off. The next diff builds:
-//! a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is scrolled whose scripts keep it from
-//! drawing.
+//! window does not move; a box that scrolls in a transform, in such a group, or in a round box that cuts it off; and a frame of another renderer
+//! in such a group. The next diff builds: a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is
+//! scrolled whose scripts keep it from drawing.
 
 use apiclient_messages::picture::{
     Area, COVERED, FILTERED, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
@@ -753,6 +753,68 @@ mod tests {
         list.items[0].transform = None;
         let all = still(&list, 1);
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
+    }
+
+    /// The box of a frame of another renderer has a layer, alone in a group too, and else nothing is seen of it.
+    #[test]
+    fn a_frame_of_another_renderer_is_a_layer_of_its_own() {
+        let group = |filters| Group {
+            parent: None,
+            opacity: 0.5,
+            begins_below: false,
+            is_light: false,
+            filters,
+            backdrop: None,
+            mode: Mode::SrcOver,
+            clip: None,
+        };
+        let blurred = Filters {
+            transform: None,
+            steps: vec![Filter::Blur(1.0)],
+        };
+        let frame = |number, group| Item {
+            paint: Paint::Place(number),
+            ..item(None, group)
+        };
+        let mut list = List {
+            groups: vec![group(None), group(None), group(Some(Box::new(blurred)))],
+            items: vec![
+                item(None, None),
+                frame(5, None),
+                item(None, None),
+                frame(6, Some(0)),
+                frame(7, Some(1)),
+                item(None, Some(1)),
+                frame(8, Some(2)),
+            ]
+            .into(),
+            ..List::default()
+        };
+        let of = Moving {
+            window: [1000, 1000],
+            still: None,
+            areas: &[],
+            moving: &[],
+            stuck: &[],
+        };
+        let bounds = vec![None; list.items.len()];
+        let all = layers(&mut list, of, &bounds, |_, _| 0);
+        let seen = all
+            .all
+            .iter()
+            .map(|of| (of.items.clone(), of.shows, of.fades));
+        let wanted = [
+            (0..1, None, None),
+            (1..2, Some(5), None),
+            (2..3, None, None),
+            (3..4, Some(6), Some(0)),
+            (4..7, None, None),
+        ];
+        assert_eq!(seen.collect::<Vec<_>>(), wanted);
+        assert_eq!(list.groups[0].opacity, 1.0);
+        for at in [4, 6] {
+            assert_eq!(list.items[at].paint, Paint::Color([0; 4]));
+        }
     }
 
     /// Where the window would filter too much, what is below is one picture with it.

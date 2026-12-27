@@ -240,6 +240,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
                 let at = [number(words[1]), number(words[2])];
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
                 (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                pointer.screen = at;
                 Act::Move
             }
             "press" => {

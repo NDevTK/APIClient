@@ -134,6 +134,8 @@ const COMES: u16 = 1;
 const FAR: u16 = 2;
 const GONE: u16 = 4;
 const RETIRED: u16 = 8;
+/// With `FAR`: what is in there has no use for the wheel.
+const FREE: u16 = 16;
 /// The first of the bits of `scheme` that who runs the page was told last with the size.
 const SCHEME: u16 = 1 << 8;
 
@@ -228,6 +230,14 @@ pub fn ancestors(interpreter: &Interpreter<'_>, mem: &Mem, of: Ref<Frame>) -> Ve
     });
     let near = near.map(|window| window::origin_of(mem, window));
     near.chain(root::origins(interpreter, mem)).collect()
+}
+
+/// Whether each document around the one whose realm runs is of its origin.
+pub fn has_own_around(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let text = |of: Value| text::whole(interpreter.store, mem, of).to_string();
+    let own = text(window::origin(interpreter, mem));
+    let mut all = ancestors(interpreter, mem, current(interpreter, mem)).into_iter();
+    all.all(|of| own != "null" && text(of) == own)
 }
 
 /// The window around a frame, which its own navigable shows still.
@@ -1075,7 +1085,8 @@ pub fn navigate(
 }
 
 /// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
-/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other.
+/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other, but the document around it waits
+/// neither for this one nor any more for the one that ends (Chrome 159, nav-cancelation-2 of WPT).
 pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
     let mut all = all(interpreter, mem).into_iter();
     let frame = all.find(|frame| mem.get(*frame).number == window);
@@ -1085,7 +1096,7 @@ pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, numbe
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
     cancel(interpreter, mem, frame);
-    delays(mem, frame);
+    is_there(interpreter, mem, frame);
     within(interpreter, mem, realm, |interpreter, mem| {
         let nowhere = Value::name(Name::EMPTY.0);
         let aim = Aim {
@@ -1469,6 +1480,35 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .into_iter()
         .filter_map(shown)
         .collect()
+}
+
+/// The document that another renderer has in this window may have a use for the wheel, or has none.
+pub fn holds(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, is_held: bool) {
+    let Some(frame) = others::find(interpreter, mem, window) else {
+        return;
+    };
+    let of = mem.get(frame);
+    let container = of.element.some().filter(|_| of.is_far & FAR != 0);
+    let Some(container) = container.filter(|_| is_held == (of.is_far & FREE != 0)) else {
+        return;
+    };
+    mem.edit(frame).is_far ^= FREE;
+    // The window hears where it may turn by itself with the next picture.
+    within_that_of(
+        interpreter,
+        mem,
+        mem.get(container).owner(),
+        |interpreter, mem| {
+            let frames = rendering::of(interpreter, mem);
+            mem.edit(frames).pictured += 1;
+        },
+    );
+}
+
+/// Whether the wheel is for what is around this container and for nothing in it, where another renderer has what it shows.
+pub fn is_free(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
+    let frame = of_element(interpreter, mem, element);
+    frame.is_some_and(|frame| mem.get(frame).is_far & (FAR | FREE) == FAR | FREE)
 }
 
 /// The number of the window of a container whose document another renderer has.

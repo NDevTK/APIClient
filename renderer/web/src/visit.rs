@@ -352,6 +352,11 @@ pub enum Changed<'a> {
         window: u32,
         is_on: bool,
     },
+    /// Whether the document of this window, which another renderer has, may have a use for the wheel.
+    Holds {
+        window: u32,
+        is_held: bool,
+    },
     /// The wheel was turned over this window, whose document has no use for it.
     Turns {
         window: u32,
@@ -403,6 +408,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             page_focus::is_moved(interpreter, mem, window, is_left);
         }
         Changed::Tabs { window, is_on } => page_focus::tabbed(interpreter, mem, window, is_on),
+        Changed::Holds { window, is_held } => frames::holds(interpreter, mem, window, is_held),
         Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
         Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
