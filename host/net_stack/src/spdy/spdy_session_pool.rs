@@ -4,10 +4,9 @@
 //! service (docs/net-stack-design.md §4 step 9).
 //!
 //! Named residual. Not covered: IP pooling (the aliases map and CanPool, which wait on TransportSecurityState),
-//! SpdySessionRequest's notifications (the transport pool hands waiting requests the session on its next run),
-//! the HTTP/2 throttle of GetSupportsSpdy's hosts (kHTTP2ThrottleMs) and the closes on network change. Next diff:
-//! the zone's HttpServerProperties per world, which GetSupportsSpdy reads. Absence shows as a second request to a
-//! host known to speak HTTP/2 asking the zone a connection of its own where Chrome's waits 300 ms for the first.
+//! SpdySessionRequest's notifications (the transport pool hands waiting requests the session on its next run)
+//! and the closes on network change. The next diff builds: those closes. Absence shows as a request on a session of a
+//! network that is gone, which waits for its timeout.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
