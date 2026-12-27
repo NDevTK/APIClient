@@ -1,15 +1,14 @@
 //! HTML §4.11.1 The details element: what follows from its attributes `open` and `name`.
 
 use crate::element;
-use crate::event;
 use crate::member::web;
 use crate::state::States;
 use crate::tasks;
+use crate::toggling;
 use renderer_dom::attributes;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{Mem, Ref, Value};
-use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::ObjectValue;
@@ -120,19 +119,9 @@ fn notify(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, was_op
 pub fn toggle(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     node::control_mut(s.mem, r).value = Value::HOLE;
-    let store = s.interpreter.store;
-    let state = |is_open| text_of(store, if is_open { "open" } else { "closed" });
-    let given = [
-        ("oldState", state(s.at(B) == Value::TRUE)),
-        ("newState", state(is_open(s.interpreter, s.mem, r))),
-    ];
-    let home = Home::ToggleEvent;
-    let event = event::create(s.interpreter, s.mem, home, "toggle", 0, &given);
+    let states = [s.at(B) == Value::TRUE, is_open(s.interpreter, s.mem, r)];
+    let event = toggling::event(s.interpreter, s.mem, "toggle", states, Value::NULL);
     let outside = Value::int(crate::target::OUTSIDE);
-    let given = [Value::object(event), Value::object(r), outside];
-    s.run_last(web(store).dispatch, given)
-}
-
-fn text_of(store: &renderer_js::store::Store, text: &str) -> Value {
-    Value::name(store.name(text).0)
+    let given = [event, Value::object(r), outside];
+    s.run_last(web(s.interpreter.store).dispatch, given)
 }

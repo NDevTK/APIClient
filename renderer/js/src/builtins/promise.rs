@@ -1047,7 +1047,7 @@ fn from_sync(s: &mut Step<'_, '_>, how: i32) -> Next {
             s.get_name(s.at(RESULT), Name::DONE, DONE, 4)
         }
         4 => {
-            let done = operate::truthy(s.interpreter.store, s.mem, s.frame[DONE]);
+            let done = need!(s.truth(s.frame[DONE]));
             s.set(DONE, Value::boolean(done));
             s.get_name(s.at(RESULT), Name::VALUE, RESULT, 5)
         }

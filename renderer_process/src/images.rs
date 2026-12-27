@@ -17,30 +17,36 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// What an image is made of.
-#[derive(Clone)]
-enum File {
-    Coded(Arc<[u8]>),
-    Svg(Arc<[u8]>),
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct File {
+    bytes: Arc<[u8]>,
+    /// The fragment of its address, of an SVG.
+    drawn: Option<Arc<str>>,
 }
 
 /// Each once, the first of them the image that is called 1.
 #[derive(Default)]
 struct Kept {
-    /// By their bytes and whether they are an SVG.
-    names: HashMap<(Arc<[u8]>, bool), u32>,
+    names: HashMap<File, u32>,
     all: Vec<File>,
 }
 
 impl Kept {
-    fn put(&mut self, file: File) -> u32 {
-        self.all.push(file);
-        u32::try_from(self.all.len()).expect("files that are in memory")
+    fn name(&mut self, file: File) -> u32 {
+        if let Some(known) = self.names.get(&file) {
+            return *known;
+        }
+        self.all.push(file.clone());
+        let name = u32::try_from(self.all.len()).expect("files that are in memory");
+        self.names.insert(file, name);
+        name
     }
 }
 
-/// The files, which are kept where the page is drawn alone.
+/// The files. Where the page is not drawn those of an SVG alone are kept, of which it may want another part.
 pub struct Files {
-    kept: Option<Mutex<Kept>>,
+    kept: Mutex<Kept>,
+    is_drawn: bool,
     faces: Shared,
     /// What reads an SVG, once there is one.
     drawings: OnceLock<Drawings>,
@@ -114,15 +120,15 @@ fn pixels(file: Arc<[u8]>) -> Option<Pixels> {
 impl Files {
     pub fn new(is_drawn: bool, faces: Shared) -> Files {
         Files {
-            kept: is_drawn.then(Mutex::default),
+            kept: Mutex::default(),
+            is_drawn,
             faces,
             drawings: OnceLock::new(),
         }
     }
 
-    fn kept(&self) -> Option<MutexGuard<'_, Kept>> {
-        let kept = self.kept.as_ref()?.lock();
-        Some(kept.unwrap_or_else(PoisonError::into_inner))
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn drawings(&self) -> &Drawings {
@@ -130,58 +136,59 @@ impl Files {
             .get_or_init(|| Drawings::new(self.faces.clone()))
     }
 
-    /// The image of a file, which has a number from now on. None for bytes that are none.
-    pub fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
-        let file: Arc<[u8]> = file.into();
-        let image = match is_svg {
-            true => self.drawings().image(&file)?,
-            false => ImageFile::of(size(&file)?, 0),
+    /// The image of a file, which has a number from now on. None for bytes that are none. `drawn`: the fragment of its address, of an
+    /// SVG.
+    pub fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
+        self.named(File {
+            bytes: file.into(),
+            drawn: drawn.map(Arc::from),
+        })
+    }
+
+    fn named(&self, file: File) -> Option<ImageFile> {
+        let image = match &file.drawn {
+            Some(fragment) => self.drawings().image(&file.bytes, fragment)?,
+            None => ImageFile::of(size(&file.bytes)?, 0),
         };
-        let Some(mut kept) = self.kept() else {
-            return Some(image);
-        };
-        let key = (file.clone(), is_svg);
-        let known = kept.names.get(&key).copied();
-        let name = known.unwrap_or_else(|| {
-            let name = kept.put(if is_svg {
-                File::Svg(file)
-            } else {
-                File::Coded(file)
-            });
-            kept.names.insert(key, name);
-            name
-        });
+        let is_kept = self.is_drawn || file.drawn.is_some();
+        let name = if is_kept { self.kept().name(file) } else { 0 };
         Some(ImageFile { name, ..image })
+    }
+
+    /// What another fragment names in the SVG that an image is of.
+    pub fn part(&self, name: u32, fragment: &str) -> Option<ImageFile> {
+        let file = self.get(name)?;
+        self.named(File {
+            drawn: Some(fragment.into()),
+            ..file
+        })
     }
 
     fn get(&self, name: u32) -> Option<File> {
         let at = (name as usize).checked_sub(1)?;
-        self.kept()?.all.get(at).cloned()
+        self.kept().all.get(at).cloned()
     }
 
     pub fn is_vector(&self, name: u32) -> bool {
-        matches!(self.get(name), Some(File::Svg(_)))
+        self.get(name).is_some_and(|file| file.drawn.is_some())
     }
 
     /// What an SVG shows in a size.
     pub fn draw(&self, name: u32, size: [f32; 2]) -> Option<List> {
-        let Some(File::Svg(file)) = self.get(name) else {
-            return None;
-        };
-        self.drawings().draw(&file, size)
+        let File { bytes, drawn } = self.get(name)?;
+        self.drawings().draw(&bytes, &drawn?, size)
     }
 
     /// Those of an SVG are as many as it is large by itself, for a canvas: `Vectors` draws what a page shows of one.
     pub fn pixels(&self, name: u32) -> Option<Pixels> {
-        match self.get(name)? {
-            File::Coded(file) => pixels(file),
-            File::Svg(file) => {
-                let size = self.drawings().image(&file)?.size;
-                let size = size.map(|side| (side.round() as i32).max(1));
-                let list = self.draw(name, size.map(|side| side as f32))?;
-                Some(vectors::pixels(&list, size))
-            }
-        }
+        let File { bytes, drawn } = self.get(name).filter(|_| self.is_drawn)?;
+        let Some(fragment) = drawn else {
+            return pixels(bytes);
+        };
+        let size = self.drawings().image(&bytes, &fragment)?.size;
+        let size = size.map(|side| (side.round() as i32).max(1));
+        let list = self.draw(name, size.map(|side| side as f32))?;
+        Some(vectors::pixels(&list, size))
     }
 }
 
@@ -189,8 +196,12 @@ impl Files {
 pub struct Asked(pub Arc<Files>);
 
 impl Images for Asked {
-    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
-        self.0.read(file, is_svg)
+    fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
+        self.0.read(file, drawn)
+    }
+
+    fn part(&self, image: u32, fragment: &str) -> Option<ImageFile> {
+        self.0.part(image, fragment)
     }
 
     fn pixels(&self, image: u32) -> Option<Pixels> {

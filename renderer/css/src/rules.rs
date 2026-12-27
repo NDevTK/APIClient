@@ -258,7 +258,9 @@ pub struct Rules {
     states: Vec<State>,
     /// css-properties-values-api-1 §2: of each name the last rule's.
     pub registered: Arc<Registry>,
-    /// The names of attributes, in lower case, that are asked of what stands around an element.
+    /// The names of attributes, in lower case, that some selector asks.
+    pub(crate) asked: HashSet<Name, Seeded>,
+    /// Those that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
     pub(crate) invalidation: Invalidation,
     /// Some selector asks of the host more than whether it is that, or of what is around it.
@@ -465,6 +467,8 @@ impl Rules {
             let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
             rules.asks_context |= parts.iter().any(is_context);
             rules.asks_host |= is_asked;
+            let asked = sheet.selectors.attributes.iter().map(|of| of.lower);
+            rules.asked.extend(asked);
             let mut at = range.start;
             layers.enter(&used.layers);
             rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));

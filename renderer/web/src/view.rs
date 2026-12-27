@@ -15,6 +15,7 @@ use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_dom::node as dom;
+use renderer_dom::raised;
 use renderer_dom::ranges::{Point, index};
 use renderer_dom::shadow;
 use renderer_dom::{Kind, QName, Tree};
@@ -47,6 +48,16 @@ fn asked<R>(
     let styled = boxes::ready(s)?;
     let view = |view: Option<View<'_>>| view.map(|view| ask(&view));
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
+}
+
+/// Whether a point of the window lies in the rectangle around the boxes of an element.
+pub fn is_within(s: &mut Step<'_, '_>, r: Ref<Node>, point: [f64; 2]) -> Early<bool> {
+    let rect = asked(s, r, |view| view.rect(r))?;
+    Ok(rect.is_some_and(|[left, top, width, height]| {
+        let sides = [(left, width), (top, height)];
+        let mut sides = sides.iter().zip(point);
+        sides.all(|((from, size), at)| (*from..=from + size).contains(&at))
+    }))
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
@@ -182,6 +193,7 @@ fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
         || r == root
         || r == body
         || position(r) == "fixed" && view.container(r).is_none()
+        || raised::is_on_top(mem, r)
     {
         return Ref::NONE;
     }
@@ -426,6 +438,7 @@ pub fn struck(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Struck> {
         let mem = view.mem();
         let states = States { store, mem };
         let mut found = Struck::Nowhere;
+        let mut places = None;
         for at in states.tree(r) {
             looked.charge(1);
             if !mem.get(at).is_a(Kind::Element) || !view.is_shown(at) {
@@ -441,7 +454,9 @@ pub fn struck(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Struck> {
                 let points = PARTS.iter().flat_map(|y| PARTS.map(|x| [x, *y]));
                 for [x, y] in points {
                     let point = [left + (right - left) * x, top + (bottom - top) * y];
-                    let first = view.at_point(point, &mut looked).first().copied();
+                    let places = places.get_or_insert_with(|| view.places(&mut looked));
+                    let first = view.at_point(places, point, &mut looked).next();
+                    let first = first.map(|at| at.element);
                     let is_of = |first: &Ref<Node>| {
                         let around = states.ancestors(*first);
                         let mut around = std::iter::once(*first).chain(around);
@@ -506,8 +521,10 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>,
         if !(is_in(0) && is_in(1)) {
             return None;
         }
-        let (all, is_text) = view.hit(point, &mut looked);
-        let first = all.first().copied();
+        let places = view.places(&mut looked);
+        let first = view.at_point(&places, point, &mut looked).next();
+        let is_text = first.as_ref().is_some_and(|at| at.is_text);
+        let first = first.map(|at| at.element);
         let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
         // Its images, each before a comma, are not looked at.
         let words = words(view.style(r).named("cursor"));
@@ -587,7 +604,9 @@ fn at_point(s: &mut Step<'_, '_>) -> Early<Vec<Ref<Node>>> {
         }
         let mem = view.mem();
         let root = node::document_element(mem, document).some();
-        let all = view.at_point(point, &mut looked).into_iter();
+        let places = view.places(&mut looked);
+        let all = view.at_point(&places, point, &mut looked);
+        let all = all.map(|at| at.element);
         let mut found: Vec<Ref<Node>> = Vec::new();
         for r in all.chain(root) {
             let r = shadow::retarget(mem, r, Some(this));
@@ -703,7 +722,7 @@ fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> R
 }
 
 /// §6.1 "scroll a target into view": how along each axis, and whether only the nearest box that scrolls does. The machine has two cells for it.
-fn bring(
+pub fn bring(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     behavior: &str,

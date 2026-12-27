@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body>
+<button id="out">out</button>
+<div id="all"></div>
+<script>
+const all = document.getElementById("all"), out = document.getElementById("out");
+let log = [];
+const name = e => e === null ? "null" : e === document ? "document" : e.id || e.localName || String(e);
+const hear = (e, ...kinds) => {
+  for (const kind of kinds) e.addEventListener(kind, ev => log.push(`${kind}@${name(e)}${ev.oldState ? `:${ev.oldState}>${ev.newState}` : ""}${ev.cancelable ? "!" : ""}${ev.bubbles ? "^" : ""}${ev.source ? `<${name(ev.source)}` : ""}[${e.open}]`));
+};
+const KINDS = ["beforetoggle", "toggle", "cancel", "close", "focus", "blur"];
+const told = what => { print(what, log.join(" ") || "-"); log = []; };
+const state = d => `${d.open} ${d.matches(":modal")} ${d.matches(":open")} ${JSON.stringify(d.returnValue)} ${name(document.activeElement)}`;
+const tries = f => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
+const frame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve))), later = () => frame().then(frame);
+const make = html => { all.innerHTML = html; for (const d of all.querySelectorAll("dialog")) hear(d, ...KINDS); return all.querySelector("dialog"); };
+(async () => {
+  let d = make("<dialog id=d><button id=b>b</button><input id=i></dialog>");
+  out.focus();
+  print("begins", state(d), getComputedStyle(d).display);
+  d.show(); told("show"); print(state(d), getComputedStyle(d).position); await later(); told("later");
+  print(tries(() => d.show()), tries(() => d.showModal()));
+  d.close(); told("close"); print(state(d)); await later(); told("later");
+  d.showModal(); told("showModal"); print(state(d), getComputedStyle(d).position, getComputedStyle(d, "::backdrop").position, getComputedStyle(d, "::backdrop").backgroundColor); await later(); told("later");
+  print(tries(() => d.showModal()), tries(() => d.show()));
+  out.focus(); print("inert", name(document.activeElement)); d.lastChild.focus(); print(name(document.activeElement));
+  d.close("one"); d.close("two"); told("close"); print(state(d)); await later(); told("later");
+  d.returnValue = 5; print(d.returnValue); d.returnValue = null; print(d.returnValue);
+  d.showModal(); d.close(); d.showModal(); await later(); told("thrice"); print(state(d));
+  d.close(undefined); print(d.returnValue); d.close(); await later(); log = [];
+  print("closedBy", d.closedBy, d.getAttribute("closedby"));
+  for (const value of ["any", "NONE", "closerequest", "x", ""]) { d.closedBy = value; print(d.closedBy, d.getAttribute("closedby")); }
+  d.showModal(); print(d.closedBy); d.removeAttribute("closedby"); print(d.closedBy); d.setAttribute("closedby", "x"); print(d.closedBy); d.close(); d.removeAttribute("closedby"); d.show(); print(d.closedBy); d.close(); await later(); log = [];
+  d.show(); d.requestClose("asked"); told("requestClose"); print(state(d)); await later(); told("later");
+  const stop = e => e.preventDefault(); d.addEventListener("cancel", stop);
+  d.showModal(); d.requestClose("not"); told("prevented"); print(state(d)); d.requestClose(); told("again"); print(state(d)); d.close(); await later(); log = [];
+  d.removeEventListener("cancel", stop); print(tries(() => d.requestClose())); told("closed");
+  d.addEventListener("beforetoggle", stop); d.show(); told("no"); print(state(d)); d.removeEventListener("beforetoggle", stop);
+  d.addEventListener("beforetoggle", () => d.remove(), { once: true }); print(tries(() => d.showModal()), state(d), d.isConnected); all.append(d);
+  d.addEventListener("beforetoggle", () => { d.open = true; }, { once: true }); print(tries(() => d.showModal()), state(d)); d.open = false; await later(); told("later");
+  d.showModal(); d.open = false; print("removed", state(d)); d.close("x"); print(state(d)); out.focus(); print(name(document.activeElement)); await later(); told("later");
+  d.open = true; told("attribute"); print(state(d), tries(() => d.showModal())); d.requestClose("y"); print(state(d)); await later(); told("later");
+  d.showModal(); d.remove(); print("out", state(d)); await later(); told("later"); all.append(d); print(state(d)); d.close(); await later(); log = [];
+  const alone = document.createElement("dialog"); hear(alone, ...KINDS); print(tries(() => alone.showModal()), tries(() => alone.show()), state(alone)); print(tries(() => alone.requestClose("q")), state(alone)); alone.close("r"); print(state(alone)); await later(); told("alone");
+  print("focus");
+  for (const html of ["", "<p>a</p>", "<p tabindex=0 id=x>a</p>", "<p tabindex=-1 id=x>a</p>", "<button disabled>a</button><a id=x href=#>a</a>", "<input id=x><input id=y autofocus>", "<div autofocus id=x>a</div><input id=y>", "<div style='display:none'><input id=x></div><input id=y>", "<div inert><input id=x></div>", "<dialog open id=in><input id=x></dialog><input id=y>", "<div id=host></div><input id=y>"]) {
+    d = make(`<dialog id=d>${html}</dialog>`);
+    const host = all.querySelector("#host");
+    if (host) host.attachShadow({ mode: "open", delegatesFocus: true }).innerHTML = "<input>";
+    out.focus(); d.showModal(); const modal = name(document.activeElement); d.close(); const back = name(document.activeElement); d.show(); print(html, modal, back, name(document.activeElement)); d.close(); print(name(document.activeElement));
+  }
+  d = make("<dialog id=d autofocus><input id=x></dialog>"); d.showModal(); print("itself", name(document.activeElement)); d.close();
+  d = make("<dialog id=d tabindex=-1><p>x</p></dialog>"); d.show(); print("by index", name(document.activeElement)); d.close(); await later(); log = [];
+  print("two");
+  d = make("<dialog id=d><button id=b>b</button></dialog><dialog id=e><button id=c>c</button></dialog>");
+  const e = document.getElementById("e");
+  out.focus(); d.showModal(); e.showModal(); print(name(document.activeElement)); d.firstChild.focus(); print(name(document.activeElement)); told("both");
+  print(document.elementFromPoint(2, 2) && name(document.elementFromPoint(2, 2)));
+  d.close(); print(name(document.activeElement)); e.close(); print(name(document.activeElement)); await later(); told("closed");
+  d.showModal(); print(out.matches(":focus"), name(document.elementFromPoint(12, 12))); d.close();
+  print("form");
+  d = make("<dialog id=d><form id=f method=dialog><button id=s value=v>s</button><button id=t>t</button><input type=submit id=u value=w><button id=n formmethod=get formaction='javascript:0' type=button>n</button></form></dialog>");
+  for (const id of ["s", "t", "u"]) { d.returnValue = "old"; d.show(); document.getElementById(id).click(); print(id, state(d)); }
+  d.returnValue = "old"; d.show(); document.getElementById("f").submit(); print("submit", state(d)); d.show(); document.getElementById("f").requestSubmit(); print("requestSubmit", state(d));
+  d.show(); d.querySelector("form").addEventListener("submit", ev => { log.push(`submit<${name(ev.submitter)}`); ev.preventDefault(); }, { once: true }); d.querySelector("button").click(); print(state(d)); d.close(); await later(); told("form");
+  all.innerHTML = "<form method=dialog id=g><button>x</button></form>"; print(tries(() => all.querySelector("button").click()));
+  print("commands");
+  d = make("<button id=k commandfor=d command=show-modal value=v>k</button><dialog id=d></dialog>");
+  const k = document.getElementById("k"); hear(d, "command"); d.addEventListener("command", ev => log.push(`${ev.command}<${name(ev.source)}`));
+  print(k.command, name(k.commandForElement), k.type);
+  for (const command of ["show-modal", "show-modal", "close", "SHOW-MODAL", "request-close", "show-popover", "toggle-popover", "--mine", "other", ""]) { k.setAttribute("command", command); k.click(); print(JSON.stringify(k.command), command, state(d)); await later(); told("then"); }
+  d.close(); d.addEventListener("command", stop); k.setAttribute("command", "show-modal"); k.click(); print(state(d)); d.removeEventListener("command", stop);
+  k.commandForElement = null; print(k.getAttribute("commandfor"), k.commandForElement); k.commandForElement = d; print(k.getAttribute("commandfor"), name(k.commandForElement)); k.click(); print(state(d)); d.close();
+  k.command = "x"; print(k.command, k.getAttribute("command")); k.type = "submit"; k.command = "show-modal"; k.click(); print(state(d)); d.close();
+  print(tries(() => { const c = new CommandEvent("a", { source: k, command: "--b" }); return [c.command, name(c.source), c.type]; }), tries(() => { const t = new ToggleEvent("a", { oldState: "p", newState: "q", source: k }); return [t.oldState, t.newState, name(t.source)]; }));
+  print(Object.getOwnPropertyNames(HTMLDialogElement.prototype).sort(), HTMLDialogElement.prototype.close.length, HTMLDialogElement.prototype.requestClose.length);
+  print("done");
+})();
+</script>

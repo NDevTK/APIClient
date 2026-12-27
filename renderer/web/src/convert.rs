@@ -4,14 +4,17 @@
 use crate::member::{self, web};
 use crate::platform;
 use math::power_of_two;
+use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
+use renderer_js::assumed::Assumed;
 use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::bytes::Window;
 use renderer_js::convert::{Hint, Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
@@ -47,7 +50,7 @@ impl From<Result<Value, Fault>> for Now {
 }
 
 /// Converts `v`, which the path has settled if it can.
-pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -> Now {
+pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -> Now {
     let store = interpreter.store;
     let mut of = TYPES[to as usize];
     let is_nothing = v == Value::UNDEFINED || v == Value::NULL;
@@ -100,13 +103,16 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         })];
     }
     if as_unknown(v).is_some() {
-        return of_unknown(store, mem, of, v);
+        return of_unknown(interpreter, mem, to, v);
     }
     let wrong = |name: &str| Now::Wrong(format!("is not of type '{name}'."));
     match of {
         Type::Any => Now::Is(v),
         Type::Undefined => Now::Is(Value::UNDEFINED),
-        Type::Boolean => Now::Is(Value::boolean(operate::truthy(store, mem, v))),
+        Type::Boolean => {
+            let is = operate::truthy(store, mem, v);
+            Now::Is(Value::boolean(is.expect("no unknown, as was seen above")))
+        }
         Type::Integer(bits, signed, how) => match at_once(store, mem, Unary::Number, v) {
             Ok(v) => integer(v.as_number().expect("a number"), bits, signed, how),
             other => other.into(),
@@ -201,35 +207,67 @@ fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
     name == "ArrayBufferView" || name == of
 }
 
-/// An unknown as a type that keeps it. As a text it is the text of the unknown, with the example's units, each of which says where
-/// it came from, so that a text of the DOM is always one. Without an example it has no unit, and says all the same that the unknown's stand
-/// there.
-///
-/// Residual: beside a text only `any` is taken. The diff that asks (`Next::Ask`) for a truth or a number has their arms here;
-/// until then such an argument ends its path by this name.
-fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
+/// An unknown as a type. As a text it is the text of the unknown, with the example's units, each of which says where it came from, so that
+/// a text of the DOM is always one. Without an example it has no unit, and says all the same that the unknown's stand there. For a truth and
+/// a word of an enumeration the path is asked, and for a number it assumes the example. As any other type the machine takes it for what the
+/// path knows it to be, by its sort.
+fn of_unknown(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -> Now {
+    let (store, path) = (interpreter.store, interpreter.path);
     if let Some(known) = unknown::known(mem, v) {
         unreachable!(
             "the path settled {v:?} to be {known:?}, which a function is given in its place"
         );
     }
-    let mut of = of;
-    loop {
+    let mut of = TYPES[to as usize];
+    let words = loop {
         of = match of {
             Type::Any | Type::Callback | Type::Handler => return Now::Is(v),
-            Type::Text(_) => break,
-            Type::Nullable(inner) => TYPES[inner as usize],
+            Type::Text(_) => break None,
+            Type::Enumeration(name, words) => break Some((name, words)),
+            Type::Boolean => {
+                let is_true = Question::Truth(v);
+                let answer = unknown::fixed(store, mem, is_true);
+                return answer.map_or(Now::Asks(is_true), |yes| Now::Is(Value::boolean(yes)));
+            }
+            Type::Integer(..) | Type::Double(..) => {
+                return match Assumed::Conversion.of(mem, path, v) {
+                    Some(example) => now(interpreter, mem, to, example),
+                    None => Now::Gap(Assumed::Conversion.words()),
+                };
+            }
+            Type::Nullable(inner) if is_text(TYPES[inner as usize]) => TYPES[inner as usize],
             Type::Union(members) => {
                 let mut members = members.iter().map(|member| TYPES[*member as usize]);
-                let text = members.find(|member| matches!(member, Type::Text(_)));
-                text.unwrap_or(Type::Undefined)
+                match members.find(|of| is_text(*of)) {
+                    Some(text) => text,
+                    None => return Now::Runs,
+                }
             }
-            _ => return Now::Gap("Web IDL: an unknown as an argument that is no text"),
+            _ => return Now::Runs,
         }
-    }
+    };
     // Of a value in JSON that is no text at hand, another text may have one there.
     if let Some(asks) = spot::as_text(store, mem, v) {
         return Now::Asks(asks);
+    }
+    if let Some((name, words)) = words
+        && unknown::sort(mem, v) == Some(Sort::Text)
+    {
+        for word in words {
+            let word = Value::name(store.name(word).0);
+            let is_it = Question::Compare(Compare::StrictEqual, v, word);
+            match unknown::fixed(store, mem, is_it) {
+                None => return Now::Asks(is_it),
+                Some(true) => return Now::Is(word),
+                Some(false) => {}
+            }
+        }
+        return Now::Wrong(format!(
+            "The provided value is not a valid enum value of type {name}."
+        ));
+    }
+    if words.is_some() {
+        return Now::Runs;
     }
     let Some(example) = unknown::example(mem, v) else {
         let text = unknown::as_text(store, mem, v, Value::name(Name::EMPTY.0));
@@ -314,6 +352,10 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
     Now::Is(Value::number(v + 0.0))
 }
 
+fn is_text(of: Type) -> bool {
+    matches!(of, Type::Text(_) | Type::Enumeration(..))
+}
+
 fn of_text(store: &Store, mem: &mut Mem, kind: TextKind, v: Value) -> Now {
     match kind {
         TextKind::Plain | TextKind::NullIsEmpty => Now::Is(v),
@@ -363,7 +405,6 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
         let found = of.iter().copied().find(|of| is(TYPES[*of as usize]));
         found.map(Picked::Is)
     };
-    let is_text = |of: Type| matches!(of, Type::Text(_) | Type::Enumeration(..));
     let is_number = |of: Type| matches!(of, Type::Integer(..) | Type::Double(..));
     let is_nothing = v == Value::UNDEFINED || v == Value::NULL;
     if is_nothing && find(&|of| matches!(of, Type::Nullable(_))).is_some() {
@@ -515,6 +556,7 @@ fn text_by_page(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
 }
 
 /// Converts the first cell to the type of the number in the second, for what the number in the third says (`Context`).
+/// The fourth has the member of a dictionary that it is for, if it is for one: the number of its type and its place.
 pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const OUT: usize = OWN;
     const NOW: usize = OWN + 1;
@@ -538,6 +580,20 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
         };
     }
     let of = TYPES[to as usize];
+    // A sequence is made of an unknown by what iterates it.
+    let iterates = matches!(
+        of,
+        Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_)
+    );
+    // The cell itself is looked at: once the path was asked `at` gives what it settled.
+    if stage == 1 && as_unknown(s.frame[A]).is_some() && !iterates {
+        need!(s.take_sort(A, false, Assumed::Object));
+        debug_assert!(
+            as_unknown(s.at(A)).is_none(),
+            "a sort stands for the unknown"
+        );
+        return s.to(0);
+    }
     match of {
         Type::Nullable(inner) => become_type(s, inner),
         Type::Text(_) | Type::Enumeration(..) => match stage {
@@ -566,22 +622,12 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 s.get_name(from, name, NOW, 3)
             }
             3 => {
-                let (name, to, given) = *fields(of)
-                    .nth(s.number(AT) as usize)
-                    .expect("read just now");
+                let at = s.number(AT) as usize;
+                let (_, member, given) = *fields(of).nth(at).expect("read just now");
                 let v = s.at(NOW);
-                let failed = |s: &mut Step<'_, '_>, why: &str| {
-                    // Chrome names the dictionary that has the member itself.
-                    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
-                    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
-                    let of = of.expect("one of them has it").name;
-                    wrong(
-                        s,
-                        &format!("Failed to read the '{name}' property from '{of}': {why}"),
-                    )
-                };
+                let failed = |s: &mut Step<'_, '_>, why: &str| wrong(s, &unread(of, at, why));
                 if v != Value::UNDEFINED {
-                    return match now(s.interpreter, s.mem, to, v) {
+                    return match now(s.interpreter, s.mem, member, v) {
                         Now::Is(v) => s.give(NOW, v, 4),
                         Now::Gap(gap) => Next::Gap(gap),
                         Now::Wrong(why) => match why.strip_prefix("is not of type ") {
@@ -592,7 +638,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                         },
                         Now::Runs | Now::Asks(_) => {
                             let machine = web(s.interpreter.store).convert;
-                            s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4)
+                            let place = Value::int((u32::from(to) << MEMBERS | at as u32) as i32);
+                            let given = [v, Value::int(member.into()), s.at(C), place];
+                            s.run(machine, given, NOW, 4)
                         }
                     };
                 }
@@ -600,7 +648,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     return failed(s, "Required member is undefined.");
                 }
                 let store = s.interpreter.store;
-                let v = default(store, s.mem, to, given);
+                let v = default(store, s.mem, member, given);
                 s.give(NOW, v, 4)
             }
             _ => {
@@ -648,7 +696,8 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     };
                 }
                 let machine = web(s.interpreter.store).convert;
-                s.run(machine, [v, Value::int(inner.into()), s.at(C)], NOW, 5)
+                let given = [v, Value::int(inner.into()), s.at(C), s.at(D)];
+                s.run(machine, given, NOW, 5)
             }
             _ => {
                 let (out, v) = (s.row(OUT), s.frame[NOW]);
@@ -696,7 +745,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 let machine = web(s.interpreter.store).convert;
                 s.run(
                     machine,
-                    [s.at(NOW), Value::int(inner.into()), s.at(C)],
+                    [s.at(NOW), Value::int(inner.into()), s.at(C), s.at(D)],
                     NOW,
                     4,
                 )
@@ -764,8 +813,33 @@ fn become_type(s: &mut Step<'_, '_>, to: TypeId) -> Next {
 /// The throw of a value that is none of the type.
 fn wrong(s: &mut Step<'_, '_>, why: &str) -> Next {
     let of = s.number(C) as i32;
+    let why = match s.at(D).as_int() {
+        Some(member) => {
+            let (to, at) = (
+                member as u32 >> MEMBERS,
+                member as u32 & ((1 << MEMBERS) - 1),
+            );
+            let Type::Fields(of) = TYPES[to as usize] else {
+                unreachable!("only a dictionary has members");
+            };
+            &unread(of, at as usize, why)
+        }
+        None => why,
+    };
     let text = web(s.interpreter.store).message(of, why);
     s.type_error(&text)
+}
+
+/// How many bits the place of a dictionary's member has beside the number of its type.
+const MEMBERS: u32 = 8;
+
+/// What Chrome says of a member that cannot be converted: it names the dictionary that has the member itself.
+fn unread(of: &'static Dictionary, at: usize, why: &str) -> String {
+    let name = fields(of).nth(at).expect("the place of a member").0;
+    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
+    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
+    let of = of.expect("one of them has it").name;
+    format!("Failed to read the '{name}' property from '{of}': {why}")
 }
 
 /// Converts what a member is called with in the order of its arguments, and then runs it. The function, `this`, a `Row` of
@@ -791,7 +865,11 @@ pub fn arguments(s: &mut Step<'_, '_>) -> Next {
     let all: Vec<Value> = (0..given.len())
         .filter_map(|i| given.get(s.mem, i))
         .collect();
-    let takes = member::takes(s.interpreter, s.mem, number, &all);
+    let Some(takes) = member::takes(s.interpreter, s.mem, number, &all) else {
+        let context = member::context(number, 0);
+        let why = web(s.interpreter.store).refusal(context, member::UNRESOLVED);
+        return s.type_error(&why);
+    };
     let Some((to, how)) = member::taken(takes, at, given.len()) else {
         let all = s.mem.get(out).cells;
         let all: Vec<Value> = (0..at).filter_map(|i| all.get(s.mem, i)).collect();

@@ -1,14 +1,17 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: text, images and foreign elements, markers, patterns, masks and filters, dashes, lines that do not scale,
-//! and clips of several shapes that leave a part of each other out. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
+//! Residual. Not covered: text, images and foreign elements, markers, patterns, filters, masks that are images, dashes, lines that do not
+//! scale, and clips of several shapes that leave a part of each other out. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
+use crate::background;
 use crate::paint::pixels;
 use crate::server;
-use crate::style::{color, has};
+use crate::style::{color, color_of, has};
 use raster::arc::Arc as Ellipse;
 use raster::list::{Paint, Shape};
+use raster::matrix::Matrix;
+use raster::mode::Mode;
 use raster::path::{Path, Point as Spot, Rect, Rule, Step};
 use raster::stroke::{Cap, Join, Pen};
 use renderer_css::keywords::kw;
@@ -35,11 +38,13 @@ pub trait Canvas {
     fn clipped(&mut self, within: Within, clip: Option<u32>, shape: Shape) -> Option<u32>;
     /// The space within one that is drawn as one picture with this opacity.
     fn faded(&mut self, within: Within, clip: Option<u32>, opacity: f32) -> Within;
+    /// The space within one that is drawn as one picture and laid so on what is below it. `is_light`: how light it is counts alone.
+    fn grouped(&mut self, within: Within, mode: Mode, is_light: bool) -> Within;
     fn put(&mut self, within: Within, clip: Option<u32>, shape: Shape, paint: Paint);
     fn gap(&mut self, what: &'static str);
 }
 
-/// An element that a `use` stands for, within the others that are being painted for one.
+/// An element that a `use` stands for or that masks another, within the others that are being painted so.
 struct Used {
     of: Ref<Node>,
     outer: Option<Arc<Used>>,
@@ -50,6 +55,8 @@ struct Used {
 struct Place {
     /// In the shadow tree of a `use`, that and the style of what is around.
     used: Option<(Arc<Used>, Arc<Style>)>,
+    /// The masks whose shapes these are.
+    masks: Option<Arc<Used>>,
     within: Within,
     clip: Option<u32>,
     /// SVG 2 §8.2 the size of the nearest viewport, which percentages are of.
@@ -66,6 +73,20 @@ struct Level {
     /// Whether those behind it are of the level.
     has_others: bool,
     place: Place,
+    /// The mask of an element, the shapes in which come once the element is painted.
+    behind: Option<Box<Masking>>,
+}
+
+/// A `mask` for what has these bounds in this place.
+struct Masking {
+    of: Ref<Node>,
+    bounds: Rect,
+    /// Its group has what is masked.
+    place: Place,
+    /// How its picture is laid on the other layers of the mask.
+    mode: Mode,
+    /// Whether how light it is counts, and not how opaque.
+    is_light: bool,
 }
 
 /// The drawing of an element as a reader has it.
@@ -479,6 +500,7 @@ impl Walk {
         let first = tree.children(element).next();
         let place = Place {
             used: None,
+            masks: None,
             within,
             clip,
             port,
@@ -487,7 +509,37 @@ impl Walk {
             next: first,
             has_others: true,
             place,
+            behind: None,
         }];
+        Some(Walk { open })
+    }
+
+    /// Of the element that masks the box of another one, in the group of that mask.
+    pub fn masks(
+        tree: &Tree<'_>,
+        element: Ref<Node>,
+        by: &background::Element,
+        within: Within,
+        canvas: &mut dyn Canvas,
+    ) -> Option<Walk> {
+        let of = masked_by(tree, element, &by.address, None)?;
+        let size = [by.area.right - by.area.left, by.area.bottom - by.area.top];
+        let corner = [by.area.left, by.area.top].map(f64::from);
+        let place = Place {
+            used: None,
+            masks: None,
+            within: canvas.moved(within, Flat::shift(corner)),
+            clip: None,
+            port: size,
+        };
+        let mask = Masking {
+            of,
+            bounds: Rect::new(0.0, 0.0, size[0], size[1]),
+            place,
+            mode: by.mode,
+            is_light: by.is_light || by.is_own && is_light(tree, of),
+        };
+        let open = vec![mask.shapes(tree, canvas)];
         Some(Walk { open })
     }
 
@@ -497,7 +549,9 @@ impl Walk {
             return false;
         };
         let Some(r) = level.next else {
-            self.open.pop();
+            let done = self.open.pop().expect("it was the last");
+            let mask = done.behind.map(|mask| mask.begin(tree, canvas));
+            self.open.extend(mask);
             return !self.open.is_empty();
         };
         let place = level.place.clone();
@@ -540,14 +594,25 @@ impl Walk {
             });
             return None;
         }
-        for (name, gap) in [("mask-image", "`mask-image`"), ("filter", "`filter`")] {
-            if !is(style.named(name), "none") {
-                canvas.gap(gap);
-                if name == "mask-image" {
+        if !is(style.named("filter"), "none") {
+            canvas.gap("`filter`");
+        }
+        // As in Chrome 159 an element whose one mask is none is painted without it.
+        let mask = match style.named("mask-image").items() {
+            [Item::Keyword(kw::NONE)] => None,
+            [Item::Url(at)] => {
+                let address = style.named("mask-image").values().texts[*at as usize].to_string();
+                if !address.starts_with('#') {
+                    canvas.gap("a mask in an SVG that is an image");
                     return None;
                 }
+                masked_by(tree, r, &address, place.masks.as_ref())
             }
-        }
+            _ => {
+                canvas.gap("a mask in an SVG that is an image");
+                return None;
+            }
+        };
         let opacity = opacity(style) as f32;
         if opacity <= 0.0 {
             return None;
@@ -563,14 +628,62 @@ impl Walk {
             _ => None,
         };
         if let Some(of) = named("clip-path") {
+            let is_by_size =
+                tree.attribute(of, "clipPathUnits").as_deref() == Some("objectBoundingBox");
             let bounds = figure.as_ref().map(Figure::bounds);
+            let bounds = bounds
+                .or_else(|| is_by_size.then(|| group_bounds(tree, r, style, &place, canvas))?);
             place.clip = clip_of(tree, of, bounds, &place, canvas)?;
         } else if !is(style.named("clip-path"), "none") {
             canvas.gap("`clip-path`");
         }
-        if opacity < 1.0 {
+        if opacity < 1.0 || mask.is_some() {
             place.within = canvas.faded(place.within, place.clip, opacity);
         }
+        let mask = mask.map(|of| {
+            let bounds = figure.as_ref().map(Figure::bounds);
+            let is_by_size = units(tree, of).contains(&true);
+            let bounds = bounds
+                .or_else(|| is_by_size.then(|| group_bounds(tree, r, style, &place, canvas))?);
+            let is_own = has(style, "mask-mode", "match-source");
+            Masking {
+                of,
+                bounds: bounds.unwrap_or_default(),
+                place: Place {
+                    used: None,
+                    ..place.clone()
+                },
+                mode: Mode::SrcOver,
+                is_light: has(style, "mask-mode", "luminance") || is_own && is_light(tree, of),
+            }
+        });
+        let level = self.content(tree, (r, tag), style, figure, place, canvas);
+        let Some(mask) = mask else {
+            return level;
+        };
+        Some(match level {
+            Some(level) => {
+                debug_assert!(level.behind.is_none(), "an element has one mask");
+                Level {
+                    behind: Some(Box::new(mask)),
+                    ..level
+                }
+            }
+            None => mask.begin(tree, canvas),
+        })
+    }
+
+    /// Paints the shape of an element; what is in it, if that is to be painted.
+    fn content(
+        &self,
+        tree: &Tree<'_>,
+        (r, tag): (Ref<Node>, &str),
+        style: &Arc<Style>,
+        figure: Option<Figure>,
+        mut place: Place,
+        canvas: &mut dyn Canvas,
+    ) -> Option<Level> {
+        let port = place.port;
         let Some(figure) = figure else {
             if tag == "use" {
                 return used(tree, r, style, place, canvas);
@@ -586,6 +699,7 @@ impl Walk {
                 next: tree.children(r).next(),
                 has_others: true,
                 place,
+                behind: None,
             });
         };
         if is_visible(style) {
@@ -636,6 +750,7 @@ fn used(
             next: Some(of),
             has_others: false,
             place,
+            behind: None,
         });
     }
     let own = (tree.laid.style_in)(of, style);
@@ -658,7 +773,152 @@ fn used(
         next: tree.children(of).next(),
         has_others: true,
         place,
+        behind: None,
     })
+}
+
+/// The `mask` that an address names; none for another element, and for one whose shapes `within` has this one among.
+fn masked_by(
+    tree: &Tree<'_>,
+    r: Ref<Node>,
+    address: &str,
+    within: Option<&Arc<Used>>,
+) -> Option<Ref<Node>> {
+    let of = tree.named(r, address)?;
+    let mut all = std::iter::successors(within, |used| used.outer.as_ref());
+    let is_one = tree.tag(of).as_deref() == Some("mask") && !all.any(|used| used.of == of);
+    is_one.then_some(of)
+}
+
+/// css-masking-1 §5.1 `mask-type`: whether how light its shapes are counts, and not how opaque.
+fn is_light(tree: &Tree<'_>, mask: Ref<Node>) -> bool {
+    !has(&tree.style(mask), "mask-type", "alpha")
+}
+
+/// css-masking-1 §4 `maskUnits` and `maskContentUnits`: whether each goes by the size of what is masked.
+fn units(tree: &Tree<'_>, mask: Ref<Node>) -> [bool; 2] {
+    let of = |name: &str| tree.attribute(mask, name);
+    [
+        of("maskUnits").as_deref() != Some("userSpaceOnUse"),
+        of("maskContentUnits").as_deref() == Some("objectBoundingBox"),
+    ]
+}
+
+impl Masking {
+    /// The group of the mask, once what it masks is painted.
+    fn begin(mut self, tree: &Tree<'_>, canvas: &mut dyn Canvas) -> Level {
+        self.place.within = canvas.grouped(self.place.within, Mode::DstIn, false);
+        // A picture of nothing leaves nothing of the element.
+        let (nothing, nowhere) = (Paint::Color([0; 4]), Shape::Rect(Rect::default()));
+        canvas.put(self.place.within, None, nowhere, nothing);
+        self.shapes(tree, canvas)
+    }
+
+    /// css-masking-1 §4 The mask element: SVGMaskPainter::PaintSVGMaskLayer.
+    fn shapes(self, tree: &Tree<'_>, canvas: &mut dyn Canvas) -> Level {
+        let Masking {
+            of,
+            bounds,
+            mut place,
+            mode,
+            is_light,
+        } = self;
+        let [is_by_size, has_own_units] = units(tree, of);
+        let size = [bounds.right - bounds.left, bounds.bottom - bounds.top];
+        let (corner, whole) = match is_by_size {
+            true => ([bounds.left, bounds.top], [1.0; 2]),
+            false => ([0.0; 2], place.port),
+        };
+        let side = |name: &str, axis: usize, other: f32| {
+            let text = tree.attribute(of, name);
+            let said = text.and_then(|text| measured(&text, whole[axis]));
+            let said = said.unwrap_or(other * whole[axis]);
+            if is_by_size { said * size[axis] } else { said }
+        };
+        let (left, top) = (
+            corner[0] + side("x", 0, -0.1),
+            corner[1] + side("y", 1, -0.1),
+        );
+        let (width, height) = (
+            side("width", 0, 1.2).max(0.0),
+            side("height", 1, 1.2).max(0.0),
+        );
+        let area = Rect::new(left, top, left + width, top + height);
+        place.clip = canvas.clipped(place.within, None, Shape::Rect(area));
+        if is_light || mode != Mode::SrcOver {
+            place.within = canvas.grouped(place.within, mode, is_light);
+        }
+        if has_own_units {
+            place.within = canvas.moved(place.within, server::onto(bounds));
+            place.port = [1.0; 2];
+        }
+        let outer = place.masks.take();
+        place.masks = Some(Arc::new(Used { of, outer }));
+        Level {
+            next: tree.children(of).next(),
+            has_others: true,
+            place,
+            behind: None,
+        }
+    }
+}
+
+/// SVG 2 §8.10 Object bounding box units: the least rectangle around the shapes in an element that has none itself, in its coordinates.
+fn group_bounds(
+    tree: &Tree<'_>,
+    r: Ref<Node>,
+    style: &Arc<Style>,
+    place: &Place,
+    canvas: &mut dyn Canvas,
+) -> Option<Rect> {
+    let mut whole: Option<Rect> = None;
+    let mut open = vec![(r, style.clone(), Matrix::IDENTITY)];
+    while let Some((r, around, map)) = open.pop() {
+        if matches!(
+            tree.tag(r).as_deref(),
+            Some("use" | "svg" | "text" | "image" | "foreignObject")
+        ) {
+            canvas.gap("the size of a group with `use`, `svg` or text in it");
+            continue;
+        }
+        for child in tree.children(r) {
+            let Some(tag) = tree
+                .tag(child)
+                .filter(|tag| !UNSEEN.contains(&tag.as_str()))
+            else {
+                continue;
+            };
+            let style = match place.used {
+                Some(_) => (tree.laid.style_in)(child, &around),
+                None => tree.style(child),
+            };
+            if style.hides() {
+                continue;
+            }
+            let figure = figure(tree, child, &style, place.port);
+            let own = moves(&style, place.port, figure.as_ref());
+            let map = own.map_or(map, |own| map.after(&server::matrix(&own)));
+            let Some(figure) = figure else {
+                if matches!(
+                    tag.as_str(),
+                    "g" | "a" | "switch" | "use" | "svg" | "text" | "image" | "foreignObject"
+                ) {
+                    open.push((child, style, map));
+                }
+                continue;
+            };
+            let own = map.map_rect(figure.bounds());
+            whole = Some(whole.map_or(own, |whole| {
+                Rect::new(
+                    whole.left.min(own.left),
+                    whole.top.min(own.top),
+                    whole.right.max(own.right),
+                    whole.bottom.max(own.bottom),
+                )
+            }));
+        }
+    }
+    whole
 }
 
 /// §8.2: an `svg` in another one makes a viewport of its own, of this size.
@@ -710,10 +970,7 @@ fn clip_of(
     let mut port = place.port;
     let mut map = moves(&own, port, None).unwrap_or(Flat::IDENTITY);
     if tree.attribute(of, "clipPathUnits").as_deref() == Some("objectBoundingBox") {
-        let Some(bounds) = bounds else {
-            canvas.gap("`clip-path` of a group by its own size");
-            return Some(place.clip);
-        };
+        let bounds = bounds?;
         port = [1.0; 2];
         map = server::onto(bounds).after(&map);
     }
@@ -800,13 +1057,13 @@ fn paint(
                     Some(server::Served::Paint(paint)) => Some(paint),
                     Some(server::Served::Nothing) => return,
                     // §13.3: what stands behind the address is for one that is not there.
-                    None | Some(server::Served::Unknown) => match behind {
-                        [Item::Color(color)] => Some(Paint::Color(shared(*color, share))),
-                        [Item::Keyword(word)] if *word == kw::CURRENTCOLOR => {
-                            color(style, "color").map(|color| Paint::Color(shared(color, share)))
+                    None | Some(server::Served::Unknown) => {
+                        let own = color(style, "color");
+                        match color_of(behind, value.values(), own) {
+                            Some(color) => Some(Paint::Color(shared(color, share))),
+                            None => return,
                         }
-                        _ => return,
-                    },
+                    }
                 }
             }
             _ => color(style, name).map(|color| Paint::Color(shared(color, share))),

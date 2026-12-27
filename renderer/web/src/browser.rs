@@ -457,7 +457,7 @@ fn query(s: &mut Step<'_, '_>) -> Next {
         if s.stage() == CONVERTED {
             return s.get(given, member("userVisibleOnly"), ONLY, ALONE);
         }
-        if !renderer_js::operate::truthy(store, s.mem, s.at(ONLY)) {
+        if !renderer_js::need!(s.truth(s.at(ONLY))) {
             let why = "Push Permission without userVisibleOnly:true isn't supported yet.";
             return exception::next(s, "NotSupportedError", why);
         }

@@ -29,15 +29,27 @@ const INTERFACES = `
   AbortController
   AbortSignal
   AbstractRange
+  AnalyserNode
   Animation
   AnimationEffect
   AnimationEvent
   AnimationPlaybackEvent
   AnimationTimeline
   Attr
+  AudioBuffer
+  AudioBufferSourceNode
+  AudioContext
+  AudioDestinationNode
+  AudioListener
+  AudioNode
+  AudioParam
+  AudioProcessingEvent
+  AudioScheduledSourceNode
   BarProp
+  BaseAudioContext
   BatteryManager
   BeforeUnloadEvent
+  BiquadFilterNode
   Blob
   BroadcastChannel
   ByteLengthQueuingStrategy
@@ -48,11 +60,17 @@ const INTERFACES = `
   Cache
   CaretPosition
   CacheStorage
+  ChannelMergerNode
+  ChannelSplitterNode
   CharacterData
+  ClipboardEvent
   CloseEvent
+  CloseWatcher
   CommandEvent
   Comment
   CompositionEvent
+  ConstantSourceNode
+  ConvolverNode
   CookieChangeEvent
   CookieStore
   CountQueuingStrategy
@@ -92,7 +110,15 @@ const INTERFACES = `
   CSSViewTransitionRule
   CustomElementRegistry
   CustomEvent
+  DataTransfer
+  DataTransferItem
+  DataTransferItemList
+  DelayNode
   DeprecatedStorageQuota
+  DeviceMotionEvent
+  DeviceMotionEventAcceleration
+  DeviceMotionEventRotationRate
+  DeviceOrientationEvent
   Document
   DocumentFragment
   DocumentTimeline
@@ -110,6 +136,8 @@ const INTERFACES = `
   DOMStringMap
   DOMStringList
   DOMTokenList
+  DragEvent
+  DynamicsCompressorNode
   Element
   ErrorEvent
   Event
@@ -124,6 +152,7 @@ const INTERFACES = `
   FontFaceSetLoadEvent
   FormData
   FormDataEvent
+  GainNode
   HashChangeEvent
   Headers
   History
@@ -135,6 +164,7 @@ const INTERFACES = `
   HTMLOptionsCollection
   IDB*
   IdleDeadline
+  IIRFilterNode
   ImageData
   InputEvent
   IntersectionObserver
@@ -170,7 +200,11 @@ const INTERFACES = `
     NodeList
   NodeRange
   Notification
+  OfflineAudioCompletionEvent
+  OfflineAudioContext
+  OscillatorNode
   PageTransitionEvent
+  PannerNode
   Path2D
   Performance
   PerformanceEntry
@@ -180,6 +214,7 @@ const INTERFACES = `
   PerformanceObserver
   PerformanceObserverEntryList
   PerformanceTiming
+  PeriodicWave
   Permissions
   PermissionsPolicy
   PermissionStatus
@@ -206,6 +241,7 @@ const INTERFACES = `
   Scheduler
   Screen
   ScreenOrientation
+  ScriptProcessorNode
   SecurityPolicyViolationEvent
   Selection
   ShadowRoot
@@ -215,6 +251,7 @@ const INTERFACES = `
   SpeechSynthesisUtterance
   SpeechSynthesisVoice
   StaticRange
+  StereoPannerNode
   Storage
   StorageEvent
   StorageManager
@@ -232,10 +269,14 @@ const INTERFACES = `
   TextDecoderStream
   TextEncoder
   TextEncoderStream
+  TextEvent
   TextMetrics
   TimeRanges
   VideoPlaybackQuality
   ToggleEvent
+  Touch
+  TouchEvent
+  TouchList
   TransformStream
   TransformStreamDefaultController
   TransitionEvent
@@ -246,6 +287,7 @@ const INTERFACES = `
   UserActivation
   ValidityState
   VisualViewport
+  WaveShaperNode
   WheelEvent
   Window
   WritableStream
@@ -313,6 +355,9 @@ const KNOWN = {
   "HTMLTemplateElement.shadowRootMode": ["open closed"], // §4.12.3
   "HTMLTemplateElement.shadowRootSlotAssignment": ["named manual", "named", "named"],
 };
+
+// The names that HTML §4.10.6 and §6.12.1 give attributes that the files leave unsaid.
+const CONTENT = { commandForElement: "commandfor", popoverTargetElement: "popovertarget" };
 
 // What HTML's text says of a reflecting attribute beside its IDL: "limited to only positive numbers and has a default value of 20".
 const SAYS = { "HTMLInputElement.size": "[ReflectPositive, ReflectDefault=20]" }; // §4.10.5.3.3
@@ -519,7 +564,7 @@ function reflects(home, member) {
   const states = KNOWN[`${home}.${member.name}`];
   if (states) known.add(`${home}.${member.name}`);
   if (!plain && !states) return "None";
-  const content = plain?.rhs?.value ?? states?.[4] ?? member.name.toLowerCase();
+  const content = plain?.rhs?.value ?? CONTENT[member.name] ?? states?.[4] ?? member.name.toLowerCase();
   const name = quote(typeof content === "string" && content.startsWith('"') ? JSON.parse(content) : content);
   const { nullable, idlType, generic } = member.idlType;
   const byDefault = has("ReflectDefault")?.rhs.value;

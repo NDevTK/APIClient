@@ -105,8 +105,7 @@ fn numbers<const N: usize>(s: &mut Step<'_, '_>, from: usize) -> Result<[f64; N]
 
 fn truth(s: &mut Step<'_, '_>, at: usize) -> Result<bool, Next> {
     let v = s.given(at);
-    let v = known(s, v)?;
-    Ok(operate::truthy(s.interpreter.store, s.mem, v))
+    s.truth(v)
 }
 
 fn range_error(s: &mut Step<'_, '_>, why: &str) -> Next {

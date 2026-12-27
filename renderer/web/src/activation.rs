@@ -1,6 +1,7 @@
 //! What a click does: HTML §6.5 Activation behavior of elements, and the activation behavior of a link: HTML §4.6.2 and §4.6.5.
 
 use crate::address::{self, Resolved};
+use crate::command;
 use crate::control;
 use crate::details;
 use crate::event;
@@ -65,6 +66,10 @@ enum Does {
     Submits(Ref<Node>),
     /// HTML §4.10.4: clicks this control.
     Labels(Ref<Node>),
+    /// HTML §4.10.6: does what its `command` says to this element.
+    Commands(Ref<Node>),
+    /// HTML §6.12.1: shows or hides a popover.
+    Pops,
     /// HTML §4.11.2: opens or closes this details element.
     Unfolds(Ref<Node>),
 }
@@ -94,13 +99,17 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
         Some(Does::Checks)
     } else if states.is_input(r, &["radio"]) {
         Some(Does::Chooses)
-    } else if is_reset() || states.submits(r) {
+    } else if (is_reset() || states.submits(r)) && states.form(r).is_some() {
         let form = states.form(r).filter(|_| !states.is_disabled(r));
         form.map(if is_reset() {
             Does::Resets
         } else {
             Does::Submits
         })
+    } else if let Some(target) = states.commanded(r) {
+        Some(Does::Commands(target))
+    } else if states.popover_target(r).is_some() {
+        Some(Does::Pops)
     } else if states.is_one(r, &["label"]) {
         let control = states.labeled(r).filter(|_| !is_below(is_interactive));
         control.map(Does::Labels)
@@ -253,6 +262,11 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                     FOLLOWS,
                 )
             }
+            Some(Does::Commands(target)) => {
+                let given = [Value::object(this), Value::object(target)];
+                s.run_last(web(store).raised.command, given)
+            }
+            Some(Does::Pops) => command::pops(s, this, target),
             Some(Does::Unfolds(details)) => {
                 let is_open = details::is_open(s.interpreter, s.mem, details);
                 details::set_open(s.interpreter, s.mem, details, !is_open);

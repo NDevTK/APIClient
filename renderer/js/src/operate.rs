@@ -198,9 +198,9 @@ pub fn numeric(store: &Store, mem: &Mem, v: Value) -> Result<Value, Fault> {
     }
 }
 
-/// ECMAScript §7.1.2 ToBoolean ( argument ).
-pub fn truthy(store: &Store, mem: &Mem, v: Value) -> bool {
-    match kind(v) {
+/// ECMAScript §7.1.2 ToBoolean ( argument ). None for an unknown, of which a machine asks with `Step::truth`.
+pub fn truthy(store: &Store, mem: &Mem, v: Value) -> Option<bool> {
+    Some(match kind(v) {
         Kind::Undefined | Kind::Null => false,
         Kind::Boolean(v) => v,
         Kind::Number(v) => v != 0.0 && !v.is_nan(),
@@ -208,8 +208,8 @@ pub fn truthy(store: &Store, mem: &Mem, v: Value) -> bool {
         Kind::BigInt(r) => !bigint::is_zero(mem, r),
         Kind::Object(r) => !mem.get(r).is_undetectable(),
         Kind::Symbol(_) => true,
-        Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
-    }
+        Kind::Unknown(_) => return None,
+    })
 }
 
 /// Whether two texts are long and may be equal, so that a machine compares them.

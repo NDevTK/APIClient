@@ -4,7 +4,7 @@
 //! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
 //! empty.
 
-use crate::background::{self, Ground, Kind, has_mask};
+use crate::background::{self, Ground, Kind, Layer, has_mask};
 use crate::bars;
 use crate::border;
 use crate::control;
@@ -15,7 +15,7 @@ use crate::image;
 use crate::marks;
 use crate::server;
 use crate::shadow;
-use crate::style::{color, has, unpainted};
+use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Canvas};
 use crate::table;
 use raster::image::{Pixels, Source};
@@ -190,7 +190,13 @@ impl Canvas for Drawing {
     }
 
     fn faded(&mut self, within: Space, clip: Option<u32>, opacity: f32) -> Space {
-        Drawing::faded(self, within, clip, opacity)
+        let within = Drawing::faded(self, within, clip, opacity);
+        self.isolate(within.group);
+        within
+    }
+
+    fn grouped(&mut self, within: Space, mode: Mode, is_light: bool) -> Space {
+        Drawing::grouped(self, within, mode, is_light)
     }
 
     fn put(&mut self, within: Space, clip: Option<u32>, shape: Shape, paint: Paint) {
@@ -213,6 +219,8 @@ struct Hand<'a> {
 struct Held {
     place: In,
     has: Has,
+    /// Nothing is known by which it would be drawn otherwise than what is around it.
+    is_open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -431,8 +439,16 @@ impl Drawing {
         if opacity <= 0.0 {
             return None;
         }
-        if opacity < 1.0 || is_masked {
-            space = self.faded(space, clip, opacity);
+        // compositing-1 §3.4.3 `mix-blend-mode`.
+        let mode = Mode::named(word(style, "mix-blend-mode")).unwrap_or(Mode::SrcOver);
+        if mode != Mode::SrcOver {
+            self.isolate(space.group);
+        }
+        space = self.faded(space, clip, opacity);
+        let group = space.group.expect("just made") as usize;
+        self.painted.list.groups[group].mode = mode;
+        if opacity < 1.0 || is_masked || mode != Mode::SrcOver {
+            self.isolate(space.group);
         }
         if is_masked {
             // What is in it ends where its box does, as MaskClip has it, and the mask itself does not.
@@ -454,10 +470,7 @@ impl Drawing {
         if !has_mask(style) {
             return;
         }
-        let space = self.faded(unit.space, unit.clip, 1.0);
-        let group = space.group.expect("just made") as usize;
-        self.painted.list.groups[group].mode = Mode::DstIn;
-        self.held[group].has = Has::More;
+        let space = self.grouped(unit.space, Mode::DstIn, false);
         let fragment = unit.fragment(laid);
         let area = pixels(unit.at, fragment.size);
         let ground = Ground {
@@ -465,15 +478,85 @@ impl Drawing {
             border: border::widths(style),
             padding: fragment.padding.map(LayoutUnit::float),
         };
+        // §3.1: an image that is not there, for good or not yet, is transparent, and so nothing of the box is seen.
+        self.put_with((space, None), Shape::Rect(area), Paint::Color([0; 4]));
+        if background::waits(style, page.image) {
+            return;
+        }
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let of = (style, page.image, Kind::Mask);
-        for (shape, paint) in background::layers(of, ground, None, current, gaps) {
-            self.put_with((space, None), shape, paint);
+        let layers = background::layers(of, ground, None, current, gaps);
+        self.lay((space, None), layers);
+        if let Some(of) = background::element(style, ground) {
+            debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
+            let tree = &svg::Tree { laid };
+            self.walk = svg::Walk::masks(tree, unit.shown(laid).of, &of, space, self);
         }
     }
 
-    /// The space of a group that is drawn as one picture.
+    /// The group that a stacking context has is drawn as one picture: compositing-1 §2.1 Isolated Groups, of which nobody sees anything
+    /// where nothing in it is blended with what is below.
+    fn isolate(&mut self, group: list::Node) {
+        let Some(group) = group else {
+            return;
+        };
+        if std::mem::replace(&mut self.held[group as usize].is_open, false) {
+            self.holds(self.painted.list.groups[group as usize].parent, Has::More);
+        }
+    }
+
+    /// The groups that nobody sees leave what is in them to those around.
+    fn dissolve(&mut self) {
+        let list = &mut self.painted.list;
+        // Each is behind the one around it.
+        let mut settled: Vec<list::Node> = Vec::with_capacity(list.groups.len());
+        for (at, held) in self.held.iter().enumerate() {
+            let parent = list.groups[at].parent;
+            let parent = parent.and_then(|parent| settled[parent as usize]);
+            list.groups[at].parent = parent;
+            settled.push(if held.is_open {
+                parent
+            } else {
+                Some(at as u32)
+            });
+        }
+        let settled = |group: list::Node| group.and_then(|group| settled[group as usize]);
+        for item in &mut list.items {
+            item.group = settled(item.group);
+        }
+        for hole in &mut self.painted.holes {
+            let (space, _) = &mut hole.place;
+            space.group = settled(space.group);
+        }
+    }
+
+    fn lay(&mut self, (space, clip): In, layers: Vec<Layer>) {
+        for layer in layers {
+            let space = match layer.is_light {
+                true => self.grouped(space, layer.mode, true),
+                false => space,
+            };
+            self.put_with((space, clip), layer.shape, layer.paint);
+            if !layer.is_light {
+                let last = self.painted.list.items.last_mut();
+                last.expect("just put").mode = layer.mode;
+            }
+        }
+    }
+
+    /// The space of a group that is laid so on what is below it, whatever is in it.
+    fn grouped(&mut self, within: Space, mode: Mode, is_light: bool) -> Space {
+        let space = self.faded(within, None, 1.0);
+        self.isolate(space.group);
+        let group = space.group.expect("just made") as usize;
+        let of = &mut self.painted.list.groups[group];
+        (of.mode, of.is_light) = (mode, is_light);
+        self.held[group].has = Has::More;
+        space
+    }
+
+    /// The space of a group that is drawn as one picture once it is told so by `isolate`.
     fn faded(&mut self, mut space: Space, clip: Option<u32>, opacity: f32) -> Space {
         let parent = space.group;
         let list = &mut self.painted.list;
@@ -483,11 +566,15 @@ impl Drawing {
             begins_below: false,
             mode: Mode::SrcOver,
             clip: None,
+            is_light: false,
         });
         space.group = Some(list.groups.len() as u32 - 1);
         let (place, has) = ((space, clip), Has::Nothing);
-        self.held.push(Held { place, has });
-        self.holds(parent, Has::More);
+        self.held.push(Held {
+            place,
+            has,
+            is_open: true,
+        });
         space
     }
 
@@ -497,13 +584,17 @@ impl Drawing {
 
     fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
         let item = Has::Item(self.painted.list.items.len());
-        let has = |held: &Held| match (space, clip) == held.place {
-            true => item,
-            false => Has::More,
-        };
-        if let Some(group) = space.group {
-            let has = has(&self.held[group as usize]);
-            self.holds(Some(group), has);
+        let around = self.drawn(space.group);
+        if let Some(group) = around {
+            let own = Space {
+                group: around,
+                ..space
+            };
+            let has = match (own, clip) == self.held[group as usize].place {
+                true => item,
+                false => Has::More,
+            };
+            self.holds(around, has);
         }
         self.painted.list.items.push(Item {
             transform: space.transform,
@@ -515,9 +606,18 @@ impl Drawing {
         });
     }
 
+    /// The nearest group from this one out that is drawn as one picture.
+    fn drawn(&self, group: list::Node) -> list::Node {
+        let mut group = group;
+        while let Some(at) = group.filter(|at| self.held[*at as usize].is_open) {
+            group = self.painted.list.groups[at as usize].parent;
+        }
+        group
+    }
+
     /// Something is put into a group.
     fn holds(&mut self, group: list::Node, what: Has) {
-        let Some(group) = group else {
+        let Some(group) = self.drawn(group) else {
             return;
         };
         let has = &mut self.held[group as usize].has;
@@ -530,15 +630,27 @@ impl Drawing {
     /// PlaybackFoldingIterator: a group of one item that is no text becomes that item with its colour's alpha. And as
     /// PaintOpBuffer::Playback has it, the others begin with what is below them where the page has any text.
     fn fold(&mut self) {
+        self.dissolve();
         let list = &mut self.painted.list;
         for group in &mut list.groups {
             // A mask is nothing where none of its layers is.
-            group.begins_below = self.has_text && group.mode == Mode::SrcOver;
+            group.begins_below = self.has_text && group.mode == Mode::SrcOver && !group.is_light;
+        }
+        // What is blended in a group is blended with that alone.
+        for at in 0..list.groups.len() {
+            let own = &list.groups[at];
+            let is_blended = !matches!(own.mode, Mode::SrcOver | Mode::DstIn);
+            if let Some(parent) = own.parent.filter(|_| is_blended && !self.held[at].is_open) {
+                list.groups[parent as usize].begins_below = false;
+            }
         }
         for (held, group) in self.held.iter().zip(&list.groups) {
             let Has::Item(item) = held.has else {
                 continue;
             };
+            if group.mode != Mode::SrcOver {
+                continue;
+            }
             let item = &mut list.items[item];
             let alpha = match &mut item.paint {
                 Paint::Color([.., alpha]) => alpha,
@@ -582,9 +694,8 @@ impl Drawing {
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let said = (style, page.image, Kind::Background);
-        for (shape, paint) in background::layers(said, ground, Some(page.canvas), current, gaps) {
-            self.put_with(place_in, shape, paint);
-        }
+        let layers = background::layers(said, ground, Some(page.canvas), current, gaps);
+        self.lay(place_in, layers);
         Some(of)
     }
 
@@ -703,11 +814,9 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        for (shape, paint) in
-            background::layers((style, image, Kind::Background), whole, None, current, gaps)
-        {
-            self.put_with(place_in, shape, paint);
-        }
+        let of = (style, image, Kind::Background);
+        let layers = background::layers(of, whole, None, current, gaps);
+        self.lay(place_in, layers);
     }
 
     /// What a replaced element shows, in its content box.
@@ -787,19 +896,23 @@ impl Drawing {
         }
         if !is_canvas && !area.rect.is_empty() {
             let gaps = &mut self.painted.gaps;
-            for (shape, paint) in
-                background::layers((style, image, Kind::Background), whole, None, current, gaps)
-            {
-                self.put_with(clip, shape, paint);
-            }
+            let of = (style, image, Kind::Background);
+            let layers = background::layers(of, whole, None, current, gaps);
+            self.lay(clip, layers);
         }
         for (shape, paint) in
             shadow::shadows(style, area.inside(whole.border), [true, covers], current)
         {
             self.put_with(clip, shape, paint);
         }
-        for (shape, color) in borders.shapes(area, &mut self.painted.gaps) {
-            self.put(clip, shape, color);
+        let drawn = borders.shapes(area, &mut self.painted.gaps);
+        let (space, within) = clip;
+        let within = match drawn.clip {
+            Some(shape) => self.clipped(space, within, shape),
+            None => within,
+        };
+        for (shape, color) in drawn.shapes {
+            self.put((space, within), shape, color);
         }
     }
 

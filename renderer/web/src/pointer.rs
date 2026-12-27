@@ -15,9 +15,11 @@ use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
 use crate::{rendering, tasks, window};
+use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
+use renderer_dom::raised;
 use renderer_dom::{Kind, Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -306,6 +308,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if is_mute {
                 return Next::More;
             }
+            if name == "pointerdown" {
+                window::touches(s.interpreter, s.mem);
+            }
             let event = event_of(s, &name, &act, related);
             let given = [event, at, Value::int(OUTSIDE)];
             s.run(web(store).dispatch, given, GOT, TOLD)
@@ -316,8 +321,21 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let kind = kind.and_then(Value::as_name).expect("it was told");
             let name = store.text(renderer_js::store::Name(kind)).to_string();
             let is_canceled = s.at(GOT) == Value::FALSE;
+            if name == "pointerdown" && is_canceled {
+                pointed::edit(s.mem, document).is_quiet = 1;
+            }
             match &name[..] {
-                "pointerdown" if is_canceled => pointed::edit(s.mem, document).is_quiet = 1,
+                "pointerdown" | "pointerup" if raised::layers(s.mem, document).is_some() => {
+                    let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                    let given = [
+                        at.expect("a target"),
+                        Value::boolean(name == "pointerdown"),
+                        Value::number(act.at[0]),
+                        Value::number(act.at[1]),
+                    ];
+                    let machine = web(store).raised.light_dismiss;
+                    return s.run(machine, given, GOT, TELLS);
+                }
                 "mousedown" if !is_canceled => {
                     let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
                     s.set(LOOKS, at.expect("a target"));
@@ -355,6 +373,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let states = States { store, mem: s.mem };
             let is_seen = focus::takes_text(states, node::of_value(found));
             let flags = if is_seen { 0 } else { focus::UNSEEN };
+            kept::set_pointed(s.mem, document, true);
             s.run(web(store).refocus, [found, Value::int(flags)], GOT, TELLS)
         }
         _ => {

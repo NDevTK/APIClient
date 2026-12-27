@@ -465,7 +465,7 @@ fn search(s: &mut Step<'_, '_>, name: &'static str) -> Next {
             let is = if v == Value::UNDEFINED {
                 class == Class::Regexp
             } else {
-                operate::truthy(s.interpreter.store, s.mem, v)
+                need!(s.truth(v))
             };
             if is {
                 return s.type_error(&format!(

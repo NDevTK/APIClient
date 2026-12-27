@@ -1,0 +1,106 @@
+# Google Chrome for Testing 159.0.8154.112
+auto none fixed  (body)
+show beforetoggle@p:closed>open![false]
+p (out) block
+later toggle@p:closed>open[true]
+undefined
+hide beforetoggle@p:open>closed[true]
+ (out)
+later toggle@p:open>closed[false]
+undefined
+true false true true false false true false
+toggles beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] toggle@p:closed>closed[false]
+"AUTO" auto
+"" auto
+"manual" manual
+"hint" hint
+"x" manual
+null null NotSupportedError: Failed to execute 'showPopover' on 'HTMLElement': Not supported on elements that are not popovers. NotSupportedError: Failed to execute 'hidePopover' on 'HTMLElement': Not supported on elements that are not popovers. This might have been the result of the "beforetoggle" event handler changing the state of this popover. NotSupportedError: Failed to execute 'togglePopover' on 'HTMLElement': Not supported on elements that are not popovers.
+InvalidStateError: Failed to execute 'showPopover' on 'HTMLElement': Invalid on disconnected popover elements.
+no beforetoggle@p:closed>open![false]
+ (out)
+InvalidStateError: Failed to execute 'showPopover' on 'HTMLElement': Invalid on disconnected popover elements. This might have been the result of the "beforetoggle" event handler changing the state of this popover.  (out)
+undefined p (out)
+undefined InvalidStateError: Failed to execute 'showPopover' on 'HTMLElement': Invalid to show a popover during another show operation
+within beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true]
+ (out)
+another state beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true]
+ (out)
+later toggle@p:closed>closed[false]
+removed beforetoggle@p:closed>open![false]
+ (out)
+ (out)
+later toggle@p:closed>open[false]
+stacks
+a,b,c (out)
+ (out)
+all beforetoggle@c:open>closed[true] beforetoggle@b:open>closed[true] beforetoggle@a:open>closed[true]
+later toggle@c:open>closed[false] toggle@b:open>closed[false] toggle@a:open>closed[false]
+d (out)
+d,m (out)
+a,h (out)
+a,i (out)
+i (out)
+a (out)
+ (out)
+a,d (out)
+by a button beforetoggle@a:closed>open![false] beforetoggle@m:closed>open![false] beforetoggle@d:closed>open![false] beforetoggle@a:open>closed[true] beforetoggle@d:open>closed[true] beforetoggle@m:open>closed[true] beforetoggle@a:closed>open![false] beforetoggle@h:closed>open![false] beforetoggle@i:closed>open![false] beforetoggle@h:open>closed[true] beforetoggle@a:open>closed[true] beforetoggle@i:open>closed[true] beforetoggle@h:closed>open![false] beforetoggle@a:closed>open![false] beforetoggle@h:open>closed[true] beforetoggle@a:open>closed[true] beforetoggle@a:closed>open![false] beforetoggle@d:closed>open!<k[false]
+a (out)
+a,d (out)
+ (out)
+InvalidStateError: Failed to execute 'showPopover' on 'HTMLElement': Invalid to show a popover during another show operation
+ (out)
+InvalidStateError: Failed to execute 'showPopover' on 'HTMLElement': Invalid to show a popover during another show operation
+a (out)
+focus
+<button id=x>x</button>  out out
+<button id=x>x</button>  autofocus tabindex=0 p out
+<button id=x autofocus>x</button>  x out
+<button id=x autofocus>x</button>  autofocus tabindex=0 p out
+<div tabindex=-1 id=x autofocus></div>  x out
+<div tabindex=-1 id=x autofocus></div>  autofocus tabindex=0 p out
+out
+body
+targets
+k p (body)
+k  (body)
+n p (body)
+n p (body)
+h  (body)
+h  (body)
+s  (body)
+t p (body)
+t  (body)
+q  (body)
+o  (body)
+toggle show hide p 1
+null null
+ p
+p (body)
+targets beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] beforetoggle@p:closed>open![false] focus@p[true] beforetoggle@p:open>closed[true] blur@p[false] beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] beforetoggle@p:closed>open![false] focus@p[true] beforetoggle@p:open>closed[true] blur@p[false] beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] beforetoggle@p:closed>open![false] focus@p[true] beforetoggle@p:open>closed[true] blur@p[false] beforetoggle@p:closed>open![false] beforetoggle@p:open>closed[true] beforetoggle@p:closed>open![false] beforetoggle@p:closed>open!<k[false] beforetoggle@p:open>closed<k[true] beforetoggle@p:closed>open!<n[false] beforetoggle@p:open>closed<h[true] beforetoggle@p:closed>open!<t[false] beforetoggle@p:open>closed<t[true] beforetoggle@p:closed>open!<k[false] beforetoggle@p:open>closed[true] toggle@p:closed>closed[false] toggle@p:closed>closed[false] toggle@p:closed>closed[false] toggle@p:closed>closed[false] toggle@p:closed>closed[false] toggle@p:closed>closed[false] toggle@p:closed>open[false] toggle@p:closed>closed[false]
+toggle-popover p (body)
+then command@p!<k[false] beforetoggle@p:closed>open!<k[false]
+toggle-popover  (body)
+then command@p!<k[true] beforetoggle@p:open>closed<k[true]
+show-popover p (body)
+then command@p!<k[false] beforetoggle@p:closed>open!<k[false]
+show-popover p (body)
+then command@p!<k[true]
+hide-popover  (body)
+then command@p!<k[true] beforetoggle@p:open>closed<k[true]
+hide-popover  (body)
+then command@p!<k[false]
+show-modal  (body)
+then -
+close  (body)
+then -
+dialogs
+p (p) false block InvalidStateError: Failed to execute 'showModal' on 'HTMLDialogElement': The dialog is already open as a Popover, and therefore cannot be opened as a modal dialog. undefined
+ (p) InvalidStateError: Failed to execute 'showPopover' on 'HTMLElement': The dialog is already open as a dialog, and therefore cannot be opened as a popover.
+ (p)
+q (r)
+q (r)
+ (p)
+absolute auto auto 0px
+function 0 0 false
+done

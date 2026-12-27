@@ -239,6 +239,9 @@ fn reads(s: &mut Step<'_, '_>, is_one: bool) -> Next {
         let given = [Value::UNDEFINED, document];
         return s.run(web(store).cookies_read, given, READ, 1);
     }
+    if s.stage() == 1 {
+        return crate::convert::text_in(s, READ, 2);
+    }
     let whole = s.at(READ);
     let mut all = cookie::listed(store, s.interpreter, s.mem, whole);
     if name != Value::HOLE {

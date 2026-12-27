@@ -220,6 +220,12 @@ pub fn text_places(
 pub type Advances<'a> = &'a mut dyn FnMut(&TextStyle, &[u16]) -> Vec<f32>;
 
 impl<'a> Laid<'a> {
+    /// The one whose boxes these are.
+    pub fn document(self) -> Ref<Node> {
+        let first = self.boxes.shown(self.boxes.first_shown).of;
+        self.mem.get(first).owner()
+    }
+
     /// The border boxes of an element, one for each line that its inline box goes through, and none where it has no box: the rectangles
     /// around what the transforms make of them, from a corner on the page. At rest there are no transforms.
     pub fn rects(self, element: Ref<Node>, corner: Point) -> Vec<Rect> {
@@ -445,6 +451,30 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// The box of the `::backdrop` of an element of the top layer.
+    pub fn backdrop(self, element: Ref<Node>) -> Option<Own<'a>> {
+        let root = self
+            .boxes
+            .root
+            .is_some()
+            .then_some(self.boxes.first_shown)?;
+        let away = self.run.away.iter().find(|away| {
+            let shown = away.is_top.then(|| self.boxes.shown_at(root, &away.way));
+            shown.is_some_and(|shown| shown.of == element && shown.part > 0)
+        })?;
+        let document = self.mem.get(element).owner();
+        let corner = self.window(away, document);
+        let fragment = self.layouter.get(away.fragment);
+        Some(Own {
+            area: [moved(corner, away.at), fragment.size],
+            style: &self.contents.get(away.id).style,
+            fragment,
+            around: away.around,
+            by: away.at,
+            port: self.run.room(),
+        })
+    }
+
     /// Whether the element has a box, be it one in lines.
     pub fn is_shown(self, element: Ref<Node>) -> bool {
         self.boxes.way(element).is_some()
@@ -537,6 +567,18 @@ impl<'a> Laid<'a> {
             port: stand.within.port[1],
         };
         Some(Found::Box(own, stages))
+    }
+
+    /// How far what is in a box that scrolls is moved: no further than there is anything, whatever a script or a person left it at.
+    pub fn gone(self, of: Ref<Node>, style: &BoxStyle, fragment: &Fragment) -> Point {
+        let at = (self.scrolled)(of);
+        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(start, end)| {
+            let axis = usize::from(start == TOP);
+            let borders = style.border[start] + style.border[end];
+            let size = fragment.size[axis] - borders - fragment.bars[axis];
+            let area = (fragment.inside[axis] - style.border[start]).max(size.or_zero());
+            at[axis].min((area.round() - size.or_zero().round()).or_zero())
+        })
     }
 
     /// From where one that the window holds stands on the page: css-position-3 §2.1, what is fixed goes with the window.
@@ -657,7 +699,7 @@ impl<'a> Laid<'a> {
     fn inside(self, stand: &Stand<'_>, of: Ref<Node>) -> (Point, Within) {
         let style = &self.contents.get(stand.id).style;
         let by = match style.scrolls() {
-            true => (self.scrolled)(of),
+            true => self.gone(of, style, stand.fragment),
             false => Point::default(),
         };
         let origin = match self.is_resting {

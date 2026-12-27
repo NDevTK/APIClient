@@ -37,6 +37,7 @@ pub(crate) struct Placing {
     waits: Vec<Waits>,
     /// The containing block that it is to what is fixed in them, if it is one.
     fixed: Option<(Area, bool)>,
+    is_window: bool,
     /// How many are begun, and how the one that was begun last stands.
     at: usize,
     now: Option<Stands>,
@@ -63,10 +64,11 @@ struct Stands {
 }
 
 impl Placing {
-    pub fn new(waits: Vec<Waits>, fixed: Option<(Area, bool)>) -> Placing {
+    pub fn new(waits: Vec<Waits>, fixed: Option<(Area, bool)>, is_window: bool) -> Placing {
         Placing {
             waits,
             fixed,
+            is_window,
             at: 0,
             now: None,
             placed: Placed::default(),
@@ -213,24 +215,31 @@ impl Layouter {
                 way: way.fold(loose.way.clone(), |way, step| way.behind(step)),
                 ..loose.moved(at)
             };
-            // What it does not hold is fixed, since it holds all else.
+            // What it does not hold is fixed or in the top layer, since it holds all else.
             debug_assert!(
-                loose.is_fixed,
+                loose.is_fixed || loose.is_top,
                 "a box that is out of the flow holds what is absolute in it"
             );
             match placing.fixed {
-                Some((around, is_rtl)) => placing.waits.push(Waits {
-                    loose,
-                    around,
-                    is_rtl,
-                }),
-                None => placing.placed.loose.push(loose),
+                Some((around, is_rtl)) if placing.is_window || !loose.is_top => {
+                    let loose = match placing.is_window {
+                        true => loose.in_window(around[1], is_rtl),
+                        false => loose,
+                    };
+                    placing.waits.push(Waits {
+                        loose,
+                        around,
+                        is_rtl,
+                    });
+                }
+                _ => placing.placed.loose.push(loose),
             }
         }
         placing.placed.away.push(Away {
             way: waits.loose.way,
             id: waits.loose.id,
             is_fixed: waits.loose.is_fixed,
+            is_top: waits.loose.is_top,
             at,
             around: waits.around,
             fragment: id,

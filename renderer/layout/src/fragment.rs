@@ -43,6 +43,34 @@ impl Strut {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FragmentId(pub(crate) u32);
 
+/// A rectangle around a box and more, from the corner of the box: how far left and up it goes, which is never more than nothing, and how
+/// far right and down.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Extent {
+    pub from: Point,
+    pub to: Point,
+}
+
+impl Extent {
+    pub fn of(size: Point) -> Extent {
+        Extent {
+            to: size,
+            ..Extent::default()
+        }
+    }
+
+    /// With another in it, that begins at a place.
+    pub fn with(self, at: Point, other: Option<Extent>) -> Extent {
+        let Some(other) = other else {
+            return self;
+        };
+        Extent {
+            from: [0, 1].map(|axis: usize| self.from[axis].min(at[axis] + other.from[axis])),
+            to: [0, 1].map(|axis: usize| self.to[axis].max(at[axis] + other.to[axis])),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Fragment {
     /// Width and height of the border box.
@@ -50,9 +78,11 @@ pub struct Fragment {
     pub parts: Parts,
     /// The width of the scroll bar at its right, and the height of that at its lower edge.
     pub bars: Point,
-    /// How far right and down from its corner what is in it goes, where that is further than its own border.
-    pub reach: Point,
-    /// The same for itself, where it is a box that scrolls or cuts off what is in it: nothing of that reaches out of it.
+    /// How far what is in it goes.
+    pub reach: Extent,
+    /// How far it goes with all that for the boxes around it, where it has a transform.
+    pub moved: Option<Extent>,
+    /// How far that goes right and down for itself, where it is a box that scrolls or cuts off what is in it: nothing of that reaches out of it.
     pub inside: Point,
     pub padding: Sides<LayoutUnit>,
     /// Where the margins of what is in its flow end.
@@ -94,7 +124,8 @@ impl Fragment {
             size,
             parts: Parts::Blocks(kids),
             bars: zero,
-            reach: zero,
+            reach: Extent::default(),
+            moved: None,
             inside: zero,
             padding: [LayoutUnit::ZERO; 4],
             ends: size,
@@ -113,6 +144,23 @@ impl Fragment {
             seen: Vec::new(),
             drawn: None,
         }
+    }
+
+    /// Its border box and what is in it.
+    pub(crate) fn whole(&self) -> Extent {
+        Extent::default()
+            .with([LayoutUnit::ZERO; 2], Some(Extent::of(self.size)))
+            .with([LayoutUnit::ZERO; 2], Some(self.reach))
+    }
+
+    /// css-overflow-3 §2.2 Scrollable Overflow: what it is for the boxes around it. None for one that adds nothing: in Chrome 159 one
+    /// without a width or without a height.
+    pub fn extent(&self) -> Option<Extent> {
+        let whole = self.moved.unwrap_or_else(|| self.whole());
+        let is_flat = [0, 1]
+            .iter()
+            .any(|axis: &usize| whole.from[*axis] >= whole.to[*axis]);
+        (!is_flat).then_some(whole)
     }
 
     /// The boxes in it, none where it has lines.
@@ -177,6 +225,8 @@ pub struct Loose {
     pub way: Way,
     pub id: BoxId,
     pub is_fixed: bool,
+    /// As in `BoxStyle`.
+    pub is_top: bool,
     pub stand: Stand,
 }
 
@@ -194,6 +244,7 @@ impl Loose {
             way: Way::default().behind(step),
             id,
             is_fixed: style.position == Position::Fixed,
+            is_top: style.is_top,
             stand: Stand {
                 at,
                 size: [LayoutUnit::ZERO; 2],
@@ -210,6 +261,20 @@ impl Loose {
         }
     }
 
+    /// The same for the window. One of the top layer would stand at its corner: css-position-4 §3.1.
+    pub(crate) fn in_window(self, room: Point, is_rtl: bool) -> Loose {
+        if !self.is_top {
+            return self;
+        }
+        let across = if is_rtl { Edge::End } else { Edge::Start };
+        let stand = Stand {
+            at: Point::default(),
+            size: room,
+            ends: [across, Edge::Start],
+        };
+        Loose { stand, ..self }
+    }
+
     pub(crate) fn moved(&self, by: Point) -> Loose {
         let at = [0, 1].map(|axis: usize| self.stand.at[axis] + by[axis]);
         Loose {
@@ -223,6 +288,7 @@ impl Holds {
     pub(crate) fn takes(self, loose: &Loose) -> bool {
         match self {
             Holds::None => false,
+            _ if loose.is_top => false,
             Holds::Absolute => !loose.is_fixed,
             Holds::All => true,
         }
@@ -236,6 +302,7 @@ pub struct Away {
     pub way: Way,
     pub id: BoxId,
     pub is_fixed: bool,
+    pub is_top: bool,
     pub at: Point,
     /// Its containing block: the corner and the size.
     pub around: [Point; 2],

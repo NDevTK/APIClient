@@ -168,6 +168,19 @@ fn run(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Content {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.content(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
             Some(message) => {
                 let Some(message) = faces::hear(&mut faces.table(), message) else {
                     for (document, of) in &mut documents {

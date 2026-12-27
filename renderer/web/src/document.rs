@@ -178,7 +178,7 @@ pub const MEMBERS: &[Built] = &[
             .text_of(0)
             .map_or(String::new(), |name| name.to_string());
         match event::create_bare(call, &given.to_ascii_lowercase()) {
-            Some(event) => Ok(Value::object(event?)),
+            Some(event) => Ok(Value::object(event)),
             None => {
                 let why = format!("The provided event type ('{given}') is invalid.");
                 Err(exception::throw(call, "NotSupportedError", &why))

@@ -125,6 +125,16 @@ record! {
     }
 }
 
+record! {
+    /// What a page of the browser's own holds in its body from now on.
+    pub struct Content {
+        /// Written by the zone, in which every text that a site wrote is no markup.
+        pub markup: Text,
+        /// The id of the element that is to be seen of it, or nothing.
+        pub seen: Text,
+    }
+}
+
 choice! {
     /// What the person does to the page that they have before them.
     pub enum Input {
@@ -351,6 +361,19 @@ impl Opens {
     }
 
     pub fn of(bytes: &[u8]) -> Result<Opens, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+impl Content {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Content, Wrong> {
         Piece::whole(bytes)
     }
 }

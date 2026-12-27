@@ -180,3 +180,8 @@ partial interface ShadowRoot {
   Element? elementFromPoint(double x, double y);
   sequence<Element> elementsFromPoint(double x, double y);
 };
+
+// Chrome 159 lets a page close one: offline_audio_context.idl.
+partial interface OfflineAudioContext {
+  Promise<undefined> close();
+};

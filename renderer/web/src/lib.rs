@@ -7,6 +7,7 @@ pub mod address;
 pub mod ambient;
 pub mod animation;
 pub mod attr;
+pub mod audio;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -18,7 +19,9 @@ pub mod canvas;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
+mod close_watcher;
 pub mod collection;
+mod command;
 pub mod computed;
 pub mod control;
 pub mod convert;
@@ -27,8 +30,10 @@ pub mod cookie_store;
 pub mod crypto;
 pub mod css;
 pub mod custom_elements;
+pub mod data_transfer;
 pub mod details;
 pub mod devices;
+mod dialog;
 mod direction;
 pub mod document;
 pub mod element;
@@ -78,6 +83,7 @@ pub mod named;
 pub mod node;
 pub mod notification;
 pub mod observer;
+pub mod own_page;
 pub mod parent;
 pub mod performance;
 pub mod person;
@@ -86,6 +92,7 @@ mod player;
 pub mod plugins;
 mod pointer;
 pub mod policy;
+mod popover;
 pub mod range;
 pub mod reflect;
 pub mod refresh;
@@ -100,6 +107,7 @@ pub mod script;
 pub mod search_params;
 pub mod select;
 pub mod selection;
+mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
@@ -117,7 +125,9 @@ pub mod tables;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
+mod toggling;
 pub mod tokens;
+mod touch;
 pub mod traversal;
 pub mod tree;
 mod typing;
@@ -141,6 +151,10 @@ use renderer_idl::Home;
 pub const KINDS: &[Kind] = &[
     Kind::of::<collection::Collection>(),
     Kind::of::<window::Window>(),
+    Kind::of::<audio::Context>(),
+    Kind::of::<audio::Unit>(),
+    Kind::of::<audio::Dial>(),
+    Kind::of::<audio::Sound>(),
     Kind::of::<window::Site>(),
     Kind::of::<frames::Frame>(),
     Kind::of::<window::Extent>(),
@@ -148,6 +162,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<data_transfer::Transfer>(),
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
@@ -215,6 +230,34 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortSignal, &[abort::SIGNAL]),
         (Home::AbstractRange, &[range::ABSTRACT]),
     (Home::Attr, &[attr::ATTR]),
+    (Home::AnalyserNode, &[audio::node::ANALYSER]),
+    (Home::AudioBuffer, &[audio::buffer::BUFFER]),
+    (Home::AudioBufferSourceNode, &[audio::node::PLAYER]),
+    (Home::AudioContext, &[audio::context::CONTEXT]),
+    (Home::AudioDestinationNode, &[audio::node::DESTINATION]),
+    (Home::AudioListener, &[audio::node::LISTENER]),
+    (Home::AudioNode, &[audio::node::NODE]),
+    (Home::AudioParam, &[audio::param::PARAM]),
+    (Home::AudioScheduledSourceNode, &[audio::node::SOURCE]),
+    (Home::BaseAudioContext, &[audio::context::BASE, audio::node::FACTORIES]),
+    (Home::BiquadFilterNode, &[audio::node::BIQUAD]),
+    (Home::ChannelMergerNode, &[audio::node::MERGER]),
+    (Home::ChannelSplitterNode, &[audio::node::SPLITTER]),
+    (Home::ConstantSourceNode, &[audio::node::CONSTANT]),
+    (Home::ConvolverNode, &[audio::node::CONVOLVER]),
+    (Home::DelayNode, &[audio::node::DELAY]),
+    (Home::DynamicsCompressorNode, &[audio::node::COMPRESSOR]),
+    (Home::GainNode, &[audio::node::GAIN]),
+    (Home::IIRFilterNode, &[audio::node::IIR]),
+    (Home::OfflineAudioContext, &[audio::context::OFFLINE]),
+    (Home::OscillatorNode, &[audio::node::OSCILLATOR]),
+    (Home::PannerNode, &[audio::node::PANNER]),
+    (Home::PeriodicWave, &[audio::context::WAVE]),
+    (Home::ScriptProcessorNode, &[audio::node::SCRIPT]),
+    (Home::StereoPannerNode, &[audio::node::STEREO]),
+    (Home::WaveShaperNode, &[audio::node::SHAPER]),
+    (Home::AudioProcessingEvent, &[event::NEW_ONE]),
+    (Home::OfflineAudioCompletionEvent, &[event::NEW_ONE]),
         (Home::BarProp, &[browser::BAR]),
     (Home::BatteryManager, &[browser::BATTERY]),
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
@@ -229,8 +272,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CanvasRenderingContext2D, canvas::CONTEXT),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::CloseWatcher, &[close_watcher::CLOSE_WATCHER]),
     (Home::Comment, &[character_data::COMMENT]),
-        (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::DataTransfer, &[data_transfer::TRANSFER]),
+    (Home::DataTransferItem, &[data_transfer::ITEM]),
+    (Home::DataTransferItemList, &[data_transfer::LIST]),
+    (Home::DeviceMotionEvent, &[event::NEW_ONE, sensors::MOTION]),
+    (Home::DeviceMotionEventAcceleration, &[sensors::ACCELERATION]),
+    (Home::DeviceMotionEventRotationRate, &[sensors::ROTATION]),
+    (Home::DeviceOrientationEvent, &[event::NEW_ONE, sensors::ORIENTATION]),
     (Home::CookieChangeEvent, &[event::NEW_ONE]),
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
@@ -385,17 +436,19 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLAnchorElement, &[hyperlink::LINK, hyperlink::TEXT]),
     (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
-    (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
+    (Home::HTMLButtonElement, &[forms::BUTTON, command::BUTTON, validity::CONTROL]),
     (Home::HTMLCanvasElement, &[canvas::ELEMENT]),
     (Home::HTMLAllCollection, &[collection::HTML_ALL_COLLECTION]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
+    (Home::HTMLDialogElement, &[dialog::DIALOG_ELEMENT]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML, popover::ELEMENT]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
-    (Home::HTMLIFrameElement, &[frames::CONTAINER]),
+    (Home::HTMLFrameElement, &[frames::CONTENT]),
+    (Home::HTMLIFrameElement, &[frames::CONTAINER, frames::CONTENT]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLAudioElement, &[player::AUDIO]),
     (Home::HTMLMediaElement, &[player::MEMBERS]),
@@ -524,12 +577,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TaskController, &[scheduler::CONTROLLER]),
     (Home::TaskPriorityChangeEvent, &[event::NEW_ONE]),
     (Home::TaskSignal, &[scheduler::SIGNAL]),
+    (Home::TextEvent, &[event::TEXT]),
     (Home::TextMetrics, &[canvas::METRICS]),
     (Home::Text, &[character_data::TEXT, shadow::SLOTTABLE]),
     (Home::TextDecoder, &[encoding::DECODER]),
     (Home::TextDecoderStream, &[streams::DECODER]),
     (Home::TextEncoder, &[encoding::ENCODER]),
     (Home::TextEncoderStream, &[streams::ENCODER]),
+    (Home::Touch, &[touch::TOUCH]),
+    (Home::TouchEvent, &[event::NEW_ONE, touch::EVENT]),
+    (Home::TouchList, &[touch::LIST]),
     (Home::TransformStream, &[streams::TRANSFORM]),
     (Home::TransformStreamDefaultController, &[streams::TRANSFORM_CONTROLLER]),
     (Home::TreeWalker, &[traversal::WALKER]),

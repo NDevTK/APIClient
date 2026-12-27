@@ -16,6 +16,7 @@ use crate::platform;
 use crate::refresh;
 use crate::rendering::{self, Frames};
 use crate::request::{self, Request, Use};
+use crate::shown;
 use crate::visit::{self, Happened};
 use crate::window;
 use renderer_dom::node::Node;
@@ -80,7 +81,8 @@ record! {
         pub ordered: List<Value>,
         /// HTML §4.12.1.1 "currentScript object", or null.
         pub script: Value,
-        /// How many scripts will run as soon as they can, and how many images wait: what delays the load event.
+        /// How many scripts will run as soon as they can, and how many images wait, with the task that looks for more of them:
+        /// what delays the load event.
         pub scripts: u32,
         pub images: u32,
         /// How many style sheets wait, which delays the load event, and for how many of them a script of the parser waits.
@@ -799,6 +801,25 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             Next::Return(Value::UNDEFINED)
         }
     }
+}
+
+/// Has the styles of a document that was read to its end ask for what they name, before its load event: in Chrome 159 Document::FinishedParsing
+/// has it styled.
+pub fn looks(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if shown::may_ask(interpreter, mem) {
+        let all = of(interpreter, mem);
+        mem.edit(all).images += 1;
+        queue(interpreter, mem, web(interpreter.store).shows, []);
+    }
+}
+
+pub fn shows(s: &mut Step<'_, '_>) -> Next {
+    if let Err(next) = shown::frame(s) {
+        return next;
+    }
+    let all = of(s.interpreter, s.mem);
+    s.mem.edit(all).images -= 1;
+    Next::Return(Value::UNDEFINED)
 }
 
 /// The task that fires DOMContentLoaded. `A`: as `B` of `becomes`.

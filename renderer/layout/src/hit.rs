@@ -1,179 +1,240 @@
 //! cssom-view-1 §5 "hit test": the boxes that a point lies in, by the order in which they are painted, of which the last is on top.
 //!
+//! One walk over a page's boxes lists where each stands. The list serves for every point until a box around others is scrolled, and the
+//! window's own scroll moves only what is fixed in it.
+//!
 //! Residual. Not covered: the round corner of a box, `clip-path`, and the areas of an image's map. The next diff builds: the shape of a box
 //! in this crate, which the painter has of its own. Absence shows as: an element found at the point beside its round corner.
 
-use crate::fragment::Shows;
+use crate::fragment::{Point, Shows};
 use crate::order::{Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
-use crate::style::{LEFT, TOP};
-use crate::unit::LayoutUnit;
+use crate::style::{LEFT, Position, TOP};
+use crate::tree::ShownId;
 use renderer_base::Work;
 use renderer_css::style::Style;
+use renderer_css::transform::Flat;
 use renderer_dom::node::Node;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::Ref;
-use std::task::Poll;
+use std::cell::RefCell;
 
-/// Whether an element takes the point, by its style: css-ui-4 §6 `pointer-events` among what says so.
-pub type Takes<'a> = &'a dyn Fn(Ref<Node>, &Style) -> bool;
-
-/// A search for what is at a point.
-pub struct Hit {
-    order: Order,
-    at: At,
+/// From a corner on the page, whose own is that of its first box as nothing is scrolled, to before the other, in the space of a transform.
+#[derive(Clone, Copy)]
+struct Area {
+    space: Option<u32>,
+    from: [f64; 2],
+    to: [f64; 2],
 }
 
-struct At {
-    /// On the page, whose corner is that of its first box as nothing is scrolled.
-    point: [f64; 2],
-    /// Where that is in the space of each transform, or none for one that shows the plane from its side.
-    points: Vec<Option<[f64; 2]>>,
-    /// What it lies in, the one on top last, and whether it is a text of that.
-    found: Vec<Ref<Node>>,
-    is_text: bool,
-    /// The box among these that is on top, and where the point is in its space.
-    on: Option<(Unit, [f64; 2])>,
+/// What a point may lie in.
+struct Place {
+    area: Area,
+    clip: Option<u32>,
+    element: Ref<Node>,
+    shown: ShownId,
+    of: Of,
 }
 
-struct Looks<'a> {
-    at: &'a mut At,
-    takes: Takes<'a>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Of {
+    /// By its number in `Places::units`.
+    Box(u32),
+    Text,
+    Inline,
 }
 
-impl Hit {
-    pub fn new(laid: Laid<'_>, point: [f64; 2]) -> Hit {
-        Hit {
-            order: Order::new(laid),
-            at: At {
-                point,
-                points: Vec::new(),
-                found: Vec::new(),
-                is_text: false,
-                on: None,
-            },
+struct Space {
+    parent: Option<u32>,
+    /// From the space around it. None for one that shows the plane from its side.
+    into: Option<Flat>,
+}
+
+/// Where the boxes of a page are, in the order in which they are painted.
+#[derive(Default)]
+pub struct Places {
+    all: Vec<Place>,
+    units: Vec<Unit>,
+    spaces: Vec<Space>,
+    /// The area that each leaves of what is in it, and the one around it.
+    clips: Vec<(Area, Option<u32>)>,
+    /// How far the window was scrolled, and what in it scrolls.
+    window: Point,
+    scrolled: Vec<(Ref<Node>, Point)>,
+    /// The space of what is fixed.
+    still: Option<u32>,
+    sticks: bool,
+    /// What the walk cost, which each path pays that asks for it.
+    work: u64,
+}
+
+/// What a point lies in.
+pub struct At<'a> {
+    pub element: Ref<Node>,
+    /// It is a text of it, and not only its box.
+    pub is_text: bool,
+    /// The box, and where the point is in its space.
+    pub on: Option<(&'a Unit, [f64; 2])>,
+}
+
+impl Area {
+    fn of(unit: Unit, by: Point, size: Point) -> Area {
+        let from = [0, 1].map(|axis: usize| (unit.at[axis] + by[axis]).pixels());
+        Area {
+            space: unit.space.transform,
+            from,
+            to: [0, 1].map(|axis: usize| from[axis] + size[axis].pixels()),
         }
     }
 
-    /// Goes on. Ready with the elements that the point lies in, the one on top first and each once.
-    pub fn step(
-        &mut self,
-        laid: Laid<'_>,
-        takes: Takes<'_>,
-        work: &mut Work,
-    ) -> Poll<Vec<Ref<Node>>> {
-        let at = &mut self.at;
-        while self.order.step(laid, &mut Looks { at, takes }, work) {
-            if work.is_done() {
-                return Poll::Pending;
+    /// Where the point is in its space, if it is in it.
+    fn holds(&self, points: &[Option<[f64; 2]>]) -> Option<[f64; 2]> {
+        let point = points[self.space.map_or(0, |of| of as usize + 1)]?;
+        let is_in = |axis: usize| (self.from[axis]..self.to[axis]).contains(&point[axis]);
+        (is_in(0) && is_in(1)).then_some(point)
+    }
+}
+
+impl Places {
+    /// Walks over the boxes.
+    pub fn new(laid: Laid<'_>) -> Places {
+        let document = laid.document();
+        let window = (laid.scrolled)(document);
+        let scrolled = RefCell::default();
+        let asks = |r: Ref<Node>| {
+            let by = (laid.scrolled)(r);
+            if r != document {
+                Vec::push(&mut scrolled.borrow_mut(), (r, by));
             }
-        }
-        let mut found: Vec<Ref<Node>> = Vec::new();
-        for r in at.found.drain(..).rev() {
-            if !found.contains(&r) {
-                found.push(r);
-            }
-        }
-        Poll::Ready(found)
-    }
-
-    /// Once `step` is ready: the box that is on top at the point, and where that is in the box's space.
-    pub fn on(&self) -> Option<(Unit, [f64; 2])> {
-        self.at.on
-    }
-}
-
-impl Hit {
-    /// Whether the point lies in a text of the one on top, and not only in its box.
-    pub fn is_text(&self) -> bool {
-        self.at.is_text
-    }
-}
-
-impl At {
-    fn is_in(
-        &mut self,
-        all: &Found,
-        unit: Unit,
-        by: [LayoutUnit; 2],
-        size: [LayoutUnit; 2],
-    ) -> bool {
-        for of in &all.transforms[self.points.len()..] {
-            let around = match of.parent {
-                Some(parent) => self.points[parent as usize],
-                None => Some(self.point),
-            };
-            let own = around.and_then(|point| Some(of.map.inverse()?.point(point)));
-            self.points.push(own);
-        }
-        let point = match unit.space.transform {
-            Some(of) => self.points[of as usize],
-            None => Some(self.point),
+            by
         };
-        point.is_some_and(|point| {
-            [0, 1].into_iter().all(|axis: usize| {
-                let from = (unit.at[axis] + by[axis]).pixels();
-                (from..from + size[axis].pixels()).contains(&point[axis])
-            })
-        })
-    }
-
-    /// Whether the point is inside of all that cut a box.
-    fn is_seen(&mut self, laid: Laid<'_>, all: &Found, unit: Unit) -> bool {
-        let mut clip = unit.clip;
-        while let Some(of) = clip {
-            let of = all.clips[of as usize];
-            let (border, size) = (of.of.style(laid).border, of.of.fragment(laid).size);
+        let laid = Laid {
+            scrolled: &asks,
+            ..laid
+        };
+        let mut places = Places {
+            window,
+            ..Places::default()
+        };
+        let (mut order, mut work) = (Order::new(laid), Work::new(u32::MAX));
+        while order.step(laid, &mut places, &mut work) {}
+        let found = order.found;
+        places.still = found.still;
+        places
+            .spaces
+            .extend(found.transforms.iter().map(|of| Space {
+                parent: of.parent,
+                into: of.map.inverse(),
+            }));
+        places.clips.extend(found.clips.iter().map(|clip| {
+            let (border, size) = (clip.of.style(laid).border, clip.of.fragment(laid).size);
             let [top, right, bottom, left] = border;
             let size = [size[0] - left - right, size[1] - top - bottom];
-            if !self.is_in(all, of.of, [border[LEFT], border[TOP]], size) {
-                return false;
-            }
-            clip = of.parent;
+            let area = Area::of(clip.of, [border[LEFT], border[TOP]], size);
+            (area, clip.parent)
+        }));
+        places.scrolled = scrolled.take();
+        places.work = work.charged();
+        places
+    }
+
+    /// Makes it hold for the same boxes as they are scrolled now, unless what stands where has to be found again.
+    pub fn follow(&mut self, laid: Laid<'_>) -> bool {
+        let is_kept = |(r, by): &(Ref<Node>, Point)| (laid.scrolled)(*r) == *by;
+        if !self.scrolled.iter().all(is_kept) {
+            return false;
         }
+        let window = (laid.scrolled)(laid.document());
+        if window == self.window {
+            return true;
+        }
+        if self.sticks {
+            return false;
+        }
+        if let Some(still) = self.still {
+            let by = Flat::shift(window.map(|side| side.pixels()));
+            self.spaces[still as usize].into = by.inverse();
+        }
+        self.window = window;
         true
+    }
+
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+
+    /// What a point of the page lies in, the one on top first, of the elements that take it by their style: css-ui-4 §6 `pointer-events`
+    /// among what says so. An element may come more than once.
+    pub fn at<'a>(
+        &'a self,
+        laid: Laid<'a>,
+        point: [f64; 2],
+        takes: impl Fn(Ref<Node>, &Style) -> bool + 'a,
+        work: &mut Work,
+    ) -> impl Iterator<Item = At<'a>> {
+        // A look at a place costs a small part of what the walk had with it.
+        work.charge(self.all.len() as u64 / 8);
+        let mut points = vec![Some(point)];
+        for space in &self.spaces {
+            let around = points[space.parent.map_or(0, |of| of as usize + 1)];
+            points.push(around.and_then(|point| Some(space.into?.point(point))));
+        }
+        self.all.iter().rev().filter_map(move |place| {
+            let point = place.area.holds(&points)?;
+            // What an element says takes a look at all that is around it, and few boxes are at the point.
+            let style = laid.boxes.shown(place.shown).style.as_deref()?;
+            if !takes(place.element, style) {
+                return None;
+            }
+            let clip = |of: &u32| self.clips[*of as usize].1;
+            let mut around = std::iter::successors(place.clip, clip);
+            around
+                .all(|of| self.clips[of as usize].0.holds(&points).is_some())
+                .then(|| At {
+                    element: place.element,
+                    is_text: place.of == Of::Text,
+                    on: match place.of {
+                        Of::Box(unit) => Some((&self.units[unit as usize], point)),
+                        Of::Text | Of::Inline => None,
+                    },
+                })
+        })
     }
 }
 
-impl Eye for Looks<'_> {
+impl Eye for Places {
     fn enter(&mut self, _: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
         // One that is not seen for its opacity is there for a pointer.
         Some(unit)
     }
 
-    fn block(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) {
-        let (shown, size) = (unit.shown(laid), unit.fragment(laid).size);
-        let is_one = |style: &Style| (self.takes)(shown.of, style);
-        // What an element says takes a look at all that is around it, and few boxes are at the point.
-        if self.at.is_in(found, unit, Default::default(), size)
-            && shown.style.as_deref().is_some_and(is_one)
-            && self.at.is_seen(laid, found, unit)
-        {
-            self.at.found.push(shown.of);
-            self.at.is_text = false;
-            let point = match unit.space.transform {
-                Some(of) => self.at.points[of as usize],
-                None => Some(self.at.point),
-            };
-            self.at.on = point.map(|point| (unit, point));
-        }
+    fn block(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) {
+        self.sticks |= unit.style(laid).position == Position::Sticky;
+        self.all.push(Place {
+            area: Area::of(unit, Point::default(), unit.fragment(laid).size),
+            clip: unit.clip,
+            element: unit.shown(laid).of,
+            shown: unit.shown,
+            of: Of::Box(self.units.len() as u32),
+        });
+        self.units.push(unit);
     }
 
-    fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, _: &mut Work) {
+    fn piece(&mut self, laid: Laid<'_>, _: &Found, of: PieceOf<'_>, _: &mut Work) {
         let (unit, piece) = (of.own.unit, of.piece);
         let shown = unit.shown(laid).kids[piece.item as usize];
-        let shown = laid.boxes.shown(shown.expect("what is seen says how"));
-        let element = match laid.mem.get(shown.of).is_a(Kind::Text) {
-            true => laid.mem.get(shown.of).parent(),
-            false => shown.of,
-        };
-        let is_one = |style: &Style| (self.takes)(element, style);
-        if self.at.is_in(found, unit, piece.at, piece.size)
-            && shown.style.as_deref().is_some_and(is_one)
-            && self.at.is_seen(laid, found, unit)
-        {
-            self.at.found.push(element);
-            self.at.is_text = matches!(piece.shows, Shows::Text(..));
-        }
+        let shown = shown.expect("what is seen says how");
+        let r = laid.boxes.shown(shown).of;
+        let of_text = laid.mem.get(r).is_a(Kind::Text);
+        self.all.push(Place {
+            area: Area::of(unit, piece.at, piece.size),
+            clip: unit.clip,
+            element: if of_text { laid.mem.get(r).parent() } else { r },
+            shown,
+            of: match piece.shows {
+                Shows::Text(..) => Of::Text,
+                _ => Of::Inline,
+            },
+        });
     }
 }

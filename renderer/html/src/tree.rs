@@ -62,6 +62,7 @@ const AUDIO: QName = QName::html(Name::AUDIO);
 const SOURCE: QName = QName::html(Name::SOURCE);
 const LINK: QName = QName::html(Name::LINK);
 const IFRAME: QName = QName::html(Name::IFRAME);
+const FRAME: QName = QName::html(Name::FRAME);
 const DETAILS: QName = QName::html(Name::DETAILS);
 const META: QName = QName::html(Name::META);
 const BASE: QName = QName::html(Name::BASE);
@@ -733,12 +734,18 @@ impl Step<'_> {
         let is_told = match name {
             IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META => true,
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
+            // Its style may ask for something.
+            _ if count > 0 && !self.has(flag::AHEAD) => {
+                let attributes = node::attributes(self.mem, node);
+                Attributes::find(self.mem, attributes, self.names.style).is_some()
+            }
             _ => false,
         };
-        if is_told && count > 0 || name == IFRAME {
+        let is_container = matches!(name, IFRAME | FRAME);
+        if is_told && count > 0 || is_container {
             self.made = self.made.push(self.mem, Value::object(node));
         }
-        let rests = name == IFRAME || name == LINK && count > 0;
+        let rests = is_container || name == LINK && count > 0;
         if rests && !self.has(flag::AHEAD) {
             self.stopped = Some(Rest::Quantum);
         }

@@ -33,6 +33,6 @@ pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::Picture;
 pub use renderer_page::{
     Act, Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Images,
-    Keys, Noted, Pointer, Reply, Sent, Visit, Window,
+    Keys, Noted, Pointer, Reply, Sent, Visit, Window, fragment_of,
 };
 pub use step::{Key, Step};
