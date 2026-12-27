@@ -470,6 +470,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?

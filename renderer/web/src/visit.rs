@@ -41,6 +41,8 @@ pub struct Visit<'a> {
     pub secret: Option<[u64; 4]>,
     /// Whether nothing on its path is unknown, so that no question is asked.
     pub is_plain: bool,
+    /// Whether who opened the page has no hold on its window, for whoever says what a page of another origin can do to it.
+    pub is_apart: bool,
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.

@@ -1,5 +1,13 @@
 {
-  "about": "What a solver has to say of the pages beside this file. Each row is one attack: the attacker's page takes its steps, and `verdict` says whether the attack is a finding. `open` navigates the window the attacker opened, whose name is `name` if the step has one, `post` sends a message to it, or to its frame number `frame`. W is the witness, which reports to the attacker's page; `check.mjs` performs every row in real Chrome.",
+  "about": "What a solver has to say of the pages beside this file. Each row is one attack: the attacker's page takes its steps, and `verdict` says whether the attack is a finding. `open` navigates the window the attacker opened, whose name is `name` if the step has one, `post` sends a message to it, or to its frame number `frame`. W is the witness, which reports to the attacker's page; `check.mjs` performs every row in real Chrome. `headers` are those that a page is served with.",
+  "headers": {
+    "apart-name.html": { "Cross-Origin-Opener-Policy": "same-origin" },
+    "apart-name-reports.html": { "Cross-Origin-Opener-Policy-Report-Only": "same-origin" },
+    "apart-message.html": { "Cross-Origin-Opener-Policy": "same-origin-allow-popups" },
+    "apart-message-none.html": { "Cross-Origin-Opener-Policy": "unsafe-none" },
+    "apart-noopener.html": { "Cross-Origin-Opener-Policy": "noopener-allow-popups" },
+    "apart-hash.html": { "Cross-Origin-Opener-Policy": "same-origin" }
+  },
   "rows": [
     { "id": "named-eval", "verdict": "finding", "sink": "eval",
       "steps": [{ "open": "http://page.test/named-call.html#k=eval&v=W" }],
@@ -84,6 +92,24 @@
       "why": "of two callers this one gives the function the name as it is" },
     { "id": "helper-checked", "verdict": "none",
       "steps": [{ "open": "http://page.test/helper-checked.html#checked", "name": "<script>W</script>" }],
-      "why": "and this one refuses a name with <" }
+      "why": "and this one refuses a name with <" },
+    { "id": "apart-name", "verdict": "none",
+      "steps": [{ "open": "http://page.localhost/apart-name.html", "name": "<script>W</script>" }],
+      "why": "Cross-Origin-Opener-Policy: same-origin gives the page a window without a name" },
+    { "id": "apart-name-reports", "verdict": "finding", "sink": "document.write",
+      "steps": [{ "open": "http://page.localhost/apart-name-reports.html", "name": "<script>W</script>" }],
+      "why": "the same page with the header that only reports" },
+    { "id": "apart-message", "verdict": "none",
+      "steps": [{ "open": "http://page.localhost/apart-message.html" }, { "post": "W" }],
+      "why": "same-origin-allow-popups cuts the page from who opened it, and no message comes" },
+    { "id": "apart-message-none", "verdict": "finding", "sink": "eval",
+      "steps": [{ "open": "http://page.localhost/apart-message-none.html" }, { "post": "W" }],
+      "why": "unsafe-none does not" },
+    { "id": "apart-noopener", "verdict": "none",
+      "steps": [{ "open": "http://page.localhost/apart-noopener.html" }, { "post": "W" }],
+      "why": "noopener-allow-popups cuts it off as well" },
+    { "id": "apart-hash", "verdict": "finding", "sink": "eval",
+      "steps": [{ "open": "http://page.localhost/apart-hash.html#W" }],
+      "why": "the address needs no hold on the window" }
   ]
 }
