@@ -573,8 +573,8 @@ impl Layouter {
         // table's within its paddings.
         let in_cell = |sets: [Set; 2], above: LayoutUnit| Space {
             more: match sets[1] {
-                Set::Content => gaps[0] + gaps[0],
-                _ => ZERO,
+                Set::Content => [ZERO, gaps[0] + gaps[0]],
+                _ => [ZERO; 2],
             },
             ..within(state.inner.width - gaps[0] - gaps[0], sets, above)
         };

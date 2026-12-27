@@ -55,7 +55,7 @@ pub struct Space {
     pub height: Option<LayoutUnit>,
     /// CSS 2 §10.3.5 Shrink-to-fit: the box is as wide as what is in it, where that is less.
     pub fits: bool,
-    /// It is the root's: margins of what is in it stay there.
+    /// It is the root's, or that of the legend of a fieldset: margins of what is in it stay there.
     pub is_first: bool,
     /// Quirks Mode §3.5 "The percentage height calculation quirk": boxes in one whose height is not said go by the height around it.
     pub is_quirky: bool,
@@ -70,8 +70,9 @@ pub struct Space {
     pub taken: LayoutUnit,
     /// How much further down the content of a table's cell stands in it.
     pub above: LayoutUnit,
-    /// By how much the width is less than what the paddings above and below content are shares of: a cell has those of the whole table.
-    pub more: LayoutUnit,
+    /// By how much the width is less than what the paddings are shares of, those at the left and the right and those above and below: a cell
+    /// has the latter of the whole table, and the content box of a fieldset those of the fieldset.
+    pub more: Point,
     /// The columns that it goes down through.
     pub page: Option<Page>,
 }
@@ -79,7 +80,7 @@ pub struct Space {
 impl Space {
     /// What percentages of the paddings at the left and the right are of, and those above and below.
     pub(crate) fn whole(&self) -> Point {
-        [self.width, self.width + self.more]
+        self.more.map(|more| self.width + more)
     }
 
     /// One of a width and of no known height, for a box that is as wide as its content.
@@ -96,7 +97,7 @@ impl Space {
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
-            more: LayoutUnit::ZERO,
+            more: [LayoutUnit::ZERO; 2],
             page: None,
         }
     }
@@ -271,6 +272,8 @@ pub(crate) struct State {
     pub(crate) start: Option<LayoutUnit>,
     /// As in the fragment of a table.
     pub(crate) frame: Option<Area>,
+    /// As in that of a fieldset.
+    pub(crate) gap: Option<Area>,
     pub(crate) slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
     /// How high its border box is, where that is known with what is in it.
     pub(crate) settled: Option<LayoutUnit>,
@@ -529,7 +532,7 @@ impl Run {
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
-            more: LayoutUnit::ZERO,
+            more: [LayoutUnit::ZERO; 2],
             page: None,
         }
     }
@@ -847,6 +850,27 @@ impl Layouter {
                     return;
                 }
             },
+            Content::Fieldset(kids) => {
+                let (space, is_rtl) = (layout.space, node.text.is_rtl);
+                match self.fieldset(contents, state, space, kids, is_rtl) {
+                    Ok(content) => {
+                        // A bar that comes for the content makes the fieldset wider where that is as wide as what is in it.
+                        let last = state.kids.last().and_then(|(_, id)| *id);
+                        let has_bar = last.is_some_and(|id| !self.get(id).bars[0].is_zero());
+                        if has_bar && !layout.is_over[1] {
+                            (layout.is_over[1], layout.state) = (true, None);
+                            run.stack.push(Frame::Layout(layout));
+                            return;
+                        }
+                        state.finish(space, content, None)
+                    }
+                    Err(waits) => {
+                        run.stack.push(Frame::Layout(layout));
+                        run.stack.extend(waits);
+                        return;
+                    }
+                }
+            }
             Content::Flex(kids) | Content::Grid(kids) => {
                 let (space, is_rtl) = (layout.space, node.text.is_rtl);
                 let found = match node.style.grid {
@@ -1287,7 +1311,12 @@ impl Layouter {
             true => self.widths(run, id)?,
             false => [LayoutUnit::ZERO; 2],
         };
-        let content = content.map(|width| width + across + bars[0]);
+        // What a fieldset has of its content box is with the bars that are always there.
+        let bar = style.inside.as_ref().map_or(bars[0], |inside| {
+            let is_new = is_over[1] && inside.overflow[1] == Overflow::Auto;
+            inside.bar.of_many(u32::from(is_new))
+        });
+        let content = content.map(|width| width + across + bar);
         let fitting = content[1].min(content[0].max(rest));
         let of = |size: &Size| match size {
             Size::Auto => None,
@@ -1344,7 +1373,7 @@ impl Layouter {
                 beside: BesideId::NONE,
                 taken: LayoutUnit::ZERO,
                 above: LayoutUnit::ZERO,
-                more: LayoutUnit::ZERO,
+                more: [LayoutUnit::ZERO; 2],
                 page: None,
             },
             at: 0,
@@ -1371,6 +1400,7 @@ impl Layouter {
             end: None,
             start: None,
             frame: None,
+            gap: None,
             slots: None,
             settled: None,
             drawn: None,
@@ -1438,6 +1468,14 @@ impl Layouter {
             Content::Part(_) => unreachable!("the table measures its parts"),
             Content::Later(_) => unreachable!("a container is as wide as if it were empty"),
             Content::Columns(kids) => match self.column_widths(contents, measure.id, kids) {
+                Ok(found) => measure.found = found,
+                Err(waits) => {
+                    run.stack.push(Frame::Measure(measure));
+                    run.stack.extend(waits);
+                    return;
+                }
+            },
+            Content::Fieldset(kids) => match self.fieldset_widths(contents, kids) {
                 Ok(found) => measure.found = found,
                 Err(waits) => {
                     run.stack.push(Frame::Measure(measure));
@@ -1729,6 +1767,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         away: Vec::new(),
         drawn: None,
         frame: None,
+        gap: None,
         slots: None,
         seen: Vec::new(),
         is_replaced: true,
@@ -2406,6 +2445,7 @@ impl State {
             drawn: self.drawn.take(),
             grown: None,
             frame: self.frame,
+            gap: self.gap,
             slots: self.slots.take(),
             seen: Vec::new(),
             cut: None,

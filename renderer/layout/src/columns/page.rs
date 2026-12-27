@@ -229,10 +229,13 @@ pub fn kind(node: &BoxNode) -> Kind {
     match &node.content {
         Content::Replaced(..) => Kind::Whole,
         _ if style.overflow.iter().any(is_clipped) || style.is_alone => Kind::Whole,
-        Content::Flex(_) | Content::Grid(_) => Kind::Solid,
+        Content::Flex(_) | Content::Grid(_) | Content::Fieldset(_) => Kind::Solid,
         // What a container for size queries lays out so.
         Content::Later(_)
-            if style.flex.is_some() || style.grid.is_some() || style.columns.is_some() =>
+            if style.flex.is_some()
+                || style.grid.is_some()
+                || style.columns.is_some()
+                || style.inside.is_some() =>
         {
             Kind::Solid
         }

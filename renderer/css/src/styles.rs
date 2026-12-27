@@ -164,6 +164,8 @@ pub enum Kind {
     Control,
     /// The same of a `button`, whose own box may be left out.
     Button,
+    /// A `legend`, which is a block wherever it is, as in Chrome 159.
+    Legend,
     /// What shows something else than what is in it, or ends a line.
     Replaced,
     /// `::before` or `::after`, for which `content: normal` is `none` (css-content-3 §2).
@@ -1115,7 +1117,12 @@ impl Making<'_> {
         // css-display-3 Appendix B: Effects of display: contents on Unusual Elements, and what Chrome 159 makes of a control.
         let is_control = matches!(kind, Kind::Mark | Kind::Control | Kind::Button);
         match self.word(ids.display) {
-            "contents" if !matches!(kind, Kind::Plain | Kind::Generated | Kind::Button) => {
+            "contents"
+                if !matches!(
+                    kind,
+                    Kind::Plain | Kind::Generated | Kind::Button | Kind::Legend
+                ) =>
+            {
                 self.put_word(ids.display, "none");
             }
             "inline" | "inline-table" if is_control => self.put_word(ids.display, "inline-block"),
@@ -1130,8 +1137,9 @@ impl Making<'_> {
         if away {
             self.put_word(ids.float, "none");
         }
+        let is_block = is_root || kind == Kind::Legend;
         let blockified =
-            is_root || away || self.parent.blockifies || self.word(ids.float) != "none";
+            is_block || away || self.parent.blockifies || self.word(ids.float) != "none";
         // css-display-3 §2.8 The Root Element's Principal Box: the root has one.
         if is_root && self.word(ids.display) == "contents" {
             self.put_word(ids.display, "block");
