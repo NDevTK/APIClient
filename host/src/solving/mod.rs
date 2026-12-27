@@ -390,6 +390,12 @@ impl Owed {
         self.who == who && self.asked.request == request
     }
 
+    /// The document of a visit that asked it, where one did.
+    pub fn visits(&self) -> Option<Root> {
+        let root = (self.who.page, self.asked.document);
+        self.who.is_visits.then_some(root)
+    }
+
     /// Whether the visit of this page made it.
     pub fn is_visits(&self, page: PageId) -> bool {
         self.who.page == page && self.place.is_some()

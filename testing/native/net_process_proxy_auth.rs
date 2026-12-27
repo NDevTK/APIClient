@@ -1,6 +1,6 @@
 //! A tunnel's proxy authentication through the sealed network process and the zone's controller
 //! (docs/net-stack-design.md §3): a local HTTP proxy answers the first CONNECT 407 Basic, the zone's controller
-//! takes the person's foo:bar (the test answers the prompt the panel would show), the process restarts on the
+//! takes the person's foo:bar (the test answers what the window would show), the process restarts on the
 //! same connection with the field, and the proxy's 200 stands the tunnel, over which the TLS handshake begins. A
 //! second send's first CONNECT carries the field from the cache. An uncredentialed send carries none and its
 //! challenge is cancelled (the control): the 407 is its response, whose body Read refuses.
@@ -81,7 +81,12 @@ fn get(url: &str) -> Request {
 
 /// The send's network error, once answered.
 fn failure(net: &mut NetProcess, id: u64) -> String {
-    let answers = net.next_answers();
+    let mut answers = net.next_answers();
+    for (job, send, info) in net.take_prompts() {
+        assert!(send == id && info.is_proxy && net.is_prompted(job));
+        net.answer_prompt(job, Some(&AuthCredentials::new("foo", "bar")));
+        answers = net.next_answers();
+    }
     match answers.as_slice() {
         [(got, Err(SendError::Network(why)))] if *got == id => why.clone(),
         a => panic!("send {id} failed, and was answered {a:?}"),
@@ -118,7 +123,7 @@ fn main() {
     let pump = Pump::new();
     let bin = Path::new(env!("CARGO_BIN_EXE_apiclient-net-process"));
     let mut net = NetProcess::spawn(&pump, bin, &[]).expect("the network process starts sealed");
-    net.answer_prompts_for_test(AuthCredentials::new("foo", "bar"));
+    net.asks_person();
 
     // The 407 round on one connection: no field, then the person's.
     let credentialed = CredentialState::Credentialed;

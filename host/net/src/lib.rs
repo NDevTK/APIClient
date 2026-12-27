@@ -18,6 +18,7 @@ pub mod host_resolver_system_task;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
+pub mod server_auth;
 mod server_properties;
 pub mod stream;
 mod tcp_socket_options;
@@ -32,7 +33,7 @@ use std::time::Duration;
 use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
-use apiclient_net_stack::base::auth::AuthCredentials;
+use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
 #[cfg(unix)]
@@ -243,7 +244,10 @@ pub struct NetProcess {
     /// The proxy authentication cache and each tunnelling send's controller.
     proxy_auth: proxy_auth::ProxyAuth,
     /// Test only: the person's answer to every prompt, in place of the panel's.
-    prompt_answer_for_test: Option<AuthCredentials>,
+    /// The connect jobs whose proxy asks a person for credentials, each with the send that it is for, or none where no person is there. Those of
+    /// `prompts` were not told by `take_prompts` yet.
+    prompted: Option<BTreeSet<u64>>,
+    prompts: Vec<(u64, u64, AuthChallengeInfo)>,
     /// The sends out whose request the process stated written (FromProcess::Written).
     written: BTreeSet<u64>,
     /// How the zone resolves each peer it connects.
@@ -349,7 +353,8 @@ impl NetProcess {
             tls_sessions: tls_sessions::TlsSessions::default(),
             servers: server_properties::ServerProperties::default(),
             proxy_auth: proxy_auth::ProxyAuth::default(),
-            prompt_answer_for_test: None,
+            prompted: None,
+            prompts: Vec::new(),
             written: BTreeSet::new(),
             resolver: broker::Resolver::default(),
             jobs: BTreeMap::new(),
@@ -740,7 +745,7 @@ impl NetProcess {
     }
 
     /// The next answers, read from this process's own peer: for a caller that serves no other peer of the
-    /// pump through `next_any` (a test driver), while a send is out.
+    /// pump through `next_any` (a test driver), while a send is out. None once a proxy asks: see `take_prompts`.
     pub fn next_answers(&mut self) -> Vec<(u64, Answer)> {
         assert!(!self.out.is_empty(), "no send is out to be answered");
         loop {
@@ -756,7 +761,7 @@ impl NetProcess {
                 next => panic!("{next:?} came of a pump that is asked for its peers"),
             };
             let done = self.take(ev);
-            if !done.is_empty() {
+            if !done.is_empty() || !self.prompts.is_empty() {
                 return done;
             }
         }
@@ -801,6 +806,9 @@ impl NetProcess {
                     ));
                 }
                 self.proxy_auth.end_job(job);
+                if let Some(prompted) = &mut self.prompted {
+                    prompted.remove(&job);
+                }
                 return Ok(None);
             }
             FromProcess::Sessions {
@@ -893,11 +901,7 @@ impl NetProcess {
     /// The CONNECT of `job`, which `send` hears of, met a 407 whose sanitized head is `head`, which is input: a send that is out through
     /// an HTTP proxy to an https URL, and a parsed 407. The zone's controller answers it.
     ///
-    /// Named residual. Not covered: the person's answer to a prompt (Chrome's LoginHandler, shown with the
-    /// AuthChallengeInfo), so a challenge only the person can answer is cancelled at once. Next diff: the panel's
-    /// prompt, the send waiting with its tunnel kept until the person's ProxyAuth::set_auth or cancel_auth. Its
-    /// absence shows as a send through a proxy whose credentials the cache does not hold failing
-    /// ERR_TUNNEL_CONNECTION_FAILED where Chrome asks the person for them.
+    /// One that a person alone can answer waits with its tunnel until `answer_prompt`, where one is there.
     fn proxy_auth_challenge(&mut self, job: u64, send: u64, head: &[u8]) -> Result<(), String> {
         let refuse = |why: &str| {
             Err(format!(
@@ -922,16 +926,64 @@ impl NetProcess {
             return refuse("where the job was handed no tunnel");
         };
         let (answer, identity) = match answer {
-            proxy_auth::Answer::Prompt(_) => match &self.prompt_answer_for_test {
-                Some(credentials) => (self.proxy_auth.set_auth(job, credentials), "person"),
+            proxy_auth::Answer::Prompt(info) => match &mut self.prompted {
                 None => (self.proxy_auth.cancel_auth(job), "person"),
+                Some(prompted) => {
+                    prompted.insert(job);
+                    self.prompts.push((job, send, info));
+                    return Ok(());
+                }
             },
             a => (a, "cache"),
         };
+        self.answer_tunnel(job, &route, answer, identity);
+        Ok(())
+    }
+
+    /// From here on a person is there whom a proxy may ask.
+    pub fn asks_person(&mut self) {
+        self.prompted.get_or_insert_default();
+    }
+
+    /// The connect jobs whose proxy asks for credentials since the last call, each with the send that it is for, for which
+    /// `answer_prompt` is owed as long as `is_prompted`.
+    pub fn take_prompts(&mut self) -> Vec<(u64, u64, AuthChallengeInfo)> {
+        std::mem::take(&mut self.prompts)
+    }
+
+    pub fn is_prompted(&self, job: u64) -> bool {
+        self.prompted.as_ref().is_some_and(|of| of.contains(&job))
+    }
+
+    /// The person gave these for the proxy of the job, or none.
+    pub fn answer_prompt(&mut self, job: u64, credentials: Option<&AuthCredentials>) {
+        let prompted = self.prompted.as_mut().is_some_and(|of| of.remove(&job));
+        assert!(prompted, "a proxy that asks is answered once");
+        let answer = match credentials {
+            Some(credentials) => self.proxy_auth.set_auth(job, credentials),
+            None => self.proxy_auth.cancel_auth(job),
+        };
+        let route = self
+            .jobs
+            .get(&job)
+            .expect("a job that asks lives")
+            .route
+            .clone();
+        self.answer_tunnel(job, &route, answer, "person");
+    }
+
+    /// Tells the process what follows for the tunnel of the job. `identity`: who gave what it carries, for the record.
+    fn answer_tunnel(
+        &mut self,
+        job: u64,
+        route: &Route,
+        answer: proxy_auth::Answer,
+        identity: &str,
+    ) {
         let m = match answer {
             proxy_auth::Answer::Restart(proxy_authorization) => {
                 if proxy_authorization.is_some() {
-                    record_proxy_authorization(&route, identity);
+                    record_proxy_authorization(route, identity);
                 }
                 ToProcess::RestartWithAuth {
                     job,
@@ -940,13 +992,12 @@ impl NetProcess {
             }
             proxy_auth::Answer::Fail(error) => ToProcess::ProxyAuthFailed { job, error },
             proxy_auth::Answer::Cancel => ToProcess::CancelAuth { job },
-            proxy_auth::Answer::Prompt(_) => unreachable!("a prompt was cancelled above"),
+            proxy_auth::Answer::Prompt(_) => unreachable!("a prompt is answered by a person"),
         };
         self.peer
             .as_ref()
             .expect("a live process has its peer")
             .send(m.encode());
-        Ok(())
     }
 
     /// Tells the process how far its connections are, and hands it those that are made: called whenever the zone's pump
@@ -1056,11 +1107,6 @@ impl NetProcess {
                 .encode(),
             ),
         }
-    }
-
-    /// Test only: every prompt is answered with `credentials`, as the person would answer the panel's prompt.
-    pub fn answer_prompts_for_test(&mut self, credentials: AuthCredentials) {
-        self.prompt_answer_for_test = Some(credentials);
     }
 
     /// Starts another process where the last one is gone. It knows no connection and no job of that.

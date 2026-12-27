@@ -14,6 +14,7 @@ use apiclient_messages::visit::{
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
+use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::values::{DictValue, Value};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
@@ -46,7 +47,7 @@ use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
 use crate::own_page::OwnPage;
-use crate::page_dialog::{self, Asker, PageDialog};
+use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
@@ -124,6 +125,8 @@ struct Tab {
     dialog: Option<PageDialog>,
     /// What waits until the page may be left.
     leaving: Option<PageLeave>,
+    /// What waits for whether a form is sent once more.
+    resends: Option<Load>,
 }
 
 impl Tab {
@@ -143,6 +146,7 @@ impl Tab {
             title: String::new(),
             dialog: None,
             leaving: None,
+            resends: None,
         }
     }
 }
@@ -195,6 +199,8 @@ pub struct Session {
     cookies_told: u64,
     view: Option<View>,
     downloads: Downloads,
+    /// What waits for the person's credentials, for which tab, in the order that it asked.
+    sign_ins: Vec<(TabId, FetchId, SignIn, AuthChallengeInfo)>,
     /// The person closed the window, and no page has them stay.
     is_over: bool,
     /// The hold on the profile, let go of as the session ends.
@@ -341,6 +347,7 @@ impl Session {
             refused_seen: 0,
             cookies_told: 0,
             view: None,
+            sign_ins: Vec::new(),
             is_over: false,
             singleton: None,
         }
@@ -354,6 +361,8 @@ impl Session {
 
     /// Shows the session in a window.
     pub fn show(&mut self, link: Link, confirm: ConfirmLink, panel_width: PanelWidth) {
+        self.zone.asks_person();
+        self.net.asks_person();
         // A window that has closed takes no waker.
         let _ = link.waker.send(self.pump.waker());
         self.solving.has_tabs = true;
@@ -422,10 +431,8 @@ impl Session {
         }
     }
 
-    /// Asks for the document of a navigation that began in a tab: by the person, or by its page.
-    ///
-    /// Residual. Not covered: a document that came of a form's body, which Chrome asks the person about and then sends again. The
-    /// next diff keeps the form in the entry and asks. Absence shows as a reload that says why it does nothing.
+    /// Asks for the document of a navigation that began in a tab: by the person, or by its page. One that came of a form's body is asked for by that
+    /// again once the person says so.
     fn load(
         &mut self,
         tab: TabId,
@@ -434,23 +441,29 @@ impl Session {
         (navigation, is_person): (NavigationId, bool),
         form: Option<Form>,
     ) {
-        let is_again = entry.is_posted && form.is_none();
         self.is_changed();
         let of = &mut self.tabs[tab];
         of.loads.clone_from(&entry.address);
         of.editing = None;
-        of.refused = is_again
-            .then(|| "this page came of a form, which is not sent again by itself".to_owned());
-        if is_again {
-            return of.history.stop();
-        }
+        of.refused = None;
+        let (kept, is_again) = (entry.form.clone(), form.is_none());
         let load = Load {
+            form: form.or_else(|| kept.as_deref().cloned()),
             entry,
             cache_mode,
             navigation,
             is_person,
-            form,
         };
+        if kept.is_some() && is_again {
+            if self.view.is_none() {
+                // Nobody says so.
+                return self.tabs[tab].history.stop();
+            }
+            self.closes_dialog(tab);
+            self.tabs[tab].resends = Some(load);
+            let shown = page_dialog::sends_again();
+            return self.shows_dialog(tab, PageDialog::of(shown, By::Resend));
+        }
         self.leaves_page_for(tab, Why::Loads(Box::new(load)), is_person);
     }
 
@@ -465,7 +478,7 @@ impl Session {
         // Who is asked, and does as much again, has said it.
         let before = of.leaving.take();
         let is_said = is_person && before.is_some_and(|of| of.is_asked);
-        of.dialog.take_if(|of| of.asker.is_none());
+        of.dialog.take_if(|of| of.by == By::Leave);
         if is_person {
             self.closes_dialog(tab);
         }
@@ -551,7 +564,7 @@ impl Session {
                 if !is_pages {
                     self.selects(tab);
                 }
-                self.shows_dialog(tab, PageDialog::of(shown, None));
+                self.shows_dialog(tab, PageDialog::of(shown, By::Leave));
             }
         }
     }
@@ -583,7 +596,7 @@ impl Session {
                 for tab in all {
                     let of = &mut self.tabs[tab];
                     if of.leaving.take_if(|of| of.why.is_window()).is_some() {
-                        of.dialog.take_if(|of| of.asker.is_none());
+                        of.dialog.take_if(|of| of.by == By::Leave);
                     }
                 }
                 let view = self.view.as_ref().expect("the person was asked in it");
@@ -703,6 +716,7 @@ impl Session {
             response => response,
         };
         let stream = response.as_ref().ok().and_then(|of| of.stream);
+        let is_posted = response.as_ref().is_ok_and(|of| of.is_posted);
         let opaque = self.zone.opaque();
         match response.map(|response| visit::document(&entry.address, response, opaque)) {
             Ok(None) => {
@@ -716,6 +730,9 @@ impl Session {
                 if document.record.url != entry.address {
                     entry.state.clear();
                     entry.address.clone_from(&document.record.url);
+                }
+                if !is_posted {
+                    entry.form = None;
                 }
                 let state = entry.state.clone();
                 self.tabs[tab].history.finalize(entry);
@@ -1106,10 +1123,11 @@ impl Session {
         for root in self.solving.lost() {
             self.may_leave(root, false);
             self.downloads.page_goes(root);
+            let is_its = |of: &PageDialog| of.by.asker().is_some_and(|of| of.root == root);
             // What asked is gone, and nobody waits for the answer.
             for tab in self.tabs.ids().collect::<Vec<_>>() {
                 let dialog = &mut self.tabs[tab].dialog;
-                if dialog.take_if(|of| of.asker.is_some_and(|of| of.root == root)).is_some() {
+                if dialog.take_if(|of| is_its(of)).is_some() {
                     self.is_changed();
                 }
             }
@@ -1340,8 +1358,17 @@ impl Session {
 
     /// The dialog that a tab has stands there no more, and what waits for it hears that nobody said OK.
     fn closes_dialog(&mut self, tab: TabId) {
-        let dialog = self.tabs[tab].dialog.take();
-        let asker = dialog.filter(|of| !of.is_answered).and_then(|of| of.asker);
+        let own = &mut self.tabs[tab];
+        let Some(dialog) = own.dialog.take() else {
+            return;
+        };
+        if dialog.by == By::Resend {
+            let load = own.resends.take().expect("the box asks for it");
+            if own.history.is_ongoing(load.navigation) {
+                own.history.stop();
+            }
+        }
+        let asker = dialog.by.asker().filter(|_| !dialog.is_answered);
         if let Some(of) = asker {
             self.solving.answers(of.root.0, of.number, None);
         }
@@ -1354,19 +1381,124 @@ impl Session {
             return;
         };
         self.is_changed();
-        match dialog.asker {
-            Some(of) if !dialog.is_answered => {
-                let field = dialog.shown.field;
-                let written = field.map_or(String::new(), |field| field.text);
+        let fields = dialog.shown.fields.into_iter();
+        let mut written = fields.map(|field| field.edit.text);
+        match dialog.by {
+            By::Page(of) if !dialog.is_answered => {
+                let written = written.next().unwrap_or_default();
                 let answer = is_ok.then_some(&written[..]);
                 self.solving.answers(of.root.0, of.number, answer);
             }
-            Some(_) => {}
-            None if is_ok => {
+            By::Page(_) => {}
+            By::SignIn(of) => {
+                let [name, word] = [(); 2].map(|()| written.next().expect("it has two fields"));
+                let given = is_ok.then(|| AuthCredentials::new(&name, &word));
+                self.signs_in(of, given.as_ref());
+            }
+            By::Resend => {
+                let load = self.tabs[tab].resends.take();
+                let load = load.expect("the box asks for it");
+                match is_ok {
+                    true => self.leaves_page_for(tab, Why::Loads(Box::new(load)), true),
+                    false => self.tabs[tab].history.stop(),
+                }
+            }
+            By::Leave if is_ok => {
                 let of = self.tabs[tab].leaving.take();
                 self.may_go(tab, of.expect("the box asks for it").why);
             }
-            None => self.stays(tab),
+            By::Leave => self.stays(tab),
+        }
+    }
+
+    /// The tab that a fetch is for, whose person may be asked about it: one of the document that they go to, or of the visit that they have.
+    fn tab_of_fetch(&self, fetch: FetchId) -> Option<TabId> {
+        match self.waiting.get(&fetch)? {
+            Then::Seed {
+                tab, navigation, ..
+            } => {
+                let (_, of) = self.tabs.all().find(|(id, _)| id == tab)?;
+                of.history.is_ongoing(*navigation).then_some(*tab)
+            }
+            Then::Solving(owed) => owed.visits().and_then(|root| self.tab_of(root)),
+            Then::File { .. } => Some(self.tabs.active()),
+            Then::PersonSend(_) | Then::Icon(..) => None,
+        }
+    }
+
+    /// Servers and proxies ask for credentials: HTML and Fetch have the person asked in the tab that it is for, one after the other. What
+    /// nobody waits for any more is told that there are none.
+    fn asks_credentials(&mut self) {
+        let asked = self.zone.take_challenges().into_iter();
+        let mut asked: Vec<_> = asked
+            .map(|(of, info)| (of, SignIn::Server(of), info))
+            .collect();
+        for (job, send, info) in self.net.take_prompts() {
+            if let Some(fetch) = self.zone.fetch_of(send) {
+                asked.push((fetch, SignIn::Proxy(job), info));
+            }
+        }
+        for (fetch, of, info) in asked {
+            match self.tab_of_fetch(fetch) {
+                Some(tab) => self.sign_ins.push((tab, fetch, of, info)),
+                None => self.credentials(of, None),
+            }
+        }
+        let mut lost = Vec::new();
+        for place in (0..self.sign_ins.len()).rev() {
+            let (tab, fetch, of, _) = self.sign_ins[place];
+            if self.tab_of_fetch(fetch) != Some(tab) {
+                self.sign_ins.remove(place);
+                lost.push((tab, of));
+            }
+        }
+        for (tab, of) in lost {
+            self.credentials(of, None);
+            self.closes_sign_in(tab, of);
+        }
+        let waits: Vec<_> = self
+            .sign_ins
+            .iter()
+            .map(|(tab, _, of, info)| (*tab, *of, info.clone()))
+            .collect();
+        for (tab, of, info) in waits {
+            let own = &self.tabs[tab];
+            if own.dialog.is_none() && own.leaving.is_none() {
+                let shown = page_dialog::sign_in(&info);
+                self.shows_dialog(tab, PageDialog::of(shown, By::SignIn(of)));
+            }
+        }
+    }
+
+    fn closes_sign_in(&mut self, tab: TabId, of: SignIn) {
+        if let Some(own) = self.tabs.get_mut(tab) {
+            own.dialog.take_if(|own| own.by == By::SignIn(of));
+        }
+        self.is_changed();
+    }
+
+    /// The person answered one. So they did all that ask for the same.
+    fn signs_in(&mut self, of: SignIn, given: Option<&AuthCredentials>) {
+        let own = self.sign_ins.iter().find(|(_, _, own, _)| *own == of);
+        let info = own.expect("the box is of one that waits").3.clone();
+        let same = |own: &mut (TabId, FetchId, SignIn, AuthChallengeInfo)| {
+            own.3.matches_except_path(&info)
+        };
+        let same: Vec<_> = self.sign_ins.extract_if(.., same).collect();
+        for (tab, _, of, _) in same {
+            self.credentials(of, given);
+            self.closes_sign_in(tab, of);
+        }
+    }
+
+    fn credentials(&mut self, of: SignIn, given: Option<&AuthCredentials>) {
+        match of {
+            SignIn::Server(fetch) if self.zone.is_challenged(fetch) => {
+                self.zone.signs_in(&mut self.net, fetch, given);
+            }
+            SignIn::Proxy(job) if self.net.is_prompted(job) => self.net.answer_prompt(job, given),
+            // It was given up meanwhile.
+            SignIn::Server(_) | SignIn::Proxy(_) => {}
         }
     }
 
@@ -1377,13 +1509,16 @@ impl Session {
             unreachable!("asked while there is one");
         };
         let is_meant = !key.repeat && dialog.is_meant(Instant::now());
-        match (&key.key[..], &mut dialog.shown.field) {
+        let shown = &mut dialog.shown;
+        let count = shown.fields.len();
+        match (&key.key[..], shown.fields.get_mut(shown.at)) {
             ("Escape", _) => self.answers_dialog(false),
             ("Enter", _) | (" ", None) if is_meant => {
                 self.answers_dialog(true);
             }
+            ("Tab", Some(_)) => shown.at = (shown.at + 1) % count,
             (_, Some(field)) => {
-                field.key(key);
+                field.edit.key(key);
             }
             _ => {}
         }
@@ -1615,7 +1750,7 @@ impl Session {
                 referrer_policy: policy,
                 ..document
             }),
-            is_posted: to.body.is_some(),
+            form: to.body.is_some().then(|| Arc::new(form.clone())),
             document: None,
         };
         self.load(
@@ -1718,11 +1853,11 @@ impl Session {
             && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
         {
             // An alert stays for when the person comes back, and its page goes on. So does whether the page is left. The others are over.
-            match of.asker {
-                None => {}
-                Some(_) if of.shown.may_cancel => self.closes_dialog(was),
-                Some(_) if std::mem::replace(&mut of.is_answered, true) => {}
-                Some(by) => self.solving.answers(by.root.0, by.number, None),
+            match of.by {
+                By::Leave | By::Resend | By::SignIn(_) => {}
+                By::Page(_) if of.shown.may_cancel => self.closes_dialog(was),
+                By::Page(_) if std::mem::replace(&mut of.is_answered, true) => {}
+                By::Page(by) => self.solving.answers(by.root.0, by.number, None),
             }
         }
         let Some(view) = self.view.as_mut().filter(|_| tab != was) else {
@@ -1995,6 +2130,7 @@ impl Session {
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());
             self.downloads_go_on();
+            self.asks_credentials();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
             self.solving.run_visits(Instant::now());
@@ -2067,6 +2203,9 @@ impl Session {
             }
             for (send, event) in self.net.take_stream_events() {
                 self.zone.on_stream(&mut self.net, send, &event);
+                if self.zone.holds(&mut self.net, send, &event) {
+                    continue;
+                }
                 if self.downloads.hears(send, &event) {
                     self.is_changed();
                     continue;
@@ -2270,6 +2409,13 @@ impl Session {
                     self.answers_dialog(is_ok);
                 }
             }
+            PersonAct::On(Act::DialogField(place)) => {
+                view.changed = true;
+                let tab = self.tabs.active();
+                if let Some(dialog) = &mut self.tabs[tab].dialog {
+                    dialog.shown.at = place;
+                }
+            }
             PersonAct::On(Act::EndsDownload(number)) => {
                 view.changed = true;
                 let stream = self.downloads.ends(number);
@@ -2320,9 +2466,9 @@ impl Session {
             }
             Act::Stop => {
                 of.history.stop();
-                if of.leaving.take().is_some() {
-                    of.dialog.take_if(|of| of.asker.is_none());
-                }
+                (of.leaving, of.resends) = (None, None);
+                of.dialog
+                    .take_if(|of| matches!(of.by, By::Leave | By::Resend));
             }
             Act::Address if of.editing.is_none() => {
                 let address = of.history.current_url().unwrap_or_default();
@@ -2338,6 +2484,7 @@ impl Session {
             | Act::CloseTab(_)
             | Act::NewTab
             | Act::Answers(_)
+            | Act::DialogField(_)
             | Act::EndsDownload(_) => {
                 unreachable!("they were taken before");
             }
