@@ -4,6 +4,7 @@
 //! `run` goes on until the page has to be told something: what a script it asked for holds, or that time passes.
 #![forbid(unsafe_code)]
 
+pub mod drawing;
 pub mod picture;
 pub mod source;
 
@@ -25,7 +26,9 @@ use renderer_web::member::{thread, web};
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
-pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
+pub use renderer_web::request::{
+    Aim, Destination, Filter, ImageFile, Parts, Reply, Sent, Sides, Use,
+};
 use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
@@ -226,8 +229,7 @@ pub enum Leaves {
 pub enum Answer {
     /// What came over the network, whatever its status.
     Reply(Reply),
-    /// An image of this size, by the number that who draws the page knows it by.
-    Image { size: [u32; 2], name: u32 },
+    Image(ImageFile),
     /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
     Media(Option<([u32; 2], f64)>),
     /// The document of a frame is in another renderer, or one there is loaded.
@@ -332,6 +334,12 @@ impl<'s> Pages<'s> {
         let of = world.mem.edit(top);
         (of.parser, of.blocks, of.ended) = (parser, Ref::NONE, Ref::NONE);
         (of.deferred, of.phase) = (0.0, Phase::Parses as u32);
+        self.stands(world, path, document);
+    }
+
+    /// The world is that of the page with this document.
+    fn stands(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
+        let top = frames::top(&self.interpreter, &world.mem);
         let (page, new) = world.mem.make::<Page>(0);
         (new.path, new.document) = (path, document);
         (new.top, new.here, new.into) = (top, top, top);
@@ -565,7 +573,7 @@ impl<'s> Pages<'s> {
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
             Answer::Failed => Value::NULL,
-            Answer::Image { size, name } => request::image(mem, size, name),
+            Answer::Image(file) => request::image(mem, &file),
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
         };

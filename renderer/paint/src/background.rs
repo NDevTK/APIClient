@@ -7,7 +7,7 @@
 
 use crate::corners::Rounded;
 use crate::gradient::{self, between_commas};
-use crate::image::part;
+use crate::image::{own_size, part};
 use crate::paint::Images;
 use crate::style::Color;
 use raster::image::Source;
@@ -19,6 +19,7 @@ use renderer_css::grammar::Grammar;
 use renderer_css::keywords::kw;
 use renderer_css::style::{Computed, Style};
 use renderer_css::value::Item;
+use renderer_layout::tree::Pictured;
 use std::collections::BTreeSet;
 
 /// A box whose background is drawn: its border box, and how wide its borders and its paddings are.
@@ -146,19 +147,13 @@ pub fn layers(
             [Item::Keyword(kw::NONE)] => continue,
             [Item::Url(at)] => {
                 let address = images.values().texts[*at as usize].to_string();
-                let Some((number, size)) = image(&address) else {
+                let Some(natural) = image(&address) else {
                     continue;
                 };
-                Some((Source::Named(number), size.map(|side| side as f32)))
+                Some(natural)
             }
             _ => None,
         };
-        if file
-            .as_ref()
-            .is_some_and(|(_, size)| size.iter().any(|side| *side <= 0.0))
-        {
-            continue;
-        }
         let of = |name: &str| word(of_layer(style.named(name), layer));
         if of("background-attachment") != "scroll" {
             gaps.insert("`background-attachment`");
@@ -174,7 +169,10 @@ pub fn layers(
         };
         let room = [area.right - area.left, area.bottom - area.top];
         let repeat = repeats(of_layer(style.named("background-repeat"), layer));
-        let natural = file.as_ref().map(|(_, size)| *size);
+        let natural = file.as_ref().and_then(|of| own_size(of, room));
+        if natural.is_some_and(|size| size.iter().any(|side| *side <= 0.0)) {
+            continue;
+        }
         let mut own = size(style.named("background-size"), layer, room, natural);
         for axis in 0..2 {
             // §2.9: so many as come next to what there is room for, one at least.
@@ -205,6 +203,10 @@ pub fn layers(
         let [(x, across), (y, down)] = [place(0), place(1)];
         let (left, top) = (area.left + x, area.top + y);
         let tile = Rect::new(left, top, left + own[0], top + own[1]);
+        let file = file.and_then(|of| match of.shows {
+            Pictured::Image(name) => Some((Source::Named(name), natural.unwrap_or(own))),
+            _ => None,
+        });
         let motif = match file.clone() {
             Some(file) => Motif::Image(part(style, file, tile, tile)),
             None => {

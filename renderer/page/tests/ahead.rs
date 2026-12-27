@@ -5,7 +5,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Pages, Reply, Rest, Use, Visit};
+use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
 
 /// The pages asks, each with how many scripts had printed by then, and what it printed. `parts`: how the markup comes.
 fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
@@ -65,10 +65,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                     "text/javascript"
                 };
                 let answer = match of.purpose {
-                    Use::Image | Use::LazyImage => Answer::Image {
-                        size: [1; 2],
-                        name: 1,
-                    },
+                    Use::Image | Use::LazyImage => Answer::Image(ImageFile::of([1; 2], 1)),
                     _ => Answer::Reply(Reply {
                         url: format!("https://a.test/{name}"),
                         status: 200,
