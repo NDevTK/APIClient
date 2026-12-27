@@ -752,8 +752,18 @@ pub fn finding_sentence(f: &FindingRow) -> String {
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow) {
-    l.heading("Proven");
+    let is_proven = f.policies.is_empty();
+    l.heading(if is_proven { "Proven" } else { "Not proven" });
     l.toned("", &finding_sentence(f), Tone::Attacker);
+    if !is_proven {
+        l.field(
+            "why not",
+            "nothing applied the page's Content Security Policy, so Chrome may block this",
+        );
+    }
+    for policy in &f.policies {
+        l.field("policy", policy);
+    }
     l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.field(
         "how",

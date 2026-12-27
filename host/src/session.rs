@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    Opens, Size, Target, Window,
+    Opens, Policy, Size, Target, Window,
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
@@ -470,6 +470,12 @@ impl Session {
         if let Some(view) = &mut self.view {
             view.told = window.clone();
         }
+        let policies = document.policies.iter().map(|(is_enforced, header)| {
+            Some(Policy {
+                is_enforced: *is_enforced,
+                header: Str::new(&header[..])?,
+            })
+        });
         Some(Opens {
             kind,
             referrer: Str::new(&document.referrer[..])?,
@@ -483,6 +489,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            policies: List::new(policies.collect::<Option<_>>()?)?,
             charset: charset(&document.computed_type),
             apart: document.is_apart,
             seed: solving::random(),
@@ -766,9 +773,10 @@ impl Session {
                 eprintln!(
                     "[host] @FOUND {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
-                                 "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty())
+                                 "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
+                                 "policies": row.policies.join(", "))
                 );
-                self.store.proven(*row);
+                self.store.found(*row);
             }
             solving::Said::Record(row) => {
                 eprintln!(

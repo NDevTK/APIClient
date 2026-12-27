@@ -22,6 +22,7 @@ pub struct Found<'a> {
     session: Vec<(&'a str, &'a str)>,
     languages: Vec<&'a str>,
     brands: Vec<[&'a str; 3]>,
+    policies: Vec<(bool, &'a str)>,
 }
 
 impl<'a> Found<'a> {
@@ -40,6 +41,11 @@ impl<'a> Found<'a> {
             cookies: of.cookies.iter().map(|of| &of[..]).collect(),
             local: items(&of.local).collect(),
             session: items(&of.session).collect(),
+            policies: of
+                .policies
+                .iter()
+                .map(|of| (of.is_enforced, &of.header[..]))
+                .collect(),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -86,6 +92,7 @@ impl<'a> Found<'a> {
             window: sizes(&self.of.window),
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,
+            policies: &self.policies,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,

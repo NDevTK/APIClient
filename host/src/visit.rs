@@ -1,6 +1,7 @@
 //! The person's visit of an address: the request that asks for its document, and what came of it.
 
 use apiclient_messages::Credentials;
+use apiclient_net::Header;
 use apiclient_net_stack::json_object;
 use std::time::Instant;
 
@@ -106,10 +107,26 @@ pub struct Document {
     pub referrer: String,
     /// The value of the header `Refresh`, or empty.
     pub refresh: String,
+    /// Its headers that state Content Security Policies, each with whether it is one to enforce.
+    pub policies: Vec<(bool, String)>,
     /// See `opener_policy::is_apart`.
     pub is_apart: bool,
     pub computed_type: String,
     pub body: Vec<u8>,
+}
+
+/// Content Security Policy §2.2.2 "Parse a response's CSPs": the headers that it reads, those that are to be enforced first.
+fn policies(headers: &[Header]) -> Vec<(bool, String)> {
+    let names = [
+        ("Content-Security-Policy", true),
+        ("Content-Security-Policy-Report-Only", false),
+    ];
+    let of = names.into_iter().flat_map(|(name, is_enforced)| {
+        let of = headers.iter();
+        let of = of.filter(move |of| of.name.eq_ignore_ascii_case(name.as_bytes()));
+        of.map(move |of| (is_enforced, isomorphic(&of.value)))
+    });
+    of.collect()
 }
 
 /// The document of a visit of `address`, or why there is none. None within where the page stays that is there: HTML §7.4.5
@@ -141,6 +158,7 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     Ok(Some(Document {
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
+        policies: policies(&response.headers),
         is_apart: opener_policy::is_apart(&response.headers, &origin),
         record: DocumentRecord {
             name: ROOT.to_owned(),

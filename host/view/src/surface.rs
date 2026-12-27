@@ -269,6 +269,8 @@ pub struct FindingRow {
     /// with this page is claimed and was not observed.
     /// Empty where the attack opens what this visit fetched.
     pub not_asked: Vec<RequestPart>,
+    /// The Content Security Policies that hold where it ran and that nothing applied: with one it is not proven, since a browser may block it.
+    pub policies: Vec<String>,
     pub attack: Vec<Step>,
 }
 

@@ -393,6 +393,13 @@ name = "crypto"
 version = "0.0.0"
 
 [[package]]
+name = "csp"
+version = "0.0.0"
+dependencies = [
+ "url",
+]
+
+[[package]]
 name = "ctor"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1462,6 +1469,7 @@ dependencies = [
  "audio",
  "cookies",
  "crypto",
+ "csp",
  "encoding",
  "fonts",
  "math",
