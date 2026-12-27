@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { hostArguments, report } from './host_session.mjs';
+import { BACK, RELOAD, TOP, go, panel } from './window_places.mjs';
 
 const args = hostArguments('window_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
 const FIRST = `<!doctype html><title>first</title><script>
@@ -49,9 +50,6 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
 const dir = mkdtempSync(join(tmpdir(), 'window-'));
-// A cell of the window's text is 12 pixels wide and 22 high (host/src/screen.rs).
-const click = (column, line) => [`move ${column * 12 + 6} ${line * 22 + 11}`, 'press', 'release'];
-const type = (text) => [...text].map((c) => `key ${c} Unidentified 0 ${c}`);
 const picture = (name) => (args.pictures ? [`picture ${join(resolve(args.pictures), name + '.ppm')}`] : []);
 const seen = (name) => [`picture ${join(dir, name + '.ppm')}`, ...picture(name)];
 // The colour of a picture's pixel, as BANDS has them.
@@ -62,27 +60,27 @@ function pixel(name, x, y) {
   const at = head.length + 3 * (y * Number(width) + x);
   return bytes.subarray(at, at + 3).toString('hex');
 }
-// The window opens this wide, and the panel in it 840 pixels. The toolbar is the second line, and the panel's first the one below.
+// The window opens this wide.
 const WIDTH = 1400;
-const PANEL = Math.floor((WIDTH - 840) / 12) + 1, API = [PANEL + 15, 2], ADDRESS = [40, 1], BACK = [2, 1], RELOAD = [10, 1], SEND = [PANEL + 3, 4];
+const PANEL = panel(WIDTH), API = PANEL.click(17, 0), SEND = PANEL.click(3, 2);
 const FIND = [
-  'wait 6000', ...picture('findings'), ...click(...API), 'wait 500', ...picture('requests'),
+  'wait 6000', ...picture('findings'), ...API, 'wait 500', ...picture('requests'),
 ];
 const ACTS = [
-  ...FIND, ...click(...ADDRESS), ...type(`127.0.0.1:${port}/second`), 'key Enter Enter 13', 'wait 2000', ...picture('second'),
-  ...click(...BACK), 'wait 2000', ...click(...RELOAD), 'wait 4000',
+  ...FIND, ...go(`127.0.0.1:${port}/second`), 'wait 2000', ...picture('second'),
+  ...BACK, 'wait 2000', ...RELOAD, 'wait 4000',
   // The first row of the list is its heading, the second the request; its detail offers to send it, and the form does.
   'key ArrowDown ArrowDown 40', 'key ArrowDown ArrowDown 40', 'key Enter Enter 13', 'wait 500', ...picture('detail'),
-  ...click(...SEND), 'wait 500', ...picture('form'), ...click(...SEND), 'wait 1500', ...picture('sent'),
+  ...SEND, 'wait 500', ...picture('form'), ...SEND, 'wait 1500', ...picture('sent'),
   // The panel's edge is taken to the left, F12 closes the panel and opens it again.
-  `move ${PANEL * 12 - 2} 400`, 'press', 'move 400 400', 'release', 'wait 500', ...picture('wide'),
+  `move ${PANEL.edge} 400`, 'press', 'move 400 400', 'release', 'wait 500', ...picture('wide'),
   'key F12 F12 123', 'wait 500', ...picture('closed'), 'key F12 F12 123', 'resize 700 500', 'wait 500', ...picture('small'),
-  'resize 1400 900', ...click(...ADDRESS), ...type(`127.0.0.1:${port}/tall`), 'key Enter Enter 13', 'wait 4000', ...seen('top'),
+  'resize 1400 900', ...go(`127.0.0.1:${port}/tall`), 'wait 4000', ...seen('top'),
   'move 100 300', 'wheel 0 500', 'wait 1000', ...seen('down'), 'wheel 0 9000', 'wait 1000', ...seen('end'),
   // Back within a page is no load.
-  ...click(...ADDRESS), ...type(`127.0.0.1:${port}/parts`), 'key Enter Enter 13', 'wait 2000', 'move 100 300', 'press', 'release', 'wait 1000', ...seen('part'),
-  ...click(...BACK), 'wait 1000', ...seen('back'),
-  ...click(...ADDRESS), ...type(`127.0.0.1:${port}/sized`), 'key Enter Enter 13', 'wait 3000', ...seen('narrow'),
+  ...go(`127.0.0.1:${port}/parts`), 'wait 2000', 'move 100 300', 'press', 'release', 'wait 1000', ...seen('part'),
+  ...BACK, 'wait 1000', ...seen('back'),
+  ...go(`127.0.0.1:${port}/sized`), 'wait 3000', ...seen('narrow'),
   'key F12 F12 123', 'wait 2000', ...seen('whole'), 'resize 1000 700', 'wait 2000', 'close',
 ];
 
@@ -110,7 +108,7 @@ if (args.log) writeFileSync(args.log, `== session 1\n${first.text}\n== session 2
 const bands = ['top', 'down', 'end'].map((name) => pixel(name, 100, 300)).join(', ');
 const parts = ['part', 'back'].map((name) => pixel(name, 100, 300)).join(', ');
 const sized = [pixel('narrow', 100, 300), pixel('whole', 600, 300), pixel('whole', 1300, 300)].join(', ');
-const images = [25, 75].map((y) => pixel('top', 225, 44 + y)).join(', ');
+const images = [25, 75].map((y) => pixel('top', 225, TOP + y)).join(', ');
 const kept = readFileSync(join(dir, 'profile', 'Default', 'Panel Width'), 'utf8').trim().split('\n').pop();
 rmSync(dir, { recursive: true, force: true });
 const visits = first.asked.filter((r) => !r.startsWith('GET /width'));

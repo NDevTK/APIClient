@@ -1,0 +1,324 @@
+//! The tab strip and the toolbar: the page's title on its tab, and below it back, forward, reload or stop, the address, and what the solver
+//! has. The host lays them out and draws them itself, so that they stand and say the truth whatever a page's process does.
+
+use raster::path::{Path, Point, Rect};
+
+use crate::lettering::{Sheet, Type, plain};
+use crate::record_row::counted;
+use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown};
+use crate::text_edit::TextEdit;
+
+const STRIP: u32 = 0x00dd_e3ec;
+/// The ground of the address, and of the text in it that is selected.
+const FIELD: u32 = 0x00ed_f1f7;
+const SELECTED: u32 = 0x00b9_d6fb;
+/// The ground of what the solver has, once it proved something.
+const ALARM: u32 = 0x00fc_e8e6;
+
+/// In logical pixels: how high the strip and the toolbar are, how far a button is from the next, and how wide a tab may be.
+const STRIP_HEIGHT: f32 = 36.0;
+const BAR_HEIGHT: f32 = 44.0;
+const STEP: f32 = 34.0;
+const TAB_WIDTH: f32 = 260.0;
+
+/// How high both are together, in window pixels.
+pub fn height(scale: f64) -> u32 {
+    (f64::from(STRIP_HEIGHT + BAR_HEIGHT) * scale).round() as u32
+}
+
+/// Where an act on them asks something, the last one uppermost.
+pub type Places = Vec<(Rect, Act)>;
+
+struct Bar<'s> {
+    sheet: &'s mut Sheet,
+    places: Places,
+    scale: f32,
+}
+
+/// The signs of the buttons, which are lines in a square from -1 to 1.
+type Sign = &'static [&'static [[f32; 2]]];
+const BACK: Sign = &[
+    &[[0.95, 0.0], [-0.95, 0.0]],
+    &[[0.0, -0.95], [-0.95, 0.0], [0.0, 0.95]],
+];
+const FORWARD: Sign = &[
+    &[[-0.95, 0.0], [0.95, 0.0]],
+    &[[0.0, -0.95], [0.95, 0.0], [0.0, 0.95]],
+];
+const STOP: Sign = &[
+    &[[-0.75, -0.75], [0.75, 0.75]],
+    &[[0.75, -0.75], [-0.75, 0.75]],
+];
+/// The head of the arrow that goes around.
+const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
+
+/// Lays both out over a window so many pixels wide.
+pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Places {
+    let mut bar = Bar {
+        sheet,
+        places: Vec::new(),
+        scale: scale as f32,
+    };
+    let right = width as f32 / bar.scale;
+    let bottom = STRIP_HEIGHT + BAR_HEIGHT;
+    bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
+    bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
+    bar.tab(shown, right);
+    bar.buttons(shown);
+    let left = bar.solver(shown, right);
+    bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
+    bar.fill([0.0, bottom - 1.0, right, bottom], STRIP);
+    bar.places
+}
+
+impl Bar<'_> {
+    fn area(&self, sides: [f32; 4]) -> Rect {
+        let [left, top, right, bottom] = sides.map(|side| (side * self.scale).round());
+        Rect {
+            left,
+            top,
+            right: right.max(left),
+            bottom: bottom.max(top),
+        }
+    }
+
+    fn of(&self, size: f32) -> Type {
+        plain(size * self.scale)
+    }
+
+    fn fill(&mut self, sides: [f32; 4], color: u32) {
+        let area = self.area(sides);
+        self.sheet.fill(area, color);
+    }
+
+    fn act(&mut self, sides: [f32; 4], act: Act) {
+        let area = self.area(sides);
+        self.places.push((area, act));
+    }
+
+    /// The page's title, or its address where it has none, behind a mark while a document is on its way.
+    fn tab(&mut self, shown: &Shown, right: f32) {
+        let (left, to) = (8.0, (8.0 + TAB_WIDTH).min(right - 8.0));
+        let area = self.area([left, 6.0, to, STRIP_HEIGHT]);
+        let radius = 9.0 * self.scale;
+        self.sheet.fill_round(area, [radius, 0.0], PAPER);
+        let middle = (6.0 + STRIP_HEIGHT) / 2.0;
+        match shown.loading {
+            true => self.turning([left + 18.0, middle], 5.5, BLUE),
+            false => self.leaf([left + 18.0, middle]),
+        }
+        let title = match shown.title.trim() {
+            "" => &shown.address,
+            title => title,
+        };
+        let own = self.of(12.5);
+        let title = own.cut(title, (to - left - 32.0 - 12.0).max(0.0) * self.scale);
+        let at = [
+            (left + 32.0) * self.scale,
+            own.baseline(area.top, area.bottom),
+        ];
+        self.sheet.text(own, at, &title, INK);
+    }
+
+    /// A page with a corner turned down.
+    fn leaf(&mut self, [x, y]: [f32; 2]) {
+        let edge: &[[f32; 2]] = &[
+            [1.5, -6.0],
+            [-4.5, -6.0],
+            [-4.5, 6.0],
+            [4.5, 6.0],
+            [4.5, -3.0],
+            [1.5, -6.0],
+            [1.5, -3.0],
+            [4.5, -3.0],
+        ];
+        self.sign([x, y], 1.0, &[edge], 1.1, MUTED);
+    }
+
+    /// The most of a circle.
+    fn turning(&mut self, [x, y]: [f32; 2], radius: f32, color: u32) {
+        const PARTS: u8 = 40;
+        let mut path = Path::new();
+        for part in 0..=PARTS {
+            let turn = (-40.0 - 285.0 * f64::from(part) / f64::from(PARTS)).to_radians();
+            let side = |of: f64, from: f32| (from + radius * of as f32) * self.scale;
+            let at = Point::new(side(turn.cos(), x), side(turn.sin(), y));
+            match part {
+                0 => path.move_to(at),
+                _ => path.line_to(at),
+            }
+        }
+        self.sheet.line(path, 1.7 * self.scale, color);
+    }
+
+    fn sign(&mut self, [x, y]: [f32; 2], by: f32, sign: &[&[[f32; 2]]], width: f32, color: u32) {
+        let mut path = Path::new();
+        for line in sign {
+            for (k, [across, down]) in line.iter().enumerate() {
+                let at = Point::new((x + across * by) * self.scale, (y + down * by) * self.scale);
+                match k {
+                    0 => path.move_to(at),
+                    _ => path.line_to(at),
+                }
+            }
+        }
+        self.sheet.line(path, width * self.scale, color);
+    }
+
+    fn buttons(&mut self, shown: &Shown) {
+        let ink = |can: bool| if can { INK } else { FAINT };
+        let middle = STRIP_HEIGHT + BAR_HEIGHT / 2.0;
+        let place = |k: u8| 8.0 + STEP * (f32::from(k) + 0.5);
+        for (k, sign, can, act) in [
+            (0, BACK, shown.can_back, Act::Back),
+            (1, FORWARD, shown.can_forward, Act::Forward),
+        ] {
+            self.sign([place(k), middle], 6.5, sign, 1.7, ink(can));
+            self.button(place(k), act);
+        }
+        let at = [place(2), middle];
+        if shown.loading {
+            self.sign(at, 6.5, STOP, 1.7, INK);
+            self.button(at[0], Act::Stop);
+        } else {
+            self.turning(at, 6.0, INK);
+            self.sign(at, 6.5, HEAD, 1.7, INK);
+            self.button(at[0], Act::Reload);
+        }
+    }
+
+    fn button(&mut self, middle: f32, act: Act) {
+        let (from, to) = (middle - STEP / 2.0, middle + STEP / 2.0);
+        self.act([from, STRIP_HEIGHT, to, STRIP_HEIGHT + BAR_HEIGHT], act);
+    }
+
+    /// What the solver has, beside the address on every page: the panel says the rest. Its left side.
+    fn solver(&mut self, shown: &Shown, right: f32) -> f32 {
+        let [findings, requests, ..] = shown.panel.counts.map(|(held, _)| held);
+        let word = format!(
+            "{findings} proven \u{B7} {}",
+            counted(requests as u64, "request")
+        );
+        let (ink, ground) = match findings {
+            0 => (BLUE, CHOSEN),
+            _ => (RED, ALARM),
+        };
+        let own = self.of(13.0);
+        let wide = own.width(&word) / self.scale + 28.0;
+        let sides = [
+            right - 8.0 - wide,
+            STRIP_HEIGHT + 7.0,
+            right - 8.0,
+            STRIP_HEIGHT + 37.0,
+        ];
+        let area = self.area(sides);
+        let radius = (area.bottom - area.top) / 2.0;
+        self.sheet.fill_round(area, [radius; 2], ground);
+        if shown.is_panel_open {
+            self.sheet.frame_round(area, radius, 1.5 * self.scale, ink);
+        }
+        let at = [
+            area.left + 14.0 * self.scale,
+            own.baseline(area.top, area.bottom),
+        ];
+        self.sheet.text(own, at, &word, ink);
+        self.act(sides, Act::TogglePanel);
+        sides[0]
+    }
+
+    fn address(&mut self, shown: &Shown, [left, right]: [f32; 2]) {
+        let sides = [
+            left,
+            STRIP_HEIGHT + 7.0,
+            right.max(left),
+            STRIP_HEIGHT + 37.0,
+        ];
+        let area = self.area(sides);
+        let radius = (area.bottom - area.top) / 2.0;
+        self.act(sides, Act::Address);
+        let own = self.of(14.0);
+        let within = Rect {
+            left: area.left + 14.0 * self.scale,
+            right: area.right - 14.0 * self.scale,
+            ..area
+        };
+        let from = [within.left, own.baseline(area.top, area.bottom)];
+        let is_edited = shown.editing.is_some();
+        self.sheet
+            .fill_round(area, [radius; 2], if is_edited { PAPER } else { FIELD });
+        if is_edited {
+            self.sheet.frame_round(area, radius, 2.0 * self.scale, BLUE);
+        }
+        if within.is_empty() {
+            return;
+        }
+        self.sheet.keep_in(Some(within));
+        match &shown.editing {
+            Some(edit) => self.edited(own, from, within, edit),
+            None => {
+                let mut x = from[0];
+                for (part, ink) in parts(&shown.address) {
+                    x = self.sheet.text(own, [x, from[1]], part, ink);
+                }
+                let why = shown.refused.as_deref().unwrap_or_default();
+                self.sheet
+                    .text(own, [x + 16.0 * self.scale, from[1]], why, RED);
+            }
+        }
+        self.sheet.keep_in(None);
+    }
+
+    /// The address as the person edits it, of which the part around the caret is seen.
+    fn edited(&mut self, own: Type, [left, baseline]: [f32; 2], within: Rect, edit: &TextEdit) {
+        let (before, after) = edit.halves();
+        let (caret, whole) = (own.width(before), own.width(&edit.text));
+        let edge = (1.5 * self.scale).round().max(1.0);
+        let room = within.right - within.left - edge;
+        let left = left - (caret - room).max(0.0);
+        let middle = (within.top + within.bottom) / 2.0;
+        let half = own.size * 0.65;
+        let mark = |left: f32, right: f32| Rect {
+            left: left.round(),
+            top: (middle - half).round(),
+            right: right.round(),
+            bottom: (middle + half).round(),
+        };
+        if edit.all {
+            self.sheet.fill(mark(left, left + whole), SELECTED);
+        }
+        let x = self.sheet.text(own, [left, baseline], before, INK);
+        self.sheet.text(own, [x, baseline], after, INK);
+        if !edit.all {
+            self.sheet.fill(mark(x, x + edge), BLUE);
+        }
+    }
+}
+
+/// An address with its host, which says whose the page is, darker than the rest.
+fn parts(address: &str) -> [(&str, u32); 3] {
+    let from = address.find("://").map_or(0, |at| at + 3);
+    let to = match from {
+        0 => 0,
+        from => address[from..]
+            .find(['/', '?', '#'])
+            .map_or(address.len(), |at| from + at),
+    };
+    [
+        (&address[..from], MUTED),
+        (&address[from..to], INK),
+        (&address[to..], MUTED),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_of_an_address_is_told_apart() {
+        let of = |address| parts(address).map(|(part, _)| part);
+        assert_eq!(of("https://a.test:8/x?y"), ["https://", "a.test:8", "/x?y"]);
+        assert_eq!(of("http://a.test"), ["http://", "a.test", ""]);
+        assert_eq!(of("about:blank"), ["", "", "about:blank"]);
+    }
+}

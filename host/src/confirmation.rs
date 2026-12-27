@@ -1,5 +1,5 @@
 //! The zone's confirmation surface for an act that carries authority: a fixed layout the window's thread draws over everything
-//! else, in the zone's own bitmap font (bitmap_font.rs), from text the session serialized or the surface's own. While it is
+//! else, in the product's own type (lettering.rs), from text the session serialized or the surface's own. While it is
 //! shown it takes all input: a click acts only on its two controls, Escape cancels, and the rest is dropped. As Chromium's
 //! dialog buttons do (ui/views/window/dialog_client_view.cc's InputEventActivationProtector and
 //! ui/views/input_protection/default_input_protection_policy.cc, 159.0.8154.112), an activation within
@@ -8,7 +8,9 @@
 
 use std::time::{Duration, Instant};
 
-use crate::bitmap_font::{self, COLUMNS, ROWS};
+use raster::path::Area;
+
+use crate::lettering::{self, Sheet, Type, plain};
 
 /// views::GetDoubleClickInterval on aura outside Windows (ui/views/metrics_aura.cc's kDefaultDoubleClickInterval).
 /// Named residual. Not covered: the platform's own double-click time, which Chromium reads on Windows
@@ -83,6 +85,10 @@ const MAX_COLUMNS: u32 = 80;
 /// labels. Confirm is absent where the window cannot show every value a grant permits.
 #[derive(Debug, PartialEq)]
 struct Layout {
+    /// What its lines are in, and the width and the height of a cell.
+    own: Type,
+    cell: (u32, u32),
+    /// Window pixels to a logical one.
     px: u32,
     frame: Rect,
     lines: Vec<(u32, u32, u32, String)>,
@@ -165,7 +171,7 @@ fn grant_lines(
     (lines, true)
 }
 
-/// `s` in the bitmap font's printable ASCII, every other character as its escape.
+/// `s` in printable ASCII, every other character as its escape, so that it is seen for what it is.
 fn printable(s: &str) -> String {
     s.chars()
         .map(|c| match c {
@@ -217,8 +223,8 @@ fn send_lines(head: &[String], body: &[u8], cols: u32, room: u32) -> (Vec<String
 
 /// `c` laid out in the middle of a window `width` by `height`.
 fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
-    let px = ((2.0 * scale).round() as u32).max(1);
-    let (cell, line) = ((COLUMNS + 1) * px, (ROWS + 3) * px);
+    let px = (scale.round() as u32).max(1);
+    let (own, cell, line) = lettering::code(scale);
     let pad = 2 * cell;
     let button = Rect {
         x: 0,
@@ -265,6 +271,8 @@ fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
         })
         .collect();
     Layout {
+        own,
+        cell: (cell, line),
         px,
         frame,
         lines: placed,
@@ -274,25 +282,14 @@ fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
     }
 }
 
-fn fill(target: &mut [u32], width: u32, r: Rect, color: u32) {
-    let height = target.len() as u32 / width;
-    for y in r.y..(r.y + r.height).min(height) {
-        let row = (y * width) as usize;
-        target[row + r.x.min(width) as usize..row + (r.x + r.width).min(width) as usize]
-            .fill(color);
+fn area(r: Rect) -> raster::path::Rect {
+    let side = |v: u32| v as f32;
+    raster::path::Rect {
+        left: side(r.x),
+        top: side(r.y),
+        right: side(r.x + r.width),
+        bottom: side(r.y + r.height),
     }
-}
-
-/// A rectangle `r` filled with `paper` inside an edge `px` wide in `edge`.
-fn boxed(target: &mut [u32], width: u32, r: Rect, px: u32, edge: u32, paper: u32) {
-    fill(target, width, r, edge);
-    let inside = Rect {
-        x: r.x + px,
-        y: r.y + px,
-        width: r.width.saturating_sub(2 * px),
-        height: r.height.saturating_sub(2 * px),
-    };
-    fill(target, width, inside, paper);
 }
 
 /// The surface while it is shown, with the state its input protection keeps.
@@ -380,22 +377,39 @@ impl Shown {
             *p = (*p >> 1) & 0x007f_7f7f;
         }
         let l = layout(&self.confirmation, width, height, scale);
-        let px = l.px;
-        boxed(target, width, l.frame, px, EDGE, PAPER);
+        let mut sheet = Sheet::default();
+        let edge = l.px as f32;
+        let boxed = |sheet: &mut Sheet, r: Rect, radius: f32, line: u32, paper: u32| {
+            let radius = radius * scale as f32;
+            sheet.fill_round(area(r), [radius; 2], paper);
+            sheet.frame_round(area(r), radius, edge, line);
+        };
+        boxed(&mut sheet, l.frame, 10.0, EDGE, PAPER);
+        let (cell, line) = l.cell;
         for (x, y, ink, text) in &l.lines {
-            bitmap_font::draw(target, width, *x, *y, px, *ink, text);
+            let baseline = l.own.baseline(*y as f32, (*y + line) as f32);
+            sheet.cells(l.own, [*x as f32, baseline], cell, text, *ink);
         }
-        let label = |target: &mut [u32], r: Rect, text: &str, ink: u32| {
-            let w = text.len() as u32 * (COLUMNS + 1) * px;
-            let (x, y) = (r.x + (r.width - w) / 2, r.y + (r.height - ROWS * px) / 2);
-            bitmap_font::draw(target, width, x, y, px, ink, text);
+        let own = plain((14.0 * scale) as f32);
+        let label = |sheet: &mut Sheet, r: Rect, text: &str, ink: u32| {
+            let r = area(r);
+            let left = (r.left + r.right - own.width(text)) / 2.0;
+            sheet.text(own, [left, own.baseline(r.top, r.bottom)], text, ink);
         };
         if let Some(r) = l.confirm {
-            boxed(target, width, r, px, BLUE, BLUE);
-            label(target, r, l.labels.0, PAPER);
+            boxed(&mut sheet, r, 8.0, BLUE, BLUE);
+            label(&mut sheet, r, l.labels.0, PAPER);
         }
-        boxed(target, width, l.cancel, px, BLUE, PAPER);
-        label(target, l.cancel, l.labels.1, BLUE);
+        boxed(&mut sheet, l.cancel, 8.0, BLUE, PAPER);
+        label(&mut sheet, l.cancel, l.labels.1, BLUE);
+        let side = |v: u32| i32::try_from(v).expect("a window's side");
+        let whole = Area {
+            left: side(l.frame.x),
+            top: side(l.frame.y),
+            right: side(l.frame.x + l.frame.width),
+            bottom: side(l.frame.y + l.frame.height),
+        };
+        sheet.draw(target, width, whole);
         self.painted = Some(l);
     }
 }
