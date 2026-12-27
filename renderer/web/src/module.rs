@@ -49,7 +49,8 @@ record! {
         nonce: Value,
         /// 1 where its "parser metadata" is "parser-inserted".
         is_parsers: u32,
-        gap: u32,
+        /// The `Kind` that it was asked for as.
+        kind: u32,
         /// The module of js, or a hole while there is none.
         module: Value,
         /// "Parse error", or a hole.
@@ -68,14 +69,15 @@ record! {
 enum State {
     Fetching = 0,
     Ready,
-    /// The module map's null: there is no such script.
+    /// It did not come. The standard keeps the module map's null for good; Chrome 159 asks again for the next graph that has it.
     Failed,
 }
 
 record! {
     /// A module script with all that it imports, which somebody waits for.
     pub struct Graph = 64 {
-        gap: u16,
+        /// 1 once one of them did not come.
+        has_failed: u16,
         /// Scripts of it that are being fetched.
         open: u32,
         root: Ref<Script>,
@@ -251,8 +253,22 @@ fn load(
     }
     let r = make(mem, address, options);
     Map::add(store, mem, map, key, value(r), Value::HOLE);
+    mem.edit(r).kind = kind as u32;
     let integrity = integrity.unwrap_or_else(|| import_map::integrity(interpreter, mem, address));
-    let purpose = match kind {
+    fetch(interpreter, mem, r, options, integrity);
+    r
+}
+
+/// Asks for a script.
+fn fetch(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Script>,
+    options: Options,
+    integrity: Value,
+) {
+    let address = mem.get(r).address;
+    let purpose = match Kind::ALL[mem.get(r).kind as usize] {
         Kind::Script => Use::Module,
         Kind::Json => Use::JsonModule,
         Kind::Text => Use::TextModule,
@@ -271,7 +287,21 @@ fn load(
     mem.edit(r).request = request;
     worker::asks_for(interpreter, mem, request);
     request::ask(interpreter, mem, request);
-    r
+}
+
+/// Asks once more for one that did not come, as it was asked for then.
+fn fetch_again(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Script>) {
+    let of = mem.get(r);
+    let before = mem.get(of.request);
+    let options = Options {
+        how: before.how(),
+        by: before.by,
+        is_unnamed: before.referrer == Value::name(Name::EMPTY.0),
+        ..Options::below(mem, r)
+    };
+    let integrity = before.integrity;
+    mem.edit(r).state = State::Fetching as u16;
+    fetch(interpreter, mem, r, options, integrity);
 }
 
 /// HTML §8.1.4.2 "fetch a modulepreload module script graph", of the script alone, for a link element.
@@ -295,9 +325,11 @@ pub fn preload(
         ..Options::of(wanted.how, policy)
     };
     let r = load(interpreter, mem, address, kind, options, integrity);
-    if !is(mem, r, State::Fetching) {
-        let is_there = is(mem, r, State::Ready);
-        return links::tell(interpreter, mem, link, is_there);
+    if is(mem, r, State::Ready) {
+        return links::tell(interpreter, mem, link, true);
+    }
+    if is(mem, r, State::Failed) {
+        fetch_again(interpreter, mem, r);
     }
     let links = mem.get(r).links.push(mem, Value::object(link));
     mem.edit(r).links = links;
@@ -378,7 +410,7 @@ pub fn load_for(
     let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
     let options = Options::of(how, policy).with(mem, to);
     let root = load(interpreter, mem, address, Kind::Script, options, integrity);
-    let graph = begin(mem, root, request::value(to));
+    let graph = begin(interpreter, mem, root, request::value(to));
     if let Some(done) = done(interpreter, mem, graph) {
         deliver(interpreter, mem, graph, done);
     }
@@ -407,7 +439,7 @@ pub fn load_worker(
         value(root),
         Value::HOLE,
     );
-    begin(mem, root, request::value(to));
+    begin(interpreter, mem, root, request::value(to));
     let given = [value(root), source, Value::int(Kind::Script as i32)];
     tasks::queue(interpreter, mem, web(store).arrived, given);
 }
@@ -424,7 +456,7 @@ pub fn load_text(
     let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
     let options = Options::of(mem.get(to).how(), policy).with(mem, to);
     let root = make(mem, base, options);
-    begin(mem, root, request::value(to));
+    begin(interpreter, mem, root, request::value(to));
     let arrived = web(interpreter.store).arrived;
     let element = mem.get(to).element;
     let shown = match node::text_place(mem, element) {
@@ -439,16 +471,21 @@ pub fn load_text(
     );
 }
 
-fn begin(mem: &mut Mem, root: Ref<Script>, to: Value) -> Ref<Graph> {
+fn begin(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    root: Ref<Script>,
+    to: Value,
+) -> Ref<Graph> {
     let seen = Map::new(mem);
     let (r, new) = mem.make::<Graph>(0);
     (new.root, new.to, new.seen) = (root, to, seen);
-    visit(mem, r, root);
+    visit(interpreter, mem, r, root);
     r
 }
 
 /// Reaches a script and what it imports, as far as that is there.
-fn visit(mem: &mut Mem, graph: Ref<Graph>, from: Ref<Script>) {
+fn visit(interpreter: &mut Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>, from: Ref<Script>) {
     let mut left = vec![from];
     while let Some(at) = left.pop() {
         let seen = mem.get(graph).seen;
@@ -456,6 +493,9 @@ fn visit(mem: &mut Mem, graph: Ref<Graph>, from: Ref<Script>) {
             continue;
         }
         Map::add(None, mem, seen, value(at), Value::HOLE, Value::HOLE);
+        if is(mem, at, State::Failed) {
+            fetch_again(interpreter, mem, at);
+        }
         if is(mem, at, State::Fetching) {
             let waits = mem.get(at).waits.push(mem, value(graph));
             mem.edit(at).waits = waits;
@@ -482,14 +522,14 @@ fn done(interpreter: &Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>) -> Opti
     if of.open > 0 {
         return None;
     }
+    if of.has_failed != 0 {
+        return Some(Done::Failed);
+    }
     let (root, seen) = (of.root, of.seen);
     let all: Vec<_> = (0..mem.get(seen).end())
         .filter_map(|i| Map::entry(mem, seen, i))
         .map(|entry| script(entry.key))
         .collect();
-    if all.iter().any(|of| is(mem, *of, State::Failed)) {
-        return Some(Done::Failed);
-    }
     let errors = all.iter().map(|of| mem.get(*of).error);
     if let Some(error) = errors.into_iter().find(|error| *error != Value::HOLE) {
         return Some(Done::Error(error));
@@ -557,7 +597,13 @@ fn import_ends(
 }
 
 /// "Module type from module request", or the message for one that is not loaded.
-fn kind_of(store: &Store, mem: &Mem, attributes: &[(Value, Value)]) -> Result<Kind, String> {
+fn kind_of(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    attributes: &[(Value, Value)],
+) -> Result<Kind, String> {
+    let store = interpreter.store;
+    let is_of_a_worker = worker::of_realm(mem, interpreter.realm).is_some();
     let mut kind = Kind::Script;
     for (key, said) in attributes {
         let [key, said] = [key, said].map(|v| text::whole(store, mem, *v).to_string());
@@ -567,7 +613,7 @@ fn kind_of(store: &Store, mem: &Mem, attributes: &[(Value, Value)]) -> Result<Ki
         kind = match &said[..] {
             "json" => Kind::Json,
             "text" => Kind::Text,
-            "css" => Kind::Css,
+            "css" if !is_of_a_worker => Kind::Css,
             _ => return Err(format!("\"{said}\" is not a valid module type.")),
         };
     }
@@ -650,10 +696,12 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
                 .collect::<Vec<_>>()
             {
                 let graph = graph.as_handle::<{ tag::STATE }, Graph>().expect("a graph");
-                s.mem.edit(graph).open -= 1;
+                let of = s.mem.edit(graph);
+                of.open -= 1;
+                of.has_failed |= u16::from(!is_there);
                 for i in 0..requests.len() {
                     let next = script(requests.get(s.mem, i).expect("inside the list"));
-                    visit(s.mem, graph, next);
+                    visit(s.interpreter, s.mem, graph, next);
                 }
                 if let Some(done) = done(s.interpreter, s.mem, graph) {
                     deliver(s.interpreter, s.mem, graph, done);
@@ -682,7 +730,7 @@ fn imports(
         let attributes: Vec<_> = attributes
             .map(|(key, said)| (Value::name(key.0), Value::name(said.0)))
             .collect();
-        let kind = kind_of(interpreter.store, mem, &attributes)?;
+        let kind = kind_of(interpreter, mem, &attributes)?;
         let specifier = Value::name(request.specifier.0);
         let address = import_map::resolve(interpreter, mem, base, specifier);
         let refused =
@@ -747,7 +795,7 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
         false => base,
     };
     // Chrome 159 says less of a specifier here than where a module names it.
-    let kind = kind_of(store, mem, &attributes);
+    let kind = kind_of(interpreter, mem, &attributes);
     let specifier = url_record::text_of(store, mem, wanted.specifier);
     let said = text::whole(store, mem, specifier).to_string();
     let short = |_| {
@@ -771,7 +819,7 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
         }
     };
     let root = load(interpreter, mem, address, kind, options, None);
-    let graph = begin(mem, root, wanted.promise);
+    let graph = begin(interpreter, mem, root, wanted.promise);
     let done = done(interpreter, mem, graph);
     Some(done.map(|done| import_ends(interpreter, mem, graph, done)))
 }
