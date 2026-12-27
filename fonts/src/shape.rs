@@ -84,10 +84,12 @@ pub struct Placed {
 /// What a face keeps for its runs: both tables' lookups, and the plans that were asked for.
 #[derive(Clone, Default, Debug)]
 pub struct Shapes {
-    lookups: Arc<OnceLock<[Box<[Option<Lookup>]>; 2]>>,
+    lookups: Arc<OnceLock<[Lookups; 2]>>,
     plans: Arc<Mutex<Plans>>,
 }
 
+/// Those of `GSUB` or of `GPOS` by their numbers, without the ones that do not hold together.
+type Lookups = Box<[Option<Lookup>]>;
 type Plans = HashMap<(Script, bool, Vec<(Feature, bool)>), Arc<Plan>>;
 
 impl Shapes {
