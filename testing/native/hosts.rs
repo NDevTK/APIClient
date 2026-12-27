@@ -48,7 +48,8 @@ impl Programs {
         let itself = std::env::current_exe().expect("a program has a path");
         let name = itself.file_stem().expect("a program has a name");
         let name = format!("{}-{}", name.display(), std::process::id());
-        let own = std::env::temp_dir().join(name);
+        // Where the rules of a system that says which programs make a sandbox name them (host/sandbox/apparmor).
+        let own = beside.with_file_name(name);
         std::fs::create_dir(&own).expect("a directory of its own");
         let suffix = std::env::consts::EXE_SUFFIX;
         let named = |name: &str| format!("{name}{suffix}");
@@ -161,7 +162,13 @@ pub struct Has {
     /// The person widened the server's origins to all that can be asked of them, so that forced requests leave too. A socket has no
     /// origin that can be.
     pub grants: bool,
+    /// It has a window without a screen, whose person moves over it and clicks.
+    pub window: bool,
 }
+
+/// What they do (host/window/src/scripted.rs): in the page, on the rows of the panel beside it, and on what those open.
+const PERSON: &str = "resize 1200 800\nwait 300\nmove 200 300\npress\nrelease\nwheel 0 200\nmove 1000 200\npress\nrelease\nwait 200
+wheel 0 300\npress\nrelease\nmove 1000 400\nwait 100\npress\nrelease\nkey Tab Tab 9\nkey Enter Enter 13 \\r\n";
 
 /// All that a grant can name (host/zone/src/egress_policy.rs).
 const SIGNALS: [(&str, &str); 13] = [
@@ -220,6 +227,11 @@ impl Host {
             .args(["--seed", &format!("http://localhost:{port}{path}")]);
         if !has.solver {
             command.arg("--disable-solver");
+        }
+        if has.window {
+            let script = directory.join(format!("person-{name}"));
+            std::fs::write(&script, PERSON).expect("it is our own");
+            command.arg("--scripted-window").arg(script);
         }
         command.stdin(Stdio::null()).stdout(Stdio::null());
         let mut child = command
