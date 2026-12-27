@@ -297,18 +297,40 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
     match outcome {
         Outcome::Declined(_) => Answer::Unsent,
         Outcome::NetworkError { .. } | Outcome::Lost { .. } => Answer::Failed,
-        // Fetch §4.4 HTTP fetch, the redirect modes "error" and "manual".
-        Outcome::Redirect(paused) => match asked.redirect {
-            Redirect::Manual => Answer::Reply(Reply {
-                address: paused.response.url_list[0].clone(),
-                filter: Filter::OpaqueRedirect,
-                ..nothing()
-            }),
-            Redirect::Error => Answer::Failed,
-            Redirect::Follow => unreachable!("{}", crate::fetch::UNASKED_REDIRECT),
-        },
+        Outcome::Redirect(paused) => {
+            redirected(asked, &paused.response).map_or(Answer::Failed, Answer::Reply)
+        }
+        Outcome::Response(response) if stops_at(asked, &response) => {
+            redirected(asked, &response).map_or(Answer::Failed, Answer::Reply)
+        }
         Outcome::Response(response) => Answer::Reply(filtered(asked, response)),
     }
+}
+
+/// Whether the request goes no further than this redirect, though it names no address: Fetch §4.4 has a network error too where none may
+/// come, and Chrome 159 the response itself.
+fn stops_at(asked: &Asked, response: &Response) -> bool {
+    asked.redirect == Redirect::Manual && matches!(response.status, 301 | 302 | 303 | 307 | 308)
+}
+
+/// What Fetch §4.4 HTTP fetch has of a redirect with the redirect mode "manual", and none for a network error, with "error".
+fn redirected(asked: &Asked, response: &Response) -> Option<Reply> {
+    match asked.redirect {
+        Redirect::Manual => Some(Reply {
+            address: response.url_list[0].clone(),
+            filter: Filter::OpaqueRedirect,
+            ..nothing()
+        }),
+        Redirect::Error => None,
+        Redirect::Follow => unreachable!("{}", crate::fetch::UNASKED_REDIRECT),
+    }
+}
+
+/// The same of an answer that is wanted as it comes: all that comes.
+fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) {
+    let first = redirected(asked, response);
+    let first = first.map_or(Comes::Ends(Ends::Refused), Comes::Head);
+    (first, response.stream, Vec::new())
 }
 
 /// The same where the page wants the answer as it comes, or none where the request did not leave. Of an answer that no script may
@@ -318,7 +340,8 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
         Outcome::Declined(_) => return None,
         Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused), None, Vec::new()),
         Outcome::Lost { .. } => (Comes::Ends(Ends::Failed), None, Vec::new()),
-        Outcome::Redirect(_) => unreachable!("{}", crate::fetch::UNASKED_REDIRECT),
+        Outcome::Redirect(paused) => ends_at(asked, &paused.response),
+        Outcome::Response(response) if stops_at(asked, &response) => ends_at(asked, &response),
         Outcome::Response(mut response) => {
             let (stream, body) = (response.stream, std::mem::take(&mut response.body));
             let waits = asked.wants == Wants::Sniffed && is_sniffed(&response.headers);
@@ -333,11 +356,11 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
         }
     };
     Some(Begun {
+        is_opaque: matches!(&first, Comes::Head(_)),
         first,
         stream,
         body,
         waits: false,
-        is_opaque: false,
     })
 }
 
@@ -591,6 +614,36 @@ pub mod tests {
         assert_eq!(of(Client::Itself), (true, origin.clone(), false));
         assert_eq!(of(Client::Blob), (false, origin, true));
         assert_eq!(of(Client::Data), (false, Origin::Opaque(1), true));
+    }
+
+    /// A redirect that names no address is opaque for who follows none, and for who takes none it is a response as any.
+    #[test]
+    fn a_redirect_to_nowhere() {
+        let of = |redirect| {
+            let asked = Asked {
+                redirect,
+                wants: Wants::Pieces,
+                ..asked()
+            };
+            let moved = || Response {
+                status: 302,
+                ..response("basic")
+            };
+            let begun = begins(&asked, Outcome::Response(moved())).expect("it left");
+            let whole = answer(&asked, Outcome::Response(moved()));
+            (begun.first, begun.is_opaque, whole)
+        };
+        let opaque = Reply {
+            address: "https://api.test/x".to_owned(),
+            filter: Filter::OpaqueRedirect,
+            ..nothing()
+        };
+        let (first, is_opaque, whole) = of(Redirect::Manual);
+        assert_eq!((first, is_opaque), (Comes::Head(opaque.clone()), true));
+        assert_eq!(whole, Answer::Reply(opaque));
+        let (first, is_opaque, whole) = of(Redirect::Error);
+        assert!(matches!(&first, Comes::Head(of) if of.status == 302));
+        assert!(!is_opaque && matches!(&whole, Answer::Reply(of) if of.status == 302));
     }
 
     /// A renderer that asks for what no page can is none of ours any more.
