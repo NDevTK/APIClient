@@ -166,7 +166,7 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
-    /// With the socket that the request of this number opens, at this moment.
+    /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
         number: u32,

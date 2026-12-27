@@ -112,6 +112,18 @@ function speak(request, socket) {
   });
 }
 
+// Sends the pieces of an event stream one after another, as `/events?status=…&type=…&stays&parts=…|…` names them, and ends behind the last
+// unless it `stays`. `$last` is the last event's id that the request says.
+async function streams(request, response, search) {
+  const given = Object.fromEntries(search.slice(1).split("&").map(of => [of.split("=")[0], of.slice(of.indexOf("=") + 1)]));
+  response.writeHead(+(given.status ?? 200), { "content-type": unescape(given.type ?? "text/event-stream") });
+  for (const part of given.parts.split("|")) {
+    response.write(Buffer.from(unescape(part).replace("$last", request.headers["last-event-id"] ?? "none"), "latin1"));
+    await new Promise(done => setTimeout(done, 20));
+  }
+  if (!("stays" in given)) response.end();
+}
+
 async function load(name) {
   const named = /<!-- person ([^>]*) -->/.exec(readFileSync(join(cases, `${name}.html`), "utf8"));
   const acts = named?.[1].split(/;\s*/).map(act => act.trim().split(/\s+/));
@@ -133,6 +145,7 @@ async function load(name) {
         response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
       }, parseInt(search.slice(1)) || 0));
     }
+    if (pathname === "/events") return streams(request, response, search);
     if (pathname === "/print.js") { response.setHeader("content-type", TYPES.js); return response.end(`{${print}}`); }
     const file = join(cases, pathname.slice(1));
     setTimeout(() => {

@@ -3,7 +3,8 @@
 
 use renderer_solver::record::{Body, Record};
 use renderer_solver::{
-    Answer, Ask, Came, Destination, Did, Explorer, Happened, Heard, Left, Reply, Visit, Waits,
+    Answer, Ask, Came, Comes, Destination, Did, Ends, Explorer, Happened, Heard, Left, Reply,
+    Visit, Waits,
 };
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -310,8 +311,9 @@ fn a_socket_of_the_visit_is_every_path_s() {
                 protocol: String::new(),
                 extensions: String::new(),
             };
-            explorer.heard(ask.number, open, 10.0);
-            explorer.heard(ask.number, Heard::Text("hi".to_owned()), 20.0);
+            explorer.heard(ask.number, Comes::Socket(open), 10.0);
+            let text = Heard::Text("hi".to_owned());
+            explorer.heard(ask.number, Comes::Socket(text), 20.0);
         }
         // More may come over the visit's socket.
         if waits == Waits::Answers {
@@ -351,5 +353,62 @@ fn a_socket_of_the_visit_is_every_path_s() {
     assert_eq!(
         runs,
         [(Some("{\"join\":\""), 0), (Some(""), 1), (Some("\"}"), 0)]
+    );
+}
+
+/// The pieces of the visit's event stream come at their moments on every path that opens it, and the text of an event leads where the page
+/// looks into it. One that a path closes is waited for no more.
+#[test]
+fn an_event_stream_of_the_visit_is_every_path_s() {
+    let store = renderer_page::store();
+    let markup = "<!doctype html><script>
+        const s = new EventSource('/events');
+        s.onopen = () => print('open');
+        s.onmessage = e => { print(e.origin, e.data === 'go'); if (e.data === 'go') { s.close(); print('closed'); } };
+        s.onerror = () => { s.close(); print('ended'); };
+        setTimeout(print, 25, 'timer');
+        setTimeout(() => { const s = new EventSource('/left'); setTimeout(() => { s.close(); print('left'); }, 5); }, 30);</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        assert!(turns < 10_000, "it ends");
+        let waits = explorer.turn(5000);
+        for ask in explorer.asks() {
+            assert_eq!(ask.sent.destination, Destination::Events);
+            if ask.sent.address.ends_with("/left") {
+                // The visit gave it up as well.
+                explorer.came(ask.number, Came::Unsent);
+                continue;
+            }
+            let head = Reply {
+                url: ask.sent.address.clone(),
+                status: 200,
+                headers: vec![("content-type".to_owned(), "text/event-stream".to_owned())],
+                ..Reply::default()
+            };
+            explorer.heard(ask.number, Comes::Head(head), 10.0);
+            for (piece, took) in [("data: h", 15.0), ("i\n\n", 20.0)] {
+                explorer.heard(ask.number, Comes::Bytes(piece.into()), took);
+            }
+            explorer.heard(ask.number, Comes::Ends(Ends::Whole), 50.0);
+        }
+        if matches!(waits, Waits::Nothing | Waits::Again(_)) {
+            break;
+        }
+    }
+    let ended = explorer.ended.iter();
+    let mut printed: Vec<_> = ended
+        .map(|end| end.printed.join(" ").replace("unknown() ", ""))
+        .collect();
+    printed.sort();
+    printed.dedup();
+    assert_eq!(
+        printed,
+        [
+            "open https://a.test false timer left ended",
+            "open https://a.test true closed timer left"
+        ]
     );
 }

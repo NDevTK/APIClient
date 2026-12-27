@@ -271,21 +271,9 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     }
     call.mem.edit(r).buffered += count;
     let says = if is_text { Says::Text } else { Says::Bytes };
-    tells(call.interpreter, call.mem, r, says, bytes);
+    let request = call.mem.get(r).request;
+    request::does(call.interpreter, call.mem, request, says, bytes);
     Ok(Value::UNDEFINED)
-}
-
-/// Has who runs the page hear what the page does with the socket. A message has no method: `SEND` tells it from the opening in what
-/// is said of a page's requests.
-fn tells(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Socket>, says: Says, bytes: Value) {
-    let (url, socket) = (mem.get(r).url, mem.get(r).request);
-    let new = Request::new(interpreter, mem, url, How::SOCKET);
-    let of = mem.edit(new);
-    of.set_purpose(Use::Says);
-    of.method = Value::name(interpreter.store.name("SEND").0);
-    (of.sheet, of.body) = (socket, bytes);
-    of.set_says(says);
-    request::ask(interpreter, mem, new);
 }
 
 /// "close(code, reason)".
@@ -319,12 +307,12 @@ fn close(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         return Ok(Value::UNDEFINED);
     }
     call.mem.edit(r).state = CLOSING;
+    let request = call.mem.get(r).request;
     if state == OPEN {
-        tells(call.interpreter, call.mem, r, Says::Closes(code), reason);
+        let says = Says::Closes(code);
+        request::does(call.interpreter, call.mem, request, says, reason);
         return Ok(Value::UNDEFINED);
     }
-    tells(call.interpreter, call.mem, r, Says::Drops, reason);
-    let request = call.mem.get(r).request;
     request::cancel(call.interpreter, call.mem, request);
     let me = call.this;
     let machine = web(store).socket;

@@ -29,6 +29,7 @@ use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
     Aim, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, fragment_of,
 };
+pub use renderer_web::request::{Comes, Ends};
 use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
@@ -605,10 +606,10 @@ impl<'s> Pages<'s> {
         world.mem.edit(page).waited = 0;
     }
 
-    /// Something comes of the socket that the request `id` opened. One that the page let go of hears nothing.
-    pub fn hears(&mut self, world: &mut World, id: u32, heard: &Heard) {
+    /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
+    pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
         self.interpreter.stand(&world.mem, Self::path(world));
-        request::hears(&mut self.interpreter, &mut world.mem, id, heard);
+        request::hears(&mut self.interpreter, &mut world.mem, id, comes);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
