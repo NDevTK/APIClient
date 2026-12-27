@@ -355,13 +355,12 @@ impl Pages<'_> {
         let is_scrolled = was != frames.scrolled;
         if is_scrolled {
             let at = boxes::scrolled_at(interpreter, mem);
-            let now = |r: Option<Ref<Node>>| at(r.unwrap_or(document));
-            let window = now(None);
+            let window = at(document);
             let [first, end] = motion.ends;
             last.0 = [0, 1].map(|axis: usize| {
                 whole(window[axis].max(first[axis]).min(end[axis]) - first[axis])
             });
-            if !motion.scrolls.follows(now, &mut moves) {
+            if !motion.scrolls.follows(at, window, &mut moves) {
                 return None;
             }
         }

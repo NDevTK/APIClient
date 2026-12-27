@@ -17,7 +17,7 @@ use crate::numeric::Unit;
 use crate::parser::Text as Read;
 use crate::properties::{LONGHANDS, Property, longhand};
 use crate::registered::Registered;
-use crate::style::{COUNT, Computed, Row, Rows, Style, is_inherited, places};
+use crate::style::{COUNT, Computed, Facts, Row, Rows, Style, is_inherited, places};
 use crate::token::Source;
 use crate::tokenizer::Tokens;
 use crate::unit::Unit as CodeUnit;
@@ -349,6 +349,7 @@ impl Styles {
             was_inline: false,
             is_styled: false,
             is_dark: making.context.dark,
+            facts: Facts::default(),
         };
         // Of a flow-relative longhand and its physical one the stronger stays.
         if given.iter().any(|(longhand, _)| is_logical(*longhand)) {
@@ -1400,5 +1401,6 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         was_inline: false,
         is_styled: false,
         is_dark: false,
+        facts: Facts::default(),
     }
 }

@@ -11,6 +11,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// A computed value.
@@ -206,6 +207,33 @@ pub struct Style {
     pub is_styled: bool,
     /// css-color-adjust-1 §2.3: its used colour scheme is the dark one.
     pub is_dark: bool,
+    pub facts: Facts,
+}
+
+/// What was found of a style, once for all elements that have it: whether each of some things is so. A copy is one to be changed, of which
+/// nothing is known.
+#[derive(Default, Debug)]
+pub struct Facts(AtomicU32);
+
+impl Clone for Facts {
+    fn clone(&self) -> Facts {
+        Facts::default()
+    }
+}
+
+impl Facts {
+    /// The answer to a question of this number, below 16, which `find` has where nobody asked yet.
+    pub fn ask(&self, number: u32, find: impl FnOnce() -> bool) -> bool {
+        let (known, is) = (1 << (2 * number), 2 << (2 * number));
+        let was = self.0.load(Ordering::Relaxed);
+        if was & known != 0 {
+            return was & is != 0;
+        }
+        let found = find();
+        let new = known | if found { is } else { 0 };
+        self.0.fetch_or(new, Ordering::Relaxed);
+        found
+    }
 }
 
 fn word(name: &str) -> Keyword {
