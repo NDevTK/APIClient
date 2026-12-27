@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:200px;position:relative}.l{float:left}.r{float:right}i,b{font:inherit}td,th{padding:0;font-weight:400}p{margin:0}</style><body><div id=r></div>
+<script>/*print*/
+const num = (n) => +n.toFixed(3);
+const all = (e, b, out) => {
+  for (const k of e.childNodes) {
+    if (k.nodeType === 3) {
+      if (!k.data.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(k);
+      out.push("'" + [...range.getClientRects()].map((q) => [q.x - b.x, q.y - b.y, q.width].map(num).join(",")).join(" ") + "'");
+    } else { const q = k.getBoundingClientRect(); out.push(k.localName + " " + [q.x - b.x, q.y - b.y, q.width, q.height].map(num).join(",")); all(k, b, out); }
+  }
+  return out;
+};
+const t = (css, kids) => {
+  const d = document.createElement("div"); d.className = "g"; d.style.cssText = css; d.innerHTML = kids; r.append(d);
+  const b = d.getBoundingClientRect(); print(css, "|", kids, "=>", num(b.width), num(b.height), "|", all(d, b, []).join("; "), "|", d.scrollWidth, d.scrollHeight); d.remove();
+};
+const words = (n, w = 3) => Array(n).fill("x".repeat(w)).join(" ");
+const T = (css, rows, more = "") => `<table style="${css}">${more}${rows}</table>`;
+// Automatic widths: css-tables-3 §3.8 and §3.9.
+t("", T("", "<tr><td>xx x<td>xxxxx xx xxx<tr><td>xxx")); t("", T("", "<tr><td>xxxx xxxxx xxxx xxxxx x<td>xx xxxxxx xxx xx xxxxx xxx")); t("", T("width:200px", "<tr><td>xxxxxx<td>xx")); t("", T("width:200px", "<tr><td>xxxxxx<td style=width:60px>xx")); t("", T("width:200px", "<tr><td>xxxxxx<td style=width:30%>xx<td style=width:10px>x"));
+t("", T("width:1px", "<tr><td>xxxx xxxxx<td style=width:97px;max-width:56px>xxxxx xx xx")); t("", T("", "<tr><td style=max-width:14px>xxxx xxxxxx xx<td>xxx")); t("", T("", "<tr><td>xxx x<td style=width:30%>xxx")); t("", T("", "<tr><td style=width:60%>xx<td style=width:60%>xx<td>x"));
+t("", T("", "<tr><td style=width:98px>xx<td>xx xxxxxx<tr><td>xxxx xxx x xxx<td>xx xxxxxx xxxxxx x")); t("", T("width:300px", "<tr><td style=width:50px>x<td style=width:100px>x<tr><td colspan=2>x")); t("width:80px", T("", "<tr><td>xxxxxx<td>xxxxxx xx")); t("", T("min-width:120px", "<tr><td>x")); t("", T("max-width:20px", "<tr><td>xxxx xx"));
+// Cells of several columns, and columns that are none: §3.3.2.
+t("", T("width:200px", "<tr><td>xxxxxx<td colspan=2>xx")); t("", T("width:200px", "<tr><td>xxxxxx<td colspan=2 style=width:60px>xx")); t("", T("", "<tr><td>xxxxx x xx<td>xx xx<td>xxxx<tr><td colspan=3>" + words(5, 6))); t("", T("width:1px", "<tr><td>x<td colspan=4>xxxxx<tr><td>x<td rowspan=2>xxxx<td colspan=4>xxxxxx"));
+t("", T("width:1px", "<tr><td>x<td colspan=5>xxxxx<tr><td>x<td rowspan=2>xxxx<td colspan=4>xxxxxx")); t("", T("", "<tr><td colspan=2>xxxx xxx xx xxxxxx<td>xxxx xx<tr><th style=width:61px>xxxx xxxx")); t("", T("", "<tr><td colspan=2 style=width:88px>xxx xxxx<tr><td style=width:85px>xxx")); t("", T("width:300px", "<tr><td style=width:10%>x<td>x<td>x<tr><td colspan=3 style=width:50%>x"));
+const C = "<tr><td>xxxxxx<td colspan=3>xx x";
+t("", T("width:200px", C, "<col><col style=width:40px>")); t("", T("width:200px", C, "<col><col><col style=width:40px><col>")); t("", T("width:200px", C, "<col><col><col><col>")); t("", T("width:200px", C, "<colgroup style=width:20px><col><col><col></colgroup>")); t("", T("width:200px", "<tr><td>xxxxxx<td>xx", "<col><col span=4>")); t("", T("width:200px", "<tr><td>xxxxxx<td>xx", "<col><colgroup style=width:20px span=2></colgroup>"));
+// Fixed: §3.9.3.1.
+const F = "table-layout:fixed;width:200px";
+t("", T(F, "<tr><td>xxxxxx x<td>xx<td>x")); t("", T(F, "<tr><td style=width:50px>xxxxxx x<td>xx<td>x<tr><td><td style=width:100px>x")); t("", T(F, "<tr><td style=width:50px>x<td style=width:20px>xx")); t("", T(F, "<tr><td style=width:50%>x<td style=width:20px>xx<td>x")); t("", T(F, "<tr><td>xxxxxx<td colspan=3 style=width:60px>xx<tr><td><td>x<td>x<td>x")); t("", T(F, "<tr><td>x<td>x", "<col><col span=2><col>")); t("", T(F, "<tr><td>x<td>x<td>x", "<colgroup style=width:68px><col style=width:18px><col></colgroup>")); t("", T("table-layout:fixed", "<tr><td>xxxxxx x<td>xx")); t("", T(F, "<tr><td style=width:95px;max-width:29px>xx<td>x"));
+// Heights: §3.10.
+const three = "<tr><td>x<tr><td>x<br>x<tr><td>x";
+t("", T("height:100px", three)); t("", T("height:100px", "<tr style=height:20px><td>x<tr><td>x<tr><td style=height:30%>x")); t("", T("", "<tr><td rowspan=3 style=height:80px>x<td>x<tr><td>x<br>x<tr><td>x")); t("", T("", "<tr><td rowspan=2 style=height:80px>x<td style=height:10px>x<tr><td>x")); t("", T("", "<tr><td rowspan=0>x<td>x<tr><td>x<tbody><tr><td>x")); t("", T("height:200px", "<tbody style=height:50px><tr><td>x<tr><td>x<tbody><tr><td>x")); t("", T("height:200px", "<tbody style=height:50%><tr><td>x<tr><td>x<tbody style=height:20%><tr><td>x"));
+t("", T("height:200px", "<thead><tr><td>x<tbody><tr><td>x<tfoot><tr><td>x")); t("", T("height:200px", "<thead><tr><td>x<tfoot><tr><td>x")); t("", T("", "<tfoot><tr><td>f<tbody><tr><td>b<thead><tr><td>h<thead><tr><td>i")); t("", T("height:100px;border-spacing:10px", "<thead><tr><td>x<tbody><tfoot><tr><td>x")); t("", T("border-spacing:10px", "<tbody style=height:30px><tbody><tr><td>x")); t("", T("border-spacing:10px;height:100px;width:100px", "<tr><tr><tr>")); t("", T("", "")); t("", T("height:60px", "<tr><td style=height:50%><p style=height:50%>x</p>")); t("", T("", "<tr style=height:60px><td><p style=height:50%>x</p>"));
+// How a cell's content stands: §3.10.4 and §3.10.6.
+t("", T("", "<tr><td style=vertical-align:top>x<td>x<td style=vertical-align:bottom>x<td>x<br>x<br>x<br>x")); t("", T("", "<tr style=vertical-align:baseline><td style=font-size:30px>x<td>x<br>x<td style=padding-top:20px>x")); t("", T("", "<tr><td style=height:50px><p style=height:100%>x</p><td style=vertical-align:bottom><p style=margin:5px>x</p>")); t("", T("width:200px;border:10px solid;padding:5px", "<tr><td style='padding:10% 5% 20% 15%'>x<td>x"));
+// Captions, and the box around: §3.11 and CSS 2 §17.4.
+t("", T("margin:3px 0 0 10px;border:2px solid", "<tr><td>xxxx", "<caption style=margin:4px>xxx xx<caption style=caption-side:bottom;padding:1px>x xxxxxx")); t("", T("margin:0 auto", "<tr><td>xxxx")); t("", "xxx" + T("float:right", "<tr><td>xxxx") + "xxx xxx xxxxxxxxx xx"); t("", "xx " + T("display:inline-table", "<tr><td>xxxx<br>x<tr><td>x") + " xx"); t("display:flex", "<p>xx</p>" + T("", "<tr><td>xxxx") + "<p>xx</p>"); t("display:grid;grid-template-columns:1fr 1fr", T("", "<tr><td>xxxx") + "<p>xx</p>");
+t("", T("direction:rtl;width:100px", "<tr><td>xx<td>x<tr><td colspan=2>x", "<col style=width:30px>")); t("display:table;width:auto", "<i style=display:table-caption;caption-side:bottom>xx xx xx xxx</i><b style=display:block;width:50px;height:20px></b>");
+// Collapsed borders: §3.7.
+const B = "border-collapse:collapse;";
+t("", T(B + "border:3px solid", "<tr><td style='border:1px solid'>x<td style='border:5px solid'>x<tr><td>x<td>x")); t("", T(B + "border:1px solid;padding:9px", "<tr><td>xx<td>x<tr><td style='border:9px solid'>x<td>x")); t("", T(B, "<tr style='border:4px solid'><td>x<td style='border:hidden 9px'>x<tr><td>x<td style='border:3px double'>x")); t("", T(B + "width:100px", "<tr><td rowspan=2 style='border:4px solid'>x<td>x<tr><td style='border:7px solid'>x"));
+// What is gone: §5.4.2.
+const N = "visibility:collapse";
+t("", T("width:200px", "<tr><td>x<td>x<tr style=" + N + "><td>x<td>x<tr><td>x")); t("", T("height:200px", "<tr><td>x<td rowspan=2>x<tr style=" + N + "><td>x<tr><td>x")); t("", T("", "<tr><td>x<tbody style=" + N + "><tr><td>x<tbody><tr><td>x")); t("", T("width:200px", "<tr><td>x<td>xx<td>xxx<tr><td colspan=2>x", "<col><col style=" + N + ">"));
+// The parts that are missing: §2.2.
+const D = (display, kids, css = "") => `<i style="display:${display};${css}">${kids}</i>`;
+t("", D("table-cell", "xx") + " " + D("table-cell", "x") + D("table-row", "xxx")); t("", D("table", "xx " + D("table-row", "x") + " x")); t("", D("table-row", D("block", "x") + D("table-cell", "xx"))); t("", "xx " + D("inline", "x" + D("table-cell", "xx") + "x") + " x"); t("", D("table", D("table-row", D("table-cell", "xx", "position:relative") + "xx"))); t("", D("table", D("table-column", "xx") + D("table-cell", "x")));
+// What stands in a part.
+t("", T("", "<tr style=position:relative><td>xx<td>xx<b style='position:absolute;right:0;bottom:0;width:5px;height:5px'></b><tr><td>x")); t("", T("position:relative;border:2px solid", "<tr><td>xx<b style='position:absolute;right:1px;top:1px;width:5px;height:5px'></b>", "<caption>x</caption>")); t("", T("", "<tr><td><b class=l style=width:20px;height:15px></b>xxx<td><p style=margin:5px>x</p>"));
+// A change of an attribute and of a border.
+{ const d = document.createElement("div"); d.className = "g"; d.innerHTML = T("", "<tr><td>x<td>xx<td>xxx<tr><td>xxxxxxx"); r.append(d); const b = d.getBoundingClientRect(), c = d.querySelectorAll("td")[3]; const say = () => print(all(d, b, []).join("; ")); say(); c.colSpan = 3; say(); d.querySelector("td").rowSpan = 2; say(); d.firstChild.style.borderCollapse = "collapse"; c.style.border = "4px solid"; say(); d.remove(); }
+</script>

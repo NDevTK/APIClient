@@ -94,6 +94,7 @@ fn slice(outer: Rect, inner: Rect, side: usize) -> Shape {
 }
 
 /// The borders of a box, from the top one on as the clock goes.
+#[derive(Default)]
 pub struct Borders([Option<Side>; 4]);
 
 impl Borders {
@@ -109,6 +110,24 @@ impl Borders {
         if sides.iter().flatten().any(|side| side.line == Line::Other) {
             gaps.insert("a `border-style` that is neither `solid` nor `double`");
         }
+        Borders(sides)
+    }
+
+    /// One side of a style and no other, so wide, as if it were the one above or the one at the left: css-tables-3 §5.3.4 has other names
+    /// for two of the lines.
+    pub fn alone(
+        style: &Style,
+        from: usize,
+        is_down: bool,
+        width: f32,
+        gaps: &mut BTreeSet<&'static str>,
+    ) -> Borders {
+        let own = side(style, SIDES[from]).map(|side| Side { width, ..side });
+        if own.is_some_and(|side| side.line == Line::Other) {
+            gaps.insert("a `border-style` that is neither `solid` nor `double`");
+        }
+        let mut sides = [None; 4];
+        sides[if is_down { 3 } else { 0 }] = own;
         Borders(sides)
     }
 
