@@ -1,0 +1,17 @@
+# Google Chrome for Testing 159.0.8154.112
+adopted, connected false, title null x, disconnected, adopted, connected false, disconnected
+theirs true undefined
+<p>a</p> p
+InvalidStateError: Failed to execute 'write' on 'Document': Custom Element constructor should not use write(). | <own-three></own-three><p>c<i>b</i></p>
+TypeError: Failed to set an indexed property [0] on 'HTMLCollection': Index property setter is not supported. | TypeError: Failed to set an indexed property [0] on 'HTMLCollection': Indexed property setter is not supported. | true false
+TypeError: Failed to set an indexed property [9] on 'HTMLCollection': Index property setter is not supported. | TypeError: Failed to set an indexed property [9] on 'HTMLCollection': Indexed property setter is not supported. | true false
+TypeError: Failed to set a named property 'foo' on 'HTMLCollection': Named property setter is not supported. | TypeError: Failed to set a named property 'foo' on 'HTMLCollection': Named property setter is not supported. | true false
+TypeError: Failed to set an indexed property [0] on 'DOMTokenList': Index property setter is not supported. | TypeError: Failed to set an indexed property [0] on 'DOMTokenList': Indexed property setter is not supported. | true false
+TypeError: Failed to set an indexed property [7] on 'DOMTokenList': Index property setter is not supported. | TypeError: Failed to set an indexed property [7] on 'DOMTokenList': Indexed property setter is not supported. | true false
+TypeError: Failed to set an indexed property [0] on 'Window': Index property setter is not supported. | TypeError: Failed to set an indexed property [0] on 'Window': Indexed property setter is not supported. | true false
+TypeError: Failed to set an indexed property [9] on 'Window': Index property setter is not supported. | TypeError: Failed to set an indexed property [9] on 'Window': Indexed property setter is not supported. | true false
+TypeError: Failed to set an indexed property [0] on 'StyleSheetList': Index property setter is not supported. | TypeError: Failed to set an indexed property [0] on 'StyleSheetList': Indexed property setter is not supported. | true false
+TypeError: Failed to set an indexed property [0] on 'HTMLCollection': Accessor properties are not allowed. TypeError: Failed to set an indexed property [0] on 'HTMLSelectElement': Accessor properties are not allowed.
+5 true
+3
+TypeError: Failed to execute 'sendBeacon' on 'Navigator': sendBeacon cannot have a ReadableStream body.

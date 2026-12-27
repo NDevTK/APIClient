@@ -1,4 +1,4 @@
-//! Encoding §6 "UTF-8 decode", with §8.1.1 UTF-8 decoder: from the bytes of a reply to the texts a parser reads.
+//! Encoding §8.1.1 UTF-8 decoder: from the bytes of a reply to the texts a parser reads.
 
 use renderer_base::Text;
 
@@ -11,15 +11,23 @@ const PIECE: usize = 16 * 1024;
 pub struct Decoder {
     kept: [u8; 3],
     count: usize,
-    /// Whether a character came: a byte order mark before the first is no part of the text.
-    has_begun: bool,
+    /// Whether nothing came yet, and a byte order mark that comes first is no part of the text.
+    seeks_mark: bool,
 }
 
 impl Decoder {
-    /// The texts of `bytes`, which follow those given before. With `last`, what is left of a character is an error.
+    /// The one of Encoding §6 "UTF-8 decode". `default` keeps a mark, as "UTF-8 decode without BOM" does.
     ///
-    /// Residual: a mark of UTF-16 names no other encoding. The decoders of the other encodings come behind one `decode` that looks at the
+    /// Residual: a mark of UTF-16 names no other encoding. The decoders of the other encodings come behind one "decode" that looks at the
     /// mark first; until then a document in UTF-16 is one of characters that are none.
+    pub fn past_mark() -> Decoder {
+        Decoder {
+            seeks_mark: true,
+            ..Decoder::default()
+        }
+    }
+
+    /// The texts of `bytes`, which follow those given before. With `last`, what is left of a character is an error.
     pub fn decode(&mut self, bytes: &[u8], last: bool) -> Vec<Text> {
         let joined;
         let bytes = if self.count == 0 {
@@ -31,14 +39,14 @@ impl Decoder {
         self.count = 0;
         let mut texts = Vec::with_capacity(bytes.len() / PIECE + 1);
         let mut at = 0;
-        if !self.has_begun {
+        if self.seeks_mark {
             const MARK: &[u8] = b"\xEF\xBB\xBF";
             if bytes.len() < MARK.len() && MARK.starts_with(bytes) && !last {
                 self.kept[..bytes.len()].copy_from_slice(bytes);
                 self.count = bytes.len();
                 return texts;
             }
-            self.has_begun = true;
+            self.seeks_mark = false;
             at = if bytes.starts_with(MARK) {
                 MARK.len()
             } else {
@@ -164,7 +172,10 @@ mod tests {
     use super::Decoder;
 
     fn whole(bytes: &[u8], cut: usize) -> String {
-        let mut decoder = Decoder::default();
+        whole_by(Decoder::default(), bytes, cut)
+    }
+
+    fn whole_by(mut decoder: Decoder, bytes: &[u8], cut: usize) -> String {
         let mut texts = decoder.decode(&bytes[..cut], false);
         texts.extend(decoder.decode(&bytes[cut..], true));
         let units: Vec<u16> = texts.iter().flat_map(|t| t.units()).collect();
@@ -182,14 +193,21 @@ mod tests {
     #[test]
     fn a_mark_before_the_text_is_no_part_of_it() {
         for cut in 0..=5 {
-            assert_eq!(whole(b"\xEF\xBB\xBF<p", cut), "<p");
+            assert_eq!(whole_by(Decoder::past_mark(), b"\xEF\xBB\xBF<p", cut), "<p");
         }
         for cut in 0..=6 {
-            assert_eq!(whole(b"\xEF\xBB\xBF\xEF\xBB\xBF", cut), "\u{FEFF}");
+            assert_eq!(
+                whole_by(Decoder::past_mark(), b"\xEF\xBB\xBF\xEF\xBB\xBF", cut),
+                "\u{FEFF}"
+            );
         }
-        assert_eq!(whole(b"a\xEF\xBB\xBF", 2), "a\u{FEFF}");
-        assert_eq!(whole(b"\xEF\xBB", 1), "\u{FFFD}");
-        assert_eq!(whole(b"\xEF\xBB<", 1), "\u{FFFD}<");
+        assert_eq!(whole(b"\xEF\xBB\xBFa", 2), "\u{FEFF}a");
+        assert_eq!(
+            whole_by(Decoder::past_mark(), b"a\xEF\xBB\xBF", 2),
+            "a\u{FEFF}"
+        );
+        assert_eq!(whole_by(Decoder::past_mark(), b"\xEF\xBB", 1), "\u{FFFD}");
+        assert_eq!(whole_by(Decoder::past_mark(), b"\xEF\xBB<", 1), "\u{FFFD}<");
     }
 
     #[test]

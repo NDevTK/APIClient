@@ -460,6 +460,68 @@ mod tests {
         );
     }
 
+    /// A request names an endpoint where its origin is known, and of its path a segment or every unknown's value.
+    #[test]
+    fn where_a_request_goes_is_determined_or_not() {
+        let of = |parts: &[&str], value: Option<&str>| {
+            let mut a = record(A, parts);
+            if parts[0] == "https://" {
+                a.resolved = None;
+            }
+            for span in a.address.iter_mut().filter(|of| of.unknown.is_some()) {
+                span.text = value.map(str::to_owned);
+            }
+            let [endpoint] = &groups::endpoints(&a)[..] else {
+                panic!("it states no operation")
+            };
+            (endpoint.to_string(), groups::is_determined(&a))
+        };
+        let cases: [(&[&str], Option<&str>, &str, bool); 8] = [
+            (&["https://a.test/"], None, "https://a.test/", true),
+            (
+                &["https://a.test/u/", "{r.id}"],
+                None,
+                "https://a.test/u/{}",
+                true,
+            ),
+            (
+                &["https://a.test/", "{r.id}"],
+                None,
+                "https://a.test/{}",
+                false,
+            ),
+            (
+                &["https://a.test/", "{r.id}"],
+                Some("7"),
+                "https://a.test/{}",
+                true,
+            ),
+            (
+                &["https://a.test/", "{r.id}", "/", "{r.n}", ".js"],
+                None,
+                "https://a.test/{}/{}.js",
+                false,
+            ),
+            (
+                &["https://a.test/u", "{r.q}"],
+                Some("?q=1"),
+                "https://a.test/u",
+                true,
+            ),
+            (&["{r.at}", "/u"], None, "{r.at}/u", false),
+            (
+                &["https://", "{r.at}", "/u"],
+                None,
+                "https://{r.at}/u",
+                false,
+            ),
+        ];
+        for (parts, value, endpoint, is_determined) in cases {
+            let is = of(parts, value);
+            assert_eq!(is, (format!("GET {endpoint}"), is_determined), "{parts:?}");
+        }
+    }
+
     /// Two addresses no run determined are one endpoint where they come from one place, and two where they do not.
     #[test]
     fn an_unknown_address_is_its_source_s() {

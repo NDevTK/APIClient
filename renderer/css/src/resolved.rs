@@ -1,7 +1,6 @@
 //! cssom-1 §9 Resolved Values: what `getComputedStyle` says of a style, and of the box that layout gave the element.
 
 use crate::cascade::{is_logical, logical};
-use crate::compute::{Computing, Context, Environment};
 use crate::grammar::Grammar;
 use crate::keywords::{Keyword, kw};
 use crate::numeric::Unit;
@@ -415,23 +414,6 @@ impl Resolved<'_> {
             return value.clone();
         }
         let color = self.style.named("color");
-        // A mix that waited for it is known now.
-        let environment = Environment::default();
-        let context = Context {
-            dark: crate::styles::is_dark(self.style.named("color-scheme")),
-            ..Context::outside(&environment)
-        };
-        let mut computing = Computing {
-            context: &context,
-            from: value.values(),
-            to: Values::default(),
-            current: Some(color),
-            is_invalid: false,
-            base: None,
-        };
-        let items = computing.of_a_type(value.items());
-        let mut values = computing.to;
-        values.items = items;
-        Computed::of(values)
+        value.with_current(color)
     }
 }

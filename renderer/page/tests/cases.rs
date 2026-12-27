@@ -18,8 +18,8 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Destination, ImageFile, Images, Key, Keys, Leaves, Pages, Played,
-    Pointer, Reply, Rest, Sent, Use, Visit, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, Heard, ImageFile, Images, Key, Keys,
+    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Window,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -283,6 +283,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     Parser::feed(&mut world.mem, parser, markup);
     Parser::close(&mut world.mem, parser);
     let mut open: Vec<(f64, Asked, Sent)> = Vec::new();
+    let mut sockets = Sockets::default();
     loop {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
@@ -304,6 +305,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             }
             Rest::Ask(asked) => {
                 let sent = pages.sent(&world, asked);
+                if let Some((id, Says::Drops)) = sent.says {
+                    open.retain(|open| open.1.id != id);
+                }
+                if matches!(sent.destination, Destination::Socket | Destination::Events) {
+                    sockets.asks(asked.id, &sent);
+                    continue;
+                }
                 let query = sent.address.split(['?', '#']).nth(1).unwrap_or("");
                 let digits = query.split('&').next().expect("a first part");
                 let delay: f64 = digits.parse().unwrap_or(0.0);
@@ -319,9 +327,21 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Waits { requests, time } => {
                 // An image that asked anew does not wait for what it asked before.
                 assert!(
-                    requests as usize <= open.len(),
+                    requests as usize <= open.len() + sockets.open.len(),
                     "requests nobody was told of"
                 );
+                if !sockets.comes.is_empty() {
+                    let (id, comes) = sockets.comes.remove(0);
+                    if comes.is_last() {
+                        sockets.open.retain(|open| *open != id);
+                    }
+                    pages.hears(&mut world, id, &comes);
+                    continue;
+                }
+                if open.is_empty() && time.is_none() {
+                    // Nothing comes over a socket that is open.
+                    return pages.interpreter.printed;
+                }
                 open.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let first = open.first().map(|first| first.0);
                 let passes = match (first, time) {
@@ -412,6 +432,122 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     }
 }
 
+/// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
+#[derive(Default)]
+struct Sockets {
+    open: Vec<u32>,
+    comes: Vec<(u32, Comes)>,
+}
+
+impl Sockets {
+    fn asks(&mut self, id: u32, sent: &Sent) {
+        let Some((socket, says)) = sent.says else {
+            self.open.push(id);
+            if sent.destination == Destination::Events {
+                return self.streams(id, sent);
+            }
+            let protocol = sent.headers.first();
+            let protocol = protocol.map_or("", |of| of.1.split(", ").last().expect("a last one"));
+            let heard = match sent.address.ends_with("?refuse") {
+                true => Heard::Failed,
+                false => Heard::Open {
+                    protocol: protocol.to_owned(),
+                    extensions: String::new(),
+                },
+            };
+            return self.comes(id, heard);
+        };
+        let bytes = sent.body.clone().unwrap_or_default();
+        let text = || String::from_utf8(bytes.clone()).expect("a text");
+        let closed = |is_clean, code, reason: &str| Heard::Closed {
+            is_clean,
+            code,
+            reason: reason.to_owned(),
+        };
+        match says {
+            Says::Drops => {
+                self.open.retain(|open| *open != socket);
+                self.comes.retain(|comes| comes.0 != socket);
+            }
+            Says::Closes(code) => {
+                self.comes(socket, closed(true, code.unwrap_or(1005), &text()));
+            }
+            Says::Bytes => {
+                self.comes(socket, Heard::Left(bytes.len() as u32));
+                self.comes(socket, Heard::Bytes(bytes));
+            }
+            Says::Text => {
+                self.comes(socket, Heard::Left(bytes.len() as u32));
+                let text = text();
+                let (does, given) = text.split_once(' ').unwrap_or((&text, ""));
+                match does {
+                    "bytes" => {
+                        let count: u8 = given.parse().expect("a count");
+                        self.comes(socket, Heard::Bytes((0..count).collect()));
+                    }
+                    "close" => {
+                        let (code, reason) = given.split_once(' ').unwrap_or((given, ""));
+                        let code = match code.parse().expect("a code") {
+                            0 => 1005,
+                            code => code,
+                        };
+                        self.comes(socket, Heard::Closing);
+                        self.comes(socket, closed(true, code, reason));
+                    }
+                    "drop" => self.comes(socket, closed(false, 1006, "")),
+                    _ => self.comes(socket, Heard::Text(text)),
+                }
+            }
+        }
+    }
+
+    fn comes(&mut self, id: u32, heard: Heard) {
+        self.comes.push((id, Comes::Socket(heard)));
+    }
+
+    fn streams(&mut self, id: u32, sent: &Sent) {
+        assert_eq!((sent.cache, sent.mode), ("no-store", "cors"));
+        let query = sent.address.split_once("/events?");
+        let Some((_, query)) = query else {
+            let head = Reply {
+                url: sent.address.clone(),
+                status: 404,
+                ..Reply::default()
+            };
+            let all = [Comes::Head(head), Comes::Ends(Ends::Whole)];
+            return self.comes.extend(all.map(|comes| (id, comes)));
+        };
+        let query = query.split('#').next().expect("a first part");
+        let given = |name: &str| query.split('&').find_map(|of| of.strip_prefix(name));
+        let decoded = |of: &str| url::percent::decode(of.as_bytes(), false);
+        let kind = given("type=").map_or("text/event-stream".to_owned(), |kind| {
+            String::from_utf8(decoded(kind)).expect("a type")
+        });
+        let status = given("status=").map_or(200, |of| of.parse().expect("a status"));
+        let head = Reply {
+            status,
+            ..good(sent.address.clone(), &kind, Vec::new())
+        };
+        self.comes.push((id, Comes::Head(head)));
+        let last = sent.headers.first();
+        let last = last.map_or("none", |(name, value)| {
+            assert_eq!(name, "Last-Event-ID");
+            value
+        });
+        let last: Vec<u8> = last.chars().map(|unit| unit as u8).collect();
+        for part in given("parts=").expect("the pieces").split('|') {
+            let mut bytes = decoded(part);
+            if let Some(at) = bytes.windows(5).position(|of| of == b"$last") {
+                bytes.splice(at..at + 5, last.iter().copied());
+            }
+            self.comes.push((id, Comes::Bytes(bytes)));
+        }
+        if given("stays").is_none() {
+            self.comes.push((id, Comes::Ends(Ends::Whole)));
+        }
+    }
+}
+
 fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
@@ -440,6 +576,16 @@ fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
 #[test]
 fn the_keys_do_to_a_page_what_they_do_in_chrome() {
     check("keys");
+}
+
+#[test]
+fn an_event_stream_is_read_as_in_chrome() {
+    check("event_source");
+}
+
+#[test]
+fn a_socket_is_spoken_on_as_in_chrome() {
+    check("socket");
 }
 
 #[test]
@@ -829,6 +975,11 @@ fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
 }
 
 #[test]
+fn windows_share_an_agent_as_in_chrome() {
+    check("windows-share");
+}
+
+#[test]
 fn a_beacon_is_sent_as_in_chrome() {
     check("beacon");
 }
@@ -939,6 +1090,16 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 #[test]
 fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
     check("clip-paths");
+}
+
+#[test]
+fn spaces_hang_behind_lines_as_in_chrome() {
+    check("hanging");
+}
+
+#[test]
+fn texts_that_go_both_ways_stand_as_in_chrome() {
+    check("bidi");
 }
 
 #[test]
@@ -1076,4 +1237,14 @@ fn a_canvas_has_the_state_that_it_has_in_chrome() {
 #[test]
 fn matrices_are_those_of_chrome() {
     check("matrix");
+}
+
+#[test]
+fn what_takes_no_part_in_a_table_is_a_box_as_in_chrome() {
+    check("odd-boxes");
+}
+
+#[test]
+fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
+    check("odd-values");
 }

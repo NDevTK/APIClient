@@ -16,7 +16,7 @@ use raster::image::Pixels;
 use renderer_base::Text;
 use renderer_base::hash::Seeded;
 use renderer_css::easing::Curve;
-use renderer_dom::custom::Registry;
+use renderer_dom::custom::Agent;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -308,6 +308,10 @@ pub struct Web {
     pub keep: Machine,
     pub reset: Machine,
     pub exchange: Machine,
+    /// `web_socket::told`.
+    pub socket: Machine,
+    /// `event_source::told`.
+    pub events: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
     pub parse_xml: Machine,
@@ -707,7 +711,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
     let queue = (bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get)
         .then(|| custom_elements::active(call.interpreter, call.mem))
         .flatten()
-        .map(|registry| (registry, Registry::push(call.mem, registry)));
+        .map(|agent| (agent, Agent::push(call.mem, agent)));
     let gives = match bound.does {
         Does::Built(Act::Now(run)) => run(&mut call),
         Does::Built(Act::Steps(..)) => unreachable!("a machine has a number"),
@@ -747,7 +751,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
     };
     let gives = match queue {
-        Some((registry, from)) => custom_elements::behind(&mut call, registry, from, gives),
+        Some((agent, from)) => custom_elements::behind(&mut call, agent, from, gives),
         None => gives,
     };
     let gives = if bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get {
@@ -915,6 +919,8 @@ pub fn tables() -> Tables {
     let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
     let activate = machine(&mut tables, "activate", 2, crate::activation::activate);
     let exchange = machine(&mut tables, "exchange", 1, crate::exchange::proceed);
+    let socket = machine(&mut tables, "socket", 2, crate::web_socket::told);
+    let events = machine(&mut tables, "events", 2, crate::event_source::told);
     let extract = machine(&mut tables, "extract", 1, crate::body::extract);
     let parse_document = machine(
         &mut tables,
@@ -1133,6 +1139,7 @@ pub fn tables() -> Tables {
         reads: named::reads,
         writes: named::writes,
         calls: collection::calls,
+        keeps: named::keeps,
         deletes: named::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.
@@ -1273,6 +1280,8 @@ pub fn tables() -> Tables {
         keep,
         reset,
         exchange,
+        socket,
+        events,
         extract,
         parse_document,
         parse_xml,

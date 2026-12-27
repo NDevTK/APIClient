@@ -142,6 +142,7 @@ const INTERFACES = `
   Element
   ErrorEvent
   Event
+  EventSource
   EventTarget
   External
   File
@@ -299,6 +300,7 @@ const INTERFACES = `
   ValidityState
   VisualViewport
   WaveShaperNode
+  WebSocket
   WheelEvent
   Window
   WritableStream

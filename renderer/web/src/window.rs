@@ -19,6 +19,7 @@ use crate::storage::Area;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visit::{Browser, Window as Sizes};
+use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::observe::Watch;
 use renderer_dom::raised;
@@ -100,6 +101,8 @@ record! {
         /// Of each `storage::Kind`.
         pub areas: [Ref<Area>; 2],
         pub cookies: Ref<Cookies>,
+        /// See `custom_elements`.
+        pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
         pub blobs: Ref<Map>,
         /// HTML §4.8.4.3.3 "list of available images": see `image::listed`.
@@ -358,6 +361,8 @@ pub fn open(
     let (frame, _) = mem.make::<Frame>(0);
     let (site, new) = mem.make::<Site>(0);
     new.top = frame;
+    let agent = custom_elements::agent(interpreter, mem);
+    mem.edit(site).agent = agent;
     mem.edit(frame).realm = interpreter.realm;
     let window = make(interpreter, mem, document, held, (tasks, past, site));
     mem.edit(window).frame = frame;
@@ -443,7 +448,8 @@ pub fn begin_again(
     let held = placed(interpreter, mem, above, name, address);
     let kept = held.get(mem, 1).expect("a text for each source");
     let past = history::new(mem, kept);
-    shows(interpreter, mem, document, kept);
+    let agent = mem.get(mem.get(window).site).agent;
+    shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
@@ -517,7 +523,8 @@ fn make(
     (tasks, past, site): (Ref<Loop>, Ref<Past>, Ref<Site>),
 ) -> Ref<Window> {
     let address = held.get(mem, 1).expect("a text for each source");
-    shows(interpreter, mem, document, address);
+    let agent = mem.get(site).agent;
+    shows(interpreter, mem, document, address, agent);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let (state, new) = mem.make::<Window>(0);
     (new.tasks, new.past, new.site) = (tasks, past, site);
@@ -539,9 +546,15 @@ fn make(
 }
 
 /// The document gets what the interpreter's realm has for the one that its window shows.
-fn shows(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>, address: Value) {
+fn shows(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    address: Value,
+    agent: Ref<Agent>,
+) {
     node::set_address(mem, document, address);
-    custom_elements::begin(interpreter, mem, document);
+    custom_elements::begin(mem, document, agent);
     let names = platform::names_of_window(interpreter, mem, document);
     let prototype = Realm::home(mem, interpreter.realm, prototype_home(Home::Window));
     mem.edit(prototype).prototype = names;
@@ -788,6 +801,11 @@ pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
 
 pub fn origin_of(mem: &Mem, window: Ref<Window>) -> Value {
     held_by(mem, principal(mem, window), "location.origin")
+}
+
+/// Whether the page's origin is one of `https:`: Mixed Content §4.3 "Does settings prohibit mixed security contexts?".
+pub fn is_of_https(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    principal_part(interpreter, mem, "location.protocol") == "https:"
 }
 
 /// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes.

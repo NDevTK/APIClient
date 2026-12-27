@@ -8,7 +8,7 @@ use apiclient_messages::visit::{
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
     Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
-    Keys, Left, Noted, Pointer, Sent, Typed, Visit, Window,
+    Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -166,6 +166,13 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
+    /// With the request of this number, at this moment: a socket, or one that it gives up.
+    Says {
+        at: f64,
+        number: u32,
+        says: Says,
+        bytes: Vec<u8>,
+    },
 }
 
 /// What the page did at this moment.
@@ -182,6 +189,18 @@ pub fn did((at, did): (f64, Done)) -> Told {
                 _ => 0,
             };
             (document, left(of))
+        }
+        Done::Says {
+            number,
+            says,
+            bytes,
+        } => {
+            return Told::Says {
+                at,
+                number,
+                says,
+                bytes,
+            };
         }
     };
     let at = at as u32;

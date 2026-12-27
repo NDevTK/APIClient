@@ -27,8 +27,9 @@ pub(crate) struct Pictures {
     next: Option<Moment>,
     /// What the last one shows.
     seen: Option<Shows>,
-    /// Whether it needs a font that comes.
+    /// Whether it needs a font that comes, and whether one came since it was begun.
     waits: bool,
+    heard: bool,
     /// The work of the visit's path as it was seen last, and that of the pictures since.
     last: u64,
     spent: u64,
@@ -50,6 +51,7 @@ impl Explorer<'_> {
             next: None,
             seen: None,
             waits: false,
+            heard: false,
             last: 0,
             spent: 0,
         });
@@ -96,7 +98,7 @@ impl Explorer<'_> {
 
     pub(crate) fn picture_hears(&mut self) {
         if let Some(pictures) = &mut self.pictures {
-            pictures.waits = false;
+            (pictures.waits, pictures.heard) = (false, true);
         }
     }
 
@@ -121,7 +123,10 @@ impl Explorer<'_> {
                 Some((at, picture))
             }
             step => {
-                pictures.waits = step.is_ready();
+                // It rested since it saw what it needs, which may have come by now.
+                let heard = std::mem::take(&mut pictures.heard);
+                pictures.waits = step.is_ready() && !heard;
+                pictures.heard = heard && !step.is_ready();
                 // Where it waits a later page can as well be the one that is painted.
                 let moment = match pictures.next.take_if(|_| step.is_ready()) {
                     Some(next) => next,

@@ -18,7 +18,7 @@ use crate::script::{self, Prepared};
 use crate::sheets;
 use crate::stylesheet;
 use crate::window;
-use renderer_dom::custom::{self, Registry, Walk};
+use renderer_dom::custom::{self, Agent, Walk};
 use renderer_dom::focus as kept;
 pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
@@ -407,6 +407,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             } else if is(Mode::Move) {
                 let store = s.interpreter.store;
                 shadow::child_changes(store, s.mem, next);
+                stylesheet::child_changes(store, s.mem, next);
                 shadow::leaves(store, s.mem, next);
                 node::remove(s.mem, next);
             } else if !s.mem.get(next).parent().is_none() {
@@ -426,16 +427,17 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
             shadow::child_changes(s.interpreter.store, s.mem, next);
+            stylesheet::child_changes(s.interpreter.store, s.mem, next);
             shadow::enters(s.interpreter.store, s.mem, next);
             if s.at(CONNECTED) == Value::TRUE
-                && let Some(registry) = custom::of(s.mem, next)
+                && let Some(agent) = custom::of(s.mem, next)
             {
                 let walk = if is(Mode::Move) {
                     Walk::Moved
                 } else {
                     Walk::Entered
                 };
-                Registry::walk(s.mem, registry, next, walk, [Value::HOLE; 2]);
+                Agent::walk(s.mem, agent, next, walk, [Value::HOLE; 2]);
             }
             control::inserted(s.interpreter.store, s.mem, next);
             details::inserted(s.interpreter, s.mem, next);
@@ -563,10 +565,10 @@ pub fn adopt(
     document: Ref<Node>,
 ) -> Option<Ref<Node>> {
     if at == root
-        && let Some(registry) = custom::of(s.mem, root)
+        && let Some(agent) = custom::of(s.mem, root)
     {
         let documents = [s.mem.get(root).owner(), document].map(Value::object);
-        Registry::walk(s.mem, registry, root, Walk::Adopted, documents);
+        Agent::walk(s.mem, agent, root, Walk::Adopted, documents);
     }
     for _ in 0..PIECE {
         let node = s.mem.get(at);
@@ -637,8 +639,8 @@ pub fn remove(store: &Store, mem: &mut Mem, r: Ref<Node>) {
 
 /// Whether something of a subtree that went or came is still to be looked at.
 fn has_walks(mem: &Mem, r: Ref<Node>) -> bool {
-    let registry = node::customs(mem, mem.get(r).owner()).some();
-    registry.is_some_and(|of| mem.get(of).has_walks())
+    let agent = custom::agent(mem, mem.get(r).owner());
+    agent.is_some_and(|of| mem.get(of).has_walks())
 }
 
 /// Notes that a node is to leave its parent, for the custom elements and the slots in it, and for the slot that shows it.
@@ -646,16 +648,17 @@ pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     animation::css::left(store, mem, r);
     raised::leaves(mem, r);
     shadow::child_changes(store, mem, r);
+    stylesheet::child_changes(store, mem, r);
     shadow::leaves(store, mem, r);
-    if let Some(registry) = custom::of(mem, r)
+    if let Some(agent) = custom::of(mem, r)
         && is_connected(mem, r)
     {
-        Registry::walk(mem, registry, r, Walk::Left, [Value::HOLE; 2]);
+        Agent::walk(mem, agent, r, Walk::Left, [Value::HOLE; 2]);
     }
 }
 
 /// The fifth operand of `insert` for the member whose machine runs.
-fn does(s: &Step<'_, '_>, mode: Mode) -> Value {
+pub fn does(s: &Step<'_, '_>, mode: Mode) -> Value {
     let store = s.interpreter.store;
     Value::int(web(store).context_of(store, s.mem, s.object(A)) << 4 | mode as i32)
 }

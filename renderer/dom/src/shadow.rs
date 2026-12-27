@@ -5,7 +5,7 @@
 //! notes the change (`Changes`) for who keeps something derived of it.
 
 use crate::attributes;
-use crate::custom::{Registry, Walk};
+use crate::custom::{self, Agent, Walk};
 use crate::name::QName;
 use crate::node::{self, Changes, Kind, Node, Tree};
 use crate::observe;
@@ -228,8 +228,7 @@ pub fn assigned_slot(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>
         return Some(folded_slot(mem, root, r));
     }
     if has(mem, root, flag::MANUAL) {
-        let registry = node::customs(mem, of.owner()).some()?;
-        let slot = Registry::manual(mem, registry, r)?;
+        let slot = Agent::manual(mem, custom::agent(mem, of.owner())?, r)?;
         return (root_of(mem, slot) == root).then_some(slot);
     }
     first_slot(store, mem, root, named(store, mem, r, Name::SLOT)).map(|found| found.0)
@@ -359,22 +358,22 @@ pub fn flat_children<'a>(
 /// §4.2.2.5 "signal a slot change", which its boxes and styles hear of too.
 fn signal(mem: &mut Mem, slot: Ref<Node>) {
     Changes::note(mem, slot);
-    let Some(registry) = node::customs(mem, mem.get(slot).owner()).some() else {
+    let Some(agent) = custom::agent(mem, mem.get(slot).owner()) else {
         return;
     };
     let of = node::slot_mut(mem, slot);
     if of.is_signaled == 0 {
         of.is_signaled = 1;
-        Registry::signal(mem, registry, slot);
+        Agent::signal(mem, agent, slot);
         if !observe::asks_microtask(mem, slot) {
-            Registry::asks_microtask(mem, registry);
+            Agent::asks_microtask(mem, agent);
         }
     }
 }
 
 /// The slots that were signaled, in the order they were, which are no longer.
-pub fn take_signaled(mem: &mut Mem, registry: Ref<Registry>) -> List<Value> {
-    let all = Registry::take_signals(mem, registry);
+pub fn take_signaled(mem: &mut Mem, agent: Ref<Agent>) -> List<Value> {
+    let all = Agent::take_signals(mem, agent);
     for i in 0..all.len() {
         let slot = node::of_value(all.get(mem, i).expect("inside the list"));
         node::slot_mut(mem, slot).is_signaled = 0;
@@ -449,9 +448,9 @@ pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
 fn walk(store: &Store, mem: &mut Mem, r: Ref<Node>, root: Ref<Node>, walk: Walk) {
     let node = mem.get(r);
     if node.has_children() && !node.first().is_none() {
-        let registry = node::customs(mem, node.owner()).some();
-        let registry = registry.expect("a document with shadow roots has the window's registry");
-        Registry::walk(mem, registry, r, walk, [Value::object(root), Value::HOLE]);
+        let agent = custom::agent(mem, node.owner());
+        let agent = agent.expect("a document with shadow roots is of an agent");
+        Agent::walk(mem, agent, r, walk, [Value::object(root), Value::HOLE]);
     } else if is_slot(node) {
         slot_moves(store, mem, r, root, walk == Walk::SlotsEntered);
     }
@@ -593,15 +592,14 @@ pub fn renamed(
 
 /// HTML §4.12.4 assign ( ...nodes ).
 pub fn assign(store: &Store, mem: &mut Mem, slot: Ref<Node>, given: &[Ref<Node>]) {
-    let registry = node::customs(mem, mem.get(slot).owner()).some();
-    let Some(registry) = registry else {
+    let Some(agent) = custom::agent(mem, mem.get(slot).owner()) else {
         return;
     };
     let before = assigned(store, mem, slot);
     let old = std::mem::take(&mut node::slot_mut(mem, slot).manual);
     for i in 0..old.len() {
         let r = node::of_value(old.get(mem, i).expect("inside the list"));
-        Registry::set_manual(mem, registry, r, None);
+        Agent::set_manual(mem, agent, r, None);
     }
     let mut changed = Vec::new();
     let mut manual: Vec<Value> = Vec::new();
@@ -609,7 +607,7 @@ pub fn assign(store: &Store, mem: &mut Mem, slot: Ref<Node>, given: &[Ref<Node>]
         if manual.contains(&Value::object(*r)) {
             continue;
         }
-        if let Some(other) = Registry::manual(mem, registry, *r) {
+        if let Some(other) = Agent::manual(mem, agent, *r) {
             if assigned_slot(store, mem, *r) == Some(other) && !changed.contains(&other) {
                 changed.push(other);
             }
@@ -619,7 +617,7 @@ pub fn assign(store: &Store, mem: &mut Mem, slot: Ref<Node>, given: &[Ref<Node>]
             let left = List::default().extend(mem, left);
             node::slot_mut(mem, other).manual = left;
         }
-        Registry::set_manual(mem, registry, *r, Some(slot));
+        Agent::set_manual(mem, agent, *r, Some(slot));
         manual.push(Value::object(*r));
     }
     let manual = List::default().extend(mem, manual);
