@@ -5,7 +5,7 @@
 //! put into them. The next diff builds: a machine that holds the element's cascade. Absence shows as: a step that takes far longer than
 //! its work where a rule sets ten thousand custom properties.
 
-use crate::cascade::{self, Cascade, Declared, Winner, is_logical, logical};
+use crate::cascade::{self, Cascade, Declared, Origin, Winner, is_logical, logical};
 use crate::compute::{Computing, Context, Environment, NORMAL_LINE};
 use crate::containers::Size;
 use crate::declaration::{DeclarationReader, Initials, Set};
@@ -127,6 +127,8 @@ pub struct On<'a> {
     /// The sizes of the containers around it.
     pub containers: &'a dyn Fn() -> Size,
     pub kind: Kind,
+    /// What transitions declare are the values that the element had, which stay as they are.
+    pub is_past: bool,
 }
 
 /// An element that is there: its style, that of the root of its tree and the sizes of the containers around it.
@@ -347,7 +349,17 @@ impl Styles {
         for (longhand, one) in &given {
             making.set(*longhand, one);
         }
+        let is_past = |at: u16| {
+            let winner = cascade.winner(at);
+            winner.is_some_and(|won| all[usize::from(won.of)].origin == Origin::Transition)
+        };
+        let past = given.iter().map(|(longhand, _)| *longhand);
+        let past = past.filter(|at| on.is_past && is_past(*at));
+        let past: Vec<(u16, Computed)> = past.map(|at| (at, making.get(at).clone())).collect();
         making.adjust(around.is_none(), on.kind);
+        for (longhand, value) in past {
+            making.put(longhand, value);
+        }
         style.blockifies = making.blockifies;
         style.was_inline = making.was_inline;
         for (row, made) in making.rows.into_iter().enumerate() {

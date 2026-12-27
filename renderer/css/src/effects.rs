@@ -8,7 +8,7 @@ use crate::block::{Block, Declaration, Of};
 use crate::cascade::Origin;
 use crate::interpolate;
 use crate::properties::longhand;
-use crate::resolver::{Maker, Subject};
+use crate::resolver::{How, Maker, Subject};
 use crate::style::{Computed, Style};
 use crate::value::Item;
 use renderer_base::Text;
@@ -78,7 +78,7 @@ impl Maker {
             let ends = [&layer.from, &layer.to].map(|text| {
                 let block = self.over_all(subject.of.store, text.as_ref()?);
                 Some(
-                    self.made_over(subject, &[(block, Origin::Transition)], true)
+                    self.made_over(subject, &[(block, Origin::Transition)], How::Kept)
                         .0,
                 )
             });
@@ -144,6 +144,6 @@ impl Maker {
             (animations, Origin::Animation),
             (transitions, Origin::Transition),
         ];
-        self.made_over(subject, &over, false).0
+        self.made_over(subject, &over, How::Once).0
     }
 }
