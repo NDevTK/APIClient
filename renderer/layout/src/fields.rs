@@ -79,6 +79,8 @@ pub struct Look {
     /// Neither on nor off.
     pub is_mixed: bool,
     pub is_disabled: bool,
+    /// Its picker is open.
+    pub is_open: bool,
     /// How far a range or a progress is, of 1, or none for one that does not say it.
     pub share: Option<f32>,
 }

@@ -250,7 +250,15 @@ impl<'a, 's, 'm> Written<'a, 's, 'm> {
     }
 
     fn styles(&mut self, r: Ref<Node>) -> [String; 9] {
-        STYLES.map(|name| self.style(r, name))
+        STYLES.map(|name| match name {
+            // Font::ComputedPixelSize.
+            "font-size" => {
+                let size = self.style(r, name);
+                let size = size.trim_end_matches("px").parse::<f64>().unwrap_or(0.0);
+                format!("{}px", (size + 0.5).floor())
+            }
+            _ => self.style(r, name),
+        })
     }
 
     /// InternalPopupMenu::AddElementStyle.
@@ -652,7 +660,15 @@ fn ends_by(s: &mut Step<'_, '_>, key: &str, is_alt: bool) -> bool {
 fn goes_to(s: &mut Step<'_, '_>, list: Ref<Node>) {
     let at = chosen(states_of(s.interpreter, s.mem), list);
     if let Some((picker, at)) = open(s.interpreter, s.mem).zip(at) {
+        let store = s.interpreter.store;
+        let of = s.mem.get(picker).of;
         s.mem.edit(picker).goes_to = Value::number(at.into());
+        // MenuListSelectType::DidSetSuggestedOption.
+        let states = States { store, mem: s.mem };
+        let item = items(states, of).get(at as usize).copied();
+        let place = states.options(of).iter().position(|r| Some(*r) == item);
+        node::control_mut(s.mem, of).start = place.map_or(0, |at| at as u32 + 1);
+        Changes::note(s.mem, of);
     }
 }
 
@@ -672,7 +688,9 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
     mem.edit(site).picker = Ref::NONE;
     frames::is_gone(interpreter, mem, frame);
 
-    node::control_mut(mem, of).set(flag::OPEN, false);
+    let held = node::control_mut(mem, of);
+    held.set(flag::OPEN, false);
+    held.start = 0;
     Changes::note(mem, of);
     let at = match end {
         End::Left => goes_to,

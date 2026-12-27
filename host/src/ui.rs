@@ -10,7 +10,7 @@ use std::time::Instant;
 use apiclient_messages::visit;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Part, Shell};
+use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Part, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::embeds::TabView;
@@ -558,6 +558,7 @@ impl Ui {
             Input::Key(_) => None,
             Input::Left => {
                 self.leaves_picker();
+                self.page_has_pointer();
                 None
             }
             Input::PointerMoved { x, y, modifiers } => {
@@ -595,6 +596,7 @@ impl Ui {
             Input::Wheel { delta, modifiers } => {
                 if !is_over {
                     self.leaves_picker();
+                    self.page_has_pointer();
                     return true;
                 }
                 if let Some(picker) = self.picker() {
@@ -619,6 +621,17 @@ impl Ui {
         is_taken
     }
 
+    /// The page has the pointer again, which moved over it meanwhile.
+    fn page_has_pointer(&mut self) {
+        let mut hand = std::mem::take(&mut self.hand);
+        let area = |at| Some(self.over(at));
+        let acts = hand.moved(self.pointer, Modifiers::default(), self.scale, area);
+        self.hand = hand;
+        for (area, act) in acts {
+            self.tell(area, &act);
+        }
+    }
+
     /// The person is done with it: they pressed something else, or the window is another.
     fn leaves_picker(&mut self) {
         if let Some(picker) = self.page().and_then(|page| page.picker.take()) {
@@ -633,6 +646,7 @@ impl Ui {
         self.is_other = true;
         let of = offer.as_ref().map(|offer| (offer.of.0, offer.number));
         let front = self.front;
+        let had_one = self.has_picker();
         // One that is asked for meanwhile a confirmation is shown would be over that.
         let offer = offer
             .filter(|_| self.confirming.is_none() && self.shows_page())
@@ -647,6 +661,8 @@ impl Ui {
                 None => Picked::Left(page, number),
             };
             self.act(PersonAct::Picker(act));
+        } else if had_one {
+            self.page_has_pointer();
         }
     }
 }

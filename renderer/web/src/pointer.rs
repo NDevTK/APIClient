@@ -525,9 +525,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 s.set(LOOKS, above.map_or(Value::HOLE, Value::object));
                 return s.to(TAKES);
             }
-            // A field that takes text shows that it has the focus however it came to it.
             let states = States { store, mem: s.mem };
-            let is_seen = focus::takes_text(states, node::of_value(found));
+            let is_seen = focus::is_always_seen(states, node::of_value(found));
             let flags = if is_seen { 0 } else { focus::UNSEEN };
             kept::set_pointed(s.mem, document, true);
             let then = match act.act {

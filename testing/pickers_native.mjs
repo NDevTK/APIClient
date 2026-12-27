@@ -15,7 +15,7 @@ import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
 const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>]');
-const SIZE = [800, 520];
+const SIZE = [800, 620];
 const KEYS = { ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84 };
 const TEXTS = { Enter: '\r', Space: ' ', t: 't' };
 
