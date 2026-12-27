@@ -19,6 +19,7 @@ mod line;
 mod marks;
 mod outline;
 mod paint;
+mod reach;
 mod server;
 mod shadow;
 mod style;

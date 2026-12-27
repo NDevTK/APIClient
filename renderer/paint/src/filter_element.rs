@@ -358,12 +358,8 @@ pub fn steps(
     };
     let say = |name: &str| tree.attribute(filter, name);
     let is_own = say("filterUnits").as_deref() != Some("userSpaceOnUse");
-    // The coordinates of a box begin at its corner.
     let own = (of.bounds)();
-    let (left, top) = match of.is_drawn {
-        true => (0.0, 0.0),
-        false => (own.left, own.top),
-    };
+    let [left, top] = of.corner;
     let bounds = Rect::new(
         own.left - left,
         own.top - top,
