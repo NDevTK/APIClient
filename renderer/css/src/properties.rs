@@ -1214,8 +1214,60 @@ impl Property {
     }
 }
 
+/// Up to eight bytes of a name from a place on, as a number.
+#[inline(always)]
+const fn word(name: &[u8], from: usize) -> u64 {
+    let (mut word, mut at) = (0, 0);
+    while at < 8 && from + at < name.len() {
+        word |= (name[from + at] as u64) << (8 * at);
+        at += 1;
+    }
+    word
+}
+
+const PLACES: usize = 4096;
+
+/// Where a name is looked for first in `PLACES_OF`. The name is a constant where this is asked, and so is this then.
+#[inline(always)]
+const fn first_place(name: &[u8]) -> usize {
+    const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+    let long = name.len();
+    let end = long.saturating_sub(8);
+    let middle = word(name, long / 2);
+    let mixed = word(name, 0).wrapping_mul(MIX) ^ word(name, end).rotate_left(29);
+    let mixed = (mixed ^ middle.wrapping_mul(MIX) ^ long as u64).wrapping_mul(MIX);
+    (mixed >> 52) as usize
+}
+
+/// The place of each longhand, and one more, from the place on that its name gives: styles are asked for them more than for anything else.
+static PLACES_OF: [u16; PLACES] = {
+    let mut all = [0; PLACES];
+    let mut at = 0;
+    while at < LONGHANDS.len() {
+        let mut place = first_place(LONGHANDS[at].name.as_bytes());
+        while all[place] != 0 {
+            place = (place + 1) % PLACES;
+        }
+        all[place] = at as u16 + 1;
+        at += 1;
+    }
+    all
+};
+
 /// The place of a longhand that the tables name.
+#[inline(always)]
 pub fn longhand(name: &str) -> u16 {
-    let place = LONGHANDS.binary_search_by_key(&name, |p| p.name);
-    place.unwrap_or_else(|_| panic!("{name} is no longhand")) as u16
+    place_of(name, first_place(name.as_bytes()))
+}
+
+fn place_of(name: &str, first: usize) -> u16 {
+    for place in (first..PLACES).chain(0..first) {
+        let Some(at) = PLACES_OF[place].checked_sub(1) else {
+            break;
+        };
+        if LONGHANDS[usize::from(at)].name == name {
+            return at;
+        }
+    }
+    panic!("{name} is no longhand")
 }
