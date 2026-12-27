@@ -47,6 +47,7 @@ pub struct Names {
     definition_url: (Name, QName),
     /// The attribute that makes an element of HTML a custom one: HTML §4.13.1.
     pub is: QName,
+    pub style: QName,
 }
 
 impl Names {
@@ -79,6 +80,7 @@ impl Names {
                 QName::plain(store.name("definitionURL")),
             ),
             is: QName::plain(store.name("is")),
+            style: QName::plain(store.name("style")),
         }
     }
 
