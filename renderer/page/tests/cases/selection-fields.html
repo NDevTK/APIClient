@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- person size 600x400;
+  move 32 5; press; release; press left 2; release left 2; press left 3; release left 3;
+  move 300 300; press; release; move 82 5; press; drag 22 5; drag 200 5; release; move 300 300; press; release; move 62 5; press; release; down Shift; move 12 5; press; release; up Shift;
+  move 5 5; press; release; press left 2; drag 62 5; release left 2; move 52 5; press; release; move 68 5; press left 2; release left 2; move 190 5; press; release; press left 2; release left 2;
+  move 32 35; press; release; press left 2; release left 2; press left 3; release left 3; move 32 65; press left 1; release left 1; press left 3; drag 32 45; release left 3;
+  move 300 300; press; release; move 12 45; press; drag 32 65; drag 32 300; drag 32 5; release;
+  down Control; down a; up a; up Control; down ArrowRight; down Shift; down ArrowUp; down Home; down ArrowDown; down End; up Shift; down ArrowUp; down ArrowUp; down ArrowDown; down End;
+  down Control; down ArrowLeft; down ArrowLeft; down Home; down ArrowRight; down End; up Control;
+  move 12 105; press; release; down Tab; down Tab; down ArrowLeft; down Shift; down ArrowRight; up Shift;
+  move 12 5; press; release; move 12 105; press; drag 82 105; release; down Tab; down Tab;
+  move 12 105; press; drag 32 5; release; move 300 300; press; release; move 32 5; press; drag 32 105; release; move 300 300; press; release -->
+<style>
+body { margin: 0; font: 10px/1 Ahem }
+input, textarea, p { position: absolute; left: 0; margin: 0; border: 0; padding: 0; outline: 0; font: inherit; width: 200px }
+</style>
+<input id="line" style="top: 0; height: 10px" value="one two three">
+<textarea id="area" style="top: 30px; width: 100px; height: 60px; resize: none; overflow: hidden">one two three four
+
+five</textarea>
+<p id="text" style="top: 100px">some text here</p>
+<input id="read" style="top: 120px; height: 10px" value="only read" readonly>
+<script>/*print*/
+const selection = getSelection();
+const name = node => node.nodeType === 3 ? JSON.stringify(node.data.slice(0, 6)) : node.id || node.localName;
+const fields = [...document.querySelectorAll("input, textarea")];
+const at = () => (selection.rangeCount ? [name(selection.anchorNode) + selection.anchorOffset, name(selection.focusNode) + selection.focusOffset, selection.type, JSON.stringify(String(selection))].join(" ") : "none")
+  + " | " + (document.activeElement.id || "-") + " " + fields.map(of => [of.selectionStart, of.selectionEnd, of.selectionDirection[0]].join(" ")).join(", ");
+for (const kind of ["selectstart", "selectionchange", "select"]) document.addEventListener(kind, event => print("  " + kind, event.target.id || event.target.nodeName, at()), true);
+for (const kind of ["mousedown", "mousemove", "mouseup", "keydown"]) addEventListener(kind, event => print(kind, event.key || [event.clientX, event.clientY, event.detail].join(" "), at()));
+onload = async () => {
+  const [line, area] = fields, wait = () => new Promise(done => setTimeout(done, 50));
+  for (const [what, does] of Object.entries({
+    focus: () => line.focus(), again: () => line.focus(), select: () => line.select(), range: () => line.setSelectionRange(2, 5, "backward"), same: () => line.setSelectionRange(2, 5, "backward"),
+    other: () => area.setSelectionRange(1, 2), area: () => area.focus(), start: () => { area.selectionStart = 0; }, value: () => { area.value = "new"; }, blur: () => area.blur(),
+    text: () => selection.selectAllChildren(document.querySelector("#text")), line: () => line.focus(), blurs: () => line.blur(), back: () => { area.value = area.defaultValue; },
+  })) {
+    print(what); does(); print(" ", at()); await wait();
+  }
+};
+</script>

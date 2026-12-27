@@ -7,6 +7,7 @@
 //! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that is
 //! turned that does nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
 
+use crate::editing::selection_controller::{self, Kind as Goes};
 use crate::event;
 use crate::focus;
 use crate::member::web;
@@ -276,6 +277,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const PRESSES: i32 = 9;
     const DRAGS: i32 = 10;
     const RELEASES: i32 = 11;
+    const LETS: i32 = 12;
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
@@ -586,7 +588,13 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 }
             }
         }
-        BARE => s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, TELLS),
+        BARE => {
+            let then = match act.act {
+                Act::Press(0, _) => PRESSES,
+                _ => TELLS,
+            };
+            s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, then)
+        }
         TAKEN => {
             let found = s.at(GOT);
             if found == Value::NULL {
@@ -604,12 +612,36 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             };
             s.run(web(store).refocus, [found, Value::int(flags)], GOT, then)
         }
-        // What the event of the last one of the plan does to a select.
-        stage @ (PRESSES | DRAGS | RELEASES) => {
+        // What the event of the last one of the plan does to a select, and to what is selected.
+        stage @ (PRESSES | DRAGS | RELEASES | LETS) => {
             let last = s.number(DONE) as u32 - 1;
             let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, last * 3 + 1);
             let at = node::of_value(at.expect("a target"));
+            let chooses = |s: &mut Step<'_, '_>, kind: Goes, then: i32| {
+                let clicks = match act.act {
+                    Act::Press(_, clicks) | Act::Release(_, clicks) => clicks,
+                    _ => 0,
+                };
+                let given = selection_controller::given(
+                    s.mem,
+                    &selection_controller::Act {
+                        kind,
+                        at,
+                        point: act.at,
+                        clicks,
+                        shift: act.keys.shift,
+                    },
+                );
+                s.run(web(store).selects, [given], GOT, then)
+            };
+            let goes_on = selection_controller::is_pressed(s.interpreter, s.mem);
             if stage == RELEASES {
+                return match goes_on {
+                    true => chooses(s, Goes::Release, LETS),
+                    false => s.to(LETS),
+                };
+            }
+            if stage == LETS {
                 return match need!(select_type::releases(s, at)) {
                     None | Some((_, Fires::Nothing)) => s.to(TELLS),
                     Some((select, fires)) => {
@@ -623,10 +655,18 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 return s.run(web(store).picker_opens, [Value::object(at)], GOT, TELLS);
             }
             match stage {
-                PRESSES => need!(select_type::presses(s, at, act.keys)),
-                _ => need!(select_type::drags(s, at)),
+                PRESSES => {
+                    need!(select_type::presses(s, at, act.keys));
+                    chooses(s, Goes::Press, TELLS)
+                }
+                _ => {
+                    need!(select_type::drags(s, at));
+                    match goes_on {
+                        true => chooses(s, Goes::Drag, TELLS),
+                        false => s.to(TELLS),
+                    }
+                }
             }
-            s.to(TELLS)
         }
         _ => {
             let Act::Wheel(delta) = act.act else {
