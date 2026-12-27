@@ -814,10 +814,25 @@ pub fn is_said(mem: &mut Mem, r: Ref<Request>) {
 /// Nobody waits for the answer of the request any more, and who sends it is told so. The answer of an image is for others that ask for
 /// the same.
 pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let of = mem.edit(r);
-    if of.answer != Value::HOLE || of.is_left != 0 {
-        return;
+    if is_left(interpreter, mem, r) {
+        does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
+}
+
+/// The same as the document that asked for it goes away, which one whose "keepalive" is set outlives.
+pub fn orphans(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    if is_left(interpreter, mem, r) && mem.get(r).keepalive == 0 {
+        does(interpreter, mem, r, Says::Drops, Value::NULL);
+    }
+}
+
+/// Its answer is taken by nobody any more. Whether who sends it is to end it.
+fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    if of.answer != Value::HOLE || of.is_left != 0 || !is_heard(mem, r) {
+        return false;
+    }
+    let of = mem.edit(r);
     let is_images = matches!(of.purpose(), Use::Image | Use::LazyImage);
     match is_images {
         true => of.is_left = 1,
@@ -828,9 +843,7 @@ pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
         let site = window::site(interpreter, mem);
         mem.edit(site).open -= 1;
     }
-    if is_out && !is_images && is_told(mem, r) {
-        does(interpreter, mem, r, Says::Drops, Value::NULL);
-    }
+    is_out && !is_images && is_told(mem, r)
 }
 
 /// Has who runs the page hear what the page does with the request `r`. A message over a socket has no method: `SEND` tells it from the

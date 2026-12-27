@@ -264,7 +264,8 @@ pub fn shown_address(store: &Store, mem: &mut Mem, r: Ref<Response>, asked: Valu
 /// Residual: a script is read as UTF-8. The encoding is that of its Content-Type, of its element's `charset` or of the document,
 /// once decoders for others are built; until then its texts beyond ASCII are others than in Chrome.
 pub fn script_of(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) -> Value {
-    if !is_ok(mem, r) {
+    // Chrome 159 runs what has a status that is none of an error, where the standard asks for an ok one.
+    if mem.get(r).status >= 400 {
         return Value::NULL;
     }
     decoded(interpreter.store, mem, mem.get(r).body)

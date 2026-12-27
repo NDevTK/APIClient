@@ -24,6 +24,7 @@ fn key(path: &str) -> Key {
 fn reply(status: u16, h: &[(&str, &str)], body: &str) -> Response {
     Response {
         status,
+        status_text: Vec::new(),
         http_1_1_or_later: true,
         headers: f(h),
         body: body.as_bytes().to_vec(),

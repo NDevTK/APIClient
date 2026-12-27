@@ -23,9 +23,11 @@ fn is_token(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(is_one)
 }
 
-/// Fetch §2.2.2: whether bytes are a header value.
+/// Fetch §2.2.2: whether bytes are a header value, which neither begins nor ends with an "HTTP tab or space".
 fn is_value(bytes: &[u8]) -> bool {
-    !bytes.iter().any(|byte| b"\0\r\n".contains(byte)) && bytes == bytes.trim_ascii()
+    let is_blank = |byte: Option<&u8>| matches!(byte, Some(b' ' | b'\t'));
+    let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
+    !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
 }
 
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
@@ -302,9 +304,9 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         redirected: response.url_list.len() > 1,
         filter: Filter::Basic,
         status: response.status,
+        status_text: response.status_text,
         headers: Vec::new(),
         body: response.body,
-        ..nothing()
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let all = response.headers.iter();
@@ -397,6 +399,7 @@ pub mod tests {
         };
         Response {
             status: 200,
+            status_text: b"OK".to_vec(),
             headers: vec![
                 header("Content-Type", "text/plain"),
                 header("X-Token", "t"),

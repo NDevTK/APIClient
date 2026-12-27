@@ -866,7 +866,7 @@ impl FromProcess {
                     Protocol::Http09 => 3,
                 });
                 w.headers(&reply.headers);
-                w.headers(&reply.trailers);
+                w.bytes(&reply.status_text);
                 w.bytes(&reply.body);
                 w.frame()
             }
@@ -942,9 +942,6 @@ impl FromProcess {
             REPLY => {
                 let id = r.u64()?;
                 let status = r.u16()?;
-                if !(100..=999).contains(&status) {
-                    return Err(Malformed(format!("a status of {status}")));
-                }
                 let protocol = match r.u8()? {
                     0 => Protocol::Http10,
                     1 => Protocol::Http11,
@@ -953,7 +950,7 @@ impl FromProcess {
                     p => return Err(Malformed(format!("protocol {p}"))),
                 };
                 let headers = r.headers()?;
-                let trailers = r.headers()?;
+                let status_text = r.bytes()?;
                 let body = r.bytes()?;
                 FromProcess::Reply {
                     id,
@@ -961,7 +958,7 @@ impl FromProcess {
                         status,
                         protocol,
                         headers,
-                        trailers,
+                        status_text,
                         body,
                     },
                 }
@@ -1195,7 +1192,7 @@ mod tests {
                     status: 200,
                     protocol: Protocol::H2,
                     headers: vec![h("set-cookie", "a=1")],
-                    trailers: vec![],
+                    status_text: b"OK".to_vec(),
                     body: vec![0, 1, 2],
                 },
             },
@@ -1262,7 +1259,7 @@ mod tests {
                 status: 204,
                 protocol: Protocol::Http11,
                 headers: vec![],
-                trailers: vec![],
+                status_text: Vec::new(),
                 body: vec![],
             },
         };

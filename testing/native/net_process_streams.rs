@@ -1,6 +1,7 @@
 //! Replies whose bodies the zone wants as they come, through the sealed network process over loopback: the head is there before the
 //! body, each piece as the server sends it, decoded; what the zone does not take holds the server up; one that is given up has its
-//! connection closed, or kept where little is left of it; and a body that is cut says so behind its bytes.
+//! connection closed, or kept where little is left of it; and a body that is cut says so behind its bytes. Any number that a server writes
+//! for its status is one, of which the zone has the low 16 bits, as a page has in Chrome 159.
 //!
 //!   cargo test -p apiclient-net-process --test net_process_streams
 
@@ -50,10 +51,15 @@ impl Zone {
 
     /// Waits for the head of the send's reply, whose status is 200.
     fn head(&mut self, id: u64) {
+        assert_eq!(self.status(id).0, 200);
+    }
+
+    fn status(&mut self, id: u64) -> (u16, Vec<u8>) {
         let mut answers = self.net.next_answers();
         let (of, answer) = answers.remove(0);
         let reply = answer.expect("a reply");
-        assert_eq!((of, reply.status, reply.body.len()), (id, 200, 0));
+        assert_eq!((of, reply.body.len()), (id, 0));
+        (reply.status, reply.status_text)
     }
 
     /// The next thing that comes of the body, or none within the time.
@@ -169,6 +175,28 @@ fn main() {
     let end = zone.next(id, LONG);
     assert!(matches!(end, Some(FromStream::Ended(Err(_)))), "{end:?}");
     serves.join().expect("one connection served all");
+
+    const STATUSES: [(&str, u16, &str); 4] = [
+        ("0 OK", 0, "OK"),
+        ("1000 NOT  OK", 1000, "NOT  OK"),
+        ("65736 N", 200, "N"),
+        ("99999999999", 65535, ""),
+    ];
+    let server = listener.try_clone().expect("a listener");
+    let serves = std::thread::spawn(move || {
+        for (line, ..) in STATUSES {
+            let mut connection = server.accept().expect("a connection").0;
+            asked(&mut connection);
+            let reply = format!("HTTP/1.1 {line}\r\nConnection: close\r\n\r\n");
+            connection.write_all(reply.as_bytes()).expect("the reply");
+        }
+    });
+    for (_, status, text) in STATUSES {
+        let id = zone.issue(&listener);
+        assert_eq!(zone.status(id), (status, text.into()));
+        assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(()))));
+    }
+    serves.join().expect("each was answered");
 
     // One without an end holds its server up while nobody takes it, and its connection closes as it is given up.
     let server = listener.try_clone().expect("a listener");

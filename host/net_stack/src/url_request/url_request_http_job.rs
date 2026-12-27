@@ -148,6 +148,7 @@ impl Body {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Head {
     pub status: u16,
+    pub status_text: Vec<u8>,
     pub connection_info: HttpConnectionInfo,
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
 }
@@ -256,8 +257,9 @@ impl UrlRequestHttpJob {
             fields.push((name.to_vec(), value.to_vec()));
         }
         Some(Head {
-            status: u16::try_from(headers.response_code())
-                .expect("a parsed status line's code fits three digits"),
+            // A server writes any number, of which a page reads the low 16 bits in Chrome 159.
+            status: headers.response_code() as u16,
+            status_text: headers.get_status_text().to_vec(),
             connection_info: response.connection_info,
             headers: fields,
         })
