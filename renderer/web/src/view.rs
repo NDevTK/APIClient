@@ -10,7 +10,9 @@ use crate::member::thread;
 use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
-use crate::{document, geometry, node, platform, range, rendering, svg_geometry, window};
+use crate::{
+    document, geometry, node, platform, range, rendering, scroll_bar, svg_geometry, window,
+};
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
@@ -335,7 +337,7 @@ pub fn go_to(s: &mut Step<'_, '_>, to: [f64; 2], behavior: &str) -> Early<()> {
 }
 
 /// §3.1 "perform a scroll" of what an element scrolls, or of the window for the document: whether there is somewhere to go.
-fn scroll(
+pub fn scroll(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     goal: impl FnOnce(&Port) -> Goal,
@@ -607,7 +609,7 @@ pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
     Ok(found.unwrap_or_default())
 }
 
-/// What is on top at a point of the window.
+/// What the pointer is on.
 #[derive(Clone, Copy)]
 pub struct Top {
     pub element: Ref<Node>,
@@ -615,6 +617,8 @@ pub struct Top {
     pub cursor: &'static str,
     /// Which part of a control it is: `fields::Part::number`.
     pub part: u32,
+    /// The scroll bar of the element or of the window that it is on.
+    pub bar: Option<scroll_bar::Place>,
 }
 
 /// The element that is on top at this point of the window, or none outside of it.
@@ -622,11 +626,21 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
+        let on_bar = |element: Ref<Node>, bar| Top {
+            element,
+            cursor: "default",
+            part: 0,
+            bar: Some(bar),
+        };
         if !view.window().sees(point) {
-            return None;
+            let root = node::document_element(view.mem(), document).some()?;
+            return Some(on_bar(root, scroll_bar::of_window(view, point)?));
         }
         let hits = view.hits(&mut looked);
         let first = view.at_point(&hits, point, faces, &mut looked).next();
+        if let Some(bar) = first.as_ref().and_then(|at| scroll_bar::of_box(view, at)) {
+            return Some(on_bar(bar.of, bar));
+        }
         let is_text = first.is_some_and(|at| matches!(at.on, On::Text));
         let part = first.map_or(0, |at| at.part);
         let first = first.map(|at| at.element);
@@ -634,16 +648,15 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
         // Its images, each before a comma, are not looked at.
         let words = words(view.style(r).named("cursor"));
         let cursor = match words.last().copied() {
-            Some("auto") | None => match is_text {
-                true => "text",
-                false => "default",
-            },
+            Some("auto") | None if is_text => "text",
+            Some("auto") | None => "default",
             Some(word) => word.strip_prefix("-webkit-").unwrap_or(word),
         };
         Some(Top {
             element: r,
             cursor,
             part,
+            bar: None,
         })
     })?;
     s.work.charge(looked.charged());

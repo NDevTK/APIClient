@@ -476,6 +476,11 @@ impl Run {
         bars(overflow, self.window.bar, self.is_over)
     }
 
+    /// Whether the first of them is at the left.
+    pub fn is_bar_left(&self) -> bool {
+        self.window.is_bar_left
+    }
+
     /// The window without its scroll bars.
     pub fn room(&self) -> Point {
         let bars = self.bars();
