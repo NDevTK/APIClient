@@ -12,6 +12,7 @@ use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
 use crate::state::States;
 use crate::style::tokenized;
+use crate::stylesheet::Adopted;
 use crate::tree::is_connected;
 use crate::visit::Window;
 use crate::{address, body, document, fonts, imports, media};
@@ -113,7 +114,7 @@ pub struct Styled {
     faces: Arc<PageFaces>,
     fonts: Arc<Fonts>,
     /// The sheets that the document has adopted, whose array a script writes without a change of the document.
-    adopted: Vec<Ref<Object>>,
+    adopted: Adopted,
     /// `Changes::of_tree` of the document, and what the ids in it name by then.
     tree: u32,
     ids: Mutex<Ids>,
@@ -127,7 +128,7 @@ struct Within {
     root: Ref<Node>,
     rules: Arc<Rules>,
     owners: Arc<[Ref<Node>]>,
-    adopted: Vec<Ref<Object>>,
+    adopted: Adopted,
 }
 
 /// What no panic of another thread left half done: a step that panicked ends its instance.
@@ -658,7 +659,7 @@ fn sheets(
         let whole = imports::follow(interpreter, mem, from, &machine, (None, &mut alone));
         used.extend(whole.used);
     }
-    for r in stylesheet::adopted(store, mem, scope) {
+    for r in Adopted::of(store, mem, scope).sheets {
         if stylesheet::is_disabled(mem, r) {
             continue;
         }
@@ -772,16 +773,11 @@ pub fn back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, beside: &Beside) {
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
-    let adopted = stylesheet::adopted(interpreter.store, mem, document);
     let sizes = window::sizes(interpreter, mem);
     let is_now = |old: &Arc<Styled>| {
-        let is_same = |of: &Within| {
-            let adopted = stylesheet::adopted(interpreter.store, mem, of.root);
-            of.adopted == adopted
-        };
-        let is_so = (old.seen, old.sizes) == (seen, sizes) && old.adopted == adopted;
+        let is_so = (old.seen, old.sizes) == (seen, sizes) && old.adopted.is_now(mem);
         let is_so = is_so && !old.fonts.is_old();
-        is_so && old.trees.iter().all(is_same)
+        is_so && old.trees.iter().all(|of| of.adopted.is_now(mem))
     };
     if let Some(all) = mem.derived::<All>()
         && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
@@ -789,6 +785,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     {
         return old.clone();
     }
+    let adopted = Adopted::of(interpreter.store, mem, document);
     let mut all = taken(mem);
     all.retain(|(of, _)| mem.stands(*of) && window::showing(mem, *of).is_some());
     let own = all.iter().position(|(of, _)| *of == document);
@@ -827,7 +824,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             && old.schemes == schemes
             && old.fonts == fonts
             && old.adopted == adopted
-            && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted), changed)
+            && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted.sheets), changed)
     });
     let (rules, maker, base, owners) = match stand {
         Some((_, old)) => (
@@ -969,7 +966,7 @@ fn of_file(
         root,
         rules: tree_rules(interpreter, used, sizes),
         owners: owners.into(),
-        adopted: stylesheet::adopted(interpreter.store, mem, root),
+        adopted: Adopted::of(interpreter.store, mem, root),
     }
 }
 
@@ -993,9 +990,9 @@ fn within(
             let kept = kept.filter(|of| !mem.get(of.root).is_a(Kind::Document));
             let kept = kept.filter(|of| is_connected(mem, mem.get(of.root).host()));
             for of in kept {
-                let known = (&of.owners[..], &of.adopted[..]);
+                let known = (&of.owners[..], &of.adopted.sheets[..]);
                 let is_same = !old.has_other_sheets(mem, Some(of.root), known, changed)
-                    && of.adopted == stylesheet::adopted(interpreter.store, mem, of.root);
+                    && of.adopted == Adopted::of(interpreter.store, mem, of.root);
                 all.push((of.root, is_same.then(|| of.clone())));
             }
             changed.to_vec()
@@ -1021,7 +1018,7 @@ fn within(
                 root,
                 rules: tree_rules(interpreter, used, sizes),
                 owners: owners.into(),
-                adopted: stylesheet::adopted(interpreter.store, mem, root),
+                adopted: Adopted::of(interpreter.store, mem, root),
             }
         })
     };
