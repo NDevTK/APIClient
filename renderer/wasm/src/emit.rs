@@ -25,6 +25,16 @@ struct Operand {
     is: Is,
 }
 
+/// What a call names its function by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum By {
+    Number,
+    /// The element on top of the stack.
+    Table,
+    /// The reference on top of the stack, to a function of this type.
+    Reference(u32),
+}
+
 /// What has to be told where a label is once that is known.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Fix {
@@ -283,6 +293,51 @@ impl Emitter {
         let from = self.read();
         let to = self.result(result);
         self.put(what, [to, from, 0], k);
+    }
+
+    /// An instruction that reads one operand or two.
+    pub fn reads(&mut self, what: What, count: usize, result: Type, k: u64) {
+        debug_assert!(count <= 2, "a third one has no place");
+        self.vector(what, count, result, k);
+    }
+
+    /// One that reads so many operands from their registers, and gives a reference.
+    pub fn gathers(&mut self, what: What, count: usize, k: u64) {
+        let [numbers, references] = self.arguments(count);
+        let to = self.result(Type::EXTERN);
+        self.put(what, [to, numbers, references], k);
+    }
+
+    /// One that writes no register, and has those that it reads in a table with these numbers behind them.
+    pub fn lists(&mut self, what: What, count: usize, with: &[u32]) {
+        let mut all: Vec<u32> = (0..count).map(|_| self.read().into()).collect();
+        all.reverse();
+        all.extend(with);
+        self.tables.push(all.into());
+        self.put(what, [0; 3], self.tables.len() as u64 - 1);
+    }
+
+    /// Asks this of the reference on top of the stack, which stays there: the answer, or with `not` the other one, is behind it.
+    pub fn asks(&mut self, what: What, k: u64, not: bool) {
+        let operand = *self.stack.last().expect("validation counted it");
+        let from = self.register(operand);
+        self.none(what, Type::I32, k);
+        self.ops.last_mut().expect("just put there").b = from;
+        if not {
+            self.one(What::I32Eqz, Type::I32, 0);
+        }
+    }
+
+    /// `br_on_null`: the reference on top of the stack stays there where it is none, and does not go with the branch.
+    pub fn branch_on_null(&mut self, label: &mut Label) {
+        self.asks(What::IsNull, 0, false);
+        let asked = self.pop();
+        let of = self.pop();
+        self.stack.push(asked);
+        self.free[asked.row as usize] += asked.width();
+        self.branch_if(label);
+        self.stack.push(of);
+        self.free[of.row as usize] += of.width();
     }
 
     pub fn none(&mut self, what: What, result: Type, k: u64) {
@@ -663,15 +718,15 @@ impl Emitter {
         self.free.map(|free| free as u16)
     }
 
-    /// `call`, and `call_indirect` where `index` says so: the element on top of the stack.
-    pub fn call(&mut self, k: u64, params: usize, results: &[Type], is_indirect: bool) {
-        let index = if is_indirect { self.read() } else { 0 };
+    /// `call`, `call_indirect` and `call_ref`.
+    pub fn call(&mut self, k: u64, params: usize, results: &[Type], by: By) {
+        let index = if by == By::Number { 0 } else { self.read() };
         // The index may stand behind the arguments, or in a local, and both stay what they are until the callee begins.
         let [numbers, references] = self.arguments(params);
-        let what = if is_indirect {
-            What::CallIndirect
-        } else {
-            What::Call
+        let what = match by {
+            By::Number => What::Call,
+            By::Table => What::CallIndirect,
+            By::Reference(_) => What::CallReference,
         };
         self.put(what, [numbers, index, references], k);
         for of in results {
@@ -680,14 +735,14 @@ impl Emitter {
         self.barrier = self.ops.len();
     }
 
-    /// `return_call` and `return_call_indirect`. A function that this frame cannot become is called, and what it gives is returned.
-    pub fn call_last(&mut self, k: u64, params: usize, results: &[Type], is_indirect: bool) {
-        let index = if is_indirect { self.read() } else { 0 };
+    /// Their tail calls. A function that this frame cannot become is called, and what it gives is returned.
+    pub fn call_last(&mut self, k: u64, params: usize, results: &[Type], by: By) {
+        let index = if by == By::Number { 0 } else { self.read() };
         let [numbers, references] = self.arguments(params);
-        let what = if is_indirect {
-            What::TailCallIndirect
-        } else {
-            What::TailCall
+        let what = match by {
+            By::Number => What::TailCall,
+            By::Table => What::TailCallIndirect,
+            By::Reference(_) => What::TailCallReference,
         };
         self.put(what, [numbers, index, references], k);
         for of in results {

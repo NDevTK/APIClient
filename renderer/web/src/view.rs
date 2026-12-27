@@ -584,6 +584,21 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
     (left[2] > left[0] && left[3] > left[1]).then_some(left)
 }
 
+/// What is seen of an element, or of a part of what a container shows: its sides from the corner of the window.
+pub fn part_seen(s: &mut Step<'_, '_>, r: Ref<Node>, part: Option<Rect>) -> Early<Option<Rect>> {
+    let place = match part {
+        Some([left, top, right, bottom]) => {
+            let corner = content_corner(s, r)?;
+            corner.map(|[x, y]| [left + x, top + y, right - left, bottom - top])
+        }
+        None => rect_of(s, r)?,
+    };
+    let Some(place) = place else {
+        return Ok(None);
+    };
+    Ok(asked(s, r, |view| seen(view, r, place))?.flatten())
+}
+
 /// How far the window is scrolled.
 pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
     let document = window::document(s.interpreter, s.mem);

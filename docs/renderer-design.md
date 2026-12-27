@@ -419,6 +419,13 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 - One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
   the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
 
+**What a control drops down.** The renderer of a field draws its list as a document of its own beside the page, as Blink does with its page
+popup, and asks the zone to show it (`Did::Picks`, with the field's sides in its document and the size). The zone does so only for a document in
+which the person did something in the last five seconds, one in a window, and lays it below the field or above it: within the part of the
+window that pages have, over the frames of other documents, and never over the browser's own bar. While it is there it takes the pointer, and a
+press beside it, a turn of the wheel, the focus going elsewhere or the end of its document closes it. The keys stay with the field. What the
+person chose reaches the page in the field's renderer alone, and is an input of the path as every act is.
+
 **Time.**
 
 - The container's `load` waits for that of the frame, which the zone passes on as `FrameLoaded`.

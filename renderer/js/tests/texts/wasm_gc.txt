@@ -1,0 +1,51 @@
+254 -2 65534 -2 -2 -5 0.1 -5
+255 -1 object null false undefined 0
+0 0 true false
+RuntimeError: dereferencing a null pointer | TypeError: type incompatibility when transforming from/to JS | TypeError: Cannot convert 1 to a BigInt
+2,3,4,250,6,7 -6 RuntimeError: array element access out of bounds RuntimeError: data segment out of bounds RuntimeError: dereferencing a null pointer
+44,9,9,250,6,7
+44,44,9,9,250,6
+44,9,9,250,6,6
+44,9,1,2,3,6 RuntimeError: array element access out of bounds
+3 -7 RuntimeError: requested new array is too large
+3 1 2 2 RuntimeError: element segment out of bounds
+is_a 1 1 1 0 0 0 0 0 0
+is_b 0 1 0 0 0 0 0 0 0
+may_a 1 1 1 1 0 0 0 0 0
+is_eq 1 1 1 0 1 0 0 0 1
+is_i31 0 0 0 0 1 0 0 0 1
+is_struct 1 1 1 0 0 0 0 0 0
+is_array 0 0 0 0 0 0 0 0 0
+is_none 0 0 0 1 0 0 0 0 0
+5 RuntimeError: illegal cast 1 0 1 1 TypeError: type incompatibility when transforming from/to JS
+-1073741824 -5 2147483643 1073741823 RuntimeError: dereferencing a null pointer RuntimeError: illegal cast
+5 -1 -1 RuntimeError: dereferencing a null pointer 1 -1 -1
+5 5.5 t true true null 9
+4
+16 8 1
+CompileError: WebAssembly.Module(): type 1 extends final type 0 @+22
+CompileError: WebAssembly.Module(): type 1 has invalid explicit supertype 0 @+24
+CompileError: WebAssembly.Module(): type 0: invalid supertype 1 @+14
+CompileError: WebAssembly.Module(): Compiling function #0 failed: struct.set: Field 0 of type 0 is immutable. @+40
+CompileError: WebAssembly.Module(): Compiling function #0 failed: struct.get: Field 0 of type 0 has type i8. Use struct.get_s or struct.get_u instead. @+39
+CompileError: WebAssembly.Module(): Type index 5 is out of bounds @+13
+CompileError: WebAssembly.Module(): Compiling function #0 failed: struct.new_default: struct type 0 has field 0 of non-defaultable type (ref eq) @+35
+CompileError: WebAssembly.Module(): Compiling function #0 failed: struct.get_s: Field 0 of type 0 has type i32. Use struct.get instead. @+48
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.get: Array type 0 has type i8. Use array.get_s or array.get_u instead. @+49
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.get_s: Array type 0 has type i32. Use array.get instead. @+49
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.set: Array type 0 is immutable @+51
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.init: Array type #0 is immutable @+53
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.copy: immediate destination array type #0 is immutable @+55
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.copy: source array's #1 element type is not a subtype of destination array's #0 element type @+60
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.init_data can only be used with mutable arrays, found array type #0 instead @+53
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.new_default: array type 0 has non-defaultable element type (ref eq) @+46
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.new_data can only be used with numeric-type arrays, found array type #0 instead @+48
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.new_elem: segment type (ref func) is not a subtype of array element type (ref eq) @+48
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.new_data can only be used with numeric-type arrays, found array type #0 instead @+48
+CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid element segment index: 1 @+51
+CompileError: WebAssembly.Module(): Compiling function #0 failed: array.new_data can only be used with numeric-type arrays, found array type #0 instead @+48
+CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid struct index: 1 @+46
+CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid array index: 0 @+46
+CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid field index: 1 @+51
+CompileError: WebAssembly.Module(): Compiling function #0 failed: Type index 9 is out of bounds @+45
+made made made

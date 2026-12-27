@@ -21,8 +21,10 @@ use crate::{image, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
+use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::pseudo::State;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
@@ -38,7 +40,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::fields::{self, Drawn, Look, PartName};
+use renderer_layout::fields::{self, Drawn, Look, PartName, Touch};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::On;
@@ -508,7 +510,8 @@ impl Source for Sized<'_> {
         if count != 1 && states.has(element, "multiple") {
             return format!("{count} selected").encode_utf16().collect();
         }
-        let place = selected.iter().position(|is| *is);
+        let looked_at = states.looked_at(element).filter(|at| *at < options.len());
+        let place = looked_at.or_else(|| selected.iter().position(|is| *is));
         let label = |place: usize| fields::label(states.store, states.mem, options[place]);
         place.map_or(Vec::new(), label)
     }
@@ -989,7 +992,13 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>, part: Option<Drawn>) -> Opti
         kind,
         is_on: is_marked && states.is_checked(r),
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
-        is_disabled: states.is_disabled(r),
+        touch: match () {
+            () if states.is_disabled(r) => Touch::Disabled,
+            () if states.is(r, State::Active) => Touch::Pressed,
+            () if states.is(r, State::Hover) => Touch::Hovered,
+            () => Touch::None,
+        },
+        is_open: kind == Drawn::Select && states.has_open_picker(r),
         share: match kind {
             Drawn::Range => Some(states.share(r) as f32),
             Drawn::Progress => gauges::position(states, r).map(|share| share as f32),

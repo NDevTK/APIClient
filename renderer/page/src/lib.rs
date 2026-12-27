@@ -29,6 +29,7 @@ pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
 pub use renderer_web::person::By;
+pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
@@ -1027,7 +1028,9 @@ impl<'s> Pages<'s> {
             return None;
         }
         frames::sweep(&mut self.interpreter, &mut world.mem);
+        picker::sweep(&mut self.interpreter, &mut world.mem);
         let mut all = roots;
+        all.retain(|frame| frames::is_alive(&world.mem, *frame));
         all.extend(frames::all(&self.interpreter, &world.mem));
         // One without a realm is a window that nothing asked for.
         all.retain(|frame| !world.mem.get(*frame).realm.is_none());

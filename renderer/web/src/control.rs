@@ -337,6 +337,17 @@ impl States<'_> {
     }
 
     /// HTML §15.5.16 The select element: whether it is a drop-down box, and not a list box.
+    pub fn has_open_picker(self, select: Ref<Node>) -> bool {
+        let held = node::control(self.mem, select);
+        held.is_some_and(|held| held.has(flag::OPEN))
+    }
+
+    /// The place of the option that the select shows while a person goes over them by the keys: see `Control::start`.
+    pub fn looked_at(self, select: Ref<Node>) -> Option<usize> {
+        let held = node::control(self.mem, select)?;
+        (held.start as usize).checked_sub(1)
+    }
+
     pub fn is_menu(self, select: Ref<Node>) -> bool {
         resolver::rows(self.store, self.mem, select).is_none()
     }
