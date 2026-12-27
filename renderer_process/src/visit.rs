@@ -123,6 +123,7 @@ impl<'a> Found<'a> {
                 base: &of.base,
                 own: &of.own,
                 is_cross_site: of.is_cross_site,
+                site: &of.site,
             }),
         }
     }
@@ -149,6 +150,19 @@ pub fn done(input: &Given) -> Input {
         Given::Pointer { pointer } => Input::Pointer(points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
+        Given::FrameGoes {
+            window,
+            number,
+            referrer,
+        } => Input::FrameGoes {
+            window: window.0,
+            number: *number,
+            referrer: referrer.to_string(),
+        },
+        Given::Moves { address, replaces } => Input::Moves {
+            address: address.to_string(),
+            replaces: *replaces,
+        },
         Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
         Given::Key { key } => Input::Key(Typed {
             is_down: key.is_down,
@@ -181,6 +195,10 @@ fn became(of: &Change) -> Became {
             name: name.to_string(),
         },
         Change::Leaves { window } => Became::Leaves { window: window.0 },
+        Change::Shows { window, origin } => Became::Shows {
+            window: window.0,
+            origin: origin.to_string(),
+        },
     }
 }
 
@@ -205,6 +223,7 @@ fn change(of: Became) -> Change {
         Became::Leaves { window } => Change::Leaves {
             window: Navigable(window),
         },
+        Became::Shows { .. } => unreachable!("a renderer says no origin"),
     }
 }
 
@@ -400,6 +419,7 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         window: Str::new(aim.window)?,
         policy: Str::new(aim.policy)?,
         is_download: aim.download.is_some(),
+        other: (aim.other != 0).then_some(Navigable(aim.other)),
     })
 }
 

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use apiclient_messages::Str;
 use apiclient_messages::windows::{Change, Name, Navigable, Post, Posted};
+use csp::sandbox::Flags;
 
 use super::PageId;
 
@@ -24,9 +25,18 @@ struct Window {
     shown: PageId,
 }
 
-/// What a renderer is to be told.
+/// What a renderer was told of a window: its name, and the origin of the document that it shows.
 #[derive(Default)]
+struct Told {
+    name: Option<Name>,
+    origin: Option<Str<1024>>,
+}
+
+/// What a renderer is to be told.
 struct Channel {
+    /// The origin of its documents, as a page sees it.
+    origin: Str<1024>,
+    told: BTreeMap<Id, Told>,
     /// The windows that it knows by numbers, its own ones among them.
     numbers: BTreeMap<Id, Navigable>,
     windows: BTreeMap<Navigable, Id>,
@@ -68,9 +78,9 @@ pub struct Windows {
 
 impl Windows {
     /// The page of a tab is there.
-    pub fn opens(&mut self, page: PageId, name: &str) {
+    pub fn opens(&mut self, page: PageId, name: &str, origin: Str<1024>) {
         let id = self.adds(None, name, page);
-        self.shows(page, id);
+        self.shows(page, id, origin);
     }
 
     fn adds(&mut self, around: Option<Id>, name: &str, shown: PageId) -> Id {
@@ -87,10 +97,16 @@ impl Windows {
     }
 
     /// The renderer of this page has the document of the window from now on, and knows it by the number of its own.
-    fn shows(&mut self, page: PageId, id: Id) {
-        let mut channel = Channel::default();
-        channel.numbers.insert(id, Navigable::OWN);
-        channel.windows.insert(Navigable::OWN, id);
+    fn shows(&mut self, page: PageId, id: Id, origin: Str<1024>) {
+        let channel = Channel {
+            origin,
+            told: BTreeMap::new(),
+            numbers: BTreeMap::from([(id, Navigable::OWN)]),
+            windows: BTreeMap::from([(Navigable::OWN, id)]),
+            last: 0,
+            news: BTreeSet::new(),
+            posts: VecDeque::new(),
+        };
         self.channels.insert(page, channel);
         self.all.get_mut(&id).expect("a window that is there").shown = page;
     }
@@ -127,10 +143,12 @@ impl Windows {
         &mut self,
         page: PageId,
         (container, window): (PageId, Navigable),
+        origin: Str<1024>,
     ) -> Vec<Navigable> {
         let id = self.of(container, window).expect("it was asked for");
         self.empties(id);
-        self.shows(page, id);
+        self.shows(page, id, origin);
+        self.tells(page, id);
         let top = self.outermost(id);
         let around = std::iter::successors(self.all[&id].around, |id| self.all[id].around);
         let around: Vec<Id> = around.collect();
@@ -149,8 +167,10 @@ impl Windows {
             return;
         };
         self.empties(id);
-        if let Some(of) = self.all.get_mut(&id) {
-            of.shown = container;
+        // Another document may have taken its place before it went.
+        if self.all.get(&id).is_some_and(|of| of.shown == page) {
+            self.all.get_mut(&id).expect("just seen").shown = container;
+            self.tells(container, id);
         }
     }
 
@@ -179,6 +199,7 @@ impl Windows {
         for id in self.below(id) {
             self.all.remove(&id);
             for channel in self.channels.values_mut() {
+                channel.told.remove(&id);
                 match channel.numbers.get(&id).copied() {
                     Some(number) if number.0 >= Navigable::OTHERS => {
                         channel.news.insert(id);
@@ -230,6 +251,11 @@ impl Windows {
                 let channel = self.channels.get_mut(&page).expect("just seen");
                 channel.windows.insert(window, id);
                 channel.numbers.insert(id, window);
+                let told = Told {
+                    name: Some(self.all[&id].name.clone()),
+                    origin: None,
+                };
+                channel.told.insert(id, told);
                 self.tells(page, id);
             }
             Change::Named { window, name } => {
@@ -245,6 +271,8 @@ impl Windows {
                     self.tells(page, id);
                 }
             }
+            // None of ours says that.
+            Change::Shows { .. } => {}
             Change::Leaves { window } => {
                 let is_child = window != Navigable::OWN && is_its(&window);
                 let Some(id) = self.of(page, window).filter(|_| is_child) else {
@@ -258,15 +286,9 @@ impl Windows {
         }
     }
 
-    /// Takes a message of a document of this page, whose origin is as given. `origins`: that of the documents of a page. How many bytes went on
-    /// that nobody is to have, of one that is for no window or for no such origin.
-    pub fn posts(
-        &mut self,
-        page: PageId,
-        post: Post,
-        origin: Str<1024>,
-        origins: impl Fn(PageId) -> Option<String>,
-    ) -> Option<u32> {
+    /// Takes a message of a document of this page. How many bytes went on that nobody is to have, of one that is for no window or for no such
+    /// origin.
+    pub fn posts(&mut self, page: PageId, post: Post) -> Option<u32> {
         let count = post.value.len() as u32;
         let from = self
             .of(page, post.from)
@@ -278,8 +300,10 @@ impl Windows {
             return Some(count);
         };
         let hears = window.shown;
-        let own = origins(hears).unwrap_or_else(|| "null".to_owned());
-        let is_for = &post.target[..] == "*" || own != "null" && post.target[..] == own;
+        let own = self.channels.get(&hears).map(|of| of.origin.clone());
+        let is_one = own.is_some_and(|own| &own[..] != "null" && own == post.target);
+        let is_for = &post.target[..] == "*" || is_one;
+        let origin = self.channels[&page].origin.clone();
         if !is_for || self.all[&from].shown != page || hears == page {
             return Some(count);
         }
@@ -331,7 +355,7 @@ impl Windows {
 
     fn next_change(&mut self, page: PageId) -> Option<Change> {
         loop {
-            let channel = self.channels.get_mut(&page)?;
+            let channel = self.channels.get(&page)?;
             // The one that it is in comes before it.
             let mut id = channel.news.first().copied()?;
             while let Some(of) = self.all.get(&id)
@@ -340,38 +364,111 @@ impl Windows {
             {
                 id = around;
             }
-            channel.news.remove(&id);
             let known = channel.numbers.get(&id).copied();
             let Some(of) = self.all.get(&id) else {
+                let channel = self.channels.get_mut(&page).expect("just seen");
+                channel.news.remove(&id);
+                channel.numbers.remove(&id);
                 if let Some(window) = known {
-                    channel.numbers.remove(&id);
                     channel.windows.remove(&window);
                     return Some(Change::Leaves { window });
                 }
                 continue;
             };
-            let name = of.name.clone();
-            if let Some(window) = known {
+            let (name, shown) = (of.name.clone(), of.shown);
+            let origin = self.channels.get(&shown).map(|of| of.origin.clone());
+            let Some(window) = known else {
+                let around = of.around.expect("the outermost is known from the first");
+                // Those before it that the renderer does not know come later and stand where they are then.
+                let inner = self.all[&around].inner.iter();
+                let place = inner
+                    .take_while(|of| **of != id)
+                    .filter(|of| channel.numbers.contains_key(of));
+                let place = place.count() as u32;
+                let around = channel.numbers[&around];
+                let channel = self.channels.get_mut(&page).expect("just seen");
+                let told = Told {
+                    name: Some(name.clone()),
+                    origin: None,
+                };
+                channel.told.insert(id, told);
+                return Some(Change::Enters {
+                    window: channel.number(id),
+                    around,
+                    place,
+                    name,
+                });
+            };
+            let channel = self.channels.get_mut(&page).expect("just seen");
+            let told = channel.told.entry(id).or_default();
+            if told.name.as_ref() != Some(&name) {
+                told.name = Some(name.clone());
                 return Some(Change::Named { window, name });
             }
-            let Some(around) = of.around else {
-                continue;
-            };
-            // Those before it that the renderer does not know come later and stand where they are then.
-            let inner = self.all[&around].inner.iter();
-            let place = inner
-                .take_while(|of| **of != id)
-                .filter(|of| channel.numbers.contains_key(of));
-            let place = place.count() as u32;
-            let around = channel.numbers[&around];
-            return Some(Change::Enters {
-                window: channel.number(id),
-                around,
-                place,
-                name,
-            });
+            // A renderer knows its own.
+            if shown != page && told.origin != origin {
+                told.origin.clone_from(&origin);
+                if let Some(origin) = origin {
+                    return Some(Change::Shows { window, origin });
+                }
+            }
+            channel.news.remove(&id);
         }
     }
+
+    /// The page whose own document the window shows, as this page names it.
+    pub fn shows_document(&self, page: PageId, window: Navigable) -> Option<PageId> {
+        let id = self.of(page, window)?;
+        let shown = self.all.get(&id)?.shown;
+        (self.of(shown, Navigable::OWN) == Some(id)).then_some(shown)
+    }
+
+    /// Whether the documents of this page may have the window go somewhere, as a renderer judges it as well: see `frames::may_go` of the
+    /// renderer. The page that has the window's container, with its number there, or none for the outermost. A sandbox within the page is
+    /// the renderer's to see to, whose documents all have the same origin.
+    pub fn leads(
+        &self,
+        page: PageId,
+        window: Navigable,
+        by: &By,
+    ) -> Option<(PageId, Option<Navigable>)> {
+        let id = self.of(page, window)?;
+        let around = self.all.get(&id)?.around;
+        let way = std::iter::successors(Some(id), |id| self.all[id].around);
+        let way: Vec<Id> = way.collect();
+        let is_in = self
+            .of(page, Navigable::OWN)
+            .is_some_and(|own| way.contains(&own));
+        let origin = |id: &Id| self.channels.get(&self.all[id].shown).map(|of| &of.origin);
+        let own = &self.channels.get(&page)?.origin;
+        let is_own = |id: &Id| &own[..] != "null" && origin(id) == Some(own);
+        let is_top = around.is_none();
+        let may = match by.sandbox.may_go_outside() {
+            _ if is_in => true,
+            true => way.iter().any(is_own) || is_top && (by.is_touched || by.is_tops),
+            false => is_top && by.sandbox.may_go_top(by.is_active),
+        };
+        if !may {
+            return None;
+        }
+        let Some(around) = around else {
+            return Some((self.all[&id].shown, None));
+        };
+        let container = self.all[&around].shown;
+        let number = self.channels.get(&container)?.numbers.get(&id)?;
+        Some((container, Some(*number)))
+    }
+}
+
+/// What the zone knows of a document that has a window go somewhere, and of where to.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct By {
+    pub sandbox: Flags,
+    /// Whether the person did something in it, and whether just now.
+    pub is_touched: bool,
+    pub is_active: bool,
+    /// Whether the address is of the site of the page around all.
+    pub is_tops: bool,
 }
 
 impl Channel {
@@ -406,6 +503,15 @@ mod tests {
         }
     }
 
+    fn origin(of: &str) -> Str<1024> {
+        Str::new(of).expect("it is short")
+    }
+
+    fn shows(window: Navigable, of: &str) -> Change {
+        let origin = origin(of);
+        Change::Shows { window, origin }
+    }
+
     fn other(number: u32) -> Navigable {
         Navigable(Navigable::OTHERS + number)
     }
@@ -419,15 +525,18 @@ mod tests {
         }
     }
 
-    /// A page with three frames, of which the second's document and that of its frame have renderers of their own.
+    const A: &str = "http://a.test";
+    const B: &str = "http://b.test";
+
+    /// A page of A with three frames, of which the second's document of B and that of its frame have renderers of their own.
     fn tab() -> (Windows, [PageId; 3]) {
         let pages = [1, 2, 3].map(PageId);
         let mut windows = Windows::default();
-        windows.opens(pages[0], "");
+        windows.opens(pages[0], "", origin(A));
         for (window, place) in [(1, 0), (2, 0), (3, 1)] {
             windows.changes(pages[0], enters(window, 0, place, &format!("n{window}")));
         }
-        let around = windows.begins(pages[1], (pages[0], Navigable(3)));
+        let around = windows.begins(pages[1], (pages[0], Navigable(3)), origin(B));
         assert_eq!(around, [other(0)]);
         // In the order of the document: 2, 3, 1.
         let window = other(0);
@@ -436,15 +545,25 @@ mod tests {
                 window,
                 name: name(""),
             },
+            shows(other(0), A),
             enters(other(1).0, other(0).0, 1, "n1"),
+            shows(other(1), A),
             enters(other(2).0, other(0).0, 0, "n2"),
+            shows(other(2), A),
         ];
         assert_eq!(windows.news(pages[1]), known);
         windows.changes(pages[1], enters(1, 0, 0, "inner"));
-        assert_eq!(windows.news(pages[0]), [enters(other(0).0, 3, 0, "inner")]);
-        let around = windows.begins(pages[2], (pages[1], Navigable(1)));
+        let news = [
+            shows(Navigable(3), B),
+            enters(other(0).0, 3, 0, "inner"),
+            shows(other(0), B),
+        ];
+        assert_eq!(windows.news(pages[0]), news);
+        let around = windows.begins(pages[2], (pages[1], Navigable(1)), origin("null"));
         assert_eq!(around, [other(0), other(1)]);
-        assert_eq!(windows.news(pages[2]).len(), 4);
+        assert_eq!(windows.news(pages[2]).len(), 8);
+        assert_eq!(windows.news(pages[0]), [shows(other(0), "null")]);
+        assert_eq!(windows.news(pages[1]), [shows(Navigable(1), "null")]);
         (windows, pages)
     }
 
@@ -494,13 +613,7 @@ mod tests {
     #[test]
     fn a_message_goes_to_the_origin_that_it_is_for() {
         let (mut windows, pages) = tab();
-        let origins = |page: PageId| match page {
-            PageId(1) => Some("http://a.test".to_owned()),
-            PageId(2) => Some("http://b.test".to_owned()),
-            _ => None,
-        };
-        let from = || Str::new("http://b.test").expect("it is short");
-        let mut posts = |post| windows.posts(pages[1], post, from(), origins);
+        let mut posts = |post| windows.posts(pages[1], post);
         let own = Navigable::OWN;
         assert_eq!(posts(post(own, other(0), "*")), None);
         assert_eq!(posts(post(own, other(0), "http://a.test")), None);
@@ -525,5 +638,55 @@ mod tests {
             }
         }
         assert_eq!(windows.waiting(), []);
+    }
+
+    #[test]
+    fn a_document_has_those_windows_go_that_it_may() {
+        let (windows, pages) = tab();
+        let own = Navigable::OWN;
+        let quiet = By::default();
+        let leads = |page: usize, window, by| windows.leads(pages[page], window, &by);
+        // Its own goes as its container has it, and what is in a document of its origin is its own too.
+        assert_eq!(leads(0, own, quiet), Some((pages[0], None)));
+        let third = Some((pages[0], Some(Navigable(3))));
+        assert_eq!(leads(1, own, quiet), third);
+        assert_eq!(
+            leads(0, other(0), quiet),
+            Some((pages[1], Some(Navigable(1))))
+        );
+        // One of the page around it is not, nor is the outermost, but to its own site or once the person did something.
+        assert_eq!(leads(1, other(1), quiet), None);
+        assert_eq!(leads(1, other(0), quiet), None);
+        let is_tops = true;
+        let is_touched = true;
+        for by in [
+            By { is_tops, ..quiet },
+            By {
+                is_touched,
+                ..quiet
+            },
+        ] {
+            assert_eq!(leads(1, other(1), by), None);
+            assert_eq!(leads(1, other(0), by), Some((pages[0], None)));
+        }
+        // An origin that is no one else's is that of nobody else.
+        assert_eq!(leads(2, other(1), quiet), None);
+        assert_eq!(leads(2, Navigable(9), quiet), None);
+        // In a sandbox its words decide.
+        let sandbox = Flags::of(Some("allow-top-navigation-by-user-activation"));
+        let by = By {
+            sandbox,
+            is_touched,
+            is_tops,
+            is_active: false,
+        };
+        assert_eq!(leads(1, own, by), third);
+        assert_eq!(leads(1, other(0), by), None);
+        let by = By {
+            is_active: true,
+            ..by
+        };
+        assert_eq!(leads(1, other(0), by), Some((pages[0], None)));
+        assert_eq!(leads(1, other(1), by), None);
     }
 }
