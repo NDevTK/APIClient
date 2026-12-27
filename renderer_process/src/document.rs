@@ -1,8 +1,8 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::{Asked, Files};
-use crate::visit::{Found, Told, did, done};
-use apiclient_messages::visit::{Input, Opens};
+use crate::visit::{Found, Told, did, done, filled};
+use apiclient_messages::visit::{Content, Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use renderer_faces::Shared;
 use renderer_html::Decoder;
@@ -35,6 +35,8 @@ pub struct Document<'s> {
     state: State<'s>,
     gaps: Known,
     threw: Known,
+    /// So many bytes of the next `Content` came.
+    content: Vec<u8>,
     /// How many inputs it was given.
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
@@ -86,6 +88,7 @@ impl<'s> Document<'s> {
             state: State::Opening(Vec::new()),
             gaps: Known::default(),
             threw: Known::default(),
+            content: Vec::new(),
             inputs: 0,
             runs: false,
         }
@@ -185,10 +188,24 @@ impl<'s> Document<'s> {
         self.runs = true;
     }
 
+    /// Takes the next bytes of what this page of the browser's own holds from now on.
+    pub fn content(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let content = Content::of(&bytes).expect("the zone says what its page holds");
+            self.does(at, filled(&content));
+        }
+    }
+
     /// The person does this now. The document goes on with it once it has work.
     pub fn person(&mut self, at: u32, input: &Input) {
+        self.does(at, done(input));
+    }
+
+    fn does(&mut self, at: u32, input: renderer_solver::Input) {
         self.inputs += 1;
-        self.solver().does(at.into(), done(input));
+        self.solver().does(at.into(), input);
         self.runs = self.work > 0;
     }
 

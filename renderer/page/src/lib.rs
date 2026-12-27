@@ -27,7 +27,7 @@ pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Destination, Filter, ImageFile, Parts, Reply, Sent, Sides, Use,
+    Aim, Destination, Filter, ImageFile, Parts, Reply, Sent, Sides, Use, fragment_of,
 };
 use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
@@ -114,6 +114,8 @@ enum Phase {
     Deferred,
     /// DOMContentLoaded is queued, and the load event waits for what delays it.
     Loads,
+    /// What its styles name was asked for, which delays it too.
+    Shows,
     /// The load event is queued.
     Done,
 }
@@ -855,8 +857,12 @@ impl<'s> Pages<'s> {
                 }
             }
         }
-        let is_free = !world.mem.get(all).delays_load();
-        if world.mem.get(frame).phase == Phase::Loads as u32 && is_free {
+        let is_free = |world: &World| !world.mem.get(all).delays_load();
+        if world.mem.get(frame).phase == Phase::Loads as u32 && is_free(world) {
+            tasks::looks(&mut self.interpreter, &mut world.mem);
+            world.mem.edit(frame).phase = Phase::Shows as u32;
+        }
+        if world.mem.get(frame).phase == Phase::Shows as u32 && is_free(world) {
             let complete = Value::int(Ready::Complete as i32);
             tasks::queue(&self.interpreter, &mut world.mem, web.becomes, [complete]);
             world.mem.edit(frame).phase = Phase::Done as u32;

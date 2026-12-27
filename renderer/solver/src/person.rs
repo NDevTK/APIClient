@@ -17,6 +17,11 @@ pub enum Input {
     Key(Typed),
     /// So many entries on in the session history.
     Goes(i32),
+    /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
+    Content {
+        markup: String,
+        seen: String,
+    },
 }
 
 /// A `Key` with its texts.
@@ -63,6 +68,7 @@ impl Input {
                 text: &of.text,
                 keys: of.keys,
             }),
+            Input::Content { markup, seen } => Changed::Content { markup, seen },
             Input::Goes(delta) => return Err(*delta),
         })
     }

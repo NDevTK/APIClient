@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Did, Input, Opens};
+use apiclient_messages::visit::{Content, Did, Input, Opens};
 use apiclient_messages::{Document, Field, On, Paths, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_net_stack::json_object;
@@ -83,6 +83,7 @@ pub struct Page {
 
 /// What the visit of a page did, whose moment has come.
 pub struct Act {
+    pub page: PageId,
     pub did: Did,
     /// The zone's record of the page as it was then.
     pub document: DocumentRecord,
@@ -152,6 +153,8 @@ struct Worker {
     /// How many slices of work it was given, and how many inputs of the person.
     slices: u64,
     inputs: u32,
+    /// How many of these it had when it rested last.
+    taken: u32,
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
@@ -185,6 +188,8 @@ struct Visited {
     is_told: bool,
     /// Whether the solver ended for want of memory.
     is_full: bool,
+    /// Whether it is a page of the browser's own, which asks for nothing.
+    is_own: bool,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -317,6 +322,7 @@ impl Worker {
             holds: 0,
             at: 0,
             inputs: 0,
+            taken: 0,
             open: 0,
             crashed: None,
         })
@@ -475,19 +481,37 @@ impl Solving {
         wants: Area,
         room: u64,
     ) -> Result<PageId, Refused> {
+        let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
+        let solver = solver.map_err(|why| crate::refused(&why)).ok();
+        self.begin(pump, page, wants, solver)
+    }
+
+    /// Gives a page of the browser's own, which holds what `fill` says, to a renderer that has nothing else.
+    pub fn open_own(&mut self, pump: &Pump, page: Page, wants: Area) -> Result<PageId, Refused> {
+        let id = self.begin(pump, page, wants, None)?;
+        self.pages.get_mut(&id).expect("it began").is_own = true;
+        Ok(id)
+    }
+
+    fn begin(
+        &mut self,
+        pump: &Pump,
+        page: Page,
+        wants: Area,
+        solver: Option<Worker>,
+    ) -> Result<PageId, Refused> {
         let mut visit = Worker::start(pump, Paths::Visit, u64::MAX, &page)?;
         visit.renderer.say(&ToRenderer::Shown {
             document: DOCUMENT,
             frame: 0,
             wants,
         });
-        let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
         let new = Visited {
             document: page.document,
             top_level_site: page.top_level_site,
             began: Instant::now(),
             visit: Some(visit),
-            solver: solver.map_err(|why| crate::refused(&why)).ok(),
+            solver,
             replay: Replay::default(),
             acts: VecDeque::new(),
             acts_size: 0,
@@ -496,6 +520,7 @@ impl Solving {
             sheets: BTreeMap::new(),
             is_told: false,
             is_full: false,
+            is_own: false,
         };
         self.last += 1;
         self.pages.insert(PageId(self.last), new);
@@ -514,12 +539,11 @@ impl Solving {
 
     /// The first thing that a visit did whose moment has come, or else when the next one's does.
     pub fn next_act(&mut self, now: Instant) -> Result<Act, Option<Instant>> {
-        let pages = self.pages.values_mut();
-        let all = pages.filter_map(|page| {
+        let all = self.pages.iter_mut().filter_map(|(id, page)| {
             let at = page.acts.front()?.0;
-            Some((page.moment(at), page))
+            Some((page.moment(at), *id, page))
         });
-        let Some((at, page)) = all.min_by_key(|(at, _)| *at) else {
+        let Some((at, id, page)) = all.min_by_key(|(at, ..)| *at) else {
             return Err(None);
         };
         if at > now {
@@ -527,7 +551,11 @@ impl Solving {
         }
         let (_, did, document) = page.acts.pop_front().expect("it has a first");
         page.acts_size -= size(&did);
-        Ok(Act { did, document })
+        Ok(Act {
+            page: id,
+            did,
+            document,
+        })
     }
 
     /// The picture that a visit has now, where the window did not get it yet, or else when the next one is due.
@@ -565,6 +593,23 @@ impl Solving {
 
     /// The person does this to a page, now. Whether there is a visit that takes it.
     pub fn person(&mut self, id: PageId, input: Input) -> bool {
+        self.does(id, |renderer, at| {
+            renderer.say(&ToRenderer::Input {
+                document: DOCUMENT,
+                at,
+                input,
+            });
+        })
+    }
+
+    /// The page, which is one of the browser's own, holds this from now on. Whether it is there.
+    pub fn fill(&mut self, id: PageId, content: &Content) -> bool {
+        debug_assert!(self.pages.get(&id).is_none_or(|page| page.is_own));
+        self.does(id, |renderer, at| renderer.fill(DOCUMENT, at, content))
+    }
+
+    /// Says an input, with the milliseconds since the page began.
+    fn does(&mut self, id: PageId, says: impl FnOnce(&mut Renderer, u32)) -> bool {
         let Some(page) = self.pages.get_mut(&id) else {
             return false;
         };
@@ -574,16 +619,19 @@ impl Solving {
         let is_taken = visit.is_some();
         if let Some(visit) = visit {
             visit.inputs += 1;
-            visit.renderer.say(&ToRenderer::Input {
-                document: DOCUMENT,
-                at,
-                input,
-            });
+            says(&mut visit.renderer, at);
             if let State::Rests(_) = visit.state {
                 visit.state = State::Rests(Waits::Paths);
             }
         }
         is_taken
+    }
+
+    /// Whether the page has rested behind all that was done to it.
+    pub fn has_taken(&self, id: PageId) -> bool {
+        let page = self.pages.get(&id);
+        let visit = page.and_then(|page| page.visit.as_ref());
+        visit.is_some_and(|visit| visit.taken == visit.inputs)
     }
 
     /// Whose renderer is this peer of the pump.
@@ -596,6 +644,11 @@ impl Solving {
                 is_visits,
             })
         })
+    }
+
+    /// Whose page it is.
+    pub fn is_of(who: Who, page: PageId) -> bool {
+        who.page == page
     }
 
     pub fn document(&self, who: Who) -> &DocumentRecord {
@@ -890,6 +943,7 @@ impl Visited {
                     return Some("its paths take all the memory that there is for them".into());
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
+                worker.taken = inputs;
                 let has_all = inputs == worker.inputs;
                 (worker.holds, worker.at) = (memory, at);
                 worker.state = State::Rests(if has_all { waits } else { Waits::Paths });
@@ -1039,6 +1093,9 @@ impl Visited {
         asked: Box<Asked>,
         zone: &mut Zone<'_>,
     ) -> Result<Option<(FetchId, Owed)>, String> {
+        if self.is_own {
+            return Err("a page of the browser's own asks for nothing".to_owned());
+        }
         if who.is_visits {
             self.comes(asked.at);
             let place = self.replay.makes((*asked).clone());

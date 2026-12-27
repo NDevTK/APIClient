@@ -11,7 +11,7 @@ pub mod style;
 mod tracks;
 
 use crate::flex::{distributed, edge, said};
-use crate::flow::{Frame, Layouter, Set, Space, State, bordered, edges, reach, shifted};
+use crate::flow::{Frame, Layouter, Set, Space, State, bordered, edges, shifted};
 use crate::fragment::{Edge, FragmentId, Loose, Point, Stand, Way};
 use crate::place::Area;
 use crate::store::{BoxId, Contents};
@@ -636,7 +636,7 @@ impl Layouter {
                 };
             }
             let at = shifted(item.style, at, spaces[number]);
-            state.reach = reach(state.reach, at, fragment.size, fragment.reach);
+            state.reach = state.reach.with(at, fragment.extent());
             places[item.at] = (at, Some(id));
         }
         // §5.3 Scrollable Grid Overflow: the padding stands behind the tracks, not behind items that go out of them.

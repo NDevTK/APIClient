@@ -2,4 +2,5 @@
 html { overflow: hidden } body { margin: 0; font: 16px/20px Ahem; width: 200px } div { width: 60px; height: 30px; background: #369; margin: 4px; padding: 3px; border: 2px solid #c30; float: none }
 .a { mask-image: linear-gradient(to right, #000, transparent) } .b { -webkit-mask: linear-gradient(#000, #000) no-repeat center / 20px 12px; opacity: .6 } .c { mask: linear-gradient(45deg, #000 50%, transparent 50%) 0 0 / 10px 10px }
 .d { mask-image: linear-gradient(#000, #000); mask-clip: content-box; mask-origin: content-box; mask-repeat: no-repeat } .e { mask: linear-gradient(#000, #000) left / 9px 9px no-repeat, linear-gradient(#000a, #000a) right / 30px 100% no-repeat } .f { mask-image: none, none; transform: translate(3px, 2px); mask-image: linear-gradient(to right, #000 30px, transparent 40px) }
-</style><div class=a>ab</div><div class=b>ab</div><div class=c></div><div class=d>x</div><div class=e><p style="margin:0;position:relative;left:9px">ab</p></div><div class=f></div>
+.g { mask-image: url(data:image/png,no) }
+</style><div class=a>ab</div><div class=b>ab</div><div class=c></div><div class=d>x</div><div class=e><p style="margin:0;position:relative;left:9px">ab</p></div><div class=g>x</div><div class=f></div>

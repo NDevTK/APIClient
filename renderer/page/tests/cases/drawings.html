@@ -18,5 +18,8 @@ const say = async (name, src, style = "", more = {}) => {
   }
   await say("not closed", "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E", "display: none"); await say("no namespace", "data:image/svg+xml,%3Csvg/%3E", "display: none"); await say("other root", "data:image/svg+xml,%3Cg xmlns='http://www.w3.org/2000/svg'/%3E", "display: none"); await say("a comment", "data:image/svg+xml,%3C!-- c --%3E%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='6'/%3E");
   await say("a script", file("width='5' height='5'", "<script>throw 1<\/script>")); await say("base64", "data:image/svg+xml;base64," + btoa("<svg xmlns='http://www.w3.org/2000/svg' width='7' height='6'/>")); await say("a parameter", "data:image/svg+xml;charset=utf-8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='7' height='6'/>"));
+  const views = file("width='40' height='20'", "<view id='v' viewBox='0 0 5 30'/><g id='g'/>"), boxes = file("viewBox='0 0 24 12'", "<view id='v' viewBox='0 0 5 30'/><view id='w' viewBox='0 0 -5 30'/><view id='a b' preserveAspectRatio='none'/><g id='g' viewBox='0 0 5 30'/>");
+  for (const of of ["", "#", "#v", "#w", "#g", "#a%20b", "#none", "#svgView(viewBox(0,0,10,2))", "#svgView(viewBox(0 0 10 2);preserveAspectRatio(none))", "#svgView(viewBox(0,0,10))", "#svgView(viewBox(0,0,-10,2))", "#svgView(other(1))", "#svgView(viewBox(0,0,10,2)", "#svgView( zoomAndPan(disable) ; viewBox(0,0,10,2) )rest", "#xywh=0,0,5,30"]) { await say("a view " + of, views + of); await say("a box " + of, boxes + of); }
+  await Promise.all(["#v", "#g", ""].map(of => say("at once " + of, file("viewBox='0 0 24 13'", "<view id='v' viewBox='0 0 5 30'/><g id='g'/>") + of)));
 })();
 </script>

@@ -64,7 +64,9 @@ fn run(root: &Path, path: &str) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(ahem::Ahem::read()));
-    pages.reads_images_with(Box::new(|_, _| Some(ImageFile::of([1; 2], 1))));
+    pages.reads_images_with(Box::new(|_: Vec<u8>, _: Option<&str>| {
+        Some(ImageFile::of([1; 2], 1))
+    }));
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
     let address = format!(
