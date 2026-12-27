@@ -185,6 +185,7 @@ mod tests {
     fn the_largest_message_fits() {
         let body = ToRenderer::Body {
             document: Document(u32::MAX),
+            at: u32::MAX,
             bytes: Bytes::new(vec![0; ToRenderer::BODY]).unwrap(),
             last: true,
         };

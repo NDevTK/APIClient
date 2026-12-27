@@ -36,7 +36,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
 use renderer_js::realm::Realm;
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::style::Float;
 use renderer_layout::tree::{Natural, Pictured};
@@ -532,6 +532,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Vec<u8>),
     Ends(Ends),
+    /// The next piece of the text of the page's own document, or none for its end. No request of the page waits for it.
+    Markup(Option<Name>),
 }
 
 impl Comes {
@@ -539,8 +541,8 @@ impl Comes {
     pub fn is_last(&self) -> bool {
         match self {
             Comes::Socket(heard) => heard.is_last(),
-            Comes::Ends(_) => true,
-            Comes::Head(_) | Comes::Bytes(_) => false,
+            Comes::Ends(_) | Comes::Markup(None) => true,
+            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
         }
     }
 }
@@ -992,6 +994,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
+        Comes::Markup(_) => unreachable!("it is for no request of the page"),
     }
     if comes.is_last() {
         mem.edit(r).answer = Value::TRUE;
@@ -1007,7 +1010,7 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) => unreachable!("no socket is asked for"),
+        Comes::Socket(_) | Comes::Markup(_) => unreachable!("no such thing is asked for"),
         Comes::Head(head) => {
             let response = body::begins(interpreter, mem, head, r);
             if is_exchange {
@@ -1300,6 +1303,32 @@ impl FrameOf {
 }
 
 impl Sent {
+    /// The navigation that brings the page its own document, for who runs it.
+    pub fn of_page(address: &str) -> Sent {
+        Sent {
+            method: "GET".to_owned(),
+            address: address.to_owned(),
+            headers: Vec::new(),
+            body: None,
+            mode: MODES[usize::from(How::NAVIGATE)],
+            credentials: CREDENTIALS[2],
+            cache: CACHES[0],
+            redirect: REDIRECTS[0],
+            integrity: String::new(),
+            destination: Destination::Document,
+            by: None,
+            policy: "",
+            is_prefetch: false,
+            keepalive: false,
+            document: 0,
+            client: Client::Itself,
+            frame: None,
+            loads: 0,
+            says: None,
+            wants: Wants::Pieces,
+        }
+    }
+
     /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
     /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
     pub fn is_far(&self, page: &str) -> bool {

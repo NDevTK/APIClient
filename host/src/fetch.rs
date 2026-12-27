@@ -2526,14 +2526,24 @@ impl ZoneFetch {
 }
 
 /// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.
-fn computed_type(headers: &[Header], body: &[u8]) -> String {
+pub fn computed_type(headers: &[Header], body: &[u8]) -> String {
+    let (supplied, apache) = supplied_type(headers);
+    mime_sniff::computed(supplied.as_ref(), apache, nosniff(headers), body)
+}
+
+/// Whether that is not known before as much of the body is there as `mime_sniff::HEADER` says.
+pub fn type_is_inside(headers: &[Header]) -> bool {
+    let (supplied, apache) = supplied_type(headers);
+    mime_sniff::looks_inside(supplied.as_ref(), apache, nosniff(headers))
+}
+
+fn supplied_type(headers: &[Header]) -> (Option<mime_sniff::MimeType>, bool) {
     let content_types: Vec<&[u8]> = headers
         .iter()
         .filter(|h| h.name.eq_ignore_ascii_case(b"content-type"))
         .map(|h| h.value.as_slice())
         .collect();
-    let (supplied, apache) = mime_sniff::supplied(&content_types);
-    mime_sniff::computed(supplied.as_ref(), apache, nosniff(headers), body)
+    mime_sniff::supplied(&content_types)
 }
 
 /// The actual request of fetch `f`'s hop, answered by `outcome` with the cookies named `cookies`.
