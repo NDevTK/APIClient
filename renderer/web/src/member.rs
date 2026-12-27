@@ -173,6 +173,7 @@ pub struct Web {
     pub fire: Machine,
     pub becomes: Machine,
     pub content_loaded: Machine,
+    pub shows: Machine,
     pub execute: Machine,
     pub loaded: Machine,
     pub frame_shows: Machine,
@@ -882,6 +883,7 @@ pub fn tables() -> Tables {
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
     let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
+    let shows = machine(&mut tables, "shows", 0, tasks::shows);
     let execute = machine(&mut tables, "execute", 2, script::execute);
     let loaded = machine(&mut tables, "loaded", 1, script::loaded);
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
@@ -1158,6 +1160,7 @@ pub fn tables() -> Tables {
         fire,
         becomes,
         content_loaded,
+        shows,
         execute,
         loaded,
         frame_shows,
