@@ -262,6 +262,7 @@ pub fn read(text: &str) -> (Area, List) {
                         begins_below: false,
                         is_light: false,
                         filters: None,
+                        backdrop: None,
                         mode,
                         clip,
                     });

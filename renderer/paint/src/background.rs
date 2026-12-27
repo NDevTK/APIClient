@@ -214,6 +214,12 @@ pub fn element(style: &Style, ground: Ground) -> Option<Element> {
     })
 }
 
+/// Whether the lowest layer of a mask is an element of the page.
+pub fn has_element(style: &Style) -> bool {
+    let all = between_commas(style.named("mask-image").items());
+    address_in(style, all[0]).is_some()
+}
+
 /// Whether an image of a mask is on its way: as in Chrome 159 nothing of the box is seen before all are there.
 pub fn waits(style: &Style, image: Images<'_>) -> bool {
     let of = style.named("mask-image");

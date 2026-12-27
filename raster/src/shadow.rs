@@ -131,6 +131,22 @@ impl Boxes {
         Boxes((window.floor() as usize).max(1))
     }
 
+    /// How long each is.
+    pub(crate) fn lengths(&self) -> [usize; 3] {
+        let window = self.0;
+        [
+            window,
+            window,
+            window + usize::from(window.is_multiple_of(2)),
+        ]
+    }
+
+    /// What a sum of all three is multiplied by, in parts of 2^32.
+    pub(crate) fn weight(&self) -> u64 {
+        let [first, second, third] = self.lengths();
+        ((1u64 << 32) as f64 / (first * second * third) as f64).round() as u64
+    }
+
     /// How much longer a row becomes at each end.
     pub(crate) fn reach(&self) -> usize {
         match self.0 {
@@ -140,10 +156,8 @@ impl Boxes {
     }
 
     pub(crate) fn row(&self, from: &[u8]) -> Vec<u8> {
-        let window = self.0;
-        let last = window + usize::from(window.is_multiple_of(2));
         let mut row: Vec<u64> = from.iter().map(|v| u64::from(*v)).collect();
-        for size in [window, window, last] {
+        for size in self.lengths() {
             let mut sum = 0;
             let one = |x: usize| {
                 sum += row.get(x).copied().unwrap_or(0);
@@ -156,8 +170,7 @@ impl Boxes {
         }
         let length = from.len() + 2 * self.reach();
         debug_assert_eq!(row.len(), length, "three boxes reach as far as it says");
-        let divisor = (window * window * last) as f64;
-        let weight = ((1u64 << 32) as f64 / divisor).round() as u64;
+        let weight = self.weight();
         let whole = |sum: u64| ((sum * weight + (1 << 31)) >> 32) as u8;
         row.into_iter().map(whole).collect()
     }
