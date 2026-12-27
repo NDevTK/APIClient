@@ -78,9 +78,9 @@ fn run(markup: &str, looks: bool, (steps, work): (u32, u32)) -> Run {
                     run.painted += 1;
                     run.lists.push((at, picture.painted.list.clone()));
                 }
-                Some((at, Shown::Moves(moves))) => {
+                Some((at, Shown::Moves(further))) => {
                     let (_, last) = run.lists.last().expect("one was painted before");
-                    run.lists.push((at, moves.of(last)));
+                    run.lists.push((at, further.moves.of(last)));
                 }
                 None => {}
             }
@@ -163,10 +163,33 @@ fn what_nobody_sees_move_has_none() {
     }
 }
 
-/// A page that shows the same but for its title in each frame is painted anew each time, and shows the same.
+/// Has a page show the same, but painted anew in each frame: something else about it is another each time.
+const TITLES: &str = "<script>let n = 0; const next = () => { document.body.title = n++; requestAnimationFrame(next) }; next()</script>";
+
+/// The lists of a page that is hardly ever painted are those of it as it is painted each time.
+fn is_as_painted(page: &str) {
+    let own = run(page, true, FAST);
+    let other = run(&(page.to_owned() + TITLES), true, FAST);
+    let counts = (own.painted, other.painted);
+    assert!(
+        own.painted < 12 && other.painted > 150,
+        "{page}: {counts:?}"
+    );
+    let mut both = 0;
+    for (at, list) in &own.lists {
+        let is_then = |(own, _): &&(f64, List)| (own - at).abs() < 0.001;
+        let Some((_, same)) = other.lists.iter().rfind(is_then) else {
+            continue;
+        };
+        assert_eq!(list.transforms, same.transforms, "{page} at {at}");
+        assert!(list == same, "{page} at {at}: another list");
+        both += 1;
+    }
+    assert!(both > 100, "{page}: {both} moments");
+}
+
 #[test]
 fn a_map_or_an_opacity_moves_without_another_painting() {
-    const TITLES: &str = "<script>let n = 0; const next = () => { document.body.title = n++; requestAnimationFrame(next) }; next()</script>";
     for page in [
         "<div class=turns>text</div>",
         "<p style='margin: 20.3px; opacity: .7'><div style='animation: slides 3s linear infinite'><div class=turns></div></div></p>",
@@ -176,26 +199,25 @@ fn a_map_or_an_opacity_moves_without_another_painting() {
         "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>",
         "<div style='transition: all 2s' id=d></div><script>setTimeout(() => { d.style.cssText = 'scale: 2 .5; opacity: 0; transition: all 2s' }, 505)</script>",
     ] {
-        let own = run(page, true, FAST);
-        let other = run(&(page.to_owned() + TITLES), true, FAST);
-        assert!(own.painted < 12, "{page}: painted {} times", own.painted);
-        assert!(
-            other.painted > 150,
-            "{page}: painted {} times",
-            other.painted
-        );
-        let mut both = 0;
-        for (at, list) in &own.lists {
-            let same = other
-                .lists
-                .iter()
-                .rfind(|(own, _)| (own - at).abs() < 0.001);
-            let Some((_, same)) = same else { continue };
-            assert_eq!(list.transforms, same.transforms, "{page} at {at}");
-            assert_eq!(list.groups, same.groups, "{page} at {at}");
-            both += 1;
-        }
-        assert!(both > 100, "{page}: {both} moments");
+        is_as_painted(page);
+    }
+}
+
+/// `d` and the window are scrolled in each frame.
+#[test]
+fn a_scroll_moves_without_another_painting() {
+    const SCROLLS: &str = "<script>let at = 0; const scrolls = () => { at += 2.5; d.scrollTo(at / 3, at); scrollTo(0, at); requestAnimationFrame(scrolls) }; scrolls()</script>";
+    const STYLE: &str = "<style>#d { height: 150px; width: 150.4px; overflow: auto; margin: 7.7px } p { width: 300px; height: 200px } body { height: 3000px } b { position: sticky; top: 9px; background: red }</style>";
+    for page in [
+        "<div id=d><p>text<p>more<p></div>",
+        // What sticks in it, and to the window.
+        "<div id=d style='float: left'><p>text<p>more<section style='height: 90px'><b style='display: block; bottom: 4px'>b</b></section><p></div><b style='display: block'>c</b>",
+        // One in another, what another box holds, and what stands still.
+        "<div id=d style='direction: rtl'><p>text<div style='overflow: scroll; height: 50px'><p>inner</div><p></p><i style='position: absolute; top: 9px'>held</i></div><i style='position: fixed; top: 9px'>still</i>",
+        // A context of its own in it, and one around it.
+        "<div style='scale: 1.5; height: 200px'><div id=d><p style='position: relative; z-index: 2; opacity: .5'>text<p style='rotate: 3deg'>more<p></div></div>",
+    ] {
+        is_as_painted(&format!("{STYLE}{page}{SCROLLS}"));
     }
 }
 
