@@ -379,6 +379,16 @@ pub struct Reply {
     pub kind: Filter,
 }
 
+impl Reply {
+    /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
+    pub fn is_drawing(&self) -> bool {
+        let mut kinds = self.headers.iter();
+        let kind = kinds.find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        let kind = kind.and_then(|(_, value)| Mime::parse(value));
+        kind.is_some_and(|kind| kind.essence == "image/svg+xml")
+    }
+}
+
 /// "Type" of a response: what a page may see of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u16)]
@@ -580,7 +590,7 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let (purpose, method) = (of.purpose(), of.method);
     let address = text::whole(interpreter.store, mem, of.address).to_string();
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
-    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
+    let is_image = is_image(purpose);
     // The document of a `data:` address has an origin of its own, and so is none for a frame here.
     let is_away =
         matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
@@ -595,10 +605,11 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let reads = interpreter.thread.downcast_ref::<Thread>();
     let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
-        Some(reply) if is_image => match reads.and_then(|reads| reads.read(reply.body)) {
-            Some((size, name)) => image(mem, size, name),
-            None => Value::NULL,
-        },
+        Some(reply) if is_image => {
+            let is_svg = reply.is_drawing();
+            let file = reads.and_then(|reads| reads.read(reply.body, is_svg));
+            file.map_or(Value::NULL, |file| image(mem, &file))
+        }
         Some(reply) => body::reply(interpreter, mem, &reply),
         None => Value::NULL,
     })
@@ -991,9 +1002,64 @@ pub fn media(mem: &mut Mem, facts: Option<([u32; 2], f64)>) -> Value {
 
 pub const LENGTH: u32 = 2;
 
-/// The value of an image as `answer` takes it: its size, and the number that who draws the page knows it by.
-pub fn image(mem: &mut Mem, [width, height]: [u32; 2], name: u32) -> Value {
-    let size = [width, height, name].map(|v| Value::number(f64::from(v)));
-    let size = List::default().extend(mem, size);
-    Row::value(Row::of(mem, size))
+/// An image that came.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ImageFile {
+    /// css-images-3 §5.3.1 "concrete object size", where nothing says one.
+    pub size: [f64; 2],
+    /// By which who draws the page knows it.
+    pub name: u32,
+    /// Of one that is drawn in any size.
+    pub sides: Option<Sides>,
+}
+
+/// css-images-3 §5.1 "natural dimensions" of a drawing: the sides that it says, and its width over its height.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sides {
+    pub size: [Option<f32>; 2],
+    pub ratio: Option<f32>,
+}
+
+impl ImageFile {
+    pub fn of(size: [u32; 2], name: u32) -> ImageFile {
+        ImageFile {
+            size: size.map(f64::from),
+            name,
+            sides: None,
+        }
+    }
+
+    /// Of the cells that [`image`] made.
+    pub fn read(mem: &Mem, cells: List<Value>) -> ImageFile {
+        let number = |i| cells.get(mem, i).and_then(Value::as_number);
+        let said = |i| number(i).map(|v| v as f32);
+        ImageFile {
+            size: [0, 1].map(|i| number(i).expect("an image has a size")),
+            name: number(2).expect("an image has a name") as u32,
+            sides: (cells.len() > 3).then(|| Sides {
+                size: [said(3), said(4)],
+                ratio: said(5),
+            }),
+        }
+    }
+}
+
+/// The value of an image as `answer` takes it: its size and its name, and of a drawing its natural dimensions, null for one that it has not.
+pub fn image(mem: &mut Mem, file: &ImageFile) -> Value {
+    let ImageFile {
+        size: [width, height],
+        name,
+        sides,
+    } = *file;
+    let mut all = [width, height, name.into()].map(Value::number).to_vec();
+    if let Some(Sides {
+        size: [width, height],
+        ratio,
+    }) = sides
+    {
+        let said = |v: Option<f32>| v.map_or(Value::NULL, |v| Value::number(v.into()));
+        all.extend([width, height, ratio].map(said));
+    }
+    let cells = List::default().extend(mem, all);
+    Row::value(Row::of(mem, cells))
 }

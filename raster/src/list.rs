@@ -32,6 +32,57 @@ pub struct List {
     pub items: Vec<Item>,
 }
 
+impl List {
+    /// Lays another list behind what is there, in the transform, the clip and the group of an item, and seen through its shape alone. The matrix
+    /// leads from its space to that of the item.
+    pub fn lay(
+        &mut self,
+        inner: List,
+        (transform, clip, group): (Node, Node, Node),
+        shape: Shape,
+        matrix: Matrix,
+    ) {
+        let [transforms, clips] = [self.transforms.len(), self.clips.len()].map(|n| n as u32);
+        let groups = self.groups.len() as u32;
+        self.transforms.push(Transform {
+            parent: transform,
+            matrix,
+        });
+        self.clips.push(Clip {
+            parent: clip,
+            transform,
+            shape,
+        });
+        // Behind the one that stands for the whole of it.
+        let within = |of: Node, base: u32| Some(of.map_or(base, |of| base + 1 + of));
+        let grouped = |of: Node| of.map(|of| groups + of).or(group);
+        let all = inner.transforms.into_iter().map(|of| Transform {
+            parent: within(of.parent, transforms),
+            ..of
+        });
+        self.transforms.extend(all);
+        let all = inner.clips.into_iter().map(|of| Clip {
+            parent: within(of.parent, clips),
+            transform: within(of.transform, transforms),
+            ..of
+        });
+        self.clips.extend(all);
+        let all = inner.groups.into_iter().map(|of| Group {
+            parent: grouped(of.parent),
+            clip: of.clip.and_then(|clip| within(Some(clip), clips)),
+            ..of
+        });
+        self.groups.extend(all);
+        let all = inner.items.into_iter().map(|of| Item {
+            transform: within(of.transform, transforms),
+            clip: within(of.clip, clips),
+            group: grouped(of.group),
+            ..of
+        });
+        self.items.extend(all);
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Transform {
     pub parent: Node,

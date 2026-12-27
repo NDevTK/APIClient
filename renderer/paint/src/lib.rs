@@ -16,6 +16,6 @@ mod paint;
 mod server;
 mod shadow;
 mod style;
-mod svg;
+pub mod svg;
 
 pub use paint::{Canvases, Caret, Hole, Page, Painted, Painter};

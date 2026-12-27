@@ -3,6 +3,7 @@
 
 use crate::animation;
 use crate::convert::{self, Now};
+use crate::request::ImageFile;
 use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Noted;
@@ -361,16 +362,16 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
 pub trait Images {
-    /// The size of an image by its file, and the number that who draws the page knows it by, or none for bytes that are none.
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)>;
+    /// An image by its file and whether that is an SVG, or none for bytes that are none.
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
 }
 
 /// One that has sizes only.
-impl<F: Fn(Vec<u8>) -> Option<([u32; 2], u32)>> Images for F {
-    fn read(&self, file: Vec<u8>) -> Option<([u32; 2], u32)> {
-        self(file)
+impl<F: Fn(Vec<u8>, bool) -> Option<ImageFile>> Images for F {
+    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
+        self(file, is_svg)
     }
 
     fn pixels(&self, _: u32) -> Option<Pixels> {

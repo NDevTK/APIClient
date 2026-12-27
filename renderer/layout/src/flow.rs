@@ -1275,8 +1275,11 @@ pub(crate) fn replaced_size(
             let height = height.unwrap_or(LayoutUnit::whole(150));
             // The size that keeps its form as far as both ends let it.
             let mut size = [within(width, 0), height];
-            if size[0] != width {
-                size[1] = by_width(size[0]).unwrap_or(height);
+            if size[0] != width
+                && let Some(down) = by_width(size[0])
+            {
+                // Chrome 159 has the width go by the height that it gives.
+                size = [by_height(down).unwrap_or(size[0]), down];
             }
             let down = within(size[1], 1);
             if down != size[1] {

@@ -4,6 +4,7 @@
 
 use crate::images::Files;
 use crate::layers::{Layer, layers};
+use crate::vectors::Vectors;
 use apiclient_messages::picture::{Area, Frame, HOLDS, TILE, TILE_BYTES, Tile as Place, UNSHOWN};
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
@@ -60,13 +61,20 @@ struct Now {
     picture: Picture<Arc<Items>>,
 }
 
+/// What the images of all pictures are drawn with.
+struct Art {
+    album: Arc<Album>,
+    vectors: Vectors,
+    files: Arc<Files>,
+}
+
 /// A number of pixels as the raster counts them.
 fn whole(side: u32) -> i32 {
     i32::try_from(side).unwrap_or(i32::MAX)
 }
 
 impl Now {
-    fn of((at, page): (u32, Box<Page>), album: &Arc<Album>) -> Now {
+    fn of((at, page): (u32, Box<Page>), art: &mut Art) -> Now {
         let Page {
             painted,
             size,
@@ -93,7 +101,7 @@ impl Now {
             right: whole(size[0]),
             bottom: whole(size[1]),
         };
-        let list = Arc::new(painted.list);
+        let list = Arc::new(art.vectors.laid(&art.files, painted.list));
         Now {
             at,
             size,
@@ -103,7 +111,7 @@ impl Now {
             wheels,
             holds,
             layers: layers(&list, painted.still),
-            picture: Picture::with_images(list.clone(), all, album.clone()),
+            picture: Picture::with_images(list.clone(), all, art.album.clone()),
             list,
         }
     }
@@ -132,15 +140,15 @@ impl Drawing {
         &mut self,
         places: &mut BTreeSet<u32>,
         memory: &Region,
-        album: &Arc<Album>,
+        art: &mut Art,
     ) -> Option<Frame> {
         if self.now.is_none() || !self.waiting.is_empty() && !self.is_new {
-            let mut new = Now::of(self.waiting.pop_front()?, album);
+            let mut new = Now::of(self.waiting.pop_front()?, art);
             match self.now.take().filter(|old| new.is_drawn_as(old)) {
                 // With what was made for the tiles that are still to come.
                 Some(old) => new.picture = old.picture,
                 None => {
-                    album.turn();
+                    art.album.turn();
                     // They are free once the frames that have them are gone.
                     self.tiles.clear();
                 }
@@ -253,8 +261,12 @@ fn tiles_of(wants: &Area, size: [u32; 2]) -> Vec<[u32; 2]> {
 
 /// Draws until the process ends.
 pub fn run(from: &Receiver<Told>, memory: &Region, files: Arc<Files>, say: &dyn Fn(&ToHost)) {
-    let album = Album::new(Box::new(move |image| files.pixels(image)));
-    let album = Arc::new(album);
+    let of = files.clone();
+    let mut art = Art {
+        album: Arc::new(Album::new(Box::new(move |image| of.pixels(image)))),
+        vectors: Vectors::default(),
+        files,
+    };
     let count = u32::try_from(memory.len() / TILE_BYTES).expect("a few hundred tiles");
     let mut documents: HashMap<Document, Drawing> = HashMap::new();
     while let Ok(first) = from.recv() {
@@ -275,7 +287,7 @@ pub fn run(from: &Receiver<Told>, memory: &Region, files: Arc<Files>, say: &dyn 
             let mut places: BTreeSet<u32> = (0..count).filter(|at| !held.contains(at)).collect();
             let mut said = false;
             for (document, of) in documents.iter_mut().filter(|(_, of)| of.has_turn()) {
-                if let Some(frame) = of.draw(&mut places, memory, &album) {
+                if let Some(frame) = of.draw(&mut places, memory, &mut art) {
                     let document = *document;
                     say(&ToHost::Drawn { document, frame });
                     said = true;
