@@ -1,0 +1,18 @@
+# Google Chrome for Testing 159.0.8154.112
+text stack,message,cause Error m{"value":"c","writable":true,"enumerable":false,"configurable":true}
+object false{"a":1}
+error stack,message,cause TypeError in 3 true
+itself true
+function throws DataCloneError
+symbol throws DataCloneError
+undefined stack,message,cause Error m
+getter stack,message Error m0
+above stack,message Error m
+shared true
+aggregate stack,message,cause Error m Error
+transferred 0 3
+a version
+empty
+an empty type
+a type in spaces
+of a drawing

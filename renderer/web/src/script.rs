@@ -288,9 +288,13 @@ pub enum Sort {
 
 pub fn sort_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Sort {
     let of = |name| attributes::get(mem, r, QName::plain(store.name(name)));
+    // An SVG script has no such attribute, and nothing is stripped from it as from a `type`.
     let language = || {
-        let language = of("language").map(|v| trimmed(store, mem, v));
-        language.filter(|language| !language.is_empty())
+        let is_html = mem.get(r).name().space() == renderer_dom::Space::Html;
+        let language = of("language").filter(|_| is_html);
+        let language = language.map(|v| text::whole(store, mem, v).to_string());
+        let language = language.filter(|language| !language.is_empty());
+        language.map(|language| language.to_ascii_lowercase())
     };
     let kind = match of("type").map(|v| (text::len(store, mem, v), trimmed(store, mem, v))) {
         Some((0, _)) => "text/javascript".to_owned(),
@@ -638,7 +642,7 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             of.script = before;
             of.keeps -= u32::from(is_outside || is_module);
             if !is_outside {
-                return Next::Return(Value::UNDEFINED);
+                return s.to(ENDED);
             }
             let load = Value::name(s.interpreter.store.name("load").0);
             let given = [s.at(A), load];

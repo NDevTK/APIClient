@@ -3,6 +3,7 @@
 
 use crate::assumed::Assumed;
 use crate::builtins::map::among_numbers;
+use crate::codes;
 use crate::convert::{Unary, integer};
 use crate::keys::TEXTS;
 use crate::machine::{A, B, C, D, E, Early, Machine, Next, OWN, Operands, Step, operands};
@@ -86,14 +87,20 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
             let from = argument(1).unwrap_or(zero);
             let to = match known_at(mem, 1) {
                 Some(at) => Value::number(at + 1.0),
-                None => {
-                    let at = example(mem, from).and_then(Value::as_number)?;
-                    let to = unknown::derived(mem, &[from], Value::number(at + 1.0));
-                    measure::added(mem, to, from, 1);
-                    to
-                }
+                None => behind_unit(mem, from)?,
             };
             Some(run_slice(this, from, to, Negative::Zero))
+        }
+        Name::CHAR_CODE_AT | Name::CODE_POINT_AT => {
+            let at = match known_at(mem, 1) {
+                Some(at) => Value::number(at),
+                None => argument(1).filter(|at| example_number(mem, *at).is_some())?,
+            };
+            let is_character = Value::boolean(name == Name::CODE_POINT_AT);
+            Some(Read::Run(
+                Machine::CodeOf,
+                operands([this, at, is_character]),
+            ))
         }
         // §22.1.3.1 String.prototype.at ( index ).
         Name::AT => {
@@ -147,6 +154,18 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
         }
         _ => None,
     }
+}
+
+fn example_number(mem: &Mem, v: Value) -> Option<f64> {
+    example(mem, v).and_then(Value::as_number)
+}
+
+/// The place behind the unit at a place that is not known.
+fn behind_unit(mem: &mut Mem, at: Value) -> Option<Value> {
+    let example = integer(example_number(mem, at)?);
+    let to = unknown::derived(mem, &[at], Value::number(example + 1.0));
+    measure::added(mem, to, at, 1);
+    Some(to)
 }
 
 fn run_slice(of: Value, from: Value, to: Value, negative: Negative) -> Read {
@@ -217,13 +236,7 @@ pub(crate) fn substr(step: &mut Step<'_, '_>) -> Next {
 fn is_as_long(step: &mut Step<'_, '_>, cell: usize, least: f64) -> Question {
     let of = step.at(A);
     if step.at(cell) == Value::HOLE {
-        let store = step.interpreter.store;
-        let units = example(step.mem, of).map_or(0, |v| text::len(store, step.mem, v));
-        let mut length = Value::number(units.into());
-        if known(step.mem, of).is_none() {
-            length = unknown::derived(step.mem, &[of], length);
-            measure::measure(step.mem, length, of, None);
-        }
+        let length = measure::length(step.interpreter.store, step.mem, of);
         step.set(cell, length);
     }
     Question::Compare(Compare::GreaterEqual, step.at(cell), Value::number(least))
@@ -248,6 +261,61 @@ pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
             Next::Return(measure::cut(store, step.mem, of, places, Negative::FromEnd))
         }
     }
+}
+
+/// ECMAScript §22.1.3.3 String.prototype.charCodeAt ( pos ) and §22.1.3.4 String.prototype.codePointAt ( pos ) of an unknown's text:
+/// the code of the unit there, where the path says that the text is so long.
+///
+/// Residual: a character of two units is an unknown of which nothing more is known. The diff that has codes of characters beside
+/// those of units says what a comparison asks of both; until then such a question is asked of the text at hand alone.
+pub(crate) fn code(step: &mut Step<'_, '_>) -> Next {
+    const NEXT: usize = OWN + 1;
+    let (of, at) = (step.at(A), step.at(B));
+    let (is_character, known_at) = (step.at(C) == Value::TRUE, at.as_number());
+    let none = match is_character {
+        true => Value::UNDEFINED,
+        false => Value::double(f64::NAN),
+    };
+    let store = step.interpreter.store;
+    match (step.stage(), known_at) {
+        (0, Some(at)) if at < 0.0 || at.is_infinite() => return Next::Return(none),
+        (0, Some(at)) => return step.run(Machine::UnitOf, [of, Value::number(at)], OWN, 1),
+        (0, None) => {
+            let to = behind_unit(step.mem, at).expect("a place with a number at hand");
+            return step.run(Machine::Slice, [of, at, to, Value::TRUE], OWN, 1);
+        }
+        _ => {}
+    }
+    let unit = step.at(OWN);
+    if step.stage() == 1 {
+        if unit == Value::UNDEFINED || !need!(step.ask_whether(Question::Truth(unit))) {
+            return Next::Return(none);
+        }
+        let leads = Question::Match(pattern::ready(store, "^[\\ud800-\\udbff]", ""), unit, 0);
+        if !is_character || !need!(step.ask_whether(leads)) {
+            return Next::Return(codes::of_unit(store, step.mem, unit));
+        }
+        let Some(at) = known_at else {
+            return Next::Return(unknown::without_example(
+                store,
+                step.mem,
+                &[unit],
+                Sort::Number,
+            ));
+        };
+        return step.run(Machine::UnitOf, [of, Value::number(at + 1.0)], NEXT, 2);
+    }
+    let next = step.at(NEXT);
+    let trails = Question::Match(pattern::ready(store, "^[\\udc00-\\udfff]", ""), next, 0);
+    if next == Value::UNDEFINED || !need!(step.ask_whether(trails)) {
+        return Next::Return(codes::of_unit(store, step.mem, unit));
+    }
+    Next::Return(unknown::without_example(
+        store,
+        step.mem,
+        &[unit, next],
+        Sort::Number,
+    ))
 }
 
 /// What stands before the first `separator`, a text that is known, in `left`, and what behind it; `None` if the path has none there.

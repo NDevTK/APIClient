@@ -278,7 +278,8 @@ impl Mem {
                 return self.heap.arena.words(ZERO).as_ptr();
             };
             let (kind, blocks) = self.run_head(run);
-            let first = run / PLACES;
+            // The head of a run whose first values were let go may be the last word of its block.
+            let first = (run - 1) / PLACES;
             assert!(
                 kind >= RUN_PLAIN && (first..first + blocks).contains(&block),
                 "a write to block {block} of a list whose room was reclaimed or is another world's"
@@ -579,10 +580,36 @@ impl Mem {
         (head as u8, head >> 8)
     }
 
+    /// Lets go of the first `count` places of a run of values, whose first place is `first` and which has more: the last of them is its head
+    /// from now on. A sweep finds the head of a run in the first word of its first block, so that word says it too, there and
+    /// where the blocks begin that nobody names any more.
+    pub(crate) fn trim_run(&mut self, first: u64, count: u32) {
+        let (old, new) = (first - 1, first - 1 + u64::from(count));
+        let (kind, blocks) = self.run_head(first);
+        let (from, to) = (old / PLACES, new / PLACES);
+        assert!(
+            kind == RUN_VALUES && to - from < blocks,
+            "a run of kind {kind} with {blocks} blocks lets go of {count} places"
+        );
+        for index in 0..count - 1 {
+            if self.word(first + u64::from(index)) != 0 {
+                self.set_run_word(first, index, 0);
+            }
+        }
+        let head = |blocks: u64| u64::from(kind) | blocks << 8;
+        let left = head(blocks - (to - from));
+        self.set_run_word(first, count - 1, left);
+        if from != to {
+            self.set_word(to * PLACES, Some(first), left);
+            self.set_word(from * PLACES, None, head(to - from));
+        }
+    }
+
     /// Packs what this world made, copied or lost records of since the last fork, for the next one to share.
     pub(crate) fn pack(&mut self) {
         let loose = std::mem::take(&mut self.loose);
-        let made = self.unpacked..self.next.div_ceil(PLACES);
+        let end = self.next.div_ceil(PLACES);
+        let made = self.table.those_there(&self.heap.arena, self.unpacked, end);
         for block in loose.into_iter().chain(made) {
             self.table.pack(&self.heap.arena, &mut self.units, block);
         }
