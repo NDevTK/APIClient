@@ -1,8 +1,9 @@
 //! HTML §7.1.5 Sandboxing: the "sandboxing flag set" of a document, by the words of all sandboxes around it. The renderer keeps the document
 //! from what they forbid, and the zone judges by the same rule what leaves the renderer.
 //!
-//! Residual. Not covered: the flags that are none of `Flags`, and `allow-popups-to-escape-sandbox`, since no page opens a window. The next
-//! diff builds: the sandbox of a window that a page in one opens, with that. Absence shows as: a pop-up of a sandboxed page that has cookies.
+//! Residual. Not covered: the flags that are none of `Flags`, and a window with the sandbox of a page that opens it, so a document in one without
+//! `allow-popups-to-escape-sandbox` opens none. The next diff builds: the flags of such a window, which a tab's documents have then. Absence shows
+//! as: a pop-up of a sandboxed page that does not come.
 
 use crate::Policy;
 
@@ -26,8 +27,9 @@ impl Flags {
     const ORIGIN: u32 = 1 << 3;
     const SCRIPTS: u32 = 1 << 4;
     const FORMS: u32 = 1 << 5;
-    /// The "sandboxed auxiliary navigation browsing context flag".
+    /// The "sandboxed auxiliary navigation browsing context flag", and the "sandbox propagates to auxiliary browsing contexts flag".
     const POPUPS: u32 = 1 << 6;
+    const PROPAGATES: u32 = 1 << 9;
     const MODALS: u32 = 1 << 7;
     const DOWNLOADS: u32 = 1 << 8;
 
@@ -46,6 +48,7 @@ impl Flags {
             ("allow-scripts", Flags::SCRIPTS),
             ("allow-forms", Flags::FORMS),
             ("allow-popups", Flags::POPUPS),
+            ("allow-popups-to-escape-sandbox", Flags::PROPAGATES),
             ("allow-modals", Flags::MODALS),
             ("allow-downloads", Flags::DOWNLOADS),
         ];
@@ -88,6 +91,16 @@ impl Flags {
     /// §7.4.2.4 "allowed by sandboxing to navigate" the outermost window. `is_active`: whether the person did something in the document just now.
     pub fn may_go_top(self, is_active: bool) -> bool {
         !self.has(Flags::TOP) || is_active && !self.has(Flags::TOP_BY_PERSON)
+    }
+
+    /// Whether it may open a window that is in no sandbox by that.
+    pub fn may_open_free(self) -> bool {
+        !self.has(Flags::POPUPS | Flags::PROPAGATES)
+    }
+
+    /// Whether it may have the window of another tab go somewhere. `is_its`: whether it opened that.
+    pub fn may_go_beside(self, is_its: bool) -> bool {
+        !self.has(Flags::PROPAGATES) || is_its && !self.has(Flags::POPUPS)
     }
 
     /// The same of any other window that is not in the document.
@@ -138,6 +151,9 @@ mod tests {
         assert!(!all.may_submit() && !all.may_open() && !all.may_show_dialogs());
         assert!(of("allow-forms").may_submit() && of("allow-popups").may_open());
         assert!(of("allow-modals").may_show_dialogs() && of("allow-downloads").may_download());
+        let opens = of("allow-popups");
+        assert!(!opens.may_open_free() && opens.may_go_beside(true) && !opens.may_go_beside(false));
+        assert!(of("allow-popups allow-popups-to-escape-sandbox").may_open_free());
     }
 
     /// Two policies, of one header or of two: as Chrome 159, which holds a page to both.

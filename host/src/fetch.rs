@@ -1659,6 +1659,11 @@ impl ZoneFetch {
             .collect()
     }
 
+    /// See `Jar::taken`.
+    pub fn cookies_taken(&self) -> u64 {
+        self.jar.taken()
+    }
+
     /// The document sets a cookie by this set-cookie-string.
     pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
         let url = Url::parse(&document.url, None).expect("the zone's record has a URL");

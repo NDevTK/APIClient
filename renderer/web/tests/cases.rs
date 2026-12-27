@@ -9,23 +9,15 @@ use renderer_heap::{Heap, Value, World};
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::machine;
 use renderer_js::store::Store;
-use renderer_web::cookie;
-use renderer_web::storage::{self, Kind};
 use renderer_web::visit::Visit;
 use std::path::Path;
 
 fn run(source: &str, at: &[(&str, &str)], quantum: u32) -> Vec<String> {
-    run_with(source, at, quantum, &[], |_, _| {})
+    run_with(source, &Visit::of(at), quantum, &[])
 }
 
-/// What the script prints behind what `before` does with a new page, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
-fn run_with(
-    source: &str,
-    at: &[(&str, &str)],
-    quantum: u32,
-    answers: &[bool],
-    before: impl FnOnce(&mut Interpreter<'_>, &mut World),
-) -> Vec<String> {
+/// What the script prints in a new page of this visit, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
+fn run_with(source: &str, visit: &Visit<'_>, quantum: u32, answers: &[bool]) -> Vec<String> {
     let mut answers = answers.iter();
     let store = Store::with(renderer_web::tables(true));
     let kinds = [
@@ -42,8 +34,7 @@ fn run_with(
     renderer_web::member::thread(&mut interpreter).faces = Some(Box::new(ahem::Ahem::read()));
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
-    renderer_web::open(&mut interpreter, &mut world.mem, &Visit::of(at));
-    before(&mut interpreter, &mut world);
+    renderer_web::open(&mut interpreter, &mut world.mem, visit);
     let code = compiler::compile(&store, source).expect("a script that is read");
     interpreter.enter(&mut world.mem, &mut world.stack, path, code);
     loop {
@@ -139,9 +130,10 @@ fn what_the_visit_finds_comes_from_outside() {
         "gone=3; Path=/other",
         "c=4; Domain=a.test; Path=/",
     ];
-    let before = |interpreter: &mut Interpreter<'_>, world: &mut World| {
-        storage::fill(interpreter, &mut world.mem, Kind::Local, &items);
-        cookie::fill(interpreter, &mut world.mem, &cookies);
+    let visit = Visit {
+        local: &items,
+        cookies: &cookies,
+        ..Visit::of(&at)
     };
     let source = "
         var first = localStorage.getItem('k');
@@ -150,7 +142,7 @@ fn what_the_visit_finds_comes_from_outside() {
         print(localStorage.k, localStorage.getItem('other'), localStorage.length);
         document.cookie = 'a=mine; Path=/'; document.cookie = 'c=; Domain=a.test; Path=/; Max-Age=0';
         print(document.cookie.length, document.cookie);";
-    let found = run_with(source, &at, 1 << 20, &[], before);
+    let found = run_with(source, &visit, 1 << 20, &[]);
     assert_eq!(
         found,
         [
@@ -163,9 +155,11 @@ fn what_the_visit_finds_comes_from_outside() {
 
 /// What the script prints on a path that answers so, where `k` of the storage is `a b` from outside.
 fn answered(source: &str, answers: &[bool]) -> Vec<String> {
-    run_with(source, &[], 1 << 20, answers, |interpreter, world| {
-        storage::fill(interpreter, &mut world.mem, Kind::Local, &[("k", "a b")]);
-    })
+    let visit = Visit {
+        local: &[("k", "a b")],
+        ..Visit::of(&[])
+    };
+    run_with(source, &visit, 1 << 20, answers)
 }
 
 #[test]

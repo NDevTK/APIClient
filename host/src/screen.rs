@@ -9,7 +9,7 @@ use raster::path::{Area, Rect};
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog;
 use crate::page_view::Place;
-use crate::solving::PageId;
+use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
@@ -20,7 +20,7 @@ pub struct Shown {
     pub tabs: Vec<TabShown>,
     /// The one before the person, and its page.
     pub active: TabId,
-    pub front: Option<PageId>,
+    pub front: Option<Root>,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
     pub can_back: bool,

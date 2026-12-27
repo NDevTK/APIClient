@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod animation;
 pub mod attr;
 pub mod audio;
+pub mod auxiliary;
 pub mod base64;
 pub mod blob;
 pub mod body;

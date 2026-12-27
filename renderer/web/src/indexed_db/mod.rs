@@ -376,8 +376,7 @@ fn factory(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Factory> {
 /// HTML §8.1.7.3 "perform a microtask checkpoint", its step "cleanup Indexed Database transactions": those that a script made rest
 /// until one of their requests tells of its result.
 pub fn cleanup(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let all = mem.get(window::site(interpreter, mem)).partitions;
-    let all = all.into_iter().filter_map(Ref::some);
+    let all = root::partitions(mem, window::site(interpreter, mem)).into_iter();
     let all = all.filter_map(|of| mem.get(of).databases.some());
     for of in Vec::from_iter(all) {
         cleans(interpreter, mem, of);
