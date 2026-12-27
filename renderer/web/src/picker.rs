@@ -575,7 +575,7 @@ pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
         Act::Move | Act::Release(0, _) => need!(view::on_top(s, act.at)),
         _ => None,
     };
-    if let Some((over, _)) = over {
+    if let Some(view::Top { element: over, .. }) = over {
         match act.act {
             Act::Move => hovers(s.interpreter, s.mem, over),
             _ => releases(s.interpreter, s.mem, over),
