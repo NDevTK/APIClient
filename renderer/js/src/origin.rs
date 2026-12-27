@@ -4,6 +4,7 @@
 use crate::spot::Spot;
 use crate::store::{Name, Store};
 use crate::text;
+use crate::unknown::{self, as_unknown};
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value, record};
 
@@ -207,6 +208,30 @@ pub enum Step {
     Cut(Cutting),
     /// The text that it spells with escapes, where a `+` is a space if so.
     Decode { plus: bool },
+}
+
+/// Those that make the text of an unknown, of which there may be none at hand.
+pub fn steps_of(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
+    if let Some(text) = unknown::example(mem, v) {
+        return steps(store, mem, text);
+    }
+    let unknown = mem.get(as_unknown(v).expect("a value that is none at hand"));
+    vec![match (unknown.source(), unknown.spot.some()) {
+        (Some(source), _) => Step::Of(source),
+        (None, Some(spot)) => Step::At(spot),
+        (None, None) => {
+            let mut names = String::from("made of");
+            let mut left: Vec<_> = unknown.made_of().collect();
+            while let Some(r) = left.pop() {
+                let of = mem.get(r);
+                left.extend(of.made_of());
+                if let Some(source) = of.source() {
+                    names += &format!(" {}", store.text(source));
+                }
+            }
+            Step::Made(Text::from(&names[..]))
+        }
+    }]
 }
 
 /// The steps that make a text.
