@@ -461,7 +461,7 @@ fn to_text(s: &mut Step<'_, '_>, cell: usize, then: i32) -> Next {
 const NAME: u32 = 0;
 
 fn function_of(mem: &Mem, policy: Ref<Object>, kind: Kind) -> Value {
-    let parts = mem.get(Row::at(platform::state(mem, policy))).cells;
+    let parts = *mem.get(Row::at(platform::state(mem, policy))).cells;
     let function = parts.get(mem, NAME + 1 + kind as u32);
     function.expect("a policy has a place for each kind")
 }

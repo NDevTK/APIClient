@@ -312,7 +312,7 @@ pub fn define_all(s: &mut Step<'_, '_>) -> Next {
             s.to(1)
         }
         _ => {
-            let found = s.mem.get(s.row(FOUND)).cells;
+            let found = *s.mem.get(s.row(FOUND)).cells;
             let (Some(kept), Some(to)) = (found.get(s.mem, at), found.get(s.mem, at + 1)) else {
                 return Next::Return(s.at(A));
             };
@@ -636,7 +636,7 @@ pub fn keys_array(s: &mut Step<'_, '_>) -> Next {
         s.set(C, Value::int(0));
         return s.give(B, out, 1);
     }
-    let (keys, out) = (s.mem.get(s.row(A)).cells, s.object(B));
+    let (keys, out) = (*s.mem.get(s.row(A)).cells, s.object(B));
     let at = s.number(C) as u32;
     let end = keys.len().min(at + 64);
     for i in at..end {

@@ -108,7 +108,7 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let mut wanted = List::default();
     if has(names) {
         let store = call.interpreter.store;
-        let given = call.mem.get(Row::at(names)).cells;
+        let given = *call.mem.get(Row::at(names)).cells;
         for i in 0..given.len() {
             let name = given.get(call.mem, i).expect("inside the list");
             let name = store.intern(text::whole(store, call.mem, name));
@@ -134,10 +134,10 @@ fn begin(s: &mut Step<'_, '_>, cell: usize, records: List<Value>) {
 
 /// Makes a MutationRecord of each record, a piece a step: the array of them at the end.
 fn records(s: &mut Step<'_, '_>, cell: usize) -> Option<Value> {
-    let (from, into) = (s.mem.get(s.row(cell)).cells, s.row(cell + 1));
+    let (from, into) = (*s.mem.get(s.row(cell)).cells, s.row(cell + 1));
     for _ in 0..PIECE {
         let Some(record) = from.get(s.mem, s.mem.get(into).cells.len()) else {
-            let all = s.mem.get(into).cells;
+            let all = std::mem::take(&mut s.mem.edit(into).cells);
             return Some(s.interpreter.array(s.mem, all));
         };
         let new = platform::make(s.interpreter, s.mem, Home::MutationRecord, record);
@@ -161,7 +161,7 @@ pub fn notify(s: &mut Step<'_, '_>) -> Next {
     let window = window::window(s.interpreter, s.mem);
     let watch = s.mem.get(window).watch;
     let now = |s: &Step<'_, '_>| {
-        let all = s.mem.get(s.row(ALL)).cells;
+        let all = *s.mem.get(s.row(ALL)).cells;
         all.get(s.mem, s.number(DONE) as u32).map(Observer::at)
     };
     match s.stage() {
@@ -221,12 +221,13 @@ fn nodes(call: &mut Call<'_, '_>, i: u32) -> Result<Value, Stop> {
     }
     let list = match held {
         Value::HOLE => List::default(),
-        held => call.mem.get(Row::at(held)).cells,
+        // The records of other observers have the same.
+        held => call.mem.get(Row::at(held)).cells.copied(call.mem),
     };
     let target = node::of_value(cell(call, part::TARGET));
     let made = collection::of_nodes(call.interpreter, call.mem, target, list);
     let row = Row::at(platform::state(call.mem, call.this_node()));
-    let cells = call.mem.get(row).cells;
+    let cells = *call.mem.get(row).cells;
     cells.set(call.mem, i, made);
     Ok(made)
 }

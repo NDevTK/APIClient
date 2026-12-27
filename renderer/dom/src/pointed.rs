@@ -3,7 +3,7 @@
 
 use crate::node::{self, Changes, Node, Tree};
 use crate::shadow;
-use renderer_heap::{Mem, Ref, record};
+use renderer_heap::{Mem, Ref, Value, record};
 use renderer_js::store::Store;
 
 record! {
@@ -21,7 +21,100 @@ record! {
         pub pressed: Ref<Node>,
         /// Where the pointer was on the screen as the document heard of it last, of one whose container is none of this renderer.
         was: [f64; 2],
+        /// The container that has the pointer wherever it goes until all buttons are up: a press went to the document that it shows.
+        pub keeps: Ref<Node>,
+        /// The scroll bar that a press holds, if one does.
+        slide: Ref<Slides>,
     }
+}
+
+record! {
+    pub struct Slides = 160 {
+        what: u16,
+        axis: u32,
+        of: Ref<Node>,
+        way: f64,
+        begins: f64,
+        grabbed: f64,
+        from: f64,
+        at: f64,
+        timer: Value,
+    }
+}
+
+/// What a press holds of a scroll bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    Thumb = 1,
+    Arrow = 2,
+    Track = 3,
+}
+
+/// A press that holds a scroll bar.
+#[derive(Clone, Copy)]
+pub struct Slide {
+    /// The box that it scrolls, or the document for the window, and along which axis.
+    pub of: Ref<Node>,
+    pub axis: u32,
+    /// One of `Holds`.
+    pub what: u16,
+    /// The way that it goes on, or how far each pixel of a thumb goes.
+    pub way: f64,
+    /// Where the bar begins in the window, how far along it the press was, and how far it was scrolled then.
+    pub begins: f64,
+    pub grabbed: f64,
+    pub from: f64,
+    /// How far along it the pointer is.
+    pub at: f64,
+    /// The task that goes on, or a hole.
+    pub timer: Value,
+}
+
+/// The scroll bar that a press in the document holds.
+pub fn held(mem: &Mem, document: Ref<Node>) -> Option<Slide> {
+    let r = of(mem, document)?.slide.some()?;
+    let Slides {
+        of,
+        axis,
+        what,
+        way,
+        begins,
+        grabbed,
+        from,
+        at,
+        timer,
+        ..
+    } = *mem.get(r);
+    Some(Slide {
+        of,
+        axis,
+        what,
+        way,
+        begins,
+        grabbed,
+        from,
+        at,
+        timer,
+    })
+}
+
+pub fn hold(mem: &mut Mem, document: Ref<Node>, of: Slide) {
+    let r = edit(mem, document).slide.some();
+    let r = r.unwrap_or_else(|| mem.make::<Slides>(0).0);
+    let own = mem.edit(r);
+    (own.of, own.axis, own.what, own.way) = (of.of, of.axis, of.what, of.way);
+    (own.begins, own.grabbed, own.from) = (of.begins, of.grabbed, of.from);
+    (own.at, own.timer) = (of.at, of.timer);
+    edit(mem, document).slide = r;
+}
+
+/// The press is over. Its task, if one waits.
+pub fn lets_go(mem: &mut Mem, document: Ref<Node>) -> Value {
+    let timer = held(mem, document).map_or(Value::HOLE, |of| of.timer);
+    if of(mem, document).is_some() {
+        edit(mem, document).slide = Ref::NONE;
+    }
+    timer
 }
 
 /// The pointer is over the document no more: see `moved`.

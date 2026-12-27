@@ -16,7 +16,7 @@ use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
 use crate::worker;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::builtins::buffer::buffer_of;
@@ -82,7 +82,7 @@ pub const CHANNEL: &[Built] = &[
 
 fn port_of(call: &Call<'_, '_>, i: u32) -> Value {
     let this = call.this.as_object().expect("checked by who calls");
-    let ports = call.mem.get(Row::at(platform::state(call.mem, this))).cells;
+    let ports = *call.mem.get(Row::at(platform::state(call.mem, this))).cells;
     ports.get(call.mem, i).expect("two ports")
 }
 
@@ -219,7 +219,7 @@ const ORIGIN: u32 = 5;
 
 /// What the `Row` of a message to a window of another renderer says of it: the numbers of that and of who sends it, and the origin.
 pub fn window_of(mem: &Mem, cells: Ref<Row>) -> [Value; 3] {
-    let cells = mem.get(cells).cells;
+    let cells = *mem.get(cells).cells;
     let get = |i| cells.get(mem, i).expect("each cell of where it goes");
     let [to, from] = [TARGET, SOURCE].map(|i| mem.get(frames::at(get(i))).number);
     [
@@ -453,9 +453,9 @@ fn takes_over(interpreter: &Interpreter<'_>, mem: &mut Mem, old: Ref<Object>, ne
         is_far(interpreter, mem, new, number);
         mem.edit(to).heard = heard;
     }
-    let (other, waiting) = (mem.get(from).other, mem.get(from).waiting);
     let gone = mem.edit(from);
-    (gone.other, gone.waiting, gone.is_detached) = (Value::HOLE, List::default(), 1);
+    let (other, waiting) = (gone.other, std::mem::take(&mut gone.waiting));
+    (gone.other, gone.is_detached) = (Value::HOLE, 1);
     let into = mem.edit(to);
     (into.other, into.waiting) = (other, waiting);
     if let Some(other) = other.as_object() {
@@ -470,7 +470,7 @@ fn is_far(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, number: 
     let of = mem.edit(port);
     (of.number, of.heard, of.other) = (number, 0, Value::HOLE);
     let posting = others::posting(interpreter, mem);
-    let ports = mem.get(posting).ports.push(mem, Value::object(r));
+    let ports = std::mem::take(&mut mem.edit(posting).ports).push(mem, Value::object(r));
     mem.edit(posting).ports = ports;
 }
 
@@ -479,14 +479,14 @@ fn forgets(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) {
     let port = of(mem, r);
     mem.edit(port).number = 0;
     let posting = others::posting(interpreter, mem);
-    let ports = mem.get(posting).ports;
+    let ports = *mem.get(posting).ports;
     let rest = Vec::from_iter(ports.iter(mem).filter(|port| *port != Value::object(r)));
     let rest = List::default().extend(mem, rest);
     mem.edit(posting).ports = rest;
 }
 
 fn numbered(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Option<Ref<Object>> {
-    let ports = mem.get(others::posting(interpreter, mem)).ports;
+    let ports = *mem.get(others::posting(interpreter, mem)).ports;
     let mut ports = ports.iter(mem).filter_map(ObjectValue::as_object);
     ports.find(|port| mem.get(of(mem, *port)).number == number)
 }
@@ -566,7 +566,7 @@ pub fn hears(
     frames::within(interpreter, mem, realm, |interpreter, mem| {
         let (data, ports) = read(interpreter, mem, value, ports);
         if mem.get(port).enabled == 0 {
-            let waiting = mem.get(port).waiting.extend(mem, [data, ports]);
+            let waiting = std::mem::take(&mut mem.edit(port).waiting).extend(mem, [data, ports]);
             mem.edit(port).waiting = waiting;
             return;
         }
@@ -658,15 +658,15 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
     const COPY: usize = OWN;
     /// A `Row` of what is transferred, each with the new one, which has what it holds once the value is copied.
     const MOVED: usize = OWN + 1;
-    let to = s.mem.get(s.row(C)).cells;
+    let to = *s.mem.get(s.row(C)).cells;
     let to = [KIND, CONTEXT, FROM, TARGET, SOURCE, ORIGIN]
         .map(|i| to.get(s.mem, i).expect("each cell of where it goes"));
     let kind = |of: Kind| to[KIND as usize] == Value::int(of as i32);
     let context = to[CONTEXT as usize].as_int().expect("a context");
     if s.stage() == 0 {
         let list = match s.at(B) {
-            Value::HOLE | Value::UNDEFINED => List::default(),
-            list => s.mem.get(Row::at(list)).cells,
+            Value::HOLE | Value::UNDEFINED => Cells::default(),
+            list => *s.mem.get(Row::at(list)).cells,
         };
         let mut pairs: Vec<(Ref<Object>, Ref<Object>)> = Vec::new();
         for i in 0..list.len() {
@@ -703,7 +703,7 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         let given = [s.at(A), to[CONTEXT as usize], seen];
         return s.run(web(s.interpreter.store).clone, given, COPY, 1);
     }
-    let moved = s.mem.get(s.row(MOVED)).cells;
+    let moved = *s.mem.get(s.row(MOVED)).cells;
     let moved = Vec::from_iter(moved.iter(s.mem).filter_map(ObjectValue::as_object));
     let moved = Vec::from_iter(moved.as_chunks().0.iter().map(|[old, new]| (*old, *new)));
     let ports = match go(s, context, &moved, to[FROM as usize].as_object()) {
@@ -731,7 +731,8 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
     if kind(Kind::Port) {
         let state = of(s.mem, object);
         if s.mem.get(state).enabled == 0 {
-            let waiting = s.mem.get(state).waiting.extend(s.mem, [data, ports]);
+            let waiting =
+                std::mem::take(&mut s.mem.edit(state).waiting).extend(s.mem, [data, ports]);
             s.mem.edit(state).waiting = waiting;
             return Next::Return(Value::UNDEFINED);
         }

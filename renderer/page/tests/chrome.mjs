@@ -73,6 +73,8 @@ async function act(browser, acts) {
     drag: (x, y) => { Object.assign(pointer, { x: +x, y: +y }); return mouse("mouseMoved", { button: "left" }); },
     press: (button = "left", clickCount = 1) => { pointer.buttons |= BUTTONS[button]; return mouse("mousePressed", { button, clickCount: +clickCount }); },
     release: (button = "left", clickCount = 1) => { pointer.buttons &= ~BUTTONS[button]; return mouse("mouseReleased", { button, clickCount: +clickCount }); },
+    // Both at once, for what goes on while a button is held.
+    click: async () => { await Promise.all([DO.press(), DO.release()]); await wait(600); },
     wheel: (deltaX, deltaY) => mouse("mouseWheel", { deltaX: +deltaX, deltaY: +deltaY }),
     down: name => { modifiers |= MODIFIERS[name] ?? 0; return key("keyDown", name); },
     up: name => { modifiers &= ~(MODIFIERS[name] ?? 0); return key("keyUp", name); },

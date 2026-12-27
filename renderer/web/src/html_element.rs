@@ -267,7 +267,7 @@ pub fn hide_nonce(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>
 fn given_nonce(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Value> {
     let store = interpreter.store;
     let kept = interpreter.own_name(mem, r, platform::own_name(store, "nonce"))?;
-    let cells = mem.get(Row::at(kept.value)).cells;
+    let cells = *mem.get(Row::at(kept.value)).cells;
     let (value, was) = (cells.get(mem, 0)?, cells.get(mem, 1)?);
     let own = States { store, mem }
         .value(r, "nonce")
@@ -286,7 +286,7 @@ fn set_nonce(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, val
         .unwrap_or(Value::HOLE);
     let key = platform::own_name(store, "nonce");
     if let Some(kept) = interpreter.own_name(mem, r, key) {
-        let cells = mem.get(Row::at(kept.value)).cells;
+        let cells = *mem.get(Row::at(kept.value)).cells;
         cells.set(mem, 0, value);
         cells.set(mem, 1, own);
         return;

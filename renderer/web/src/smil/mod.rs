@@ -21,7 +21,7 @@ use renderer_css::effects::{Composite, Layer};
 use renderer_css::properties::Property;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Ids, Kind, QName, Space, Tree, attributes, shadow};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::ObjectValue;
@@ -192,7 +192,7 @@ pub fn entered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         mem.edit(frames).drawings = all;
         all
     });
-    let timed = mem.get(all).timed.push(mem, own);
+    let timed = std::mem::take(&mut mem.edit(all).timed).push(mem, own);
     mem.edit(all).timed = timed;
     mark(interpreter, mem, own, dirty::ENTERED);
 }
@@ -386,7 +386,7 @@ impl Page {
         };
         let document = window::document(interpreter, mem);
         let count = Changes::count(mem, document);
-        let timed = mem.get(moving).timed;
+        let timed = *mem.get(moving).timed;
         let mut rows: Vec<Value> = (0..timed.len()).filter_map(|i| timed.get(mem, i)).collect();
         let own = mem.get(moving);
         if own.seen != count.wrapping_add(1).max(1) || own.is_stale != 0 {
@@ -685,7 +685,7 @@ impl Page {
             return;
         };
         let shown = self.sandwiches(store, mem);
-        let before = mem.get(moving).shown;
+        let before = *mem.get(moving).shown;
         let before: Vec<Value> = (0..before.len())
             .filter_map(|i| before.get(mem, i))
             .collect();
@@ -864,7 +864,7 @@ fn saying<T>(
 
 /// The rows of the elements.
 pub fn rows(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
-    let timed = moving(interpreter, mem).map_or(List::default(), |all| mem.get(all).timed);
+    let timed = moving(interpreter, mem).map_or(Cells::default(), |all| *mem.get(all).timed);
     (0..timed.len()).filter_map(|i| timed.get(mem, i)).collect()
 }
 

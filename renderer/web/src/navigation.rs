@@ -193,12 +193,12 @@ mod track {
 }
 
 fn cell(mem: &Mem, row: Value, at: u32) -> Value {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     cells.get(mem, at).expect("a row has each of its parts")
 }
 
 fn set_cell(mem: &mut Mem, row: Value, at: u32, value: Value) {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     cells.set(mem, at, value);
 }
 
@@ -339,7 +339,7 @@ pub fn goes(s: &mut Step<'_, '_>) -> Next {
         }
         CALLS => {
             s.catch_no_more();
-            let first = s.mem.get(r).first;
+            let first = *s.mem.get(r).first;
             let done = s.mem.get(s.row(PROMISES)).cells.len();
             let Some(handler) = first.get(s.mem, done) else {
                 let given = s.mem.get(s.row(PROMISES)).cells.iter(s.mem).collect();
@@ -664,7 +664,7 @@ pub fn commits(s: &mut Step<'_, '_>) -> Next {
         }
         CALLS => {
             s.catch_no_more();
-            let handlers = s.mem.get(r).handlers;
+            let handlers = *s.mem.get(r).handlers;
             let done = s.mem.get(s.row(PROMISES)).cells.len();
             if let Some(handler) = handlers.get(s.mem, done) {
                 s.catch_at(THREW);
@@ -939,7 +939,7 @@ fn traverses(call: &mut Call<'_, '_>, to: Ref<Stay>, options: usize) -> Result<V
         }
         return Ok(result(call.interpreter, call.mem, tracker));
     }
-    let upcoming = call.mem.get(api).upcoming;
+    let upcoming = *call.mem.get(api).upcoming;
     let is_its = |of: &Value| cell(call.mem, *of, track::STAY) == stay;
     let known = upcoming.iter(call.mem).find(is_its);
     if let Some(known) = known {
@@ -949,7 +949,7 @@ fn traverses(call: &mut Call<'_, '_>, to: Ref<Stay>, options: usize) -> Result<V
     let tracker = tracker(call.interpreter, call.mem, info, Value::HOLE, stay);
     call.interpreter
         .be_quiet(call.mem, cell(call.mem, tracker, track::FINISHED));
-    let upcoming = upcoming.push(call.mem, tracker);
+    let upcoming = std::mem::take(&mut call.mem.edit(api).upcoming).push(call.mem, tracker);
     call.mem.edit(api).upcoming = upcoming;
     let machine = web(call.interpreter.store).traverse;
     tasks::queue(call.interpreter, call.mem, machine, [stay, Value::FALSE]);
@@ -1346,11 +1346,11 @@ fn intercept(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             let why = "intercept() may only be called with a precommitHandler when the navigate event is cancelable.";
             return Err(exception::throw(call, "InvalidStateError", why));
         }
-        let all = call.mem.get(r).first.push(call.mem, first);
+        let all = std::mem::take(&mut call.mem.edit(r).first).push(call.mem, first);
         call.mem.edit(r).first = all;
     }
     if handler != Value::HOLE {
-        let all = call.mem.get(r).handlers.push(call.mem, handler);
+        let all = std::mem::take(&mut call.mem.edit(r).handlers).push(call.mem, handler);
         call.mem.edit(r).handlers = all;
     }
     let manual = Value::name(call.store().name("manual").0);
@@ -1399,7 +1399,7 @@ fn awaited(call: &mut Call<'_, '_>, name: &str) -> Result<Ref<Trip>, Stop> {
 pub const CONTROLLER: &[Built] = &[
     does("addHandler", |call| {
         let (r, handler) = (awaited(call, "addHandler")?, call.given(0));
-        let all = call.mem.get(r).handlers.push(call.mem, handler);
+        let all = std::mem::take(&mut call.mem.edit(r).handlers).push(call.mem, handler);
         call.mem.edit(r).handlers = all;
         Ok(Value::UNDEFINED)
     }),

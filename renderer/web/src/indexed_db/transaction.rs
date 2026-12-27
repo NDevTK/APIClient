@@ -28,7 +28,7 @@ fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) {
 /// §5.6 "asynchronously execute a request": it is put behind the others of its transaction.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.get(r).transaction;
-    let requests = mem.get(of).requests.push(mem, value_of(r));
+    let requests = std::mem::take(&mut mem.edit(of).requests).push(mem, value_of(r));
     mem.edit(of).requests = requests;
     queue(interpreter, mem, of);
 }
@@ -43,7 +43,7 @@ pub fn start(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Database>
         let waits_for = |other: &Ref<Transaction>| {
             let other = mem.get(*other);
             let writes = !one.is(Mode::Read) || !other.is(Mode::Read);
-            let scope = other.scope;
+            let scope = *other.scope;
             writes
                 && one
                     .scope
@@ -98,7 +98,7 @@ pub fn perform(s: &mut Step<'_, '_>) -> Next {
             if of.is_over() || !of.has_work() {
                 return s.to(ENDED);
             }
-            let (list, next, mark) = (of.requests, of.next, of.undo.len());
+            let (list, next, mark) = (*of.requests, of.next, of.undo.len());
             of.next += 1;
             let request = list.get(s.mem, next).expect("a request that waits");
             s.set(REQUEST, request);
@@ -219,7 +219,7 @@ fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Transaction>) 
     freeze(interpreter.store, mem, r);
     let connection = mem.get(r).connection;
     let database = mem.get(connection).database;
-    let live = mem.get(database).live;
+    let live = std::mem::take(&mut mem.edit(database).live);
     let live = without(mem, live, value_of(r));
     mem.edit(database).live = live;
     mem.edit(r).undo = List::default();
@@ -294,7 +294,7 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
             if s.mem.get(r).is(Mode::Upgrade) {
                 let connection = s.mem.get(r).connection;
                 let database = s.mem.get(s.mem.get(connection).database);
-                let (version, stores) = (database.version, database.stores);
+                let (version, stores) = (database.version, *database.stores);
                 let names = names_of_stores(store, s.mem, stores);
                 let of = s.mem.edit(connection);
                 (of.version, of.names, of.is_closing) = (version, names, 1);
@@ -360,7 +360,7 @@ pub fn make(
     let object = crate::platform::make(interpreter, mem, home, value_of(r));
     mem.edit(r).object = Value::object(object);
     let database = mem.get(connection).database;
-    let live = mem.get(database).live.push(mem, value_of(r));
+    let live = std::mem::take(&mut mem.edit(database).live).push(mem, value_of(r));
     mem.edit(database).live = live;
     r
 }
@@ -372,8 +372,8 @@ pub fn names(store: &Store, mem: &mut Mem, r: Ref<Transaction>) -> Value {
         return of.names;
     }
     let stores = match of.is(Mode::Upgrade) {
-        true => mem.get(mem.get(of.connection).database).stores,
-        false => of.scope,
+        true => *mem.get(mem.get(of.connection).database).stores,
+        false => *of.scope,
     };
     names_of_stores(store, mem, stores)
 }

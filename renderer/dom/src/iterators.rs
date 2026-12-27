@@ -2,7 +2,7 @@
 //! A document keeps its iterators by their roots, so a removal looks only at those whose tree it changes.
 
 use crate::node::{self, Node, Tree};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row};
 
@@ -54,17 +54,17 @@ pub fn leaves(mem: &mut Mem, r: Ref<Node>, all: Ref<Map>) {
     let mut root = mem.get(r).parent().some();
     while let Some(at) = root {
         if let Some(list) = iterators(mem, all, at) {
-            let list = mem.get(list).cells;
+            let list = *mem.get(list).cells;
             for i in 0..list.len() {
                 let of = list.get(mem, i).expect("inside the list");
-                adjust(mem, r, at, mem.get(Row::at(of)).cells);
+                adjust(mem, r, at, *mem.get(Row::at(of)).cells);
             }
         }
         root = mem.get(at).parent().some();
     }
 }
 
-fn adjust(mem: &mut Mem, gone: Ref<Node>, root: Ref<Node>, cells: List<Value>) {
+fn adjust(mem: &mut Mem, gone: Ref<Node>, root: Ref<Node>, cells: Cells<Value>) {
     let reference = cells.get(mem, REFERENCE).map(node::of_value);
     let mut at = reference.and_then(|at| at.some());
     while let Some(above) = at.filter(|at| *at != gone) {

@@ -9,7 +9,7 @@ use super::work::{Held, hold};
 use super::{HASHES, Refused, refused};
 use crate::base64;
 use renderer_base::Text;
-use renderer_heap::{List, Mem, Value};
+use renderer_heap::{Cells, Mem, Value};
 use renderer_js::machine::Step;
 use renderer_js::object::{Row, tag};
 use renderer_js::text;
@@ -56,7 +56,7 @@ pub fn name_in_jwk(of: Algorithm, hash: Option<usize>, bytes: u32) -> String {
 pub const IS_OTHER: &str = "inconsistent with that specified by the Web Crypto call";
 
 /// The text of a member of a JsonWebKey, or none where it has none.
-pub fn said(s: &Step<'_, '_>, fields: List<Value>, i: u32) -> Option<Text> {
+pub fn said(s: &Step<'_, '_>, fields: Cells<Value>, i: u32) -> Option<Text> {
     let v = fields.get(s.mem, i).expect("each member of a JsonWebKey");
     (v != Value::HOLE).then(|| text::whole(s.interpreter.store, s.mem, v))
 }
@@ -64,7 +64,7 @@ pub fn said(s: &Step<'_, '_>, fields: List<Value>, i: u32) -> Option<Text> {
 /// The bytes of a member that has to be there, RFC 7515 §2 "Base64url Encoding".
 pub fn decoded(
     s: &mut Step<'_, '_>,
-    fields: List<Value>,
+    fields: Cells<Value>,
     (i, name): (u32, &str),
 ) -> Result<Vec<u8>, Refused> {
     let Some(of) = said(s, fields, i) else {
@@ -82,7 +82,7 @@ pub fn decoded(
 }
 
 /// Whether its `alg`, where it has one, is one of these.
-pub fn has_alg(s: &Step<'_, '_>, fields: List<Value>, names: &[&str]) -> Result<(), Refused> {
+pub fn has_alg(s: &Step<'_, '_>, fields: Cells<Value>, names: &[&str]) -> Result<(), Refused> {
     let is_other = |alg: Text| !names.contains(&alg.to_string().as_str());
     match said(s, fields, ALG).is_some_and(is_other) {
         true => refused(
@@ -96,7 +96,7 @@ pub fn has_alg(s: &Step<'_, '_>, fields: List<Value>, names: &[&str]) -> Result<
 /// Whether the members of a JsonWebKey, RFC 7517, agree with what is wanted.
 pub fn agrees(
     s: &Step<'_, '_>,
-    fields: List<Value>,
+    fields: Cells<Value>,
     kind: &str,
     wanted: Wanted,
 ) -> Result<(), Refused> {
@@ -149,7 +149,7 @@ pub fn agrees(
 /// The bytes of a JsonWebKey of a secret.
 pub fn from_jwk(
     s: &mut Step<'_, '_>,
-    fields: List<Value>,
+    fields: Cells<Value>,
     wanted: Wanted,
 ) -> Result<Held, Refused> {
     agrees(s, fields, "oct", wanted)?;
@@ -181,7 +181,7 @@ pub fn pair_in_jwk(of: Algorithm, curve: Curve) -> (&'static str, &'static [&'st
 /// The part that a JsonWebKey of a key on a curve is, with its private and its public bytes.
 pub fn pair_from_jwk(
     s: &mut Step<'_, '_>,
-    fields: List<Value>,
+    fields: Cells<Value>,
     wanted: Wanted,
     curve: Curve,
 ) -> Result<(Part, [Vec<u8>; 2]), Refused> {
@@ -248,7 +248,7 @@ pub fn rsa_in_jwk(of: Algorithm, hash: usize) -> String {
 /// The part that a JsonWebKey of RSA is, RFC 7518 §6.3, with its bytes.
 pub fn rsa_from_jwk(
     s: &mut Step<'_, '_>,
-    fields: List<Value>,
+    fields: Cells<Value>,
     wanted: Wanted,
 ) -> Result<(Part, Vec<u8>), Refused> {
     let of = wanted.of.algorithm(s.mem);

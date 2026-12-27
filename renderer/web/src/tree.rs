@@ -426,7 +426,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             })
         }
         5 => {
-            let list = s.mem.get(s.row(ADDED)).cells;
+            let list = *s.mem.get(s.row(ADDED)).cells;
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
             shadow::child_changes(s.interpreter.store, s.mem, next);
@@ -472,7 +472,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             s.to(8)
         }
         8 => {
-            let (added, scripts) = (s.mem.get(s.row(ADDED)).cells, s.row(SCRIPTS));
+            let (added, scripts) = (*s.mem.get(s.row(ADDED)).cells, s.row(SCRIPTS));
             for _ in 0..PIECE {
                 let place = s.number(PLACE) as u32;
                 let Some(root) = added.get(s.mem, place) else {
@@ -523,7 +523,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
         }
         9 => {
             let place = s.number(PLACE);
-            let scripts = s.mem.get(s.row(SCRIPTS)).cells;
+            let scripts = *s.mem.get(s.row(SCRIPTS)).cells;
             let Some(next) = scripts.get(s.mem, place as u32) else {
                 return Next::Return(s.at(D));
             };
@@ -551,7 +551,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
         }
         // §4.5 "adopt": the node and what is in it get the parent's document.
         _ => {
-            let list = s.mem.get(s.row(ADDED)).cells;
+            let list = *s.mem.get(s.row(ADDED)).cells;
             let root = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             let (document, at) = (s.mem.get(parent).owner(), s.object(AT));
             let Some(at) = adopt(s, root, at, document) else {
@@ -628,7 +628,7 @@ fn tell(
     if !observe::is_on(mem, parent) {
         return;
     }
-    let all = mem.get(added).cells;
+    let all = *mem.get(added).cells;
     let first = match all.get(mem, 0) {
         Some(first) => node::of_value(first),
         None => before,
@@ -751,7 +751,7 @@ pub fn replace_all(s: &mut Step<'_, '_>, new: Ref<Node>, parent: Ref<Node>) -> N
 /// node in the cell `into`; `into + 1` and `into + 2` are its own.
 pub fn gather(s: &mut Step<'_, '_>, into: usize) -> Next {
     let (at, now) = (into + 1, into + 2);
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     let document = s.mem.get(s.object(B)).owner();
     let made = |s: &mut Step<'_, '_>, v: Value| match v.as_object() {
         Some(_) => v,

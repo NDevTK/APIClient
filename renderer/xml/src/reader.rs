@@ -659,7 +659,7 @@ impl Reader<'_> {
 
     /// What an entity stands for by the document's own word. The first word for it counts.
     pub fn declared(&mut self, name: &str) -> Option<String> {
-        let (name, all) = (self.intern(name), self.entities);
+        let (name, all) = (self.intern(name), *self.entities);
         self.walked += u64::from(all.len() / PER_ENTITY);
         let mut each = (0..all.len()).step_by(PER_ENTITY as usize);
         let at = each.find(|at| all.get(self.mem, *at) == Some(name))?;

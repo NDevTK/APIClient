@@ -17,7 +17,7 @@ use renderer_content::store::Name;
 use renderer_css::numeric::Unit as Relative;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Space, Tree, attributes};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -398,8 +398,8 @@ pub fn is_list(home: Home) -> bool {
     home == Home::SVGStringList || item(home).is_some()
 }
 
-fn state(mem: &Mem, r: Ref<Object>) -> List {
-    mem.get(Row::at(platform::state(mem, r))).cells
+fn state(mem: &Mem, r: Ref<Object>) -> Cells {
+    *mem.get(Row::at(platform::state(mem, r))).cells
 }
 
 fn cell(mem: &Mem, r: Ref<Object>, i: u32) -> Value {
@@ -1051,8 +1051,9 @@ fn save_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, val
                 Value::name(interpreter.store.name(&text).0),
                 Value::number(values.numbers[0]),
             ];
-            let cells = state(mem, r).cut(mem, WRITTEN).extend(mem, kept);
-            mem.edit(Row::at(platform::state(mem, r))).cells = cells;
+            let row = Row::at(platform::state(mem, r));
+            let cells = std::mem::take(&mut mem.edit(row).cells);
+            mem.edit(row).cells = cells.cut(mem, WRITTEN).extend(mem, kept);
         }
         return write_of(interpreter, mem, element, name, &text);
     }
@@ -1500,7 +1501,7 @@ fn items(interpreter: &mut Interpreter<'_>, mem: &mut Mem, list: Ref<Object>) ->
 
 /// Items that a list has no more are of nobody.
 fn leave(mem: &mut Mem, items: Ref<Row>) {
-    let cells = mem.get(items).cells;
+    let cells = *mem.get(items).cells;
     for i in 0..cells.len() {
         if let Some(r) = cells.get(mem, i).and_then(ObjectValue::as_object) {
             set_cell(mem, r, OWNER, Value::HOLE);
@@ -1515,7 +1516,7 @@ fn write_list(call: &mut Call<'_, '_>, list: Ref<Object>) {
 fn write_list_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, list: Ref<Object>) {
     let store = interpreter.store;
     let (element, name) = place(mem, list).expect("a list is of an element");
-    let cells = mem.get(Row::at(cell(mem, list, ITEMS))).cells;
+    let cells = *mem.get(Row::at(cell(mem, list, ITEMS))).cells;
     let mut all = Vec::new();
     for i in 0..cells.len() {
         let v = cells.get(mem, i).expect("inside the list");
@@ -1568,7 +1569,7 @@ pub fn at(
 fn own_items(call: &mut Call<'_, '_>) -> Vec<Value> {
     let list = call.this_node();
     let items = items(call.interpreter, call.mem, list);
-    let cells = call.mem.get(items).cells;
+    let cells = *call.mem.get(items).cells;
     (0..cells.len())
         .filter_map(|i| cells.get(call.mem, i))
         .collect()
@@ -1611,7 +1612,7 @@ fn copied(call: &mut Call<'_, '_>) -> Value {
 fn keep(call: &mut Call<'_, '_>, all: Vec<Value>) {
     let list = call.this_node();
     let old = items(call.interpreter, call.mem, list);
-    let cells = call.mem.get(old).cells;
+    let cells = *call.mem.get(old).cells;
     for i in 0..cells.len() {
         let v = cells.get(call.mem, i).expect("inside the list");
         if let Some(r) = v.as_object().filter(|_| !all.contains(&v)) {

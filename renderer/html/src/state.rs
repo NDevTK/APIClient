@@ -273,14 +273,14 @@ impl Parser {
     /// Adds `text` to the end of the input, as it comes from the decoder.
     pub fn feed(mem: &mut Mem, r: Ref<Parser>, text: Value) {
         if let Some(scout) = Parser::scout(mem, r).some() {
-            let coming = mem.get(scout).coming.push(mem, text);
+            let coming = std::mem::take(&mut mem.edit(scout).coming).push(mem, text);
             mem.edit(scout).coming = coming;
         }
         debug_assert!(
             mem.get(r).flags & flag::CLOSED == 0,
             "input behind the input's end"
         );
-        let coming = mem.get(r).coming.push(mem, text);
+        let coming = std::mem::take(&mut mem.edit(r).coming).push(mem, text);
         mem.edit(r).coming = coming;
     }
 
@@ -295,11 +295,11 @@ impl Parser {
     /// Puts `text` at the insertion point (HTML §13.2.3.5), while the script that `Rest::Script` named runs: before what
     /// the parser had not read when it met the script, and behind what the script wrote before.
     pub fn write(mem: &mut Mem, r: Ref<Parser>, text: Value) {
-        let marks = mem.get(r).marks;
+        let marks = *mem.get(r).marks;
         let mark = marks.len().checked_sub(1).and_then(|i| marks.get(mem, i));
         let mark =
             mark.expect("a write asks for an insertion point, which a script's end tag makes");
-        let ahead = mem.get(r).ahead.push(mem, text);
+        let ahead = std::mem::take(&mut mem.edit(r).ahead).push(mem, text);
         // What comes next lies last, so the text goes under what was written before it and is still to be read.
         for i in (mark..ahead.len() - 1).rev() {
             let written = ahead.get(mem, i).expect("inside the list");
@@ -311,25 +311,26 @@ impl Parser {
 
     /// The script that `Rest::Script` named has run, or is to run later without a claim to the insertion point.
     pub fn script_ran(mem: &mut Mem, r: Ref<Parser>) {
-        let marks = mem.get(r).marks;
-        let marks = marks.cut(mem, marks.len().checked_sub(1).expect("no script runs"));
+        let marks = std::mem::take(&mut mem.edit(r).marks);
+        let left = marks.len().checked_sub(1).expect("no script runs");
+        let marks = marks.cut(mem, left);
         mem.edit(r).marks = marks;
     }
 
     /// The script that made the parser wait runs now, behind the scripts that had their turn meanwhile: what it writes goes before
     /// the next unit of the input. `script_ran` ends it.
     pub fn script_runs(mem: &mut Mem, r: Ref<Parser>) {
-        let (marks, ahead) = (mem.get(r).marks, mem.get(r).ahead.len());
-        let marks = marks.push(mem, ahead);
+        let ahead = mem.get(r).ahead.len();
+        let marks = std::mem::take(&mut mem.edit(r).marks).push(mem, ahead);
         mem.edit(r).marks = marks;
     }
 
     /// The code of a custom element runs that lies in what a script wrote: what that code writes goes behind it, as in Chrome 159, and so
     /// to the end of an input that a script opened. `script_ran` ends it.
     pub fn element_runs(mem: &mut Mem, r: Ref<Parser>) {
-        let marks = mem.get(r).marks;
+        let marks = *mem.get(r).marks;
         let mark = marks.len().checked_sub(1).and_then(|i| marks.get(mem, i));
-        let marks = marks.push(mem, mark.unwrap_or(0));
+        let marks = std::mem::take(&mut mem.edit(r).marks).push(mem, mark.unwrap_or(0));
         mem.edit(r).marks = marks;
     }
 
@@ -343,7 +344,7 @@ impl Parser {
     /// `made` of the web's element.rs is for each. Of a parser that reads ahead the base and script elements too.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
-        let made = mem.get(tree).made;
+        let made = *mem.get(tree).made;
         if made.is_empty() {
             return Vec::new();
         }
@@ -355,7 +356,7 @@ impl Parser {
     /// The svg elements inside of others that the parser is behind since this was asked last, for each of which it rests.
     pub fn take_ended(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
-        let ended = mem.get(tree).ended;
+        let ended = *mem.get(tree).ended;
         if ended.is_empty() {
             return Vec::new();
         }
@@ -478,6 +479,24 @@ impl<'a> Step<'a> {
         mem: &'a mut Mem,
         r: Ref<Parser>,
     ) -> Step<'a> {
+        // The step has the lists until `save` gives them back.
+        let parser = mem.edit(r);
+        let [more_attributes, ahead, coming] = [
+            &mut parser.more_attributes,
+            &mut parser.ahead,
+            &mut parser.coming,
+        ]
+        .map(std::mem::take);
+        let (marks, tree) = (std::mem::take(&mut parser.marks), parser.tree);
+        let tree = mem.edit(tree);
+        let [made, ended, open, formatting] = [
+            &mut tree.made,
+            &mut tree.ended,
+            &mut tree.open,
+            &mut tree.formatting,
+        ]
+        .map(std::mem::take);
+        let template_modes = std::mem::take(&mut tree.template_modes);
         let parser = mem.get(r);
         let tree = mem.get(parser.tree);
         let gather = |i: usize| {
@@ -521,27 +540,27 @@ impl<'a> Step<'a> {
             public: parser.public,
             system: parser.system,
             attributes,
-            more_attributes: parser.more_attributes,
+            more_attributes,
             source: parser.source,
             base: parser.base,
             at: parser.at,
             line: tree.line,
             column: tree.column,
             laying: parser.laying,
-            ahead: parser.ahead,
-            coming: parser.coming,
-            made: tree.made,
-            ended: tree.ended,
+            ahead,
+            coming,
+            made,
+            ended,
             next: tree.next,
-            marks: parser.marks,
+            marks,
             mode: Mode::of(parser.mode),
             original: Mode::of(parser.original),
-            template_modes: tree.template_modes,
-            open: tree.open,
+            template_modes,
+            open,
             current: Ref::NONE,
             current_name: QName::plain(Name::EMPTY),
             paragraphs: parser.paragraphs,
-            formatting: tree.formatting,
+            formatting,
             settled: false,
             document: tree.document,
             head: tree.head_element,
@@ -637,7 +656,7 @@ impl<'a> Step<'a> {
         if self.attributes.len() < ATTRIBUTES * 2 {
             self.attributes.extend(pair);
         } else {
-            self.more_attributes = self.more_attributes.extend(self.mem, pair);
+            self.more_attributes = std::mem::take(&mut self.more_attributes).extend(self.mem, pair);
         }
     }
 
@@ -651,7 +670,7 @@ impl<'a> Step<'a> {
 
     /// Every name and value of the token, by turns.
     pub fn token_values(&self) -> impl Iterator<Item = Value> + '_ {
-        let more = self.more_attributes;
+        let more = *self.more_attributes;
         let more = (0..more.len()).filter_map(move |i| more.get(self.mem, i));
         self.attributes.iter().copied().chain(more)
     }

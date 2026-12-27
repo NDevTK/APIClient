@@ -12,7 +12,7 @@ use crate::given::Given;
 use crate::member::{Built, does, thread};
 use crate::{blob, body, boxes, exception, platform, tasks};
 use raster::path::Rect;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -34,8 +34,8 @@ pub fn make(
     platform::make(interpreter, mem, Home::ImageBitmap, state)
 }
 
-fn cells(mem: &Mem, of: Ref<Object>) -> List<Value> {
-    mem.get(Row::at(platform::state(mem, of))).cells
+fn cells(mem: &Mem, of: Ref<Object>) -> Cells<Value> {
+    *mem.get(Row::at(platform::state(mem, of))).cells
 }
 
 /// Its picture and whether a page may not read it, or none for one that is closed.
@@ -242,7 +242,7 @@ fn given(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     let r: Ref<Context> = this(s);
     let is_offscreen = super::is_offscreen(s.mem, s.mem.get(r).canvas);
     let Some(of) = s.given(0).as_object() else {
-        let own = s.mem.get(Row::at(s.mem.get(r).settings)).cells;
+        let own = *s.mem.get(Row::at(s.mem.get(r).settings)).cells;
         let side = |at: u32| number_of(own.get(s.mem, at).expect("two sides")) as u32;
         let size = [side(0), side(1)];
         super::clear(s.interpreter.store, s.mem, r);

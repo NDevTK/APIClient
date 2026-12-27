@@ -15,7 +15,7 @@ use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, others, rendering, tasks, window};
+use crate::{frames, others, rendering, scroll_bar, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -88,7 +88,7 @@ fn goes_in(s: &mut Step<'_, '_>, realm: Ref<Realm>, act: &Pointer, into: usize, 
 
 /// The act that a task has.
 fn act(s: &Step<'_, '_>) -> Pointer {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
     let number = |i: u32| cell(i).as_number().expect("a number");
     let pair = |i: u32| [number(i), number(i + 1)];
@@ -238,6 +238,12 @@ fn is_off(states: States<'_>, r: Ref<Node>) -> bool {
         || states.is_one(r, &["option", "optgroup"]) && is_in_one()
 }
 
+/// Whether a press of the document itself is on that moves over what it shows of others: these hear of the release alone.
+fn has_drag(s: &Step<'_, '_>, document: Ref<Node>, act: &Pointer) -> bool {
+    let keeps = pointed::of(s.mem, document).is_some_and(|of| of.keeps.some().is_some());
+    act.act == Act::Move && act.buttons != 0 && !keeps
+}
+
 /// The nearest that both are in, each itself too: Pointer Events 4 §11.3's target of a click whose press and release were at different ones.
 fn common(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> Option<Ref<Node>> {
     let around = pointed::around(store, mem, Some(b));
@@ -257,6 +263,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const ENTERED: usize = OWN + 4;
     /// What a wheel is turned over, or a hole.
     const TURNED: usize = OWN + 5;
+    /// Whether the pointer is on a scroll bar, whose press leaves the focus where it is.
+    const ON_BAR: usize = OWN + 6;
     const TELLS: i32 = 1;
     const TOLD: i32 = 2;
     const TAKES: i32 = 3;
@@ -273,13 +281,36 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let act = act(s);
     match s.stage() {
         0 | LEFT => {
-            let found = match act.act {
+            let slide = pointed::held(s.mem, document);
+            if let (Some(slide), Act::Move) = (slide, act.act) {
+                need!(scroll_bar::moves(s, slide, act.at));
+                return Next::Return(Value::UNDEFINED);
+            }
+            let top = match act.act {
                 Act::Leave => None,
                 _ => need!(view::on_top(s, act.at)),
             };
             let old = pointed::over(s.mem, document);
-            let cursor = found.map(|found| found.1);
-            let found = found.map(|found| found.0);
+            let cursor = top.as_ref().map(|top| top.cursor);
+            let bar = top.as_ref().and_then(|top| top.bar);
+            let beneath = top.map(|top| top.element);
+            // What is pressed goes on beyond the edge of the window, where the pointer is on the root.
+            let is_pressed = match act.act {
+                Act::Move => act.buttons != 0,
+                Act::Release(..) => true,
+                _ => false,
+            };
+            let root = || crate::node::document_element(s.mem, document).some();
+            let found = beneath.or_else(|| root().filter(|_| is_pressed));
+            // A bar that is held has the release wherever that is, and a container whose document has a press all of the pointer.
+            let keeps = pointed::of(s.mem, document).and_then(|of| of.keeps.some());
+            let keeps = keeps.filter(|_| matches!(act.act, Act::Move | Act::Release(..)));
+            s.set(ON_BAR, Value::boolean(bar.is_some()));
+            let found = if slide.is_some() || keeps.is_some() {
+                keeps.or(old)
+            } else {
+                found
+            };
             let turned = found.filter(|_| matches!(act.act, Act::Wheel(_)));
             s.set(TURNED, turned.map_or(Value::HOLE, Value::object));
             // Nothing hears of the pointer coming or leaving by a wheel, though the page moved below it.
@@ -306,10 +337,23 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     leaves: true,
                 });
             }
+            if let (Act::Press(0, _), Some(bar)) = (act.act, bar) {
+                need!(scroll_bar::presses(s, bar, act.at));
+            }
+            if matches!(act.act, Act::Release(..)) && act.buttons == 0 {
+                need!(scroll_bar::lets_go(s));
+                if keeps.is_some() {
+                    pointed::edit(s.mem, document).keeps = Ref::NONE;
+                }
+            }
             s.set(ENTERED, Value::boolean(old != found));
-            let inner = inside(s, found);
-            let is_far = elsewhere(s, found).is_some();
+            let goes_in = found.filter(|_| !has_drag(s, document, &act));
+            let inner = inside(s, goes_in);
+            let is_far = elsewhere(s, goes_in).is_some();
             let is_inside = inner.is_some() || is_far;
+            if let (Act::Press(..), Some(r), true) = (act.act, found, is_inside) {
+                pointed::edit(s.mem, document).keeps = r;
+            }
             // Chrome's RenderWidgetHostInputEventRouter: the document around one of another renderer hears of the pointer as that comes into it, and
             // no more.
             let comes = is_far && old != found;
@@ -317,6 +361,11 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let is_root = s.mem.get(own).element.is_none();
             if is_root && (act.act == Act::Move && !is_far || comes) {
                 let moved = pointed::moved(s.mem, document, act.screen);
+                // As it comes over the container of a frame it moved by nothing, whoever hears of that.
+                let is_frame = goes_in.is_none()
+                    && old != found
+                    && (inside(s, found).is_some() || elsewhere(s, found).is_some());
+                let moved = if is_frame { [0.0; 2] } else { moved };
                 let row = held(s.mem, &Pointer { moved, ..act });
                 s.set(A, row);
             }
@@ -342,18 +391,30 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     plan.has("mousemove", r, None);
                 }
                 // All else is what the document in there hears.
-                _ if is_inside => {}
+                _ if is_inside => {
+                    if let Act::Release(..) = act.act {
+                        pointed::set_active(store, s.mem, document, None);
+                        pointed::edit(s.mem, document).pressed = Ref::NONE;
+                    }
+                }
                 (Act::Move, Some(r)) => {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
                 }
                 (Act::Wheel(_), Some(r)) => plan.has("wheel", r, None),
                 (Act::Press(button, _), Some(r)) => {
-                    let pressed = if is_off(s, r) { Ref::NONE } else { r };
+                    // Nothing is clicked on a scroll bar.
+                    let pressed = if is_off(s, r) || bar.is_some() {
+                        Ref::NONE
+                    } else {
+                        r
+                    };
                     let of = pointed::edit(s.mem, document);
                     (of.is_quiet, of.pressed) = (0, pressed);
-                    pointed::set_active(store, s.mem, document, Some(r));
-                    fragment::set_start(s.mem, document, r);
+                    if bar.is_none() {
+                        pointed::set_active(store, s.mem, document, Some(r));
+                        fragment::set_start(s.mem, document, r);
+                    }
                     plan.has("pointerdown", r, None);
                     plan.has("mousedown", r, None);
                     // On Linux and macOS, and of Windows with the release.
@@ -365,13 +426,19 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     pointed::set_active(store, s.mem, document, None);
                     plan.has("pointerup", r, None);
                     plan.has("mouseup", r, None);
-                    let pressed = pointed::of(s.mem, document).and_then(|of| of.pressed.some());
+                    let pressed = std::mem::take(&mut pointed::edit(s.mem, document).pressed);
+                    let pressed = pressed.some();
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
                     if let Some(on) = on.filter(|_| !is_off(s, r)) {
                         plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
                         if button == 0 && clicks == 2 {
                             plan.has("dblclick", on, None);
                         }
+                    }
+                    // The pointer is on what is there again once a scroll bar has it no more.
+                    if slide.is_some() {
+                        plan.goes(s.mem, Some(r), beneath);
+                        pointed::set_over(store, s.mem, document, beneath);
                     }
                 }
             }
@@ -383,7 +450,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
         }
         TELLS => {
             let done = s.number(DONE) as u32;
-            let cells = s.mem.get(s.row(PLAN)).cells;
+            let cells = *s.mem.get(s.row(PLAN)).cells;
             let get = |s: &Step<'_, '_>, i| cells.get(s.mem, done * 3 + i);
             let Some(kind) = get(s, 0) else {
                 if matches!(act.act, Act::Release(..)) {
@@ -391,6 +458,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 }
                 let turned = node::of_value(s.at(TURNED)).some();
                 let over = turned.or_else(|| pointed::over(s.mem, document));
+                let over = over.filter(|_| !has_drag(s, document, &act));
                 let far = elsewhere(s, over).filter(|_| act.act != Act::Leave);
                 let far = match far {
                     Some(window) => {
@@ -446,7 +514,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             };
             if is_mute {
                 // The focus goes where it would all the same.
-                if name == "mousedown" && !is_quiet {
+                if name == "mousedown" && !is_quiet && s.at(ON_BAR) != Value::TRUE {
                     s.set(LOOKS, at);
                     return s.to(TAKES);
                 }
@@ -480,6 +548,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let machine = web(store).raised.light_dismiss;
                     return s.run(machine, given, GOT, TELLS);
                 }
+                "mousedown" if s.at(ON_BAR) == Value::TRUE => {}
                 "mousedown" if !is_canceled => {
                     let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
                     s.set(LOOKS, at.expect("a target"));

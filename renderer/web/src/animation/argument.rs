@@ -77,7 +77,7 @@ pub fn read_one(s: &mut Step<'_, '_>) -> Next {
             return s.run(Machine::Keys, [s.at(A), Value::int(wanted)], KEYS, NAMED);
         }
         Some(at) => {
-            let all = s.mem.get(s.row(KEYS)).cells;
+            let all = *s.mem.get(s.row(KEYS)).cells;
             match all.get(s.mem, at as u32) {
                 Some(name) => name,
                 None => return Next::Return(s.at(OUT)),
@@ -118,7 +118,7 @@ pub fn read_one(s: &mut Step<'_, '_>) -> Next {
             match MEMBERS.get(at) {
                 Some((_, place)) => s.mem.get(out).cells.set(s.mem, *place, v),
                 None => {
-                    let cells = s.mem.get(out).cells.extend(s.mem, [name, v]);
+                    let cells = std::mem::take(&mut s.mem.edit(out).cells).extend(s.mem, [name, v]);
                     s.mem.edit(out).cells = cells;
                 }
             }

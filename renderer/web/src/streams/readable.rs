@@ -118,7 +118,7 @@ pub fn asker<const N: usize>(mem: &mut Mem, who: Asker, with: [Value; N]) -> Val
 
 /// Who it is, and the first two of what it needs.
 fn who(mem: &Mem, asker: Value) -> (Asker, Value, Value) {
-    let cells = mem.get(Row::at(asker)).cells;
+    let cells = *mem.get(Row::at(asker)).cells;
     let cell = |i| cells.get(mem, i).unwrap_or(Value::HOLE);
     (
         ASKERS[cell(0).as_int().expect("who asks") as usize],
@@ -249,7 +249,7 @@ impl Cx<'_, '_, '_> {
     /// The first who waits for a reader of this kind.
     pub fn next_ask(&mut self, r: Ref<Readable>, is_byob: bool) -> Value {
         let reader = reader_of(self.s.mem, r, is_byob).expect("somebody waits");
-        let asks = self.s.mem.get(reader).asks;
+        let asks = *self.s.mem.get(reader).asks;
         let first = asks.get(self.s.mem, 0).expect("somebody waits");
         let rest: Vec<Value> = (1..asks.len())
             .filter_map(|i| asks.get(self.s.mem, i))
@@ -261,7 +261,7 @@ impl Cx<'_, '_, '_> {
 
     pub fn add_ask(&mut self, r: Ref<Readable>, ask: Value) {
         let reader = self.s.mem.get(r).reader;
-        let asks = self.s.mem.get(reader).asks.push(self.s.mem, ask);
+        let asks = std::mem::take(&mut self.s.mem.edit(reader).asks).push(self.s.mem, ask);
         self.s.mem.edit(reader).asks = asks;
     }
 
@@ -318,7 +318,7 @@ impl Cx<'_, '_, '_> {
     /// The next cells of the queue.
     pub fn taken<const N: usize>(&mut self, source: Ref<Source>) -> [Value; N] {
         let of = self.s.mem.get(source);
-        let (queue, first) = (of.queue, of.first);
+        let (queue, first) = (*of.queue, of.first);
         let mut cells = [Value::HOLE; N];
         for (i, cell) in cells.iter_mut().enumerate() {
             *cell = queue
@@ -507,8 +507,8 @@ impl Cx<'_, '_, '_> {
             self.error_source(source, error);
             return self.refuse(error);
         }
-        let of = self.s.mem.get(source);
-        let queue = of.queue.extend(self.s.mem, [chunk, Value::number(size)]);
+        let queue = std::mem::take(&mut self.s.mem.edit(source).queue)
+            .extend(self.s.mem, [chunk, Value::number(size)]);
         let of = self.s.mem.edit(source);
         (of.queue, of.total) = (queue, of.total + size);
         self.call_pull(source);
@@ -734,7 +734,7 @@ pub const READABLE: &[Built] = &[
         }
     }),
     steps("pipeThrough", 0, |s| {
-        let cells = s.mem.get(Row::at(s.given(0))).cells;
+        let cells = *s.mem.get(Row::at(s.given(0))).cells;
         let pair = [0, 1].map(|i| cells.get(s.mem, i).expect("both are required"));
         let (from, to) = (
             stream(of(s.mem, s.at(B))),
@@ -793,7 +793,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
         return strategy::read(s, strategy::Of::Readable, OWN, 1);
     }
-    let settings = s.mem.get(s.row(OWN)).cells;
+    let settings = *s.mem.get(s.row(OWN)).cells;
     let setting = |mem: &Mem, i| settings.get(mem, i).unwrap_or(Value::HOLE);
     let is_bytes = setting(s.mem, strategy::BYTES) == Value::TRUE;
     let chunk = setting(s.mem, strategy::CHUNK).as_number();

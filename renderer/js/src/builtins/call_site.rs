@@ -100,7 +100,7 @@ pub const NATIVES: &[Native] = &[
 fn site(call: &mut Call<'_, '_>) -> Result<trace::Call, Stop> {
     let r = call.this_of(Class::CallSite, "CallSite")?;
     let row = Row::at(call.mem.get(r).own_cell(0));
-    let of = trace::Call::at(call.mem, call.mem.get(row).cells, 0);
+    let of = trace::Call::at(call.mem, *call.mem.get(row).cells, 0);
     Ok(of.expect("the call that it is of"))
 }
 

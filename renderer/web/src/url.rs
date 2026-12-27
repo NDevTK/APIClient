@@ -128,7 +128,7 @@ pub const URL: &[Built] = &[
 
 /// Parses the first two arguments; the result is `url_record::parse`'s, in the cell.
 fn parses(s: &mut Step<'_, '_>, into: usize) -> Next {
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     let argument = |i| given.get(s.mem, i).unwrap_or(Value::HOLE);
     let given = [argument(0), argument(1)];
     s.run(web(s.interpreter.store).parse_address, given, into, 1)
@@ -194,7 +194,7 @@ pub fn address_of(s: &Step<'_, '_>) -> Ref<Address> {
 
 /// The value that an attribute is set to.
 fn value(s: &mut Step<'_, '_>) -> Value {
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     let v = given.get(s.mem, 0).expect("a setter has a value");
     unknown::whole(s.interpreter.store, s.mem, v)
 }

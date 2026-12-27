@@ -16,7 +16,7 @@ use crate::store::Name;
 use crate::store::ShapeId;
 use crate::text;
 use crate::unknown::as_unknown;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 
 /// What the engine's own iteration came to.
 pub enum Taken {
@@ -102,7 +102,7 @@ impl Interpreter<'_> {
 
     pub fn array_under(&self, mem: &mut Mem, list: List, above: Ref<Object>) -> Ref<Object> {
         let (elements, new) = mem.make::<Elements>(0);
-        (new.list, new.length) = (list, list.len());
+        (new.length, new.list) = (list.len(), list);
         let (r, object) = Object::make(mem, Class::Array, self.roots[2], above, 2);
         let elements = Value::handle::<{ tag::STATE }, _>(elements);
         object.set_own_cell(array::ELEMENTS, elements);
@@ -120,28 +120,31 @@ impl Interpreter<'_> {
     /// Adds a value at the end of an array the engine is making.
     pub fn push(&self, mem: &mut Mem, r: Ref<Object>, value: Value) {
         let of = array_elements(mem.get(r));
-        let list = mem.get(of).list.push(mem, value);
+        let list = std::mem::take(&mut mem.edit(of).list).push(mem, value);
         let of = mem.edit(of);
-        (of.list, of.length) = (list, list.len());
+        (of.length, of.list) = (list.len(), list);
     }
 
     /// The values of an array that is nothing but a list, as the engine makes them for a call.
-    pub fn list_of(&self, mem: &Mem, r: Ref<Object>) -> List {
+    pub fn list_of(&self, mem: &Mem, r: Ref<Object>) -> Cells {
         let of = mem.get(elements(mem, r).expect("an array has elements"));
         debug_assert!(
             of.list.len() == of.length,
             "an array the engine made has no holes at its end"
         );
-        of.list
+        *of.list
     }
 
     /// The same of an array that is not used any more, which has none from now on: no two lists that are alive have the same places.
     pub fn taken_from(&self, mem: &mut Mem, r: Ref<Object>) -> List {
-        let list = self.list_of(mem, r);
+        debug_assert!(
+            self.list_of(mem, r).len() == mem.get(array_elements(mem.get(r))).length,
+            "an array the engine made is a list"
+        );
         let of = array_elements(mem.get(r));
         let of = mem.edit(of);
-        (of.list, of.length) = (List::default(), 0);
-        list
+        of.length = 0;
+        std::mem::take(&mut of.list)
     }
 }
 

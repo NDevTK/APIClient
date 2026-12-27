@@ -167,7 +167,7 @@ impl<'s> Interpreter<'s> {
     /// Says which module a request came to.
     pub fn answer_request(&self, mem: &mut Mem, module: Value, request: u32, with: Value) {
         let requests = mem.get(module_of(module)).requests;
-        let list = mem.get(requests).cells;
+        let list = *mem.get(requests).cells;
         assert!(request < list.len(), "a request of the module");
         list.set(mem, request, with);
     }
@@ -229,10 +229,10 @@ impl<'s> Interpreter<'s> {
     /// hostDefined, payload ). Its specifier is a text, or an unknown whose example is one.
     pub fn take_import(&self, mem: &mut Mem, path: Ref<Path>) -> Option<Wanted> {
         let row = mem.get(path).imports.some()?;
-        let list = mem.get(row).cells;
+        let list = *mem.get(row).cells;
         let mut wanted = (0..list.len().min(4)).filter_map(|i| list.get(mem, i));
         let [host, specifier, attributes, promise] = [(); 4].map(|()| wanted.next());
-        let attributes = mem.get(Row::at(attributes?)).cells;
+        let attributes = *mem.get(Row::at(attributes?)).cells;
         let wanted = Wanted {
             host: host?,
             specifier: specifier?,
@@ -315,7 +315,7 @@ impl<'s> Interpreter<'s> {
     }
 
     fn requested(&self, mem: &Mem, module: Ref<Module>, request: u32) -> Ref<Module> {
-        let requests = mem.get(mem.get(module).requests).cells;
+        let requests = *mem.get(mem.get(module).requests).cells;
         let of = requests.get(mem, request).filter(|v| *v != Value::HOLE);
         module_of(of.expect("a module is entered once its requests are answered"))
     }
@@ -621,7 +621,7 @@ pub fn link(s: &mut Step<'_, '_>) -> Next {
         s.to(stage)
     };
     let module = |s: &Step<'_, '_>| {
-        let order = s.mem.get(s.row(ORDER)).cells;
+        let order = *s.mem.get(s.row(ORDER)).cells;
         order.get(s.mem, s.number(AT) as u32).map(module_of)
     };
     match s.stage() {
@@ -705,7 +705,7 @@ pub fn link(s: &mut Step<'_, '_>) -> Next {
         4 => {
             let of = module(s).expect("the module that was run");
             let frame = s.at(NOW);
-            let cells = s.mem.get(Row::at(frame)).cells;
+            let cells = *s.mem.get(Row::at(frame)).cells;
             let own = cells.get(s.mem, u32::from(cell::ENVIRONMENT) - 1);
             let edit = s.mem.edit(of);
             (edit.frame, edit.environment) = (frame, own.expect("a frame's environment"));
@@ -742,14 +742,14 @@ fn enter(s: &mut Step<'_, '_>, walk: usize, module: Ref<Module>, status: u16) {
 /// The module on top of a walk and its next request, which is counted; the module is gone from the walk behind its last one.
 fn leave(s: &mut Step<'_, '_>, walk: usize) -> Option<(Ref<Module>, u32)> {
     let row = s.row(walk);
-    let cells = s.mem.get(row).cells;
+    let cells = *s.mem.get(row).cells;
     let top = cells.len().checked_sub(2)?;
     let module = module_of(cells.get(s.mem, top).expect("a module"));
     let request = cells.get(s.mem, top + 1).and_then(Value::as_int);
     let request = request.expect("the request that is next") as u32;
     s.work.charge(1);
     if requested(s.mem, module, request).is_none() {
-        s.mem.edit(row).cells = cells.cut(s.mem, top);
+        s.mem.edit(row).cells = std::mem::take(&mut s.mem.edit(row).cells).cut(s.mem, top);
     } else {
         cells.set(s.mem, top + 1, Value::int(request as i32 + 1));
     }
@@ -757,13 +757,13 @@ fn leave(s: &mut Step<'_, '_>, walk: usize) -> Option<(Ref<Module>, u32)> {
 }
 
 fn requested(mem: &Mem, module: Ref<Module>, request: u32) -> Option<Ref<Module>> {
-    let requests = mem.get(mem.get(module).requests).cells;
+    let requests = *mem.get(mem.get(module).requests).cells;
     requests.get(mem, request).map(module_of)
 }
 
 /// §16.2.1.6.1.2 Link ( ), step 4: what was not linked may be asked again.
 fn unlink(s: &mut Step<'_, '_>, order: usize) {
-    let order = s.mem.get(s.row(order)).cells;
+    let order = *s.mem.get(s.row(order)).cells;
     for i in 0..order.len() {
         let of = module_of(order.get(s.mem, i).expect("a module"));
         s.mem.edit(of).status = UNLINKED;
@@ -827,7 +827,7 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
                 begin(s, [WALK, OPEN, INDEX], other);
                 // What it comes to is looked at where the walk is back.
                 let row = s.row(WALK);
-                let cells = s.mem.get(row).cells;
+                let cells = *s.mem.get(row).cells;
                 let at = cells.len() - 3;
                 cells.set(s.mem, at, Value::int(request as i32));
                 return Next::More;
@@ -875,10 +875,10 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
         5 => {
             let of = module_of(s.at(OF));
             let row = s.row(OPEN);
-            let cells = s.mem.get(row).cells;
+            let cells = *s.mem.get(row).cells;
             let last = cells.len() - 1;
             let done = module_of(cells.get(s.mem, last).expect("the module is open"));
-            s.mem.edit(row).cells = cells.cut(s.mem, last);
+            s.mem.edit(row).cells = std::mem::take(&mut s.mem.edit(row).cells).cut(s.mem, last);
             s.work.charge(1);
             let edit = s.mem.edit(done);
             edit.status = if edit.order == 0 {
@@ -896,7 +896,7 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
         // Step 9 of Evaluate: the modules that are open have failed.
         _ => {
             let error = s.caught();
-            let open = s.mem.get(s.row(OPEN)).cells;
+            let open = *s.mem.get(s.row(OPEN)).cells;
             for i in 0..open.len() {
                 let of = module_of(open.get(s.mem, i).expect("a module"));
                 let of = s.mem.edit(of);
@@ -971,7 +971,7 @@ pub fn fulfilled(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN + 1;
     const NOW: usize = OWN + 2;
     let ready = |s: &Step<'_, '_>| {
-        let ready = s.mem.get(s.row(READY)).cells;
+        let ready = *s.mem.get(s.row(READY)).cells;
         ready.get(s.mem, s.number(AT) as u32).map(module_of)
     };
     match s.stage() {
@@ -1034,7 +1034,7 @@ fn finish(s: &mut Step<'_, '_>, module: Ref<Module>, into: usize, then: i32) -> 
 fn available(s: &mut Step<'_, '_>, module: Ref<Module>) -> Vec<Ref<Module>> {
     let (mut ready, mut walk) = (Vec::new(), vec![module]);
     while let Some(of) = walk.pop() {
-        let parents = s.mem.get(s.mem.get(of).parents).cells;
+        let parents = *s.mem.get(s.mem.get(of).parents).cells;
         for i in 0..parents.len() {
             s.work.charge(1);
             let parent = module_of(parents.get(s.mem, i).expect("a module"));
@@ -1066,12 +1066,12 @@ pub fn failed(s: &mut Step<'_, '_>) -> Next {
         return s.to(1);
     }
     let row = s.row(WALK);
-    let cells = s.mem.get(row).cells;
+    let cells = *s.mem.get(row).cells;
     let Some(last) = cells.len().checked_sub(1) else {
         return Next::Return(Value::UNDEFINED);
     };
     let of = module_of(cells.get(s.mem, last).expect("a module"));
-    s.mem.edit(row).cells = cells.cut(s.mem, last);
+    s.mem.edit(row).cells = std::mem::take(&mut s.mem.edit(row).cells).cut(s.mem, last);
     s.work.charge(1);
     if s.mem.get(of).status == EVALUATED {
         return Next::More;
@@ -1083,7 +1083,7 @@ pub fn failed(s: &mut Step<'_, '_>) -> Next {
     if promise != Value::HOLE {
         s.interpreter.reject(s.mem, promise, error);
     }
-    let parents = s.mem.get(s.mem.get(of).parents).cells;
+    let parents = *s.mem.get(s.mem.get(of).parents).cells;
     for i in (0..parents.len()).rev() {
         let parent = parents.get(s.mem, i).expect("a module");
         Row::push(s.mem, row, parent);
@@ -1147,7 +1147,7 @@ pub fn import(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::Keys, [s.at(D), Value::int(which.into())], KEYS, 3)
         }
         3 => {
-            let keys = s.mem.get(s.row(KEYS)).cells;
+            let keys = *s.mem.get(s.row(KEYS)).cells;
             match keys.get(s.mem, s.number(AT) as u32) {
                 Some(key) => s.get(s.at(D), Key::from_kept(key), NOW, 4),
                 None => s.to(8),
@@ -1157,7 +1157,7 @@ pub fn import(s: &mut Step<'_, '_>) -> Next {
             if !text::is_text(s.at(NOW)) {
                 return s.type_error("Import attribute value must be a string");
             }
-            let keys = s.mem.get(s.row(KEYS)).cells;
+            let keys = *s.mem.get(s.row(KEYS)).cells;
             let at = s.number(AT);
             let key = Key::from_kept(keys.get(s.mem, at as u32).expect("just read"));
             let key = key.value(s.mem);
@@ -1235,7 +1235,7 @@ pub fn end_import(s: &mut Step<'_, '_>) -> Next {
 
 /// What an `import()` waited for came to: a `Row` of its promise and the module, and the error or a hole.
 pub fn settle_import(s: &mut Step<'_, '_>) -> Next {
-    let of = s.mem.get(s.row(A)).cells;
+    let of = *s.mem.get(s.row(A)).cells;
     let [promise, module] = [0, 1].map(|i| of.get(s.mem, i).expect("both of them"));
     if s.at(B) != Value::HOLE {
         let error = s.at(B);

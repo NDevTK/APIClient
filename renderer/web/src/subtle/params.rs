@@ -6,7 +6,7 @@ use super::hash_named;
 use super::work::copied;
 use crate::member::web;
 use crate::{encoding, exception, platform};
-use renderer_heap::{List, Mem, Value};
+use renderer_heap::{Cells, List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::convert::Unary;
 use renderer_js::machine::{A, B, C, Next, OWN, Step};
@@ -259,11 +259,11 @@ pub fn unsupported(name: &str, operation: Operation) -> String {
 
 /// What `normalize` gave.
 #[derive(Clone, Copy)]
-pub struct Params(List<Value>);
+pub struct Params(Cells<Value>);
 
 impl Params {
     pub fn of(mem: &Mem, row: Value) -> Params {
-        Params(mem.get(Row::at(row)).cells)
+        Params(*mem.get(Row::at(row)).cells)
     }
 
     pub fn algorithm(&self, mem: &Mem) -> Algorithm {
