@@ -8,7 +8,15 @@ real-site evidence for it.
 
 `renderer/solver/src/queue.rs`, `explorer.rs` and `act.rs`. A turn is one quantum of work, given to a path or to a search for the text that leads one. Each rule is an order: nothing is dropped, and a path waits longer the less it can still show.
 
-**The visit's own path has every second turn** while it can go on. It is a share and no rank (docs/spec/scheduler.md). A half is the split that names neither side.
+**The visit's own path has every second turn** while it can go on, and fifteen of sixteen until its page is loaded. It is a share and no rank (docs/spec/scheduler.md). A half is the split that names neither side. The fifteen are a placeholder: all turns were as good on the pages below and leave nothing to the others where a script before the load never ends. Addresses without queries that a run had come to, by its work (`explore.rs`, one run each, 2026-12-27):
+
+| page | loaded after, of its own work | with half, at 5M, 10M, 40M | with fifteen of sixteen | with all until the load |
+|---|---|---|---|---|
+| vuejs.org | 2.1M | 26, 43, 49 | 52, 52, 53 | 56, 57, 58 |
+| developer.mozilla.org | 2.2M | 49, 62, 92 | 57, 64, 105 | 57, 64, 103 |
+| react.dev | 8.7M | 51, 54, 62 | 53, 53, 63 | 53, 53, 63 |
+
+It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor on youtube.com, whose own path ended at a function that is not built.
 
 **What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
 
