@@ -1229,6 +1229,11 @@ fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
 }
 
 #[test]
+fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
+    check("svg-length-units");
+}
+
+#[test]
 fn documents_that_are_no_html_are_as_in_chrome() {
     check("documents");
 }

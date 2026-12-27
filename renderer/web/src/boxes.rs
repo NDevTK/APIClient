@@ -19,6 +19,7 @@ use crate::{image, platform, rendering, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
+use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
@@ -778,6 +779,7 @@ pub struct View<'a> {
     document: Ref<Node>,
     scrolled: Name,
     making: &'a Making,
+    length: &'a dyn Fn(Ref<Node>, Unit) -> Option<f64>,
 }
 
 /// Asks the boxes of a document, once `ready` has them: `ask` gets none where it has none.
@@ -820,6 +822,7 @@ pub fn view<R>(
         document,
         scrolled,
         making: &styled.boxes,
+        length: &|r, unit| styled.length(&answers, r, unit),
     };
     ask(Some(view))
 }
@@ -982,6 +985,11 @@ impl<'a> View<'a> {
 
     pub fn style(&self, r: Ref<Node>) -> Arc<Style> {
         (self.laid.style)(r)
+    }
+
+    /// The pixels that one of a unit is on an element.
+    pub fn length(&self, r: Ref<Node>, unit: Unit) -> Option<f64> {
+        (self.length)(r, unit)
     }
 
     /// css-position-3 §2.1: whether the containing block of boxes that are positioned in it is this element's.

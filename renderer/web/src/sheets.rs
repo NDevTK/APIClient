@@ -27,6 +27,7 @@ use renderer_css::keyframes;
 use renderer_css::matching::Matching;
 use renderer_css::media::Media;
 use renderer_css::motion;
+use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::recalc::{Moved, Past};
 use renderer_css::resolver::{Maker, Resolver};
@@ -972,6 +973,13 @@ impl Styled {
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         resolver.follow(&mut maker, &self.scopes, of, work)
+    }
+
+    /// See `Resolver::length`.
+    pub fn length(&self, answers: &Answers<'_>, element: Ref<Node>, unit: Unit) -> Option<f64> {
+        self.whole_style(answers, element, None);
+        let (resolver, maker) = (held(&self.resolver), held(&self.maker));
+        resolver.length(&maker, self.matching(answers), element, unit)
     }
 
     /// See `Resolver::over`.
