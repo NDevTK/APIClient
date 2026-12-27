@@ -362,7 +362,7 @@ fn has_detail(line: Line) -> bool {
 }
 
 /// A shape that leaves out what another holds, as large as `area`.
-fn without(area: Rect, hole: Rounded) -> Shape {
+pub fn without(area: Rect, hole: Rounded) -> Shape {
     let mut path = Path::rect(area);
     hole.add_to(&mut path);
     Shape::Path(path, Rule::EvenOdd)
@@ -428,6 +428,14 @@ impl Borders {
             Line::Double => side.width / 6.0,
             _ => side.width / 2.0,
         }))
+    }
+
+    /// ComputedStyle::BorderObscuresBackground, of one without a picture.
+    pub fn hides(&self) -> bool {
+        let is_one = |side: &Side| {
+            side.color[3] == 255 && !is_dashed(side.line) && !matches!(side.line, Line::Double)
+        };
+        self.0.iter().all(|side| side.as_ref().is_some_and(is_one))
     }
 
     /// BoxBorderPainter::Paint.

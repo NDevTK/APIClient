@@ -639,48 +639,20 @@ fn html(element: &Element<'_>, to: &mut String) {
                 put(to, "list-style-type", kind);
             }
         }
-        "caption" => match element.word("align").as_deref() {
-            Some("bottom") => put(to, "caption-side", "bottom"),
-            Some("left") => put(to, "text-align", "-webkit-left"),
-            Some("right") => put(to, "text-align", "-webkit-right"),
-            _ => {}
-        },
+        "caption" if element.word("align").as_deref() == Some("bottom") => {
+            put(to, "caption-side", "bottom")
+        }
         "legend" => {
-            if let Some(side @ ("left" | "right" | "center")) = element.word("align").as_deref() {
+            // By selectors in Chrome 159, which take no spaces.
+            let align = given("align").map(|align| align.to_ascii_lowercase());
+            if let Some(side @ ("left" | "right" | "center")) = align.as_deref() {
                 put(to, "justify-self", side);
             }
         }
         "table" => table(element, to),
         _ => {}
     }
-    if matches!(
-        tag,
-        "div"
-            | "p"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "td"
-            | "th"
-            | "tr"
-            | "thead"
-            | "tbody"
-            | "tfoot"
-    ) {
-        let divided = !matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
-        match element.word("align").as_deref() {
-            Some("middle" | "center") if divided => put(to, "text-align", "-webkit-center"),
-            Some("absmiddle") if tag != "div" && divided => put(to, "text-align", "center"),
-            Some(side @ ("left" | "right")) if divided => {
-                put(to, "text-align", &format!("-webkit-{side}"))
-            }
-            Some(side @ ("left" | "right" | "center" | "justify")) => put(to, "text-align", side),
-            _ => {}
-        }
-    }
+    text_align(tag, element, to);
     if matches!(
         tag,
         "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "col" | "colgroup"
@@ -739,6 +711,36 @@ fn font_size(text: &str) -> Option<&'static str> {
         "xxx-large",
     ];
     Some(sizes[value.clamp(1, 7) as usize - 1])
+}
+
+/// HTML §15.3.3 Flow content has `align` for some elements. As in Chrome 159 it is one of all but these, with any alignment of a text.
+fn text_align(tag: &str, element: &Element<'_>, to: &mut String) {
+    const OTHERS: [&str; 12] = [
+        "button", "caption", "embed", "hr", "iframe", "img", "input", "marquee", "object",
+        "select", "table", "textarea",
+    ];
+    if OTHERS.contains(&tag) {
+        return;
+    }
+    let is_part = matches!(
+        tag,
+        "col" | "colgroup" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr"
+    );
+    // These have the blocks in them go there as well.
+    let is_divided = is_part || matches!(tag, "div" | "p");
+    match element.word("align").as_deref() {
+        Some("middle" | "center") if is_divided => put(to, "text-align", "-webkit-center"),
+        Some(side @ ("left" | "right")) if is_divided => {
+            put(to, "text-align", &format!("-webkit-{side}"))
+        }
+        Some("middle") => put(to, "text-align", "center"),
+        Some("absmiddle") if is_part => put(to, "text-align", "center"),
+        Some(
+            side @ ("left" | "right" | "center" | "justify" | "start" | "end" | "match-parent"
+            | "-webkit-left" | "-webkit-right" | "-webkit-center"),
+        ) => put(to, "text-align", side),
+        _ => {}
+    }
 }
 
 fn table(element: &Element<'_>, to: &mut String) {

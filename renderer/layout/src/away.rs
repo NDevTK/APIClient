@@ -267,9 +267,10 @@ impl Layouter {
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
-            more: LayoutUnit::ZERO,
+            more: [LayoutUnit::ZERO; 2],
             page: None,
             is_item: false,
+            justify: None,
             sets: [Set::Own; 2],
         };
         let edges = edges(style, [around[0]; 2]);

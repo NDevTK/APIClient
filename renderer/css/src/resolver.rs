@@ -622,6 +622,8 @@ impl Maker {
                 },
                 "textarea" | "select" | "meter" | "progress" => ElementKind::Control,
                 "button" => ElementKind::Button,
+                "legend" => ElementKind::Legend,
+                "table" => ElementKind::Table,
                 "audio" | "br" | "canvas" | "embed" | "iframe" | "img" | "object" | "video"
                 | "wbr" => ElementKind::Replaced,
                 _ => ElementKind::Plain,

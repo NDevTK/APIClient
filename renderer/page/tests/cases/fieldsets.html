@@ -1,0 +1,117 @@
+<!doctype html><style>
+body { margin: 0; font: 16px/20px Ahem } #to { width: 400px; position: relative } b { display: inline-block; width: 50px; height: 10px } i { display: block; height: 10px }
+legend { padding: 0 } p { margin: 0 }
+</style><body><div id=to></div>
+<script>/*print*/
+const cases = `<fieldset><legend><b></b></legend><i></i></fieldset>
+<fieldset><i></i></fieldset>
+<fieldset></fieldset>
+<fieldset><legend></legend></fieldset>
+<fieldset style="border:10px solid;padding:5px 7px;margin:0"><legend style="height:30px;width:60px"></legend><i></i></fieldset>
+<fieldset style="border:30px solid;padding:5px 7px;margin:0"><legend style="height:10px;width:60px"></legend><i></i></fieldset>
+<fieldset style="border:30px solid;padding:5px 7px;margin:0"><legend style="height:10px;width:60px;margin:3px 4px 25px 6px"></legend><i></i></fieldset>
+<fieldset style="border:4px solid;padding:5px 7px;margin:0"><legend style="height:11px;width:60px;margin:13px 4px 25px 6px"></legend><i></i></fieldset>
+<fieldset style="border:4px solid;padding:0;margin:0"><legend style="height:20px;width:60px;margin:0 0 -8px"></legend><i></i></fieldset>
+<fieldset style="border:4px solid;padding:0;margin:0"><legend style="height:20px;width:60px;margin:0 0 -28px"></legend><i></i></fieldset>
+<fieldset><legend style="margin:auto"><b></b></legend></fieldset>
+<fieldset><legend style="margin-left:auto"><b></b></legend></fieldset>
+<fieldset><legend style="margin-left:auto;margin-right:9px"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;text-align:center"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;text-align:right"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;text-align:end"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;justify-self:center"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;justify-self:right"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;justify-self:end"><b></b></legend></fieldset>
+<fieldset><legend style="margin:0 9px 0 5px;justify-self:flex-end;text-align:left"><b></b></legend></fieldset>
+<fieldset><legend style="justify-self:stretch"><b></b></legend></fieldset>
+<fieldset><legend style="justify-self:self-end;direction:rtl"><b></b></legend></fieldset>
+<fieldset><legend align=center><b></b></legend></fieldset>
+<fieldset><legend align=RIGHT><b></b></legend></fieldset>
+<fieldset><legend align=left><b></b></legend></fieldset>
+<fieldset><legend align=justify><b></b></legend></fieldset>
+<fieldset style="justify-items:center"><legend><b></b></legend></fieldset>
+<fieldset dir=rtl><legend style="margin:0 9px 0 5px"><b></b></legend><b></b></fieldset>
+<fieldset dir=rtl><legend align=left><b></b></legend></fieldset>
+<fieldset dir=rtl><legend align=right><b></b></legend></fieldset>
+<fieldset dir=rtl><legend style="text-align:left;margin:0 9px 0 5px"><b></b></legend></fieldset>
+<fieldset dir=rtl><legend style="margin-left:auto"><b></b></legend></fieldset>
+<fieldset dir=rtl><legend style="margin-right:auto;margin-left:7px"><b></b></legend></fieldset>
+<fieldset><legend style="width:50%;height:50%"></legend><i></i></fieldset>
+<fieldset style="height:100px"><legend style="width:50%;height:50%"></legend><i style="height:50%"></i></fieldset>
+<fieldset style="height:100px;box-sizing:border-box;border:10px solid"><legend style="height:40px"><b></b></legend><i style="height:100%"></i></fieldset>
+<fieldset style="height:10px;border:10px solid"><legend style="height:40px"><b></b></legend><i style="height:100%"></i></fieldset>
+<fieldset style="height:10px;border:10px solid;padding:0"><legend style="height:40px"><b></b></legend><i style="height:100%"></i></fieldset>
+<fieldset style="max-height:60px;border:10px solid"><legend style="height:40px"><b></b></legend><i style="height:80px"></i></fieldset>
+<fieldset style="max-height:90px;border:10px solid;overflow:auto"><legend style="height:40px"><b></b></legend><i style="height:80px"></i></fieldset>
+<fieldset style="min-height:90px"><legend><b></b></legend><i style="height:50%"></i></fieldset>
+<fieldset style="height:60px;overflow:scroll"><legend><b></b></legend><i style="height:80px;width:500px"></i></fieldset>
+<fieldset style="overflow:hidden;height:60px"><legend><b></b></legend><i style="height:80px;width:500px"></i></fieldset>
+<fieldset style="width:200px"><legend style="width:300px;height:5px"></legend><i></i></fieldset>
+<fieldset style="width:100px"><legend>words that wrap in it</legend><i></i></fieldset>
+<fieldset style="width:0"><legend><b></b></legend><i style="width:80px"></i></fieldset>
+<fieldset style="width:0;min-width:0"><legend><b></b></legend><i style="width:80px"></i></fieldset>
+<fieldset style="float:left"><legend style="margin:0 5px"><b></b></legend><i style="width:30px"></i></fieldset>
+<fieldset style="float:left"><legend><b></b></legend><i style="width:80px"></i></fieldset>
+<fieldset style="float:left;padding:10%"><legend style="width:20px"></legend><i style="width:80px"></i></fieldset>
+<fieldset style="padding:10%"><legend style="width:20px"></legend><i></i></fieldset>
+<fieldset style="display:inline"><legend><b></b></legend><i style="width:30px"></i></fieldset>
+<fieldset style="display:inline-block"><legend><b></b></legend><i style="width:30px"></i></fieldset>
+<fieldset style="display:inline-flex"><legend><b></b></legend><i style="width:30px"></i><i style="width:20px"></i></fieldset>
+<fieldset style="display:flex"><legend><b></b></legend><i style="width:30px"></i><i style="width:20px"></i></fieldset>
+<fieldset style="display:flex;justify-content:end;align-items:end;height:50px;gap:5px"><i style="width:30px"></i><legend><b></b></legend><i style="width:20px"></i></fieldset>
+<fieldset style="display:flex;flex-direction:column;align-items:center"><i style="width:30px"></i><legend><b></b></legend><i style="width:20px"></i></fieldset>
+<fieldset style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><i></i><legend><b></b></legend><i></i><i></i></fieldset>
+<fieldset style="display:table"><legend><b></b></legend><i style="width:30px"></i></fieldset>
+<fieldset style="display:table-cell"><legend><b></b></legend><i style="width:30px"></i></fieldset>
+<fieldset style="display:list-item"><legend><b></b></legend><i style="width:30px"></i></fieldset>
+<fieldset style="columns:2"><legend><b></b></legend><i></i><i></i></fieldset>
+<fieldset style="columns:2;column-gap:20px;height:40px"><legend><b></b></legend><i></i><i></i><i></i><i></i></fieldset>
+<fieldset><i></i><legend><b></b></legend><i></i></fieldset>
+<fieldset>one <legend><b></b></legend><b></b> two</fieldset>
+<fieldset><legend><b></b></legend><legend><b></b></legend></fieldset>
+<fieldset><legend style="float:left"><b></b></legend><legend style="position:absolute"><b></b></legend><legend><b></b></legend></fieldset>
+<fieldset><p><legend><b></b></legend></p></fieldset>
+<fieldset><span><legend><b></b></legend></span></fieldset>
+<fieldset><span style="display:contents"><legend><b></b></legend></span><i></i></fieldset>
+<fieldset><legend style="display:contents"><b></b></legend><legend><b></b></legend></fieldset>
+<fieldset><legend style="display:none"><b></b></legend><legend><b></b></legend></fieldset>
+<fieldset><legend style="display:inline"><b></b><b></b></legend>x</fieldset>
+<fieldset><legend style="display:inline-block;width:80px"><b></b></legend>x</fieldset>
+<fieldset><legend style="display:table"><b></b></legend>x</fieldset>
+<fieldset><legend style="display:inline-flex"><b></b><b></b></legend>x</fieldset>
+<fieldset><legend style="display:flex;gap:4px"><b></b><b></b></legend>x</fieldset>
+<fieldset><legend style="display:table-cell"><b></b><b></b></legend>x</fieldset>
+<fieldset><legend style="position:relative;left:9px;top:-4px"><b></b></legend><i></i></fieldset>
+<fieldset><legend><i style="width:20px;margin:7px 0"></i></legend><i style="margin:7px 0"></i></fieldset>
+<fieldset style="position:relative"><legend><b></b><p style="position:absolute;top:1px;left:2px">x</p></legend><b style="position:absolute;top:0;left:0"></b><b style="position:absolute;bottom:0;right:0"></b><i></i></fieldset>
+<fieldset style="transform:scale(2);transform-origin:0 0;width:100px"><legend><b></b></legend><b style="position:fixed;top:0;left:0"></b><i></i></fieldset>
+<fieldset style="contain:size"><legend><b></b></legend><i></i></fieldset>
+<fieldset style="contain:layout"><legend><b></b></legend><i></i></fieldset>
+<fieldset style="aspect-ratio:4;width:200px"><legend><b></b></legend><i></i></fieldset>
+<fieldset style="container-type:inline-size"><legend><b></b></legend><i></i></fieldset>
+<div style="display:flex"><fieldset><legend><b></b></legend><i style="width:40px"></i></fieldset><fieldset style="flex:1"><legend style="height:40px"></legend><i style="height:100%"></i></fieldset></div>
+<div style="display:flex;flex-direction:column;height:200px"><fieldset style="flex:1"><legend><b></b></legend><i style="height:100%"></i></fieldset></div>
+<div style="height:200px"><fieldset style="height:50%"><legend><b></b></legend><i style="height:100%"></i></fieldset></div>
+<div>x<fieldset style="display:inline-block"><legend>y</legend>z</fieldset>x</div>
+<div>x<fieldset style="display:inline-block;overflow:auto"><legend>y</legend>z</fieldset>x</div>
+<b style="float:left"></b><fieldset><legend><b></b></legend><i></i></fieldset>
+<fieldset style="margin:20px 0"><legend style="margin:20px 0"><b></b></legend><i style="margin:20px 0"></i></fieldset>
+<fieldset><fieldset><legend><b></b></legend><i></i></fieldset><legend><b></b></legend></fieldset>`.split("\n");
+const r = n => Math.round(n * 100) / 100, own = e => { const b = e.getBoundingClientRect(), t = to.getBoundingClientRect(); return [b.x - t.x, b.y - t.y, b.width, b.height].map(r).join(" ") };
+cases.forEach((html, n) => {
+  to.innerHTML = html;
+  const f = to.querySelector("fieldset"), s = getComputedStyle(f), all = [...to.querySelectorAll("*")].map(e => e.localName[0] + own(e));
+  print(n, all.join(" | "), "/", f.clientLeft, f.clientTop, f.clientWidth, f.clientHeight, "/", f.scrollWidth, f.scrollHeight, "/", s.display, s.width, s.height, s.paddingLeft, s.minWidth, to.scrollHeight);
+  const l = f.querySelector("legend"); if (l) print(" ", getComputedStyle(l).display, getComputedStyle(l).justifySelf, getComputedStyle(l).height, l.offsetLeft, l.offsetTop, l.offsetParent == to);
+});
+to.innerHTML = `<fieldset id=f style="overflow:auto;height:60px;border:4px solid"><legend id=l><b></b></legend><i id=k style="height:200px;width:600px"></i></fieldset>`;
+print(f.clientWidth, f.clientHeight, f.scrollWidth, f.scrollHeight); f.scrollTop = 30; f.scrollLeft = 12; print(f.scrollTop, f.scrollLeft, own(l), own(k), k.offsetTop);
+f.scrollTo(1e5, 1e5); print(f.scrollTop, f.scrollLeft, own(k)); k.scrollIntoView(); print(f.scrollTop, f.scrollLeft);
+const at = (x, y) => { const t = to.getBoundingClientRect(), e = document.elementFromPoint(t.x + x, t.y + y); return e && (e.id || e.localName) }; f.scrollTo(0, 0);
+print(at(20, 8), at(200, 2), at(200, 25), at(395, 25), at(2, 40), at(3, 1), at(200, 60));
+const L = l, K = k, F = f; L.remove(); print(own(F), own(K), F.scrollHeight); F.append(L); print(own(L), own(K)); F.style.display = "inline"; F.style.cssText += ";width:auto;height:auto"; print(own(F), own(K));
+F.insertAdjacentHTML("afterbegin", "<legend id=m style='display:inline'>new</legend>"); const M = m; print(own(F), own(L), own(K), own(M)); M.style.float = "right"; print(own(L), own(K)); M.style.float = ""; M.style.position = "absolute"; print(own(L)); M.remove(); print(own(F), own(L), own(K));
+L.style.height = "50px"; print(own(F), own(L), own(K)); K.style.cssText = "height:5px"; print(own(F), own(K)); L.style.display = "inline"; print(own(L), getComputedStyle(L).display); L.outerHTML = "<div>x</div>"; print(own(F), own(K));
+to.innerHTML = "<legend style='display:inline'>a</legend><div><legend style='display:inline'>a</legend></div><fieldset><legend>a</legend><legend style='display:inline'>b</legend><legend style='display:inline-grid;float:left'>b</legend><p><legend style='display:inline'>c</legend></p><span style='display:contents'><legend style='display:inline-block'>d</legend></span><legend style='display:list-item'>d</legend></fieldset>";
+print([...to.querySelectorAll("legend")].map(l => getComputedStyle(l).display).join(" "));
+</script>

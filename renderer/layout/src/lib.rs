@@ -10,6 +10,7 @@ mod counters;
 pub mod drawing;
 mod features;
 pub mod fields;
+mod fieldset;
 mod flex;
 pub mod floats;
 pub mod flow;

@@ -30,6 +30,7 @@ fn style(families: &[&str]) -> TextStyle {
         collapse: Collapse::Collapse,
         wraps: true,
         align: TextAlign::Start,
+        divides: false,
         indent: Length::ZERO,
         is_rtl: false,
         bidi: "normal",
