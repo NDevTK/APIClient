@@ -2,7 +2,7 @@
 //! into it and the zone composes them (docs/renderer-design.md §12 "Shared memory and its writer"). Either side may write at any time, so
 //! neither ever has a reference to what is in it: both copy, by words that no write tears.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::backend;
 
@@ -59,10 +59,19 @@ impl Region {
         }
     }
 
-    /// Copies what is there now.
+    /// Copies what is there now, two words at once where they stand so.
     pub fn read(&self, at: usize, to: &mut [[u8; WORD]]) {
         let from = self.words(at, to.len());
-        for (to, from) in to.iter_mut().zip(from) {
+        // SAFETY: two words that stand on eight bytes are one of the larger type, of which any bits are a value.
+        let (first, pairs, _) = unsafe { from.align_to::<AtomicU64>() };
+        let (begin, rest) = to.split_at_mut(first.len());
+        let (own, end) = rest.split_at_mut(2 * pairs.len());
+        for (to, from) in own.as_chunks_mut::<2>().0.iter_mut().zip(pairs) {
+            let both = from.load(Ordering::Relaxed).to_ne_bytes();
+            to.as_flattened_mut().copy_from_slice(&both);
+        }
+        let last = &from[from.len() - end.len()..];
+        for (to, from) in begin.iter_mut().chain(end).zip(first.iter().chain(last)) {
             *to = from.load(Ordering::Relaxed).to_ne_bytes();
         }
     }
@@ -87,6 +96,12 @@ mod tests {
         region.write(4, &[[1, 2, 3, 4], [5, 6, 7, 8]]);
         region.read(0, &mut read);
         assert_eq!(read, [[0; 4], [1, 2, 3, 4]]);
+        // From a word that is the second of two, up to one that is the first.
+        let all: Vec<[u8; 4]> = (0..9_u32).map(u32::to_ne_bytes).collect();
+        region.write(20, &all);
+        let mut read = [[0; 4]; 8];
+        region.read(20, &mut read);
+        assert_eq!(read[..], all[..8]);
     }
 
     #[test]
