@@ -4,22 +4,27 @@
 //! Each turn of the wheel is the page's to have, whose next frame says how many it had. The others move the window's picture at once,
 //! but where the page says that one may be for something else in it, which then waits for the page.
 //!
-//! Residual. Not covered: an area inside of the page that scrolls before its page has the turn, and a scroll bar that is drawn and cannot be
-//! dragged. The next diff builds: the page's scroll areas as layers of the frame. Absence shows as: a list that moves late in a page whose
-//! scripts run long.
+//! Residual. Not covered: a scroll bar that is drawn and cannot be dragged, and the thumb of a box in the page, which follows what it scrolls
+//! once the page has the turn. The next diff builds: the bars of such a box from the frame's `Scroller`, as those of the window are. Absence
+//! shows as: a thumb that comes behind its list in a page whose scripts run long.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use apiclient_messages::picture::{Area, Frame, LAYERS, TILE, TILE_BYTES, TILES, Tile, Wanted};
+use apiclient_messages::List as Few;
+use apiclient_messages::picture::{
+    Area, Frame, Ground, Layer, Scroller, TILE, TILES, Tile, Wanted, Within,
+};
 use apiclient_sandbox::region::Region;
 
 use crate::backdrop;
+use crate::compose::{Damage, Drawing, Stands, side};
 use crate::solving::PageId;
 use raster::list::{Item, List, Paint, Shape};
 use raster::mode::Mode;
 use raster::path::Rect;
 use raster::scroll_bar::{self, Colors, Range};
+use std::collections::HashSet;
 
 /// A picture of a page that the zone has the renderer's word for.
 #[derive(Clone)]
@@ -30,17 +35,33 @@ pub struct Picture {
 }
 
 /// What the window shows of a page, for its renderer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Sees {
     pub page: PageId,
     pub frame: u32,
-    /// The columns and rows of tiles that are seen, and those that are to be drawn.
+    /// The columns and rows of tiles that are seen, and those that are to be drawn: of the page, and of the boxes that scroll in it by their
+    /// numbers.
     tiles: [[u32; 4]; 2],
+    scrollers: Vec<(u32, [[u32; 4]; 2])>,
 }
 
 impl Sees {
     pub fn wants(&self) -> Wanted {
-        in_pixels(self.tiles)
+        let within = |(scroller, tiles): &(u32, [[u32; 4]; 2])| {
+            let [seen, all] = in_pixels(*tiles);
+            Within {
+                scroller: *scroller,
+                seen,
+                all,
+            }
+        };
+        let scrollers = self.scrollers.iter().map(within).collect();
+        let [seen, all] = in_pixels(self.tiles);
+        Wanted {
+            seen,
+            all,
+            scrollers: Few::new(scrollers).expect("a frame has no more"),
+        }
     }
 }
 
@@ -67,75 +88,125 @@ fn wanted(size: [u32; 2], at: [u32; 2]) -> [[u32; 4]; 2] {
     [rows, around].map(|rows| [columns[0], rows[0], columns[1], rows[1]])
 }
 
-fn in_pixels(tiles: [[u32; 4]; 2]) -> Wanted {
-    let [seen, all] = tiles.map(|tiles| {
-        let [left, top, right, bottom] = tiles.map(|at| at * TILE);
+fn in_pixels(tiles: [[u32; 4]; 2]) -> [Area; 2] {
+    tiles.map(|tiles| {
+        let [left, top, right, bottom] = tiles.map(|at| at.saturating_mul(TILE));
         Area {
             left,
             top,
             right,
             bottom,
         }
-    });
-    Wanted { seen, all }
+    })
+}
+
+/// The columns and rows of the tiles that an area has something of.
+fn tiles_of([left, top, right, bottom]: [u32; 4]) -> [u32; 4] {
+    let [right, bottom] = [right, bottom].map(|side| side.div_ceil(TILE));
+    [left / TILE, top / TILE, right, bottom]
+}
+
+fn count_of([left, top, right, bottom]: [u32; 4]) -> usize {
+    right.saturating_sub(left) as usize * bottom.saturating_sub(top) as usize
 }
 
 /// What a renderer is to draw before anything of the page was shown.
 pub fn first(size: [u32; 2]) -> Wanted {
-    in_pixels(wanted(size, [0, 0]))
+    let [seen, all] = in_pixels(wanted(size, [0, 0]));
+    Wanted {
+        seen,
+        all,
+        scrollers: Few::new(Vec::new()).expect("there is none"),
+    }
 }
 
-/// A colour multiplied by its alpha over one of the window. The renderer's word for it may be no such colour.
-fn over([r, g, b, alpha]: [u8; 4], below: u32) -> u32 {
-    let [_, x, y, z] = below.to_be_bytes();
-    let rest = 255 - u32::from(alpha);
-    let mixed =
-        |own: u8, below: u8| own.saturating_add(((u32::from(below) * rest + 127) / 255) as u8);
-    u32::from_be_bytes([0, mixed(r, x), mixed(g, y), mixed(b, z)])
+/// Which page is seen, how far it and what in it is scrolled, where it is seen, and how wide the window is.
+type Key = (PageId, [u32; 2], Vec<[u32; 2]>, raster::path::Area, u32);
+
+/// What a turn of the wheel moves.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Turned {
+    Page,
+    /// A box in it, by its number.
+    Scroller(u32),
+    /// The page says it.
+    Unknown,
 }
 
-type Backdrops = backdrop::Kept<(PageId, [u32; 2], raster::path::Area, u32)>;
-
-/// What of the pictures that came since the last one was drawn is not as it was there.
-#[derive(Default)]
-struct Changes {
-    is_new: bool,
-    /// All may be.
-    is_all: bool,
-    /// Of these tiles: the layer, the column and the row.
-    tiles: HashSet<[u32; 3]>,
+/// What the window's pixels show, by which it is known what is another now.
+struct Shown {
+    picture: Picture,
+    stands: Stands,
+    place: Place,
+    width: u32,
 }
 
-impl Changes {
-    /// A renderer draws where a tile is only once a later frame without it was shown. So what has its place still, from each picture to the next,
-    /// is as it was.
-    fn comes(&mut self, old: Option<&Picture>, new: &Picture) {
-        self.is_new = true;
-        let old = old.filter(|old| old.page == new.page).map(|old| &old.frame);
-        let layers = |of: &Frame| -> Vec<u32> { of.backdrops.iter().map(|of| of.layer).collect() };
-        let is_alike = |old: &&Arc<Frame>| {
-            (old.stills, old.ground) == (new.frame.stills, new.frame.ground)
-                && layers(old) == layers(&new.frame)
+impl Shown {
+    /// What has to be drawn again for another picture. A renderer draws where a tile is only once a later frame without it was shown, so what
+    /// has its place still is as it was, from each picture to the next.
+    fn damage(&self, new: &Shown, room: raster::path::Area) -> Option<Damage> {
+        let (old, frame) = (&*self.picture.frame, &*new.picture.frame);
+        let of_layers = |of: &Frame| -> Vec<(Ground, bool)> {
+            let is_filter = |at: usize| of.backdrops.iter().any(|own| own.layer as usize == at);
+            let layers = of.layers.iter().enumerate();
+            layers
+                .map(|(at, of)| (of.on.clone(), is_filter(at)))
+                .collect()
         };
-        let Some(old) = old.filter(is_alike) else {
-            self.is_all = true;
-            self.tiles.clear();
-            return;
+        let numbers =
+            |of: &Frame| -> Vec<u32> { of.scrollers.iter().map(|of| of.number).collect() };
+        let bars = |of: &Frame| {
+            [
+                of.width, of.height, of.across, of.down, of.thumb, of.track, of.ground,
+            ]
         };
-        let named = |of: &Frame| -> HashSet<([u32; 3], u32)> {
+        let is_alike = self.picture.page == new.picture.page
+            && (self.place, self.width) == (new.place, new.width)
+            && self.stands.of(&Ground::Page) == new.stands.of(&Ground::Page)
+            && bars(old) == bars(frame)
+            && of_layers(old) == of_layers(frame)
+            && numbers(old) == numbers(frame);
+        if !is_alike {
+            return None;
+        }
+        let mut damage = Damage::default();
+        let all = self.stands.scrollers.iter().zip(&new.stands.scrollers);
+        for (old, new) in all.filter(|(old, new)| old != new) {
+            damage.add(old.clip);
+            damage.add(new.clip);
+        }
+        let opacity = |of: &Frame, at: usize| of.layers[at].opacity.clone();
+        let is_other = |tile: &Tile| {
+            let at = tile.layer as usize;
+            opacity(old, at) != opacity(frame, at)
+        };
+        let area = |of: &Shown, tile: &Tile| {
+            let on = &of.picture.frame.layers[tile.layer as usize].on;
+            of.stands.of(on).tile([tile.column, tile.row]).1
+        };
+        let has = |of: &Frame| -> HashSet<([u32; 3], u32)> {
             let name = |of: &Tile| ([of.layer, of.column, of.row], of.place);
             of.tiles.iter().map(name).collect()
         };
-        let (had, has) = (named(old), named(&new.frame));
-        let others = had.symmetric_difference(&has).map(|(tile, _)| *tile);
-        if !self.is_all {
-            self.tiles.extend(others);
+        let (had, has) = (has(old), has(frame));
+        for (of, others) in [(self, &has), (new, &had)] {
+            for tile in &*of.picture.frame.tiles {
+                let name = ([tile.layer, tile.column, tile.row], tile.place);
+                if !others.contains(&name) || is_other(tile) {
+                    damage.add(area(of, tile));
+                }
+            }
         }
-        // Where a page goes on unseen.
-        if self.tiles.len() > 4 * TILES {
-            self.is_all = true;
-            self.tiles.clear();
+        // What is filtered is made of all that is below it there.
+        let filters = [old, frame].map(|of| of.backdrops.iter());
+        for of in filters.into_iter().flatten() {
+            let on = &frame.layers[of.layer as usize].on;
+            let area = backdrop::placed(of, new.stands.of(on).origin).meet(room);
+            if damage.meets(area) || old.backdrops != frame.backdrops {
+                damage.add(area);
+            }
         }
+        Some(damage)
     }
 }
 
@@ -143,16 +214,17 @@ impl Changes {
 pub struct PageView {
     picture: Option<Picture>,
     place: Place,
-    /// How far the person has it scrolled, to the right and down.
+    /// How far the person has it scrolled, to the right and down, and each box of the frame that scrolls, by its place there.
     at: [f64; 2],
-    /// How many turns of the wheel the page was told of, and how far each moves the window that the picture is not behind yet.
+    inner: Vec<[f64; 2]>,
+    /// How many turns of the wheel the page was told of, and what each moves that the picture is not behind yet.
     turns: u32,
-    ahead: VecDeque<[f64; 2]>,
+    ahead: VecDeque<(Turned, [f64; 2])>,
     /// What the zone was told last.
     told: Option<Sees>,
-    /// By the page, how far it is scrolled, where it is seen, and how wide the window is.
-    backdrops: Backdrops,
-    changes: Changes,
+    backdrops: backdrop::Kept<Key>,
+    /// What the window's pixels are of.
+    shown: Option<Shown>,
 }
 
 impl PageView {
@@ -170,24 +242,104 @@ impl PageView {
         let had = new.as_ref().map_or(0, |new| new.frame.wheels);
         let left = self.turns.saturating_sub(had) as usize;
         self.ahead.drain(..self.ahead.len().saturating_sub(left));
-        if let Some(new) = &new {
-            self.changes.comes(self.picture.as_ref(), new);
-        }
         self.picture = new;
-        self.stands();
+        self.stands_again();
     }
 
     /// Where the picture has the page, with the turns of the wheel that it is not behind.
-    fn stands(&mut self) {
+    fn stands_again(&mut self) {
         let frame = self.picture.as_ref().map(|of| &of.frame);
         let own = frame.map_or([0; 2], |frame| [frame.left, frame.top]);
         self.at = own.map(f64::from);
+        let inner = frame.map(|frame| {
+            let at = |of: &Scroller| [of.left, of.top].map(f64::from);
+            frame.scrollers.iter().map(at).collect()
+        });
+        self.inner = inner.unwrap_or_default();
         for i in 0..self.ahead.len() {
-            let by = self.ahead[i];
-            self.at = [self.at[0] + by[0], self.at[1] + by[1]];
-            self.within();
+            let (of, by) = self.ahead[i];
+            self.moves(of, by);
         }
         self.within();
+    }
+
+    /// The place of a box that scrolls among those of the frame.
+    fn scroller(&self, number: u32) -> Option<(usize, &Scroller)> {
+        let frame = &self.picture.as_ref()?.frame;
+        let mut all = frame.scrollers.iter().enumerate();
+        all.find(|(_, of)| of.number == number)
+    }
+
+    /// How far a box that scrolls goes.
+    fn most(of: &Scroller) -> [f64; 2] {
+        let port = [
+            of.port.right.saturating_sub(of.port.left),
+            of.port.bottom.saturating_sub(of.port.top),
+        ];
+        let whole = [of.width, of.height];
+        [0, 1].map(|axis: usize| f64::from(whole[axis].saturating_sub(port[axis])))
+    }
+
+    fn moves(&mut self, of: Turned, by: [f64; 2]) {
+        match of {
+            Turned::Page => {
+                self.at = [self.at[0] + by[0], self.at[1] + by[1]];
+                self.within();
+            }
+            Turned::Scroller(number) => {
+                let Some((at, of)) = self.scroller(number) else {
+                    return;
+                };
+                let most = Self::most(of);
+                let own = &mut self.inner[at];
+                *own = [0, 1].map(|axis: usize| (own[axis] + by[axis]).clamp(0.0, most[axis]));
+            }
+            Turned::Unknown => {}
+        }
+    }
+
+    /// Where all that moves stands now.
+    fn stands(&self, frame: &Frame) -> Stands {
+        let inner = self.inner.iter().map(|at| at.map(|at| at.round() as u32));
+        let inner: Vec<[u32; 2]> = inner.collect();
+        Stands::new(frame, self.area(), self.scrolled(), &inner)
+    }
+
+    /// The part of the window that shows the page, without its bars.
+    fn area(&self) -> raster::path::Area {
+        let ([wide, high], Place { left, top, .. }) = (self.room(), self.place);
+        let to = |from: u32, size: u32| side(i64::from(from) + i64::from(size));
+        raster::path::Area {
+            left: to(left, 0),
+            top: to(top, 0),
+            right: to(left, wide),
+            bottom: to(top, high),
+        }
+    }
+
+    /// What a turn over a place of the window moves: the innermost box there that goes on in that direction, as Chrome 159 has it.
+    fn turned(&self, frame: &Frame, over: (f64, f64), delta: (f64, f64)) -> Turned {
+        let stands = self.stands(frame);
+        let [x, y] = [over.0, over.1].map(|at| at as i32);
+        let is_at = |of: &raster::path::Area| {
+            (of.left..of.right).contains(&x) && (of.top..of.bottom).contains(&y)
+        };
+        let all = stands.scrollers.iter().rposition(|of| is_at(&of.clip));
+        let mut next = all.map(|at| Ground::Scroller { at: at as u32 });
+        while let Some(Ground::Scroller { at }) = next {
+            let (of, own) = (&frame.scrollers[at as usize], self.inner[at as usize]);
+            let most = Self::most(of);
+            let goes = |axis: usize, by: f64| match by {
+                by if by > 0.0 => own[axis] < most[axis],
+                by if by < 0.0 => own[axis] > 0.0,
+                _ => false,
+            };
+            if goes(0, delta.0) || goes(1, delta.1) {
+                return Turned::Scroller(of.number);
+            }
+            next = Some(of.on.clone());
+        }
+        Turned::Page
     }
 
     /// Whose picture it is.
@@ -203,7 +355,7 @@ impl PageView {
     /// Where it stands in the window.
     pub fn place(&mut self, place: Place) {
         self.place = place;
-        self.stands();
+        self.stands_again();
     }
 
     pub fn holds(&self, (x, y): (f64, f64)) -> bool {
@@ -239,12 +391,14 @@ impl PageView {
         };
         let is_held = picture.frame.holds.iter().any(is_in);
         self.turns += 1;
-        self.ahead.push_back(match is_held {
-            true => [0.0; 2],
-            false => [delta.0, delta.1],
-        });
-        self.stands();
-        self.scrolled() != was
+        let of = match is_held {
+            true => Turned::Unknown,
+            false => self.turned(&picture.frame, over, delta),
+        };
+        let inner = self.inner.clone();
+        self.ahead.push_back((of, [delta.0, delta.1]));
+        self.stands_again();
+        self.scrolled() != was || self.inner != inner
     }
 
     fn within(&mut self) {
@@ -379,31 +533,77 @@ impl PageView {
             page: picture.page,
             frame: picture.frame.number,
             tiles: wanted([self.place.width, self.place.height], self.scrolled()),
+            scrollers: self.wanted_within(&picture.frame),
         };
-        (self.told.replace(sees) != Some(sees)).then_some(sees)
+        if self.told.as_ref() == Some(&sees) {
+            return None;
+        }
+        self.told = Some(sees.clone());
+        Some(sees)
     }
 
-    /// Draws it over a window's pixels, `width` to a row.
-    pub fn paint(&mut self, target: &mut [u32], width: u32) {
-        let mut backdrops = std::mem::take(&mut self.backdrops);
-        let changes = std::mem::take(&mut self.changes);
-        self.paint_with((&mut backdrops, &changes), target, width);
-        self.backdrops = backdrops;
+    /// The same of the boxes that scroll, of those that are no further from the window than it is high: what they show, and as much more to
+    /// each side as they show, as far as a quarter of the shared memory has room for all of them.
+    fn wanted_within(&self, frame: &Frame) -> Vec<(u32, [[u32; 4]; 2])> {
+        let (stands, area) = (self.stands(frame), self.area());
+        let far = area.height();
+        let near = raster::path::Area {
+            left: area.left.saturating_sub(far),
+            top: area.top.saturating_sub(far),
+            right: area.right.saturating_add(far),
+            bottom: area.bottom.saturating_add(far),
+        };
+        let mut room = TILES / 4;
+        let mut all = Vec::new();
+        for (of, (stand, at)) in frame
+            .scrollers
+            .iter()
+            .zip(stands.scrollers.iter().zip(&self.inner))
+        {
+            let [left, top] = at.map(|at| at.round() as u32);
+            let wide = of.port.right.saturating_sub(of.port.left);
+            let high = of.port.bottom.saturating_sub(of.port.top);
+            let port = raster::path::Area {
+                left: side(stand.origin[0] + i64::from(left)),
+                top: side(stand.origin[1] + i64::from(top)),
+                right: side(stand.origin[0] + i64::from(left) + i64::from(wide)),
+                bottom: side(stand.origin[1] + i64::from(top) + i64::from(high)),
+            };
+            if port.meet(near).is_empty() {
+                continue;
+            }
+            let around = |more: u32| {
+                let to = |at: u32, size: u32, whole: u32| {
+                    let end = at
+                        .saturating_add(size)
+                        .saturating_add(more.saturating_mul(size));
+                    end.min(whole)
+                };
+                tiles_of([
+                    left.saturating_sub(more * wide),
+                    top.saturating_sub(more * high),
+                    to(left, wide, of.width),
+                    to(top, high, of.height),
+                ])
+            };
+            let (seen, more) = (around(0), around(1));
+            let more = if count_of(more) <= room { more } else { seen };
+            room = room.saturating_sub(count_of(more));
+            all.push((of.number, [seen, more]));
+        }
+        all
     }
 
-    fn paint_with(
-        &self,
-        (backdrops, changes): (&mut Backdrops, &Changes),
+    /// Draws it over a window's pixels, `width` to a row. `has_last`: they are still those that this gave them last, but for what others drew
+    /// over it. The parts that are drawn.
+    pub fn paint(
+        &mut self,
         target: &mut [u32],
         width: u32,
-    ) {
-        let Some(Picture {
-            page,
-            memory,
-            frame,
-        }) = &self.picture
-        else {
-            return;
+        has_last: bool,
+    ) -> Vec<raster::path::Area> {
+        let Some(picture) = self.picture.clone() else {
+            return Vec::new();
         };
         let Place {
             left,
@@ -411,116 +611,112 @@ impl PageView {
             width: wide,
             height,
         } = self.place;
-        let mut rows = target
-            .chunks_exact_mut((width as usize).max(1))
-            .skip(top as usize)
-            .take(height as usize);
-        let right = left.saturating_add(wide).min(width);
-        for row in &mut rows {
-            row[left.min(right) as usize..right as usize].fill(frame.ground & 0x00FF_FFFF);
+        let rows = target.len() as u32 / width.max(1);
+        let to =
+            |from: u32, size: u32, most: u32| side(i64::from(from.saturating_add(size).min(most)));
+        // All of its place, and the part of that without the bars, as far as the window has them.
+        let whole = raster::path::Area {
+            left: to(left, 0, width),
+            top: to(top, 0, rows),
+            right: to(left, wide, width),
+            bottom: to(top, height, rows),
+        };
+        let room = self.area().meet(whole);
+        let new = Shown {
+            stands: self.stands(&picture.frame),
+            picture,
+            place: self.place,
+            width,
+        };
+        let old = self.shown.take();
+        let known = old.as_ref().and_then(|old| old.damage(&new, room));
+        let is_new = old.is_none_or(|old| !Arc::ptr_eq(&old.picture.frame, &new.picture.frame));
+        // What of the page is another, and what is drawn, which is all where the pixels are not the last ones.
+        let others = known.unwrap_or_else(|| Damage::of(whole));
+        let damage = match has_last {
+            true => others.clone(),
+            false => Damage::of(whole),
+        };
+        self.draw(&new, (&damage, &others, is_new), room, target);
+        self.shown = Some(new);
+        damage.areas().to_vec()
+    }
+
+    fn draw(
+        &mut self,
+        shown: &Shown,
+        (damage, others, is_new): (&Damage, &Damage, bool),
+        room: raster::path::Area,
+        target: &mut [u32],
+    ) {
+        let (Shown { stands, width, .. }, frame) = (shown, &*shown.picture.frame);
+        let width = *width;
+        for part in damage.areas() {
+            for y in part.top..part.bottom {
+                let start = y as usize * width as usize;
+                let own = start + part.left as usize..start + part.right as usize;
+                target[own].fill(frame.ground & 0x00FF_FFFF);
+            }
         }
-        let mut line = [[0; 4]; TILE as usize];
-        let mut tiles: Vec<&Tile> = frame
-            .tiles
-            .iter()
-            .filter(|tile| tile.layer < LAYERS)
-            .collect();
-        tiles.sort_by_key(|tile| tile.layer);
-        let [wide, high] = self.room();
-        let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
-        let room = raster::path::Area {
-            left: side(left),
-            top: side(top),
-            right: side(left.saturating_add(wide).min(width)),
-            bottom: side(
-                top.saturating_add(high)
-                    .min(target.len() as u32 / width.max(1)),
-            ),
+        let parts: Vec<_> = damage.areas().iter().map(|area| area.meet(room)).collect();
+        let drawing = Drawing {
+            frame,
+            memory: &shown.picture.memory,
+            stands,
+            parts: &parts,
         };
-        let scrolled = self.scrolled();
-        // How far a layer is scrolled, and where a tile of it begins in the window.
-        let gone = |layer: u32| match frame.stills >> layer & 1 {
-            0 => scrolled.map(i64::from),
-            _ => [0; 2],
-        };
-        let corner = |[layer, column, row]: [u32; 3]| {
-            let [x, y] = gone(layer);
-            let at = |at: u32, scrolled: i64, from: u32| {
-                i64::from(at) * i64::from(TILE) - scrolled + i64::from(from)
-            };
-            [at(column, x, left), at(row, y, top)]
-        };
-        backdrops.begin((*page, scrolled, room, width), changes.is_new);
+        let inner = self.inner.iter().map(|at| at.map(|at| at.round() as u32));
+        let key = (
+            shown.picture.page,
+            self.scrolled(),
+            inner.collect(),
+            room,
+            width,
+        );
+        self.backdrops.begin(key, is_new);
         // What of the window is not as it was, of the layers so far.
-        let mut changed = changes.is_all.then_some(room);
-        let changes: Vec<(u32, raster::path::Area)> = changes
-            .tiles
-            .iter()
-            .filter(|[layer, ..]| *layer < LAYERS)
-            .map(|tile| {
-                let side = |v: i64| i32::try_from(v).unwrap_or(i32::MAX);
-                let [x, y] = corner(*tile);
-                let area = raster::path::Area {
-                    left: side(x),
-                    top: side(y),
-                    right: side(x + i64::from(TILE)),
-                    bottom: side(y + i64::from(TILE)),
-                };
-                (tile[0], area.meet(room))
-            })
-            .collect();
+        let of_layer = |layer: u32| {
+            let on = |of: &Layer| stands.of(&of.on).clone();
+            frame.layers.get(layer as usize).map(on)
+        };
+        let others: Vec<_> = others.areas().iter().map(|area| area.meet(room)).collect();
+        let mut changed = None;
+        let mut tiles: Vec<&Tile> = frame.tiles.iter().collect();
+        tiles.sort_by_key(|tile| tile.layer);
+        let mut budget = Drawing::budget(room);
         for tile in tiles {
             let backdrop = frame.backdrops.iter().find(|of| of.layer == tile.layer);
-            let made = backdrop.and_then(|of| {
-                let [x, y] = gone(tile.layer);
-                let by = [i64::from(left) - x, i64::from(top) - y];
-                let below = changes.iter().filter(|(layer, _)| *layer < of.layer);
-                changed = below.fold(changed, |changed, (_, area)| {
-                    backdrop::around(changed, *area)
-                });
-                backdrops.picture(of, by, room, (target, width), &mut changed)
+            let made = backdrop.zip(of_layer(tile.layer)).map(|(of, stand)| {
+                changed = (others.iter()).fold(changed, |all, area| backdrop::around(all, *area));
+                let room = room.meet(stand.clip);
+                (self.backdrops).picture(of, stand.origin, room, (target, width), &mut changed)
             });
-            let [across, down] = corner([tile.layer, tile.column, tile.row]);
-            let from = across.max(left.into());
-            let to = (across + i64::from(TILE)).min(right.into());
-            if from >= to {
-                continue;
-            }
-            for inside in 0..TILE {
-                let row = down + i64::from(inside);
-                if row < i64::from(top) || row >= i64::from(top) + i64::from(height) {
-                    continue;
-                }
-                let start = row as usize * width as usize;
-                let Some(row) = target.get_mut(start + from as usize..start + to as usize) else {
-                    continue;
-                };
-                let place = tile.place as usize * TILE_BYTES;
-                memory.read(place + inside as usize * size_of_val(&line), &mut line);
-                let line = &line[(from - across) as usize..];
-                if backdrop.is_some() {
-                    if let Some(made) = made {
-                        backdrop::lay(made, (from, down + i64::from(inside)), line, row);
-                    }
-                    continue;
-                }
-                for (to, own) in row.iter_mut().zip(line) {
-                    *to = match tile.layer {
-                        0 => u32::from_be_bytes([0, own[0], own[1], own[2]]),
-                        _ => over(*own, *to),
-                    };
-                }
-            }
+            drawing.tile(tile, (target, width), made, &mut budget);
         }
-        self.paint_bars(frame, target, width);
+        if !parts
+            .iter()
+            .zip(damage.areas())
+            .all(|(part, whole)| part == whole)
+        {
+            self.paint_bars(frame, target, width);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::List as Few;
-    use apiclient_messages::picture::{Backdrop, FILTERED, MEMORY, Number, STEPS, Step};
+    use apiclient_messages::picture::{
+        Backdrop, FILTERED, LAYERS, MEMORY, Number, STEPS, Step, TILE_BYTES,
+    };
+
+    fn on(grounds: &[Ground]) -> Few<Layer, { LAYERS as usize }> {
+        let layer = |on: &Ground| Layer {
+            on: on.clone(),
+            opacity: Number(1.0),
+        };
+        Few::new(grounds.iter().map(layer).collect()).expect("no more than that")
+    }
 
     fn picture(number: u32, height: u32, (top, wheels): (u32, u32), holds: Vec<Area>) -> Picture {
         let memory = Region::new(MEMORY);
@@ -554,7 +750,8 @@ mod tests {
                 track: 0,
                 holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
-                stills: 0,
+                scrollers: Few::new(Vec::new()).expect("none"),
+                layers: on(&[Ground::Page]),
                 tiles: Few::new(vec![tile]).expect("one"),
                 backdrops: Few::new(Vec::new()).expect("none"),
             }),
@@ -573,7 +770,7 @@ mod tests {
         view.show(Some(picture(1, 1000, (0, 0), Vec::new())));
         assert!(view.turn((20.0, 20.0), (50.0, 420.0)));
         let mut target = vec![1; 320 * 110];
-        view.paint(&mut target, 320);
+        view.paint(&mut target, 320, false);
         let at = |x: usize, y: usize| target[y * 320 + x];
         // Nothing around it, and the page is no wider than its place, so it does not go to the side.
         assert_eq!([at(9, 50), at(310, 50), at(20, 4), at(20, 105)], [1; 4]);
@@ -611,7 +808,7 @@ mod tests {
             layer,
         };
         let frame = Frame {
-            stills: 2,
+            layers: on(&[Ground::Page, Ground::Window]),
             tiles: Few::new(vec![tile(4, 1), tile(3, 0)]).expect("two"),
             ..Frame::clone(&below.frame)
         };
@@ -621,7 +818,7 @@ mod tests {
         }));
         let seen = |view: &mut PageView| {
             let mut target = vec![1; 300 * 100];
-            view.paint(&mut target, 300);
+            view.paint(&mut target, 300, false);
             [target[0], target[99 * 300]]
         };
         assert_eq!(seen(&mut view), [0x80_6400; 2]);
@@ -673,7 +870,7 @@ mod tests {
             steps: Few::new(vec![Step::Colors { by: by.map(number) }]).expect("one"),
         };
         let frame = Frame {
-            stills: 2,
+            layers: on(&[Ground::Page, Ground::Window]),
             tiles: Few::new(vec![tile(4, 1), tile(3, 0)]).expect("two"),
             backdrops: Few::new(vec![backdrop]).expect("one"),
             ..Frame::clone(&below.frame)
@@ -684,7 +881,7 @@ mod tests {
         }));
         let seen = |view: &mut PageView| {
             let mut target = vec![1; 310 * 110];
-            view.paint(&mut target, 310);
+            view.paint(&mut target, 310, false);
             [(2, 3), (129, 52), (130, 3), (2, 53), (2, 39)].map(|(x, y)| target[y * 310 + x])
         };
         let (own, other, ground) = (0xC800, 0xFF_37FF, 0x54_3210);
@@ -717,7 +914,7 @@ mod tests {
         };
         let seen = |view: &mut PageView| {
             let mut target = vec![0x33_4455; 520 * 420];
-            view.paint(&mut target, 520);
+            view.paint(&mut target, 520, false);
             target
         };
         let shadow = Step::Shadow {
@@ -771,7 +968,7 @@ mod tests {
             let new = picture(number, 1000, (0, 0), Vec::new());
             let frame = Frame {
                 width: 600,
-                stills: 0b1110,
+                layers: on(&[Ground::Page, Ground::Window, Ground::Window, Ground::Window]),
                 tiles: Few::new(tiles.collect()).expect("eight"),
                 backdrops: Few::new(backdrops).expect("two"),
                 ..Frame::clone(&new.frame)
@@ -836,7 +1033,7 @@ mod tests {
                 steps: Few::new(steps.clone()).expect("a few"),
             };
             let frame = Frame {
-                stills: u32::MAX,
+                layers: on(&vec![Ground::Window; LAYERS as usize]),
                 tiles: Few::new((0..LAYERS).map(tile).collect()).expect("one for each"),
                 backdrops: Few::new((1..LAYERS).map(backdrop).collect()).expect("so many"),
                 ..Frame::clone(&below.frame)
@@ -845,19 +1042,19 @@ mod tests {
             let mut view = PageView::default();
             view.place(Place {
                 width: 300,
-                height: 200,
+                height: 400,
                 ..Place::default()
             });
             view.show(Some(Picture {
                 frame: Arc::new(frame),
                 ..below
             }));
-            let mut target = vec![1; 300 * 200];
-            view.paint(&mut target, 300);
+            let mut target = vec![1; 300 * 400];
+            view.paint(&mut target, 300, false);
             // The same picture again is not filtered again.
             let first = target[0];
             memory.write(3 * TILE_BYTES, &[[9, 9, 9, 255]; TILE as usize]);
-            view.paint(&mut target, 300);
+            view.paint(&mut target, 300, false);
             let has_any = first != 0;
             assert_eq!(target[0], if has_any { first } else { 0x09_0909 });
             first & 0xFF
@@ -870,7 +1067,7 @@ mod tests {
         let lighter = Step::Colors {
             by: lighter.map(Number),
         };
-        let fit = FILTERED / (300 * 200);
+        let fit = FILTERED / (300 * 400);
         assert!(fit < u64::from(LAYERS - 1));
         assert_eq!(u64::from(of(vec![lighter.clone()])), 2 * fit);
         // A blur that reaches far is as much as all that it reaches, however large it says it is.

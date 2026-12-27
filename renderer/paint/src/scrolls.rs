@@ -7,15 +7,49 @@
 //! a background that stands still that takes long to be scrolled.
 
 use crate::bars::Seen;
+use crate::corners::Rounded;
 use raster::list::{Moves, Node};
 use raster::matrix::Matrix;
+use raster::path::Rect;
 use renderer_dom::node::Node as Dom;
 use renderer_heap::Ref;
 use renderer_layout::fragment::Point;
-use renderer_layout::order::Found;
+use renderer_layout::order::{Found, Scrolled};
 use renderer_layout::place::Laid;
 use renderer_layout::scrolls;
 use renderer_layout::unit::LayoutUnit;
+
+/// A box that can be scrolled, for who gives what is in it a picture of its own. The numbers are those of the list.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Area {
+    pub of: Ref<Dom>,
+    pub transform: u32,
+    pub clip: u32,
+    /// Where it shows what is in it, in the space around it, and how far the corners of that are round where these are parts of circles.
+    pub port: Rect,
+    pub corners: Option<[f32; 4]>,
+    /// Where all that is in it begins, from the corner of the port as nothing is scrolled, and how large it is.
+    pub first: [f32; 2],
+    pub size: [f32; 2],
+}
+
+impl Area {
+    pub(crate) fn of(laid: Laid<'_>, own: &Scrolled, port: Rounded) -> Area {
+        let (style, fragment) = (own.of.style(laid), own.of.fragment(laid));
+        let ([start, _], goes) = (fragment.port(style), fragment.area(style));
+        let axes =
+            |of: &dyn Fn(usize) -> LayoutUnit| [of(0).round().float(), of(1).round().float()];
+        Area {
+            of: own.of.shown(laid).of,
+            transform: own.transform,
+            clip: own.clip,
+            port: port.rect,
+            corners: port.circles(),
+            first: axes(&|axis| goes.from[axis] - start[axis]),
+            size: axes(&|axis| goes.to[axis] - goes.from[axis]),
+        }
+    }
+}
 
 /// See the head of this file. The numbers are those of transforms in the list.
 #[derive(Default, Debug)]
@@ -57,6 +91,11 @@ impl Scrolls {
     pub(crate) fn ends(&mut self, laid: Laid<'_>, found: &mut Found) {
         self.of = scrolls::Scrolls::of(laid, found);
         self.is_fixed |= self.of.is_nested();
+    }
+
+    /// The transforms of what sticks.
+    pub fn stuck(&self) -> Vec<u32> {
+        self.of.stuck().collect()
     }
 
     /// The transforms of the list have other numbers.

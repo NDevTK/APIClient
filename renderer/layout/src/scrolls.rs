@@ -56,6 +56,11 @@ impl Scrolls {
         boxes.chain(stuck).for_each(|of| *of = number(*of));
     }
 
+    /// The transforms of what sticks.
+    pub fn stuck(&self) -> impl Iterator<Item = u32> + '_ {
+        self.stuck.iter().map(|of| of.transform)
+    }
+
     /// Whether no transform moves something as it is to be moved: it sticks in another that does.
     pub fn is_nested(&self) -> bool {
         self.stuck.iter().any(|of| of.is_in_other)

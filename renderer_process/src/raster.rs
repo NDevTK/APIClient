@@ -4,21 +4,24 @@
 
 use crate::hands::Hands;
 use crate::images::Files;
-use crate::layers::{Layer, Layers, layers};
+use crate::layers::{Layer, Layers, Moving, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
-    Area, Backdrop, Frame, HOLDS, Number, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
+    Area, Backdrop, Cut, Frame, Ground, HOLDS, Layer as LayerOf, Number, Scroller, Step, TILE,
+    TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
 };
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::filter::Filter;
 use raster::image::Album;
-use raster::list::{Below, List as Items, Picture};
+use raster::list::{Below, List as Items, Picture, Transform, all_bounds};
 use raster::matrix::Matrix;
 use raster::path::{Area as Part, Path, Rect};
 use raster::scroll_bar::Colors;
 use raster::{Pixel, Tile};
-use renderer_solver::{Further, Picture as Page, Shown as New};
+use renderer_dom::Node;
+use renderer_heap::Ref;
+use renderer_solver::{Further, Picture as Page, ScrollArea, Shown as New};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -52,6 +55,8 @@ struct Drawing {
     frames: VecDeque<(u32, Vec<u32>)>,
     shown: u32,
     wants: Option<Wanted>,
+    /// By what number the zone knows the box of an element that scrolls.
+    numbers: HashMap<Ref<Node>, u32>,
     /// Whether no frame has the picture yet.
     is_new: bool,
     /// Whether it was told that no other picture is taken for now.
@@ -69,10 +74,16 @@ struct Now {
     /// What is below all of it.
     ground: u32,
     wheels: u32,
-    /// Where a turn of the wheel may be for something else than the page, each in the space of a transform, and the one that stands still.
+    /// Where a turn of the wheel may be for something else than what the window moves, each in the space of a transform, the one that stands
+    /// still, and the transforms as the page has them: the list's are those of the layers.
     holds: Vec<(Rect, Option<u32>)>,
     still: Option<u32>,
+    transforms: Vec<Transform>,
+    areas: Vec<ScrollArea>,
     layers: Layers,
+    /// How far each of the layers' boxes is scrolled, and how much of each layer is seen.
+    at_of: Vec<[f32; 2]>,
+    opacities: Vec<f32>,
     list: Arc<Items>,
     picture: Arc<Picture<Arc<Items>>>,
     below: Option<Kept>,
@@ -124,6 +135,11 @@ struct Art {
 /// Tiles that are drawn together, each with its area in the picture and its place in the memory.
 type Piece = Vec<(At, Part, u32)>;
 
+/// How far a box is scrolled, by the transform of what is in it.
+fn scrolled_at(of: &ScrollArea, by: &Matrix) -> [f32; 2] {
+    [-by.e - of.first[0], -by.f - of.first[1]]
+}
+
 /// A number of pixels as the raster counts them.
 fn whole(side: u32) -> i32 {
     i32::try_from(side).unwrap_or(i32::MAX)
@@ -157,30 +173,59 @@ impl Now {
             bars,
             bar_colors,
             wheels,
-            holds,
+            mut holds,
+            areas,
+            moving,
+            stuck,
             ..
         } = *page;
         let ground = painted.ground.map_or(0x00FF_FFFF, packed);
-        let all = Part {
+        let mut list = art.vectors.laid(&art.files, painted.list);
+        let transforms = list.transforms.clone();
+        let faded: Vec<f32> = list.groups.iter().map(|group| group.opacity).collect();
+        let all = |size: [u32; 2]| Part {
             left: 0,
             top: 0,
             right: whole(size[0]),
             bottom: whole(size[1]),
         };
-        let mut list = Arc::new(art.vectors.laid(&art.files, painted.list));
-        let mut picture = Picture::with_images(list.clone(), all, art.album.clone());
+        // What the window's filters cost is known by the picture as the page has it.
+        let has_backdrop = list.groups.iter().any(|group| group.backdrop.is_some());
+        let whole_one = has_backdrop
+            .then(|| Picture::with_images(Arc::new(list.clone()), all(size), art.album.clone()));
         let seen = window.map(whole);
-        let layers = layers(&list, painted.still, |group| {
+        let of = Moving {
+            still: painted.still,
+            areas: &areas,
+            moving: &moving,
+            stuck: &stuck,
+        };
+        let bounds = all_bounds(&list);
+        let layers = layers(&mut list, of, &bounds, |_, group| {
+            let picture = whole_one.as_ref().expect("a group has a backdrop");
             picture.backdrop_cost(group, seen)
         });
         if let Some(still) = painted.still.filter(|_| layers.is_flat) {
             // All of it is on the page then, where the window is.
             let [x, y] = scrolled.map(|by| by as f32);
-            let mut on_page = Items::clone(&list);
-            on_page.transforms[still as usize].matrix = Matrix::shift(x, y);
-            list = Arc::new(on_page);
-            picture = Picture::with_images(list.clone(), all, art.album.clone());
+            list.transforms[still as usize].matrix = Matrix::shift(x, y);
         }
+        let is_apart = |at: &usize| layers.scrollers.iter().any(|of| of.area == *at);
+        let others = areas.iter().enumerate().filter(|(at, _)| !is_apart(at));
+        let space = |of: &ScrollArea| transforms[of.transform as usize].parent;
+        holds.extend(others.map(|(_, of)| (of.port, space(of))));
+        let at_of = (layers.scrollers.iter())
+            .map(|of| scrolled_at(&areas[of.area], &transforms[of.transform as usize].matrix));
+        let at_of = at_of.collect();
+        let shown = |of: &Layer| of.fades.map_or(1.0, |group| faded[group as usize]);
+        let opacities = layers.all.iter().map(shown).collect();
+        // What is in a box that scrolls may be more than the page.
+        let most = layers.scrollers.iter().map(|of| areas[of.area].size);
+        let most = most.fold(size, |most, of| {
+            [0, 1].map(|axis: usize| most[axis].max(of[axis] as u32))
+        });
+        let list = Arc::new(list);
+        let picture = Picture::with_images(list.clone(), all(most), art.album.clone());
         let picture = Arc::new(picture);
         let below = Kept::of(&layers, &picture);
         Now {
@@ -194,7 +239,11 @@ impl Now {
             wheels,
             holds,
             still: painted.still,
+            transforms,
+            areas,
             layers,
+            at_of,
+            opacities,
             picture,
             list,
             below,
@@ -204,6 +253,27 @@ impl Now {
     /// The same picture with this in it.
     fn moved(&self, at: u32, further: &Further) -> Now {
         let mut moves = further.moves.clone();
+        let (mut transforms, mut at_of) = (self.transforms.clone(), self.at_of.clone());
+        let mut opacities = self.opacities.clone();
+        // What the window moves and fades is no other in the list.
+        moves.matrices.retain(|(transform, matrix)| {
+            transforms[*transform as usize].matrix = *matrix;
+            let mut scrollers = self.layers.scrollers.iter();
+            let own = scrollers.position(|of| of.transform == *transform);
+            if let Some(at) = own {
+                let area = &self.areas[self.layers.scrollers[at].area];
+                at_of[at] = scrolled_at(area, matrix);
+            }
+            own.is_none()
+        });
+        moves.opacities.retain(|(group, opacity)| {
+            let mut layers = self.layers.all.iter();
+            let own = layers.position(|of| of.fades == Some(*group));
+            if let Some(at) = own {
+                opacities[at] = *opacity;
+            }
+            own.is_none()
+        });
         if let Some(still) = self.still.filter(|_| self.layers.is_flat) {
             let [x, y] = further.scrolled.map(|by| by as f32);
             moves.matrices.push((still, Matrix::shift(x, y)));
@@ -222,7 +292,11 @@ impl Now {
             scrolled: further.scrolled,
             wheels: further.wheels,
             holds: self.holds.clone(),
+            transforms,
+            areas: self.areas.clone(),
             layers: self.layers.clone(),
+            at_of,
+            opacities,
             picture,
             list,
             below,
@@ -246,11 +320,12 @@ impl Now {
             return vec![area([0.0, 0.0, f32::MAX, f32::MAX])];
         }
         let own = |(rect, space): &(Rect, Option<u32>)| {
-            let rect = Path::rect(*rect)
-                .mapped(&self.list.matrix(*space))
-                .bounds()?;
-            let parent = |at: &u32| self.list.transforms[*at as usize].parent;
-            let is_still = std::iter::successors(*space, parent).any(|at| Some(at) == self.still);
+            let parent = |at: &u32| self.transforms[*at as usize].parent;
+            let chain = || std::iter::successors(*space, parent);
+            let own = |at: u32| self.transforms[at as usize].matrix;
+            let matrix = chain().fold(Matrix::IDENTITY, |all, at| own(at).after(&all));
+            let rect = Path::rect(*rect).mapped(&matrix).bounds()?;
+            let is_still = chain().any(|at| Some(at) == self.still);
             // Where it stands on the page as the window is.
             let [x, y] = match is_still && !self.layers.is_flat {
                 true => self.scrolled.map(|by| by as f32),
@@ -295,11 +370,11 @@ impl Now {
     /// Whether each tile of the picture before is one of this, too.
     fn keeps<'a>(&'a self, old: &'a Now) -> impl Fn(At) -> bool + 'a {
         let layers = self.layers.all.iter().zip(&old.layers.all);
-        let is_apart = |layer: &Layer| (layer.is_still, layer.backdrop);
         let changes: Vec<_> = layers
             .map(|(layer, before)| {
-                let is_one =
-                    is_apart(layer) == is_apart(before) && self.corner(layer) == old.corner(before);
+                let is_one = layer.backdrop == before.backdrop
+                    && self.ground(layer) == old.ground(before)
+                    && self.corner(layer) == old.corner(before);
                 let before = (&*old.picture, &before.items);
                 is_one.then(|| self.picture.changes(&layer.items, before))
             })
@@ -310,9 +385,44 @@ impl Now {
         }
     }
 
+    /// What moves a layer: whether it stands still, and the element whose box scrolls it.
+    fn ground(&self, layer: &Layer) -> (bool, Option<Ref<Node>>) {
+        let of = match layer.on {
+            Ground::Window => return (true, None),
+            Ground::Page => return (false, None),
+            Ground::Scroller { at } => &self.layers.scrollers[at as usize],
+        };
+        (false, Some(self.areas[of.area].of))
+    }
+
+    /// How large all is that a layer may show.
+    fn size_of(&self, layer: &Layer) -> [u32; 2] {
+        match layer.on {
+            Ground::Window | Ground::Page => self.size,
+            Ground::Scroller { at } => {
+                let of = &self.layers.scrollers[at as usize];
+                self.areas[of.area].size.map(|side| side as u32)
+            }
+        }
+    }
+
+    /// What a box that scrolls shows of all that is in it, and what is drawn of that where the zone has not said it yet.
+    fn within(&self, scroller: usize) -> [Area; 2] {
+        let of = &self.layers.scrollers[scroller];
+        let [x, y] = self.at_of[scroller].map(|at| at.max(0.0) as u32);
+        let size = [of.port.right - of.port.left, of.port.bottom - of.port.top];
+        let [wide, high] = size.map(|side| side.max(0.0).ceil() as u32);
+        [0, 1].map(|more| Area {
+            left: x.saturating_sub(more * wide),
+            top: y.saturating_sub(more * high),
+            right: x + wide + more * wide,
+            bottom: y + high + more * high,
+        })
+    }
+
     /// Where the corner of what a layer shows is in the picture.
     fn corner(&self, layer: &Layer) -> [i32; 2] {
-        match layer.is_still && self.layers.is_flat {
+        match self.layers.is_flat && layer.on == Ground::Window {
             true => self.scrolled.map(whole),
             false => [0; 2],
         }
@@ -540,11 +650,23 @@ impl Drawing {
             let Some(wants) = &self.wants else {
                 break;
             };
-            let (seen, all) = match layer.is_still {
-                true => (&window, &window),
-                false => (&around(&wants.seen), &wants.all),
+            let own;
+            let (seen, all) = match layer.on {
+                Ground::Window => (&window, &window),
+                Ground::Page => (&around(&wants.seen), &wants.all),
+                Ground::Scroller { at } => {
+                    let (of, at) = (now.ground(layer).1, at as usize);
+                    let number = of.and_then(|of| self.numbers.get(&of));
+                    let said = wants.scrollers.iter();
+                    let said = said.clone().find(|said| Some(&said.scroller) == number);
+                    own = match said {
+                        Some(said) => [said.seen.clone(), said.all.clone()],
+                        None => now.within(at),
+                    };
+                    (&own[0], &own[1])
+                }
             };
-            for [column, row] in tiles_of(all, now.size) {
+            for [column, row] in tiles_of(all, now.size_of(layer)) {
                 let at = [number, column, row];
                 let is_seen = has(seen, [column, row]);
                 match self.tiles.remove(&at) {
@@ -572,6 +694,8 @@ impl Drawing {
         self.last += 1;
         let places = self.tiles.values().flatten().copied().collect();
         self.frames.push_back((self.last, places));
+        let scrollers = (0..now.layers.scrollers.len()).map(|at| self.scroller(&now, at));
+        let scrollers = scrollers.collect();
         let tiles = self
             .tiles
             .iter()
@@ -587,7 +711,11 @@ impl Drawing {
         let backdrops = backdrops
             .filter_map(|(number, layer)| now.backdrop(number, layer))
             .collect();
-        let still = |(number, layer): (u32, &Layer)| u32::from(layer.is_still) << number;
+        let layers = now.layers.all.iter().zip(&now.opacities);
+        let layers = layers.map(|(layer, opacity)| LayerOf {
+            on: layer.on.clone(),
+            opacity: number(*opacity),
+        });
         Some(Frame {
             number: self.last,
             at: now.at,
@@ -602,10 +730,40 @@ impl Drawing {
             track: packed(now.bar_colors.track),
             holds: List::new(now.holds()).expect("no more than that"),
             ground: now.ground,
-            stills: (0..).zip(&now.layers.all).map(still).sum(),
+            scrollers: List::new(scrollers).expect("no more than that"),
+            layers: List::new(layers.collect()).expect("no more than that"),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
             backdrops: List::new(backdrops).expect("no more than there are layers"),
         })
+    }
+
+    /// What the zone is told of a box that scrolls.
+    fn scroller(&mut self, now: &Now, at: usize) -> Scroller {
+        let of = &now.layers.scrollers[at];
+        let own = &now.areas[of.area];
+        let next = self.numbers.len() as u32;
+        let number_of = *self.numbers.entry(own.of).or_insert(next);
+        let side = |v: f32| v.max(0.0).round() as u32;
+        let area = |of: Rect| Area {
+            left: side(of.left),
+            top: side(of.top),
+            right: side(of.right),
+            bottom: side(of.bottom),
+        };
+        let [left, top] = now.at_of[at].map(side);
+        Scroller {
+            number: number_of,
+            on: of.on.clone(),
+            port: area(of.port),
+            cut: Cut {
+                area: area(of.cut),
+                corners: of.corners.map(number),
+            },
+            width: side(own.size[0]),
+            height: side(own.size[1]),
+            left,
+            top,
+        }
     }
 
     /// Draws tiles that are not there. Whether anything came of it.
