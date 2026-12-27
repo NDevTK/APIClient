@@ -1,0 +1,36 @@
+<!doctype html><!-- lasts 4000 --><meta charset=utf-8><style id=s>#a { color: rgb(1, 1, 1) }</style><style id=n media="not all">#a { width: 5px }</style>
+<link id=l rel=stylesheet href="data:text/css,%23b { color: rgb(2, 2, 2) }">
+<link id=d rel=stylesheet disabled href="data:text/css,%23c { color: rgb(3, 3, 3) }">
+<link id=t rel="alternate stylesheet" title=other href="data:text/css,%23d { color: rgb(4, 4, 4) }">
+<link id=f rel=stylesheet title=first href="data:text/css,%23e { color: rgb(5, 5, 5) }">
+<link id=g rel=stylesheet title=second href="data:text/css,%23f { color: rgb(6, 6, 6) }">
+<link id=u rel="alternate stylesheet" href="data:text/css,%23g { color: rgb(7, 7, 7) }"><style id=h title=second>#f { width: 7px }</style><style id=k title=first>#e { width: 8px }</style>
+<p id=a>a<p id=b>b<p id=c>c<p id=d2>d<p id=e>e<p id=f2>f<script>
+/*print*/
+const say = print;
+document.getElementById("d2").id = "D"; document.getElementById("f2").id = "F";
+const el = id => document.querySelector(`style#${id}, link#${id}`);
+const box = document.createElement("div"); document.body.append(box);
+const color = id => { const p = document.createElement("p"); p.id = id; box.append(p); const c = getComputedStyle(p), t = c.color.replace(/rgb\((\d+).*/, "$1") + (c.width.length < 4 ? ":" + c.width : ""); p.remove(); return t; };
+const all = name => say(name, "colors", ..."abcdefg".split("").map(color), "|", ...["s", "n", "l", "d", "t", "f", "g", "h", "k", "u"].map(i => { const e = el(i); return i + (e.disabled ? 1 : 0) + (e.hasAttribute("disabled") ? "a" : "") + (e.sheet ? e.sheet.disabled ? "D" : "E" : "-"); }), "|", document.styleSheets.length);
+const rests = () => new Promise(done => setTimeout(done, 60));
+onload = async () => {
+  all("first"); say(typeof el("s").disabled, "disabled" in HTMLLinkElement.prototype, document.createElement("style").disabled, document.createElement("link").disabled);
+  const steps = {
+    "style off": () => el("s").disabled = true, "style on": () => el("s").disabled = false, "style by its sheet": () => el("s").sheet.disabled = true, "style by its attribute": () => el("s").setAttribute("disabled", ""),
+    "style text": () => el("s").textContent = "#a { color: rgb(9, 9, 9) }", "style off again": () => el("s").disabled = 1, "style moved": () => document.body.append(el("s")), "style with media": () => { el("n").disabled = true; el("n").media = "all"; }, "it on": () => el("n").disabled = false,
+    "link off": () => el("l").disabled = true, "link on": () => el("l").disabled = false, "link by its sheet": () => el("l").sheet.disabled = true, "link false": () => el("l").disabled = false, "link by its attribute": () => el("l").setAttribute("disabled", "no"), "without it": () => el("l").removeAttribute("disabled"),
+    "disabled link on": () => el("d").disabled = false, "disabled link off": () => el("d").disabled = true,
+    "alternate false": () => el("t").disabled = false, "alternate sheet on": () => { if (el("t").sheet) el("t").sheet.disabled = false; }, "alternate off": () => el("t").disabled = true, "alternate on": () => el("t").disabled = false, "alternate twice": () => { el("t").disabled = true; el("t").disabled = false; },
+    "second sheet on": () => { if (el("g").sheet) el("g").sheet.disabled = false; }, "second style on": () => el("h").disabled = false, "first off": () => { if (el("f").sheet) el("f").sheet.disabled = true; }, "second off and on": () => { el("g").disabled = true; el("g").disabled = false; }, "titled by a script": () => { const s = document.createElement("style"); s.title = "third"; s.textContent = "#c { width: 6px }"; document.head.append(s); say(s.disabled, s.sheet.disabled, s.sheet.title); s.disabled = false; },
+    "titled as the first": () => { const s = document.createElement("style"); s.title = "first"; s.textContent = "#c { width: 9px }"; document.head.append(s); say(s.disabled, s.sheet.title); },
+  };
+  for (const [name, does] of Object.entries(steps)) { try { does(); } catch (e) { say("threw", e.name); } all(name + " now"); await rests(); all(name); }
+  const host = document.createElement("div"); document.body.append(host); const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = "<style title=x>p { width: 1px }</style><style title=y>p { height: 2px }</style><p>"; const p = getComputedStyle(root.querySelector("p")); say(p.width, p.height, root.styleSheets.length, root.styleSheets[1].title); root.querySelector("style").disabled = true; say(p.width == "1px", root.styleSheets[0].disabled);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "style"); svg.textContent = "#c { width: 2px }"; say(svg.disabled, svg.sheet); document.head.append(svg); say(svg.disabled, color("c")); svg.disabled = true; say(svg.disabled, svg.sheet.disabled, color("c")); svg.remove();
+  const free = document.createElement("style"); free.disabled = true; say(free.disabled, free.hasAttribute("disabled")); free.textContent = "#c { width: 4px }"; document.head.append(free); say(free.disabled, color("c")); free.disabled = true; free.remove(); say(free.disabled, free.sheet); document.head.append(free); say(free.disabled, color("c"));
+  const link = document.createElement("link"); link.disabled = true; say(link.outerHTML); link.disabled = false; say(link.outerHTML);
+  link.rel = "stylesheet"; link.href = "data:text/css,%23c { width: 3px }"; link.disabled = true; let loads = 0; link.onload = () => loads++; document.head.append(link); await rests(); say(loads, link.sheet); link.disabled = false; await rests(); say(loads, !!link.sheet, color("c")); link.disabled = true; say(!!link.sheet, color("c")); link.disabled = false; say(!!link.sheet); await rests(); say(loads, color("c"));
+};
+</script>

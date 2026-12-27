@@ -160,7 +160,7 @@ pub fn own_name(store: &Store, name: &str) -> Name {
     property::own_key(store, name)
 }
 
-/// Has an object keep a value under such a key, which it does not have, whether or not a script made it take no more.
+/// Has an object keep a value under such a key, in place of the one that it has there, whether or not a script made it take no more.
 pub fn keep(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -168,7 +168,9 @@ pub fn keep(
     name: Name,
     value: Value,
 ) {
-    interpreter.add_name(mem, r, name, value, HIDDEN);
+    if !property::keep_again(interpreter.store, mem, r, name, value) {
+        interpreter.add_name(mem, r, name, value, HIDDEN);
+    }
 }
 
 /// Web IDL §3.7.1 "internally create a new object implementing the interface" for a constructor: `r` gets the prototype that its
