@@ -153,6 +153,7 @@ dependencies = [
  "apiclient-messages",
  "apiclient-renderer",
  "apiclient-sandbox",
+ "encoding",
  "fonts",
  "media",
  "mime_sniff",
@@ -447,6 +448,10 @@ name = "dtor"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
+
+[[package]]
+name = "encoding"
+version = "0.0.0"
 
 [[package]]
 name = "equivalent"
@@ -1269,6 +1274,7 @@ dependencies = [
 name = "renderer-css"
 version = "0.0.0"
 dependencies = [
+ "encoding",
  "math",
  "renderer-base",
  "renderer-content",
@@ -1283,6 +1289,7 @@ dependencies = [
 name = "renderer-dom"
 version = "0.0.0"
 dependencies = [
+ "encoding",
  "renderer-base",
  "renderer-content",
  "renderer-heap",
@@ -1308,6 +1315,8 @@ version = "0.0.0"
 name = "renderer-html"
 version = "0.0.0"
 dependencies = [
+ "encoding",
+ "mime_sniff",
  "renderer-base",
  "renderer-compile",
  "renderer-content",
@@ -1362,6 +1371,7 @@ dependencies = [
 name = "renderer-page"
 version = "0.0.0"
 dependencies = [
+ "encoding",
  "fonts",
  "media",
  "raster",
@@ -1442,6 +1452,7 @@ dependencies = [
  "audio",
  "cookies",
  "crypto",
+ "encoding",
  "fonts",
  "math",
  "mime_sniff",
@@ -1827,6 +1838,7 @@ checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 name = "url"
 version = "0.0.0"
 dependencies = [
+ "encoding",
  "unicode",
 ]
 

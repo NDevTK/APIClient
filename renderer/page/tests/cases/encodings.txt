@@ -1,0 +1,109 @@
+# Google Chrome for Testing 159.0.8154.112
+windows-1251 windows-1251 windows-1251
+link /x?a=%E0#%D0%B0
+link /%D0%B0?%26%2320013%3B%27%22%3C
+link foo://h/?q=%E0
+link mailto:a?q=%D0%B0
+link wss://h/?%E0
+link data:text/html,a?%D0%B0
+link file:///a?%E0
+link blob:http://h/?%D0%B0
+link /x?%E0
+form /x?%E0
+iframe /x?%E0
+img /x?%E0
+script /x?%E0
+video /x?%E0
+search /x?%D0%B0
+hash /x?%D0%B0#%D0%B0
+request /x?%D0%B0 /x?%D0%B0 ?%D0%B0
+redirect /x?%D0%B0
+artwork /x?%E0
+history ?%D0%B0
+other UTF-8 http://h/?%D0%B0
+adopted http://h/?%E0
+parsed UTF-8 UTF-8 windows-1251
+frame text/html windows-1251 430
+frame text/html;charset=koi8-r KOI8-R 430
+frame text/html;charset=nope Shift_JIS 65e5
+frame text/html UTF-8 430
+frame text/html UTF-8 430
+frame text/plain windows-1251 430
+frame text/html;charset=utf-16le UTF-16LE 61 430
+frame text/html;charset=iso-2022-kr replacement fffd
+frame text/xml UTF-8 430
+frame text/xml;charset=koi8-r KOI8-R 430
+frame application/xhtml+xml KOI8-R 430
+frame application/json UTF-8 22 430 22
+frame application/json;charset=koi8-r KOI8-R 22 430 22
+frame text/javascript windows-1251 430
+blank UTF-8
+srcdoc UTF-8
+script text/javascript  430
+script text/javascript;charset=koi8-r utf-8 42e
+script text/javascript;charset=nope  430
+script text/javascript koi8-r 42e
+script text/javascript nope e0
+module 430
+sheet text/css   22 430 22
+sheet text/css;charset=koi8-r   22 42e 22
+sheet text/css @charset "koi8-r";  22 42e 22
+sheet text/css @charset 'koi8-r';  22 430 22
+sheet text/css  koi8-r 22 42e 22
+sheet text/css @charset "utf-16";  22 fffd 22
+address of a sheet /x?%C1
+request text/plain;charset=windows-1251  430 61 403 30 403 30 411 411
+request text/plain  fffd 61 fffd 30 fffd 30 fffd fffd
+request text/plain;charset=big5 text/plain;charset=koi8-r 42e 61 2502 30 2502 30 430 430
+request text/plain;charset=shift_jis  6fdb fffd 30 fffd 30 ff81 ff81
+request text/plain;charset=euc-jp  fffd 61 fffd 30 fffd 30 758f
+request text/plain;charset=gb18030  90fa 80 4eae
+request text/plain;charset=euc-kr  fffd 61 fffd 30 fffd 30 c88b
+request text/plain;charset=x-user-defined  f7e0 61 f781 30 f781 30 f7c1 f7c1
+document text/html UTF-8 430
+document text/html KOI8-R 430
+document text/html;charset=koi8-r KOI8-R 430
+document text/xml UTF-8 430
+document text/xml UTF-8 430
+reader windows-1251  430 41 411
+reader  text/plain;charset=koi8-r fffd 41 fffd
+reader nope  fffd 41 fffd
+reader big5  89e0 fffd
+decoder koi8-r 430
+430
+decoder gbk - 4e02 20ac
+4e02 20ac
+decoder shift_jis - 65e5 5c
+65e5 5c
+decoder iso-2022-jp - - 65e5 5c
+65e5 5c
+decoder euc-kr ac00 fffd
+TypeError: Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+decoder x-user-defined f780 41
+f780 41
+decoder gb18030 - 80 fffd
+TypeError: Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+decoder utf-16be - 430 fffd
+TypeError: Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+decoder utf-8 - 430 fffd
+TypeError: Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+RangeError: Failed to construct 'TextDecoder': The encoding label provided ('replacement') is invalid.
+RangeError: Failed to construct 'TextDecoder': The encoding label provided ('hz-gb-2312') is invalid.
+RangeError: Failed to construct 'TextDecoder': The encoding label provided ('') is invalid.
+RangeError: Failed to construct 'TextDecoder': The encoding label provided ('utf-7') is invalid.
+data UTF-8
+form  get {"method":"GET","url":"/echo?n%E0=%E0%26%2320013%3B%88%27%22%26%25&t%22=%E0%26%2320013%3B%88%27%22%26%0D%0A%25&_charset_=windows-1251&_charset_=kept","headers":{},"body":""}
+data UTF-8
+form  application/x-www-form-urlencoded {"method":"POST","url":"/echo?%E0","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"n%E0=%E0%26%2320013%3B%88%27%22%26%25&t%22=%E0%26%2320013%3B%88%27%22%26%0D%0A%25&_charset_=windows-1251&_charset_=kept"}
+data UTF-8
+form utf-8 application/x-www-form-urlencoded {"method":"POST","url":"/echo?%E0","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"n%D0%B0=%D0%B0%E4%B8%AD%E2%82%AC%27%22%26%25&t%22=%D0%B0%E4%B8%AD%E2%82%AC%27%22%26%0D%0A%25&_charset_=UTF-8&_charset_=kept"}
+data UTF-8
+form nope,koi8-r application/x-www-form-urlencoded {"method":"POST","url":"/echo?%E0","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"n%C1=%C1%26%2320013%3B%26%238364%3B%27%22%26%25&t%22=%C1%26%2320013%3B%26%238364%3B%27%22%26%0D%0A%25&_charset_=KOI8-R&_charset_=kept"}
+data UTF-8
+form utf-16 application/x-www-form-urlencoded {"method":"POST","url":"/echo?%E0","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"n%D0%B0=%D0%B0%E4%B8%AD%E2%82%AC%27%22%26%25&t%22=%D0%B0%E4%B8%AD%E2%82%AC%27%22%26%0D%0A%25&_charset_=UTF-8&_charset_=kept"}
+data UTF-8
+form iso-2022-jp get {"method":"GET","url":"/echo?n%1B%24B%27Q%1B%28B=%1B%24B%27QCf%1B%28B%26%238364%3B%27%22%26%25&t%22=%1B%24B%27QCf%1B%28B%26%238364%3B%27%22%26%0D%0A%25&_charset_=ISO-2022-JP&_charset_=kept","headers":{},"body":""}
+data UTF-8
+form  x-user-defined  application/x-www-form-urlencoded {"method":"POST","url":"/echo?%E0","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"n%26%231072%3B=%26%231072%3B%26%2320013%3B%26%238364%3B%27%22%26%25&t%22=%26%231072%3B%26%2320013%3B%26%238364%3B%27%22%26%0D%0A%25&_charset_=x-user-defined&_charset_=kept"}
+data UTF-8
+form iso-2022-jp text/plain {"method":"POST","url":"/echo?%E0","headers":{"content-type":"text/plain"},"body":"n\u001b$B'Q\u001b(B=\u001b$B'QCf\u001b(B&#8364;'\"&%\r\nt\"=\u001b$B'QCf\u001b(B&#8364;'\"&\r\n%\r\n_charset_=ISO-2022-JP\r\n_charset_=kept\r\n"}

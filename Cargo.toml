@@ -6,6 +6,7 @@
 members = [
     "cookies",
     "crypto",
+    "encoding",
     "fonts",
     "host",
     "host/check",
@@ -56,6 +57,7 @@ apiclient-zone = { path = "host/zone" }
 cookie_jar = { path = "host/modules/cookie_jar" }
 cookies = { path = "cookies" }
 crypto = { path = "crypto" }
+encoding = { path = "encoding" }
 fetch_metadata = { path = "host/modules/fetch_metadata" }
 fonts = { path = "fonts" }
 http_cache = { path = "host/modules/http_cache" }
