@@ -17,7 +17,7 @@ use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
-use crate::trail::Trail;
+use crate::trail::{self, Trail};
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
@@ -271,6 +271,10 @@ const ACTS: [&str; 34] = [
     "wheel",
 ];
 
+/// How many steps along the trails of paths each unit of work pays for, and how many are free.
+const STEPS: u64 = 8;
+const FREE_STEPS: u64 = 100_000;
+
 /// How many turns the visit has for one of all other paths until its page stands: docs/scheduler-policy.md.
 const BEFORE_IT_STANDS: u32 = 15;
 
@@ -375,6 +379,9 @@ pub struct Explorer<'s> {
     /// Whether somebody could do something on the visit's page once it was loaded.
     pub(crate) has_stood: bool,
     spent: u64,
+    /// The work of all turns, and how far trails were walked in them.
+    worked: u64,
+    walked: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
     /// See `Visit::is_apart`, and whether the page reads the name of its window.
@@ -477,6 +484,8 @@ impl<'s> Explorer<'s> {
             brought: 0,
             has_stood: false,
             spent: 0,
+            worked: 0,
+            walked: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
             is_apart: visit.is_apart,
@@ -643,6 +652,7 @@ impl<'s> Explorer<'s> {
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         self.spent = work.charged();
+        self.checks_walks();
         if !self.had_visit {
             self.queue.charge(self.price());
         }
@@ -661,6 +671,19 @@ impl<'s> Explorer<'s> {
             (None, Some(seek)) => Waits::Again(seek.aim.led),
             (None, None) => Waits::Nothing,
         }
+    }
+
+    /// What is done at each question of a path walks none of its trails, or the path does the square of its length. Walks of a whole
+    /// path are for where one begins, ends or is told of, and each unit of work pays for some steps of these.
+    fn checks_walks(&mut self) {
+        self.worked += self.spent;
+        self.walked += trail::walked();
+        debug_assert!(
+            self.walked <= FREE_STEPS + STEPS * self.worked,
+            "paths were walked {} steps in {} units of work: something goes through all of a path at each question",
+            self.walked,
+            self.worked
+        );
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
