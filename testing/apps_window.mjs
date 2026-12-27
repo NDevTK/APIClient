@@ -72,8 +72,7 @@ async function opened(name) {
     const lines = (last + d).split('\n');
     last = lines.pop();
     for (const line of lines) {
-      if (/LOST|panicked/.test(line)) console.log('P', line.slice(0, 6000));
-      if (line.startsWith('@E ')) { panic ??= line.slice(3, 500); console.log('E', line.slice(0, 6000)) };
+      if (line.startsWith('@E ')) panic ??= line.slice(3, 500);
       const record = /^\[host\] (@[A-Z]+) (\{.*)$/.exec(line);
       if (record) said.take(record[1], JSON.parse(record[2]));
     }
@@ -91,7 +90,7 @@ async function opened(name) {
 }
 
 let isRed = false;
-for (const name of names.length ? names : Array(25).fill('directus')) {
+for (const name of names.length ? names : Array(40).fill('directus')) {
   const wrong = await opened(name);
   isRed ||= wrong.length > 0;
   console.log(`${wrong.length ? 'FAIL' : 'ok  '} ${name}${wrong.map((of) => `\n     ${of}`).join('')}`);

@@ -75,7 +75,7 @@ fn aligned(legend: &BoxNode, whole: LayoutUnit, width: LayoutUnit, is_rtl: bool)
         (None, None) => rest.half(),
         (None, _) => to_end(),
         (_, None) => LayoutUnit::ZERO,
-        _ => match legend.text.align {
+        _ => match legend.text.aligns[0] {
             _ if legend.text.divides => LayoutUnit::ZERO,
             TextAlign::Center => rest.half(),
             TextAlign::Left if is_rtl => to_end(),

@@ -18,6 +18,7 @@ use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
 use crate::lists;
+use crate::stops::TAB;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
@@ -224,7 +225,6 @@ pub enum Item {
 pub const OBJECT: u16 = 0xFFFC;
 const LINE_FEED: u16 = 0x0A;
 const SPACE: u16 = 0x20;
-const TAB: u16 = 0x09;
 
 /// The way from a box to one in it, by the numbers among the children of each. One that is not straight goes through anonymous parts of a
 /// table.
@@ -806,11 +806,22 @@ impl Run {
                     start = self.lines.units.len() as u32;
                 }
                 Becomes::Space => {
+                    if self.lines.units.last() == Some(&TAB) {
+                        self.end_text(start, style, shown);
+                        start = self.lines.units.len() as u32;
+                    }
                     self.lines.units.push(SPACE);
                     self.ends_with_space = true;
                 }
                 Becomes::Nothing => {}
                 Becomes::Itself => {
+                    // Tabs are an item of their own, which is as wide as its place in the line has it.
+                    let is_new = self.lines.units.len() as u32 > start;
+                    let last = self.lines.units.last().filter(|_| is_new);
+                    if last.is_some_and(|last| (*last == TAB) != (*unit == TAB)) {
+                        self.end_text(start, style, shown);
+                        start = self.lines.units.len() as u32;
+                    }
                     self.lines.units.push(*unit);
                     (self.is_filled, self.ends_with_space) = (true, false);
                 }

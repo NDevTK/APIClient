@@ -997,6 +997,21 @@ fn a_button_stands_on_its_last_line_as_in_chrome() {
 }
 
 #[test]
+fn lines_are_justified_as_in_chrome() {
+    check("justified");
+}
+
+#[test]
+fn lines_have_hyphens_as_in_chrome() {
+    check("hyphens");
+}
+
+#[test]
+fn lines_have_tabs_as_in_chrome() {
+    check("tabs");
+}
+
+#[test]
 fn lines_are_cut_as_in_chrome() {
     check("cut-lines");
 }

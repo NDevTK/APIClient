@@ -124,8 +124,6 @@ pub struct Tracer<'a> {
     near: Box<[(u64, u32); NEAR]>,
     /// Who names what is reached now, for what a dev build says of it.
     by: &'static str,
-    at: u64,
-    all: bool,
 }
 
 const NEAR: usize = 256;
@@ -135,7 +133,11 @@ impl Tracer<'_> {
     #[inline]
     pub(crate) fn reach(&mut self, place: u64) {
         if place >= self.from && self.marks.mark(place) {
-            if !self.is_head(place) { self.lost(place) }
+            debug_assert!(
+                self.is_head(place),
+                "{} names the place {place}, where nothing begins",
+                self.by
+            );
             self.left.push(place);
         }
     }
@@ -144,14 +146,12 @@ impl Tracer<'_> {
     /// others before them, would leave the other with a place inside of the run.
     #[inline]
     pub(crate) fn reach_list(&mut self, place: u64) {
+        debug_assert!(
+            place < self.from || self.marks.of(place / PLACES) >> (place % PLACES) & 1 == 0,
+            "a list of {} has the places of another list, at {place}",
+            self.by
+        );
         self.reach(place);
-    }
-
-    #[cold]
-    fn lost(&self, place: u64) -> ! {
-        let word = |p: u64| { let unit = self.table.find(self.arena, p / PLACES); (unit != ZERO, packed::word(self.arena, unit, (p % PLACES) as usize)) };
-        let around = |p: u64| -> Vec<String> { let b = p / PLACES * PLACES; (b..b + PLACES).map(|p| format!("{:x}", word(p).1)).collect() };
-        panic!("LOST {} at {} names {place} which is {:x?}; from {} all {} run {:?}; its block {:?}; the namer's block {:?}", self.by, self.at, word(place), self.from, self.all, word(place / PLACES * PLACES), around(place), around(self.at));
     }
 
     /// Whether a record that stands, or a run, begins at `place`.
@@ -187,7 +187,7 @@ impl Tracer<'_> {
             let head = words.first().map_or(0, |word| word.load(Relaxed));
             match head as u8 {
                 RUN_VALUES => {
-                    self.by = "a list"; self.at = place;
+                    self.by = "a list";
                     for block in block..block + run_blocks(head) {
                         let unit = self.table.find(self.arena, block);
                         if unit != ZERO {
@@ -196,7 +196,7 @@ impl Tracer<'_> {
                     }
                 }
                 RUN_PLAIN => {}
-                _ => { self.at = place; self.record(words, Head::of(head)) }
+                _ => self.record(words, Head::of(head)),
             }
         }
     }
@@ -226,7 +226,6 @@ impl Tracer<'_> {
     fn whole(&mut self, unit: u32, block: u64) {
         let content = self.arena.state(unit) & CONTENT;
         if content == VALUES {
-            self.by = "a run"; self.at = block * PLACES;
             self.cells(unit, PLACES);
         } else if content == RECORDS {
             let whole = packed::unpack(self.arena, unit);
@@ -237,7 +236,7 @@ impl Tracer<'_> {
                         kind,
                         places: places as u8,
                     };
-                    self.at = block * PLACES + offset as u64; self.record(&words[offset..], head);
+                    self.record(&words[offset..], head);
                 }
             }
         }
@@ -370,7 +369,7 @@ pub(crate) fn each<T: Record + ?Sized>(
         marks: Marks::new(0),
         left: Vec::new(),
         near: Box::new([(u64::MAX, ZERO); NEAR]),
-        by: "the host", at: 0, all: true,
+        by: "the host",
     };
     for &place in roots {
         tracer.reach(place);
@@ -436,7 +435,7 @@ pub(crate) fn collect(
         left: Vec::new(),
         // No block has the last number.
         near: Box::new([(u64::MAX, ZERO); NEAR]),
-        by: "the host", at: 0, all,
+        by: "the host",
     };
     for &place in roots {
         tracer.reach(place);
