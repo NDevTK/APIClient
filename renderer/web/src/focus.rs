@@ -436,7 +436,12 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
     Next::More
 }
 
-/// Whether the person types into the element once it has the focus, so that this is to be seen however it came to that.
+/// HTMLElement::MayTriggerVirtualKeyboard: whether it is to be seen that the element has the focus, however it came to that.
+pub fn is_always_seen(states: States<'_>, r: Ref<Node>) -> bool {
+    takes_text(states, r) || states.is_one(r, &["select"])
+}
+
+/// Whether the person types into the element once it has the focus.
 pub fn takes_text(states: States<'_>, r: Ref<Node>) -> bool {
     const OTHERS: [&str; 10] = [
         "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset",
@@ -616,7 +621,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             let is_seen = flags & UNSEEN == 0
                 && (flags & SCRIPTED == 0
                     || !kept::is_pointed(s.mem, page)
-                    || takes_text(states, new));
+                    || is_always_seen(states, new));
             kept::set(s.mem, page, new, is_seen);
             navigation::focus_moves(s.interpreter, s.mem);
             kept::see(s.mem, page);
