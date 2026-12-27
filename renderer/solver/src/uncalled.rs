@@ -500,8 +500,7 @@ impl Explorer<'_> {
     pub(crate) fn is_given(&self, question: Question) -> Option<bool> {
         let (store, mem) = (self.store, &self.world.mem);
         let is_open = |v: Value| {
-            let spot = spot::of(mem, v)
-                .filter(|_| matches!(unknown::example(mem, v), None | Some(Value::UNDEFINED)));
+            let spot = spot::of(mem, v);
             // A list has one element, an object no member more than the page asks for and no function, and none is inside of another of its name.
             let is_more = |spot: &Ref<Spot>| {
                 let key = mem.get(*spot).key;
