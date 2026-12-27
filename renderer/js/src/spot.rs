@@ -147,8 +147,10 @@ impl Spot {
                 Key::Name(name) => store.text(name).to_string(),
                 Key::Index(index) => index.to_string(),
                 Key::Open(name) => {
-                    let example = unknown::example(mem, name).expect("made with one");
-                    text::whole(store, mem, example).to_string()
+                    let example = unknown::example(mem, name);
+                    example.map_or("?".to_owned(), |example| {
+                        text::whole(store, mem, example).to_string()
+                    })
                 }
             };
             pointer.push('/');
