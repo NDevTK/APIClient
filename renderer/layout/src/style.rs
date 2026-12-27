@@ -328,10 +328,23 @@ pub struct BoxStyle {
     pub item: ItemStyle,
     /// `justify-items`, for the blocks in it. None for `normal`.
     pub justify_items: Option<Aligned>,
+    /// `align-content`, for what is in it as one where it is a block or a cell, and whether that is so where it is higher than the box.
+    /// None for `normal`.
+    pub standing: Option<(Standing, bool)>,
     /// Of a `fieldset`: that of its anonymous content box, which has the values that are not the fieldset's own.
     pub inside: Option<One<BoxStyle>>,
     /// It is of a `legend`: see `fieldset`.
     pub is_legend: bool,
+}
+
+/// css-align-3 §5.1.1 Block Containers (Including Table Cells): where in its height a box has what is in it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Standing {
+    Top,
+    Middle,
+    Bottom,
+    /// In a cell alone.
+    Baseline,
 }
 
 /// css-align-3 §4 to §6: where items or lines go in what is left of an axis.
@@ -401,6 +414,9 @@ pub struct ItemStyle {
     /// None for `auto`: `justify-self` and `align-self`.
     pub justify: Option<Aligned>,
     pub align: Option<Aligned>,
+    /// Whether each says `unsafe`, and whether the text of the box goes from the right, for a box that is out of the flow.
+    pub is_unsafe: [bool; 2],
+    pub is_rtl: bool,
     /// css-grid-2 §8.3: between which lines it stands, where it says any.
     pub lines: Option<Arc<Lines>>,
 }
@@ -414,6 +430,8 @@ impl Default for ItemStyle {
             basis: Basis::Of(Size::Auto),
             justify: None,
             align: None,
+            is_unsafe: [false; 2],
+            is_rtl: false,
             lines: None,
         }
     }
@@ -856,6 +874,22 @@ pub fn asks_around(style: &Style, around: &Style) -> bool {
         || !is_same("font-family")
 }
 
+/// `align-content` of a block and of a cell, and whether it says `unsafe`. Another word than these is the one that css-align-3 §4.3 has
+/// it fall back to; as in Chrome 159 it is safe where it says neither, be it of a box that scrolls.
+fn standing(style: &Style, inner: Inner) -> Option<(Standing, bool)> {
+    let (align, _) = aligned(style, "align-content")?;
+    let is_cell = inner == Inner::Part(Part::Cell);
+    let standing = match align {
+        Align::Normal => return None,
+        Align::Center | Align::SpaceAround | Align::SpaceEvenly => Standing::Middle,
+        Align::End | Align::FlexEnd => Standing::Bottom,
+        Align::LastBaseline if is_cell => Standing::Bottom,
+        Align::Baseline if is_cell => Standing::Baseline,
+        _ => Standing::Top,
+    };
+    Some((standing, is_unsafe(style, "align-content")))
+}
+
 impl BoxStyle {
     pub fn of(style: &Style) -> BoxStyle {
         let display = words(style.named("display"));
@@ -933,6 +967,7 @@ impl BoxStyle {
             inside: None,
             is_legend: false,
             align: vertical_align(own("vertical-align")),
+            standing: standing(style, inner),
             source: match word(style, "baseline-source") {
                 "first" => Some(0),
                 "last" => Some(1),
@@ -1061,6 +1096,7 @@ impl BoxStyle {
             inside: None,
             is_legend: false,
             align: VerticalAlign::Baseline,
+            standing: None,
             source: Some(1),
         }
     }
@@ -1182,6 +1218,10 @@ impl Holds {
     }
 }
 
+fn is_unsafe(style: &Style, name: &str) -> bool {
+    words(style.named(name)).contains(&"unsafe")
+}
+
 pub(crate) fn aligned(style: &Style, name: &str) -> Option<Aligned> {
     let words = words(style.named(name));
     let is_safe = words.contains(&"safe");
@@ -1249,6 +1289,8 @@ impl ItemStyle {
             },
             justify: aligned(style, "justify-self"),
             align: aligned(style, "align-self"),
+            is_rtl: word(style, "direction") == "rtl",
+            is_unsafe: ["justify-self", "align-self"].map(|name| is_unsafe(style, name)),
             lines: None,
         }
     }
