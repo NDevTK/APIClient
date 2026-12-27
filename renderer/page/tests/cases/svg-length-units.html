@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>
+  html { font-size: 20px }
+  #a { font: 10px/2 sans-serif; width: 300px; height: 150px }
+</style>
+<svg id="a" viewBox="0 0 600 100"><rect id="r" /><svg id="i" width="50%" height="50%"><circle id="c" /></svg></svg>
+<div style="width: 420px; height: 90px"><svg id="b" style="padding: 7px; border: 1px solid; display: block"><rect id="p" /></svg></div>
+<svg id="n" style="display: none" width="200" height="80"><rect id="o" /></svg>
+<svg id="h" width="200" height="80"><g style="display: none"><svg width="50%" height="20"><rect id="u" /></svg><rect id="v" /></g><svg viewBox="0 0 0 9" width="10%"><rect id="w" /></svg></svg>
+<svg id="z" width="200" height="80"><symbol id="s" width="40" height="10"><rect id="q" /></symbol><defs><clipPath clipPathUnits="objectBoundingBox"><rect id="k" /></clipPath></defs></svg>
+<script>
+  const id = (name) => document.getElementById(name);
+  const told = new Set();
+  const said = (f) => { try { return f(); } catch (e) { return told.has(e.message) ? 'again' : (told.add(e.message), e.name + ': ' + e.message); } };
+  const lines = [];
+  // What the lengths that a missing attribute stands for are.
+  for (const [name, all] of [['a', 'xywh'], ['b', 'xywh'], ['i', 'wh'], ['n', 'wh'], ['z', 'wh']]) {
+    const of = { x: 'x', y: 'y', w: 'width', h: 'height' };
+    lines.push(`${name}: ${[...all].map((c) => said(() => id(name)[of[c]].baseVal.value)).join(' ')}`);
+  }
+  const lone = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const inner = lone.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'rect'));
+  const units = ['%', 'em', 'rem', 'lh', 'vh', 'vi', 'cqh', 'q'];
+  for (const [name, of] of [['r', id('r')], ['p', id('p')], ['o', id('o')], ['q', id('q')], ['u', id('u')], ['v', id('v')], ['w', id('w')], ['k', id('k')], ['alone', inner]]) {
+    for (const side of ['width', 'height']) {
+      const parts = units.map((unit) => said(() => {
+        of.setAttribute(side, '10' + unit);
+        const now = of[side].baseVal.value;
+        of[side].baseVal.value = 30;
+        return `${unit} ${+now.toFixed(3)} ${of.getAttribute(side)}`;
+      }));
+      lines.push(`${name}.${side}: ${parts.join(', ')}`);
+    }
+  }
+  for (const [name, of] of [['r', id('r')], ['c', id('c')], ['alone', inner]]) {
+    for (const side of name === 'c' ? ['cx', 'cy', 'r'] : ['x', 'y']) {
+      lines.push(`${name}.${side}: ` + [1, 2, 3, 5, 6, 10].map((unit) => said(() => {
+        of.setAttribute(side, '30px');
+        of[side].baseVal.convertToSpecifiedUnits(unit);
+        return `${of.getAttribute(side)} ${of[side].baseVal.value}`;
+      })).join(', '));
+    }
+  }
+  const free = lone.createSVGLength(), held = id('a').createSVGLength();
+  for (const [name, of] of [['free', free], ['held', held]]) {
+    lines.push(`${name}: ` + ['2px', '3%', '2em', '2lh', '10vw', '2rem'].map((text) => said(() => {
+      of.valueAsString = text;
+      const now = of.value;
+      of.convertToSpecifiedUnits(2);
+      return `${text} ${now} ${of.valueAsString} ${of.value}`;
+    })).join(', '));
+  }
+  for (const name of ['cx', 'y', 'r', 'rx', 'stroke-width', 'stroke-dashoffset']) {
+    const { style } = inner;
+    lines.push(`${name}: ` + ['0', '10', '1px'].map((text) => (style.setProperty(name, text), style.getPropertyValue(name))).join(' '));
+  }
+  // The styles are as a script has just left them.
+  id('r').setAttribute('x', '2em');
+  id('r').style.fontSize = '30px';
+  lines.push(id('r').x.baseVal.value);
+  id('a').removeAttribute('viewBox');
+  id('r').setAttribute('x', '50%');
+  lines.push(id('r').x.baseVal.value);
+  id('a').style.width = '100px';
+  lines.push(id('r').x.baseVal.value, id('a').width.baseVal.value);
+  id('r').remove();
+  lines.push(id('i').width.baseVal.value);
+  // A percentage of nothing.
+  id('z').setAttribute('width', 0);
+  id('q').setAttribute('x', '10%');
+  id('z').append(id('q'));
+  lines.push(said(() => { id('q').x.baseVal.value = 5; return id('q').getAttribute('x'); }));
+  lines.push(said(() => { id('q').x.baseVal.convertToSpecifiedUnits(1); id('q').x.baseVal.convertToSpecifiedUnits(2); return id('q').getAttribute('x'); }));
+  lines.forEach((line) => print(line));
+</script>

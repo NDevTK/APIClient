@@ -36,7 +36,7 @@ use renderer_layout::unit::LayoutUnit;
 use std::collections::HashSet;
 
 /// What the boxes of the document say of an element, once they are made: none where the document has none, or the element is not in it.
-fn asked<R>(
+pub fn asked<R>(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     ask: impl FnOnce(&View<'_>) -> R,

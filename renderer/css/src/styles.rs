@@ -204,6 +204,7 @@ impl Styles {
             root_size: pixels(root, ids().font_size),
             root_line: line(root),
             containers: &|| near.sizes,
+            vertical: word_of(near.style.get(ids().writing_mode)) != "horizontal-tb",
             ..Context::outside(&self.environment)
         };
         context.length(value, unit)
