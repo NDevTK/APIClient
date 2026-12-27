@@ -1021,6 +1021,31 @@ fn a_script_intercepts_a_navigation_as_in_chrome() {
 }
 
 #[test]
+fn a_policy_forbids_what_is_inline_as_in_chrome() {
+    check("policies-inline");
+}
+
+#[test]
+fn a_policy_forbids_requests_as_in_chrome() {
+    check("policies-requests");
+}
+
+#[test]
+fn the_policies_of_headers_hold_as_in_chrome() {
+    check("policies-headers");
+}
+
+#[test]
+fn what_takes_a_trusted_value_is_as_in_chrome() {
+    check("trusted-types");
+}
+
+#[test]
+fn a_script_counts_as_trusted_as_in_chrome() {
+    check("trusted-scripts");
+}
+
+#[test]
 fn a_media_session_is_what_chrome_gives_a_page() {
     check("mediasession");
 }
@@ -1538,19 +1563,4 @@ fn a_text_has_the_case_that_it_has_in_chrome() {
 #[test]
 fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
     check("table-fixed");
-}
-
-#[test]
-fn a_policy_forbids_what_is_inline_as_in_chrome() {
-    check("policies-inline");
-}
-
-#[test]
-fn a_policy_forbids_requests_as_in_chrome() {
-    check("policies-requests");
-}
-
-#[test]
-fn the_policies_of_headers_hold_as_in_chrome() {
-    check("policies-headers");
 }

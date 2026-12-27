@@ -8,14 +8,17 @@ use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::image;
 use crate::imports;
+use crate::inner_text;
 use crate::links;
 use crate::member::{Act, Built, attribute, does, web};
 use crate::module;
+use crate::node as nodes;
 use crate::player;
 use crate::request::{self, How, Request, Use, request};
 use crate::security_policy;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
+use crate::trusted_types;
 use crate::window;
 use crate::{sheets, stylesheet};
 use csp::Inline;
@@ -34,7 +37,8 @@ use renderer_js::text;
 pub enum Prepared {
     /// Nothing runs now.
     Nothing,
-    /// The text of an inline script or import map, which runs at once, and the third operand of `execute`.
+    /// The text of an inline script or import map, which runs at once, and the third operand of `execute`. That is false for one that has
+    /// to be judged first, whereupon `execute` prepares it again.
     Runs(Value, Value),
     /// The parser waits for this script.
     Blocks(Ref<Request>),
@@ -97,26 +101,58 @@ pub fn changed(
     canvas::changed(interpreter, mem, r, name);
     if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
-            let prepared = prepare(interpreter, mem, r, false);
-            debug_assert!(
-                !matches!(prepared, Prepared::Runs(..) | Prepared::Blocks(_)),
-                "a script with an address is no inline one"
-            );
+            match prepare(interpreter, mem, r, Prepares::Page) {
+                Prepared::Nothing => {}
+                // One with a text beside the address, which the default policy sees in a task of its own.
+                Prepared::Runs(text, Value::FALSE) => {
+                    let given = [Value::object(r), text, Value::FALSE];
+                    tasks::queue(interpreter, mem, web(interpreter.store).execute, given);
+                }
+                Prepared::Runs(..) | Prepared::Blocks(_) => {
+                    unreachable!("a script with an address is no inline one")
+                }
+            }
         } else if name == QName::plain(Name::ASYNC) {
             mem.edit(r).set_flag(node_flag::NOT_ASYNC, true);
         }
     }
 }
 
-/// "Prepare the script element", which is connected. `by_parser`: its parser document is not null.
+/// Who has a script prepared.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Prepares {
+    /// The parser that made it, whose "parser document" is not null then.
+    Parser,
+    /// What a script changed.
+    Page,
+    /// The same, behind `Prepared::Runs` with false: this is its text.
+    Judged(Value),
+}
+
+/// Trusted Types §3.8 "Prepare the script text", as far as no code of the page runs for it: whether `execute` has to ask what the text is.
+/// So it has for an unknown one of which the path does not know whether it is empty.
+fn is_open(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, source: Value) -> bool {
+    let store = interpreter.store;
+    if text::len(store, mem, source) == 0 {
+        return nodes::emptiness(store, mem, source).is_some();
+    }
+    if !security_policy::requires_types(interpreter, mem) {
+        return false;
+    }
+    let trusted = node::script_text(mem, r);
+    trusted == Value::HOLE || text::whole(store, mem, trusted) != text::whole(store, mem, source)
+}
+
+/// "Prepare the script element", which is connected.
 ///
 /// Residual: speculation rules, which only say what may be loaded ahead, are passed over.
 pub fn prepare(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    by_parser: bool,
+    by: Prepares,
 ) -> Prepared {
+    let by_parser = by == Prepares::Parser;
     let store: &Store = interpreter.store;
     let of = |mem: &Mem, name| attribute_of(interpreter, mem, r, name);
     if mem.get(r).has(node_flag::STARTED) {
@@ -127,15 +163,25 @@ pub fn prepare(
         mem.edit(r).set_flag(node_flag::NOT_ASYNC, false);
     }
     let src = source_of(store, mem, r);
-    let Ok(source) = child_text(store, mem, r) else {
+    let Ok(mut source) = child_text(store, mem, r) else {
         return Prepared::Nothing;
     };
+    match by {
+        Prepares::Page if is_open(interpreter, mem, r, source) => {
+            return Prepared::Runs(source, Value::FALSE);
+        }
+        Prepares::Judged(text) => source = text,
+        Prepares::Page | Prepares::Parser => {}
+    }
     if src.is_none() && text::len(store, mem, source) == 0 {
         return Prepared::Nothing;
     }
     let kind = sort_of(store, mem, r);
     let is_classic = kind == Sort::Classic;
     if kind == Sort::None {
+        if by_parser {
+            node::set_script_text(mem, r, source);
+        }
         return Prepared::Nothing;
     }
     let no_module = of(mem, "nomodule").is_some();
@@ -443,8 +489,50 @@ fn shown(s: &mut Step<'_, '_>) -> Value {
     window::shown(s)
 }
 
+/// Trusted Types §3.8 "Prepare the script text" of the script in `A` with the text in `B`; then it is prepared again and does what comes of
+/// that.
+fn judges(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const JUDGED: i32 = 1;
+    let (r, store) = (s.object(A), s.interpreter.store);
+    if s.stage() == 0 {
+        let source = s.frame[B];
+        if text::len(store, s.mem, source) == 0
+            && let Some(question) = nodes::emptiness(store, s.mem, source)
+        {
+            return Next::Ask(question);
+        }
+        if text::len(store, s.mem, source) == 0
+            || !security_policy::requires_types(s.interpreter, s.mem)
+        {
+            return s.give(GOT, source, JUDGED);
+        }
+        let sink = match s.mem.get(r).name().is_html() {
+            true => "HTMLScriptElement text",
+            false => "SVGScriptElement text",
+        };
+        return trusted_types::ask(s, source, trusted_types::Kind::Script, sink, GOT, JUDGED);
+    }
+    // The page's own code ran, which may have done more than judge it.
+    if !may_start(s.mem, r) || !is_connected(s.mem, r) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    // In Chrome 159 one that is refused has no text, and what stands at its address runs all the same.
+    let text = Some(s.frame[GOT]).filter(|v| text::is_text(*v));
+    let text = text.unwrap_or(Value::name(Name::EMPTY.0));
+    match prepare(s.interpreter, s.mem, r, Prepares::Judged(text)) {
+        Prepared::Nothing => Next::Return(Value::UNDEFINED),
+        Prepared::Runs(source, of) => {
+            let given = [Value::object(r), source, of];
+            s.run_last(web(store).execute, given)
+        }
+        Prepared::Blocks(_) => unreachable!("only a parser waits for a script"),
+    }
+}
+
 /// "Execute the script element" in `A`: `B` is its text, or null where it could not be had, and `C` the request of a script from
-/// outside, null for an import map, or a hole. `D`: no script waits below, so the jobs run while this one is still the current script.
+/// outside, null for an import map, false for what `prepare` could not judge, or a hole. `D`: no script waits below, so the jobs run while
+/// this one is still the current script.
 pub fn execute(s: &mut Step<'_, '_>) -> Next {
     /// Where the walk to the root is; then the number of the script's code, and what running it gave.
     const GOT: usize = OWN;
@@ -456,6 +544,9 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
     const RAN: i32 = 4;
     const CLEANED: i32 = 5;
     const ENDED: i32 = 6;
+    if s.at(C) == Value::FALSE {
+        return judges(s);
+    }
     let all = tasks::of(s.interpreter, s.mem);
     let is_module = module::parts(s.mem, s.at(B)).is_some();
     let is_map = s.at(C) == Value::NULL;
@@ -586,8 +677,30 @@ pub const TEXT: Built = Built {
     sets: Some(Act::Steps(0, crate::node::set_text_content)),
 };
 
+/// Trusted Types §4.1.2.2 "Update script trustedness algorithm" with what a member of a script element is given, whose new text it is.
+fn set_text(s: &mut Step<'_, '_>) -> Next {
+    let (r, given) = (s.object(B), s.given(0));
+    node::set_script_text(s.mem, r, given);
+    crate::node::set_text_content(s)
+}
+
 /// The members of a script element that do not reflect.
 pub const SCRIPT: &[Built] = &[
+    Built {
+        name: "textContent",
+        does: Act::Steps(2, crate::node::text_content),
+        sets: Some(Act::Steps(0, set_text)),
+    },
+    Built {
+        name: "innerText",
+        does: Act::Steps(0, inner_text::read),
+        sets: Some(Act::Steps(0, set_text)),
+    },
+    Built {
+        name: "text",
+        does: TEXT.does,
+        sets: Some(Act::Steps(0, set_text)),
+    },
     attribute(
         "async",
         |call| {
@@ -606,7 +719,6 @@ pub const SCRIPT: &[Built] = &[
             Ok(Value::UNDEFINED)
         },
     ),
-    TEXT,
     does("supports", |call| {
         let kind = call.text_of(0).map(|kind| kind.to_string());
         let known = ["classic", "importmap", "module", "speculationrules"];

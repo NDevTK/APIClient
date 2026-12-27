@@ -1254,7 +1254,9 @@ impl<'s> Interpreter<'s> {
                         }
                         _ => at!(from + 2),
                     };
-                    if !text::is_text(text) && as_unknown(text).is_none() {
+                    let is_plain = !text::is_text(text) && as_unknown(text).is_none();
+                    // An object may be a trusted script, whose text the host has.
+                    if is_plain && text.as_object().is_none() {
                         at!(to) = text;
                         continue;
                     }

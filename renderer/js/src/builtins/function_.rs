@@ -45,6 +45,8 @@ pub const NATIVES: &[Native] = &[
         let given = s.at(A);
         match need!(environment::evaluated(s, given)) {
             Some(text) => s.run_last(Machine::Evaluate, [text]),
+            // The host may have a text of it, as of a trusted script.
+            None if given.as_object().is_some() => s.run_last(Machine::Evaluate, [given]),
             None => Next::Return(given),
         }
     })
@@ -69,7 +71,8 @@ pub enum Compiles {
     Wasm,
 }
 
-/// Asks the host whether the text may be compiled, and the cell gets the text that is; the machine goes on at the stage.
+/// Asks the host whether the text may be compiled, and the cell gets the text that is; the machine goes on at the stage. For `Eval` it may
+/// be an object, of which the host gives its text or the object again: HostGetCodeForEval of the proposal Dynamic Code Brand Checks.
 pub fn ask_host(s: &mut Step<'_, '_>, text: Value, by: Compiles, into: usize, then: i32) -> Next {
     match s.interpreter.store.tables.may_compile {
         Some(machine) => s.run(machine, [text, Value::int(by as i32)], into, then),
@@ -203,6 +206,7 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             let text = s.at(A);
             ask_host(s, text, Compiles::Eval, A, 1)
         }
+        1 if !text::is_text(s.frame[A]) => Next::Return(s.frame[A]),
         1 => read(s, s.frame[A], Entry::Eval(Around::default()), OWN, 2),
         2 => {
             s.enter(3);

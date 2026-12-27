@@ -6,7 +6,9 @@
 
 use crate::frames;
 use crate::member::web;
+use crate::security_policy;
 use crate::tasks;
+use crate::trusted_types::{self, Kind};
 use crate::window;
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value};
@@ -68,12 +70,28 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     const REPORTED: i32 = 4;
     const RESTED: i32 = 5;
     const UNLOADED: i32 = 6;
+    const JUDGED: i32 = 7;
+    const REFUSED: i32 = 8;
     match s.stage() {
+        // Trusted Types §4.2.1.1 "require-trusted-types-for Pre-Navigation check".
         0 => {
             s.set(RESULT, Value::UNDEFINED);
             let source = s.at(A);
+            if !security_policy::requires_types(s.interpreter, s.mem) {
+                return s.give(GOT, source, JUDGED);
+            }
+            s.catch_at(REFUSED);
+            trusted_types::ask(s, source, Kind::Script, "Location href", GOT, JUDGED)
+        }
+        JUDGED => {
+            s.catch_no_more();
+            let source = s.frame[GOT];
+            if !text::is_text(source) {
+                return Next::Return(Value::UNDEFINED);
+            }
             s.read_valued(source, GOT, READ)
         }
+        REFUSED => Next::Return(Value::UNDEFINED),
         READ => match s.script_read(GOT, Value::UNDEFINED, Value::HOLE) {
             Ok(script) => {
                 s.catch_at(THREW);

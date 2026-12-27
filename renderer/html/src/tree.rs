@@ -740,7 +740,9 @@ impl Step<'_> {
     /// Notes an element for `Parser::take_made`.
     fn is_told(&mut self, node: Ref<Node>, name: QName, count: u32) {
         let is_told = match name {
-            IMAGE | SVG_IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META | BASE => true,
+            IMAGE | SVG_IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META | BASE => {
+                true
+            }
             SCRIPT | SVG_SCRIPT if self.has(flag::AHEAD) => true,
             // `tell_style` has it once its text is there.
             STYLE | SVG_STYLE => false,

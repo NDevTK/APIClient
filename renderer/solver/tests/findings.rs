@@ -300,9 +300,13 @@ fn a_policy_stops_an_attack() {
         "var f = document.createElement('iframe'); f.srcdoc = name; document.documentElement.append(f)",
     );
     let evaluates = nonce("eval(name)");
-    let made = nonce(
-        "var s = document.createElement('script'); s.text = '0;' + name; document.head.append(s)",
-    );
+    let made =
+        nonce("var s = document.createElement('script'); s.text = name; document.head.append(s)");
+    let typed = "<script>var p = trustedTypes.createPolicy('default', { createHTML: s => s.replace('x', 'y') });
+        document.documentElement.innerHTML = name</script>"
+        .to_owned();
+    let appended = "<script>var s = document.createElement('script'); s.append(name); document.head.append(s)</script>"
+        .to_owned();
     let goes = nonce("location = name");
     for (page, policy, is_found) in [
         (&writes, "img-src 'self'", true),
@@ -317,6 +321,17 @@ fn a_policy_stops_an_attack() {
         (&made, "script-src 'nonce-a'", false),
         (&goes, "img-src 'none'", true),
         (&goes, "script-src 'nonce-a' 'strict-dynamic'", false),
+        (&writes, "require-trusted-types-for 'script'", false),
+        (&evaluates, "require-trusted-types-for 'script'", false),
+        (&goes, "require-trusted-types-for 'script'", false),
+        (&appended, "img-src *", true),
+        (&appended, "require-trusted-types-for 'script'", false),
+        (&typed, "require-trusted-types-for 'script'", true),
+        (
+            &typed,
+            "require-trusted-types-for 'script', trusted-types 'none'",
+            false,
+        ),
     ] {
         let found = found(page, policy);
         assert_eq!(!found.is_empty(), is_found, "{page} {policy} {found:?}");
@@ -332,7 +347,7 @@ fn a_policy_stops_an_attack() {
 fn a_finding_names_the_policies_that_are_not_applied() {
     let store = renderer_page::store();
     let policies = [
-        (true, "require-trusted-types-for 'script', img-src *"),
+        (true, "sandbox allow-scripts, img-src *"),
         (false, "sandbox"),
     ];
     let visit = Visit {
@@ -341,7 +356,7 @@ fn a_finding_names_the_policies_that_are_not_applied() {
     };
     let mut explorer = Explorer::new(&store, "<script>document.write(name)</script>", &visit);
     while explorer.turn(1000) == Waits::New {}
-    let names = |of: &Finding| of.policies == ["require-trusted-types-for 'script'"];
+    let names = |of: &Finding| of.policies == ["sandbox allow-scripts"];
     let is_said = !explorer.findings.is_empty() && explorer.findings.iter().all(names);
     assert!(is_said, "{:?}", explorer.findings);
 }
