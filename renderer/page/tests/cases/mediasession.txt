@@ -1,0 +1,51 @@
+# Google Chrome for Testing 159.0.8154.112
+[object MediaSession] true null none metadata,playbackState,setActionHandler,setCameraActive,setMicrophoneActive,setPositionState album,artist,artwork,chapterInfo,title artwork,startTime,title TypeError: Failed to construct 'MediaSession': Illegal constructor TypeError: Failed to construct 'ChapterInformation': Illegal constructor
+playing playing
+paused paused
+x paused
+none none
+[object MediaMetadata] t 5 "" false true 2 true [{"sizes":"96x96","src":"a.png","type":"image/png"},{"sizes":"","src":"c","type":""}] 1 true false
+[object ChapterInformation] one 3 1 d.png false true true
+true
+other null e.png 1
+null TypeError: Failed to set the 'metadata' property on 'MediaSession': Failed to convert value to 'MediaMetadata'. TypeError: Failed to set the 'artwork' property on 'MediaMetadata': Failed to read the 'src' property from 'MediaImage': Required member is undefined. TypeError: Failed to set the 'artwork' property on 'MediaMetadata': 'http://[' can't be resolved to a valid URL. TypeError: Failed to set the 'artwork' property on 'MediaMetadata': The provided value cannot be converted to a sequence. TypeError: Failed to set the 'artwork' property on 'MediaMetadata': The provided value is not of type 'MediaImage'. TypeError: Failed to construct 'MediaMetadata': 'http://[' can't be resolved to a valid URL. TypeError: Failed to construct 'MediaMetadata': Failed to read the 'artwork' property from 'MediaMetadataInit': Failed to read the 'src' property from 'MediaImage': Required member is undefined. TypeError: Failed to construct 'MediaMetadata': Please use the 'new' operator, this DOM object constructor cannot be called as a function. true 0 [object MediaMetadata]
+play nothing nothing
+pause nothing nothing
+seekbackward nothing nothing
+seekforward nothing nothing
+previoustrack nothing nothing
+nexttrack nothing nothing
+skipad nothing nothing
+stop nothing nothing
+seekto nothing nothing
+togglemicrophone nothing nothing
+togglecamera nothing nothing
+togglescreenshare TypeError: Failed to execute 'setActionHandler' on 'MediaSession': The provided value 'togglescreenshare' is not a valid enum value of type MediaSessionAction. TypeError: Failed to execute 'setActionHandler' on 'MediaSession': The provided value 'togglescreenshare' is not a valid enum value of type MediaSessionAction.
+hangup nothing nothing
+previousslide nothing nothing
+nextslide nothing nothing
+enterpictureinpicture nothing nothing
+voiceactivity TypeError: Failed to execute 'setActionHandler' on 'MediaSession': The provided value 'voiceactivity' is not a valid enum value of type MediaSessionAction. TypeError: Failed to execute 'setActionHandler' on 'MediaSession': The provided value 'voiceactivity' is not a valid enum value of type MediaSessionAction.
+x TypeError: Failed to execute 'setActionHandler' on 'MediaSession': The provided value 'x' is not a valid enum value of type MediaSessionAction. TypeError: Failed to execute 'setActionHandler' on 'MediaSession': The provided value 'x' is not a valid enum value of type MediaSessionAction.
+TypeError: Failed to execute 'setActionHandler' on 'MediaSession': 2 arguments required, but only 1 present. TypeError: Failed to execute 'setActionHandler' on 'MediaSession': parameter 2 is not of type 'Function'. nothing TypeError: Failed to execute 'setActionHandler' on 'MediaSession': 2 arguments required, but only 0 present.
+none nothing
+{} nothing
+{"duration":10} nothing
+{"duration":10,"position":5,"playbackRate":2} nothing
+{"duration":null} nothing
+{"duration":-1} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided duration cannot be less than zero.
+{"duration":null} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided duration cannot be NaN.
+{"position":1} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The duration must be provided.
+{"duration":1,"position":2} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided position cannot be greater than the duration.
+{"duration":1,"position":-1} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided position cannot be less than zero.
+{"duration":1,"playbackRate":0} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided playbackRate cannot be equal to zero.
+{"duration":1,"playbackRate":-1} nothing
+{"duration":"x"} TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided duration cannot be NaN.
+{"duration":1,"position":null} TypeError: Failed to execute 'setPositionState' on 'MediaSession': Failed to read the 'position' property from 'MediaPositionState': The provided double value is non-finite.
+1 TypeError: Failed to execute 'setPositionState' on 'MediaSession': The provided value is not of type 'MediaPositionState'.
+null nothing
+[object Promise] [object Promise] undefined
+setMicrophoneActive [object Promise] gives undefined
+setMicrophoneActive [object Promise] gives undefined
+setCameraActive [object Promise] gives undefined
+setCameraActive [object Promise] gives undefined

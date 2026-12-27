@@ -24,6 +24,7 @@ pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree, observe, raised, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step, operands};
 use renderer_js::need;
@@ -698,6 +699,26 @@ pub fn insert_then(
     ];
     let insert = web(s.interpreter.store).insert;
     s.run(insert, given, into, then)
+}
+
+/// The same for a machine that is no member's: what stood in the parent goes, and the stage `then` is next.
+pub fn fill(
+    s: &mut Step<'_, '_>,
+    new: Ref<Node>,
+    parent: Ref<Node>,
+    into: usize,
+    then: i32,
+) -> Next {
+    let web = web(s.interpreter.store);
+    let of = web.context_by_name(Home::Element, "innerHTML");
+    let given = [
+        Value::object(new),
+        Value::object(parent),
+        Value::HOLE,
+        Value::UNDEFINED,
+        Value::int(of << 4 | Mode::ReplaceAllUnchecked as i32),
+    ];
+    s.run(web.insert, given, into, then)
 }
 
 /// "Replace all" with a node, or with none, as the last thing a machine does.

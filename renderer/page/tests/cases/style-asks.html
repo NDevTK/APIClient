@@ -1,0 +1,5 @@
+<!DOCTYPE html><title>what a style attribute of the markup names is asked for, and the page has not loaded before it is there</title>
+<i style="display:inline-block;width:40px;height:40px;background:url(image.svg?400)">a</i><p style="color:red">b</p>
+<script>/*print*/
+onload = () => print("load", performance.now() >= 400);
+</script>

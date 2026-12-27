@@ -9,7 +9,7 @@ use crate::fields::Field;
 use crate::floats::{Beside, BesideId, Floats};
 use crate::form;
 use crate::fragment::{
-    Away, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
+    Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
 };
 use crate::grid::{self, Drawn};
 use crate::lines::{Boxed, Breaker, Breaking, Faces, Measured, aligned, intrinsic, line_height};
@@ -126,7 +126,7 @@ pub struct Run {
     laid: Option<FragmentId>,
     pub away: Vec<Away>,
     /// How far right and down those go that are not fixed.
-    reach: Point,
+    reach: Extent,
     window: Window,
     root: BoxId,
     asked: Option<Asked>,
@@ -233,7 +233,7 @@ pub(crate) struct State {
     pub(crate) loose: Vec<Loose>,
     held: Vec<Waits>,
     /// How far right and down they go.
-    pub(crate) reach: Point,
+    pub(crate) reach: Extent,
     /// Those of items of lines.
     boxes: Vec<Option<Boxed>>,
     pub(crate) baselines: [Option<LayoutUnit>; 2],
@@ -399,7 +399,7 @@ impl Run {
             placed: None,
             laid: None,
             away: Vec::new(),
-            reach: [LayoutUnit::ZERO; 2],
+            reach: Extent::default(),
             window,
             root,
             asked: None,
@@ -445,8 +445,8 @@ impl Run {
         let (corner, room) = (self.corner(contents, root), self.room());
         let own = [LayoutUnit::ZERO, root.behind.sum()];
         [0, 1].map(|axis: usize| {
-            let end = corner[axis] + (root.size[axis] + own[axis]).max(root.reach[axis]);
-            end.max(room[axis]).max(self.reach[axis])
+            let end = corner[axis] + (root.size[axis] + own[axis]).max(root.reach.to[axis]);
+            end.max(room[axis]).max(self.reach.to[axis])
         })
     }
 
@@ -537,9 +537,9 @@ impl Layouter {
         // Chrome 159 does not let the window scroll to what is in the top layer.
         let flowing = placed.away.iter();
         let flowing = flowing.filter(|away| !away.is_fixed && !away.is_top);
-        run.reach = flowing.fold(Point::default(), |was, away| {
+        run.reach = flowing.fold(Extent::default(), |was, away| {
             let fragment = self.get(away.fragment);
-            reach(was, away.at, fragment.size, fragment.reach)
+            was.with(away.at, fragment.extent())
         });
         run.away = placed.away;
     }
@@ -639,9 +639,12 @@ impl Layouter {
             let placed = run.placed.take().expect("what it holds is placed");
             for away in &placed.away {
                 let kid = self.get(away.fragment);
-                let further = |was: Point| reach(was, away.at, kid.size, kid.reach);
-                (fragment.reach, fragment.inside) =
-                    (further(fragment.reach), further(fragment.inside));
+                fragment.reach = fragment.reach.with(away.at, kid.extent());
+                if let Some(extent) = kid.extent() {
+                    let end = [0, 1].map(|axis: usize| away.at[axis] + extent.to[axis]);
+                    fragment.inside =
+                        [0, 1].map(|axis: usize| fragment.inside[axis].max(end[axis]));
+                }
             }
             fragment.loose.extend(placed.loose);
             fragment.away = placed.away;
@@ -858,27 +861,45 @@ impl Layouter {
                     broken.height += state.beside_lines(&mut broken.lines, item, &kid, start);
                 }
                 let shifts = shifts(contents, inline, state.inner);
-                for piece in broken.lines.iter_mut().flat_map(|line| &mut line.pieces) {
-                    let kid = state.boxes[piece.item as usize].as_ref();
-                    let kid = kid.filter(|_| matches!(piece.shows, Shows::Box(_)));
-                    let further = kid.map_or([LayoutUnit::ZERO; 2], |kid| kid.fragment.reach);
-                    // The margins of a box in a line are in the line, but not those of a float.
-                    let in_line = kid.filter(|kid| !kid.style.is_floating());
-                    let margins = in_line.map_or([LayoutUnit::ZERO; 2], |kid| {
-                        [RIGHT, BOTTOM].map(|side| margin(&kid.style, side, state.inner.width))
-                    });
-                    let size = [0, 1].map(|axis: usize| piece.size[axis] + margins[axis]);
-                    state.across = state.across.max(piece.at[0] + size[0]);
-                    if let Some(by) = shifts.get(piece.item as usize) {
-                        piece.at = [piece.at[0] + by[0], piece.at[1] + by[1]];
+                for line in &mut broken.lines {
+                    let mut span: Option<[LayoutUnit; 2]> = None;
+                    for piece in &mut line.pieces {
+                        let kid = state.boxes[piece.item as usize].as_ref();
+                        let kid = kid.filter(|_| matches!(piece.shows, Shows::Box(_)));
+                        // The margins of a box in a line are in the line, but not those of a float.
+                        let in_line = kid.filter(|kid| !kid.style.is_floating());
+                        let margins = in_line.map_or([LayoutUnit::ZERO; 2], |kid| {
+                            [RIGHT, BOTTOM].map(|side| margin(&kid.style, side, state.inner.width))
+                        });
+                        let size = [0, 1].map(|axis: usize| piece.size[axis] + margins[axis]);
+                        state.across = state.across.max(piece.at[0] + size[0]);
+                        if !kid.is_some_and(|kid| kid.style.is_floating() || kid.style.is_marker) {
+                            let before = in_line.map_or(LayoutUnit::ZERO, |kid| {
+                                margin(&kid.style, LEFT, state.inner.width)
+                            });
+                            let own = [piece.at[0] - before, piece.at[0] + size[0]];
+                            let with =
+                                |was: [LayoutUnit; 2]| [was[0].min(own[0]), was[1].max(own[1])];
+                            span = Some(span.map_or(own, with));
+                        }
+                        if let Some(by) = shifts.get(piece.item as usize) {
+                            piece.at = [piece.at[0] + by[0], piece.at[1] + by[1]];
+                        }
+                        let is_there = !size.contains(&LayoutUnit::ZERO);
+                        let whole = is_there.then(|| Extent::of(size));
+                        let own = kid.and_then(|kid| kid.fragment.extent());
+                        let is_moved = kid.is_some_and(|kid| kid.fragment.moved.is_some());
+                        for extent in [own, whole.filter(|_| !is_moved)] {
+                            state.reach = state.reach.with(piece.at, extent);
+                        }
                     }
-                    state.reach = reach(state.reach, piece.at, size, further);
+                    line.span = span.unwrap_or_default();
                 }
                 for line in broken.lines.iter().filter(|line| {
                     let is_wide = |piece: &Piece| !piece.size[0].is_zero();
                     line.pieces.iter().any(is_wide)
                 }) {
-                    state.reach[1] = state.reach[1].max(line.top + line.height);
+                    state.reach.to[1] = state.reach.to[1].max(line.top + line.height);
                 }
                 state.leave_lines(contents, inline, &node.text, &broken.lines);
                 let filled = broken.lines.iter().filter(|line| !line.height.is_zero());
@@ -976,13 +997,15 @@ impl Layouter {
         // What a box scrolls or cuts off goes no further for those around it.
         for axis in 0..2 {
             if style.overflow[axis] != Overflow::Visible || style.is_alone {
-                fragment.reach[axis] = LayoutUnit::ZERO;
+                (fragment.reach.from[axis], fragment.reach.to[axis]) = Default::default();
             }
         }
         if style.skips {
             fragment.inside = [LayoutUnit::ZERO; 2];
         }
         fragment.grown = layout.grown;
+        let moves = style.moves.as_ref();
+        fragment.moved = moves.map(|moves| moves.extent(fragment.size, fragment.whole()));
         let id = self.keep(fragment);
         self.put((layout.id, layout.space), id);
         run.done = Some(id);
@@ -1115,7 +1138,7 @@ impl Layouter {
             measured: None,
             loose: Vec::new(),
             held: Vec::new(),
-            reach: [LayoutUnit::ZERO; 2],
+            reach: Extent::default(),
             boxes: Vec::new(),
             baselines: [None; 2],
             bars,
@@ -1447,7 +1470,8 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         size,
         parts: Parts::Blocks(Vec::new()),
         bars: [LayoutUnit::ZERO; 2],
-        reach: [LayoutUnit::ZERO; 2],
+        reach: Extent::default(),
+        moved: None,
         inside: [LayoutUnit::ZERO; 2],
         padding: padding(style, space.whole()),
         ends: [LayoutUnit::ZERO; 2],
@@ -1506,7 +1530,7 @@ impl State {
         // One without a line in it stands on the line with its content box.
         let end = field.is_middle.then_some(self.edges[TOP] + height);
         self.baselines = self.baselines.map(|of| of.map(|of| of + shift).or(end));
-        self.reach[1] += shift;
+        self.reach.to[1] += shift;
         (self.down, self.end) = (self.edges[TOP] + content, Some(self.down));
         self.is_through = false;
     }
@@ -1658,7 +1682,7 @@ impl State {
             let at = shifted(style, at, self.inner);
             let step = self.kids.len() as u32;
             self.loose.extend(loose.map(|loose| loose.within(step, at)));
-            self.reach = reach(self.reach, at, kid.size, kid.reach);
+            self.reach = self.reach.with(at, kid.extent());
             self.kids.push((at, Some(id)));
             return;
         }
@@ -1695,7 +1719,7 @@ impl State {
         let at = shifted(style, [left, top], self.inner);
         let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
         self.baselines = [self.baselines[0].or(first), last.or(self.baselines[1])];
-        self.reach = reach(self.reach, at, kid.size, kid.reach);
+        self.reach = self.reach.with(at, kid.extent());
         let step = self.kids.len() as u32;
         self.loose.extend(loose.map(|loose| loose.within(step, at)));
         self.kids.push((at, Some(id)));
@@ -1756,7 +1780,7 @@ impl State {
     /// What is there of the box goes so far down.
     fn lower(&mut self, by: LayoutUnit) {
         self.down += by;
-        self.reach[1] += by;
+        self.reach.to[1] += by;
         self.baselines = self.baselines.map(|of| of.map(|of| of + by));
         for loose in &mut self.loose {
             *loose = loose.moved([LayoutUnit::ZERO, by]);
@@ -1999,7 +2023,8 @@ impl State {
         Fragment {
             size: [self.width, height],
             reach: self.reach,
-            inside: [0, 1].map(|axis: usize| self.reach[axis].max(flow[axis])),
+            moved: None,
+            inside: [0, 1].map(|axis: usize| self.reach.to[axis].max(flow[axis])),
             padding,
             ends: [self.across, self.end.unwrap_or(end)],
             asks_height: false,
@@ -2058,16 +2083,6 @@ fn beside(node: &BoxNode, faces: &mut dyn Faces, width: LayoutUnit) -> LayoutUni
     };
     let size = node.text.font.size.get();
     lists::start(mark, faces.metrics(&node.text), size, width)
-}
-
-/// css-overflow-3 §2.2 Scrollable Overflow: how far a box goes with one more in it, at a place, of a size and with what goes further.
-pub(crate) fn reach(was: Point, at: Point, size: Point, further: Point) -> Point {
-    // In Chrome 159 one without a width or without a height adds nothing.
-    let whole = [0, 1].map(|axis: usize| size[axis].max(further[axis]));
-    match whole.contains(&LayoutUnit::ZERO) {
-        true => was,
-        false => [0, 1].map(|axis: usize| was[axis].max(at[axis] + whole[axis])),
-    }
 }
 
 /// CSS 2 §9.4.3: how far each item of lines is from where it would stand, by itself and by the inline boxes around it. None where nothing

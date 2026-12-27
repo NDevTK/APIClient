@@ -1,5 +1,5 @@
 //! The solver panel as the zone keeps it: which tab and which row the person looks at, and what they asked of it. The session gives
-//! it what the store and the zone hold, and the window draws the state that it answers (panel_state.rs).
+//! it what the store and the zone hold, and panel_page.rs shows the state that it answers.
 
 use std::sync::mpsc::Receiver;
 
@@ -14,9 +14,9 @@ use crate::fetch::{
     FetchRequest, Grant, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic,
 };
 use crate::gap_list::GapList;
-use crate::panel_state::{PanelIntent, PanelState, ROW, Room, RowRef, Section, Solver, Tab};
+use crate::panel_state::{PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
-use crate::record_list::{self, RecordList};
+use crate::record_list::RecordList;
 use crate::send_form::{Reply, Sent};
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
@@ -76,16 +76,8 @@ struct GrantAsk {
     permits: Vec<(&'static str, &'static str)>,
 }
 
-/// The row the arrow keys stand on: one by what it is, or the first or the last in view of the next state shown.
-enum RowCursor {
-    On(RowRef),
-    First,
-    Last,
-}
-
 pub struct PanelView {
     link: ConfirmLink,
-    pub room: Room,
     tab: Tab,
     findings: RecordList,
     api: RecordList,
@@ -97,9 +89,8 @@ pub struct PanelView {
     solver: Solver,
     /// The state the window was last handed; None before the first.
     shown: Option<PanelState>,
-    cursor: Option<RowCursor>,
-    /// The wheel's turn in lines that has moved nothing yet.
-    wheel: f64,
+    /// The row that the arrow keys stand on.
+    cursor: Option<RowRef>,
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
@@ -144,7 +135,6 @@ impl PanelView {
     pub fn new(link: ConfirmLink) -> PanelView {
         PanelView {
             link,
-            room: Room::of(0, 0),
             tab: Tab::Findings,
             findings: RecordList::new(Tab::Findings),
             api: RecordList::new(Tab::Api),
@@ -154,7 +144,6 @@ impl PanelView {
             solver: Solver::Running,
             shown: None,
             cursor: None,
-            wheel: 0.0,
             asks: 0,
             asked: None,
             asked_send: None,
@@ -179,7 +168,6 @@ impl PanelView {
         for answer in answers {
             turned |= self.answered_send(zone, answer) || self.answered(zone, answer);
         }
-        turned |= self.turn_wheel();
         self.api.open_form(store);
         if self.api.take_send() {
             self.ask_send(zone, speakers);
@@ -225,10 +213,6 @@ impl PanelView {
                 self.stopped = Some(paused);
             }
         }
-    }
-
-    pub fn turned_wheel(&mut self, lines: f64) {
-        self.wheel += lines;
     }
 
     /// The Send form's request composed as its document would speak it.
@@ -395,12 +379,11 @@ impl PanelView {
     /// What the window is to show: the tab's state, with a detail read from `feed` and a refusal group's release from `zone`'s
     /// policy.
     pub fn state(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) -> PanelState {
-        let room = self.room;
         let mut state = match self.tab {
-            Tab::Findings => self.findings.view(room, feed, speakers),
-            Tab::Api => self.api.view(room, feed, speakers),
-            Tab::NotSent => self.egress.view(room, &|o, s, v| zone.grant(o, s, v)),
-            Tab::Gaps => self.gaps.view(room),
+            Tab::Findings => self.findings.view(feed, speakers),
+            Tab::Api => self.api.view(feed, speakers),
+            Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
+            Tab::Gaps => self.gaps.view(),
         };
         state.counts = [
             self.findings.count(Section::Proven),
@@ -415,14 +398,6 @@ impl PanelView {
         };
         state.typing = self.filter.editing.as_ref().map(halves);
         state.solver = self.solver;
-        let edge = match self.cursor {
-            Some(RowCursor::First) => state.rows.first(),
-            Some(RowCursor::Last) => state.rows.last(),
-            Some(RowCursor::On(_)) | None => None,
-        };
-        if let Some(row) = edge {
-            self.cursor = Some(RowCursor::On(row.key.clone()));
-        }
         if let Some(at) = self.at_cursor(&state) {
             state.selected = Some(at);
         }
@@ -430,41 +405,14 @@ impl PanelView {
         state
     }
 
-    /// The slot of the row the arrow keys stand on, where `state` shows it.
+    /// The place of the row the arrow keys stand on, where `state` shows it.
     fn at_cursor(&self, state: &PanelState) -> Option<usize> {
-        let Some(RowCursor::On(key)) = &self.cursor else {
-            return None;
-        };
+        let key = self.cursor.as_ref()?;
         state.rows.iter().position(|r| r.key == *key)
     }
 
-    /// The view moved by `by` rows, or lines of a detail; whether it could.
-    fn scroll(&mut self, by: isize) -> bool {
-        let to = self
-            .shown
-            .as_ref()
-            .and_then(|seen| record_list::moved(seen, self.room, by));
-        let Some(to) = to else { return false };
-        match self.tab {
-            Tab::Findings => self.findings.show_from(to),
-            Tab::Api => self.api.show_from(to),
-            Tab::NotSent => self.egress.show_from(to),
-            Tab::Gaps => self.gaps.show_from(to),
-        }
-        true
-    }
-
-    /// The wheel's turn since the last taken as whole rows or lines; whether the view moved.
-    fn turn_wheel(&mut self) -> bool {
-        let detail = self.shown.as_ref().is_some_and(|s| s.detail.is_some());
-        let step = if detail { 1.0 } else { ROW as f64 };
-        let by = (self.wheel / step).trunc();
-        self.wheel -= by * step;
-        by != 0.0 && self.scroll(by as isize)
-    }
-
-    /// The person's key `k` where no field is edited: the arrows walk the rows, or move a
-    /// detail's lines, Enter opens the row they stand on and Escape leaves the detail. Whether it did anything.
+    /// The person's key `k` where no field is edited: the arrows walk the rows, Enter opens the one they stand on and Escape leaves the
+    /// detail. Whether it did anything, and else it is for the document that shows the panel, which it scrolls.
     fn navigate(&mut self, k: &Key) -> bool {
         let Some(seen) = self.shown.clone() else {
             return false;
@@ -472,36 +420,19 @@ impl PanelView {
         let at = self.at_cursor(&seen);
         let act = |p: &mut PanelView, intent| p.act(intent, &seen).is_ok();
         match (k.key.as_str(), &seen.detail) {
-            ("PageUp", _) => act(self, PanelIntent::PageUp),
-            ("PageDown", _) => act(self, PanelIntent::PageDown),
-            ("Home", _) => self.scroll(isize::MIN),
-            ("End", _) => self.scroll(isize::MAX),
             ("Escape" | "ArrowLeft", Some(_)) => act(self, PanelIntent::List),
-            ("ArrowUp", Some(_)) => self.scroll(-1),
-            ("ArrowDown", Some(_)) => self.scroll(1),
             ("Enter" | "ArrowRight", None) => {
-                at.is_some_and(|slot| act(self, PanelIntent::Row(slot)))
+                at.is_some_and(|row| act(self, PanelIntent::Row(row)))
             }
             ("ArrowUp" | "ArrowDown", None) => {
-                let down = k.key == "ArrowDown";
-                let next = match at {
-                    Some(slot) if down => seen.rows.get(slot + 1),
-                    Some(slot) => slot.checked_sub(1).map(|s| &seen.rows[s]),
-                    // Keys that begin in the list, or whose row was scrolled out of view, begin at the view's edge.
-                    None => None,
+                let next = match (at, k.key.as_str()) {
+                    (None, _) => Some(0),
+                    (Some(row), "ArrowDown") => Some(row + 1),
+                    (Some(row), _) => row.checked_sub(1),
                 };
-                if let Some(row) = next {
-                    self.cursor = Some(RowCursor::On(row.key.clone()));
-                    return true;
+                if let Some(row) = next.and_then(|next| seen.rows.get(next)) {
+                    self.cursor = Some(row.key.clone());
                 }
-                if at.is_some() && !self.scroll(if down { 1 } else { -1 }) {
-                    return false;
-                }
-                self.cursor = Some(if down == at.is_some() {
-                    RowCursor::Last
-                } else {
-                    RowCursor::First
-                });
                 true
             }
             _ => false,
@@ -560,22 +491,10 @@ impl PanelView {
                 self.refilter();
                 Ok(())
             }
-            PanelIntent::PageUp | PanelIntent::PageDown => {
-                let shown = match &seen.detail {
-                    Some(d) => d.lines.len(),
-                    None => seen.rows.len(),
-                } as isize;
-                let up = intent == PanelIntent::PageUp;
-                if self.scroll(if up { -shown } else { shown }) {
-                    Ok(())
-                } else {
-                    Err("the view showed its end".to_owned())
-                }
-            }
             _ => {
                 self.filter.leave();
                 if let PanelIntent::Row(k) = intent {
-                    self.cursor = seen.rows.get(k).map(|r| RowCursor::On(r.key.clone()));
+                    self.cursor = seen.rows.get(k).map(|r| r.key.clone());
                 }
                 match self.tab {
                     Tab::Findings => self.findings.act(intent, seen),

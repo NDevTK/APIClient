@@ -64,6 +64,7 @@ cases! {
     blends within 1,
     borders,
     colors within 1,
+    inline_groups,
     effects,
     flex,
     gradients,
@@ -71,6 +72,7 @@ cases! {
     layers,
     lines,
     lists,
+    mask_elements,
     masks,
     order,
     placed,
@@ -78,4 +80,5 @@ cases! {
     svg,
     tables,
     text,
+    triangles,
 }

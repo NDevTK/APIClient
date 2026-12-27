@@ -1,5 +1,4 @@
-//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines of a fixed width
-//! the panel pages through. A request record states its egress signals, what an attacker's source roots, its minimal input classes
+//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines. A request record states its egress signals, what an attacker's source roots, its minimal input classes
 //! and its params; a finding states its sink, source, the exact payload that fired, its steps (poc_steps.rs) and for a request finding
 //! the request that left with its egress signals.
 
@@ -18,21 +17,11 @@ use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
+use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
 
-/// The columns of a label, and of the gap between it and its value.
-pub const LABEL_COLUMNS: usize = 16;
-pub const LABEL_GAP: usize = 1;
-
-/// How many columns a value holds in an area of so many: those behind the label and its gap, less one that leaves the edge of the
-/// area clear on either side.
-pub fn columns_in(columns: usize) -> usize {
-    columns.saturating_sub(2 + LABEL_COLUMNS + LABEL_GAP).max(1)
-}
-
-/// One line of a detail: a heading, or a label and a value; a label wider than LABEL_COLUMNS or a value wider
-/// than its column continues on the lines below, beside the other cell's continuation or nothing.
+/// One line of a detail: a heading, or a label and a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetailLine {
     pub heading: bool,
@@ -73,61 +62,6 @@ pub enum Tone {
     Link,
 }
 
-/// The columns `c` takes: two for an East Asian wide or fullwidth character, which the engine's CJK fallback
-/// draws a full em wide (UAX 11's W and F ranges that face covers), one otherwise.
-pub fn columns(c: char) -> usize {
-    match c as u32 {
-        0x1100..=0x115F
-        | 0x2E80..=0x303E
-        | 0x3041..=0x33FF
-        | 0x3400..=0x4DBF
-        | 0x4E00..=0x9FFF
-        | 0xA000..=0xA4CF
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE4F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
-        | 0x20000..=0x3FFFD => 2,
-        _ => 1,
-    }
-}
-
-/// `s` broken into lines of at most `width` columns, as a table cell wraps: after the line's last space when the
-/// rest of the line fits on the next, else at the column. A space past the column hangs, unseen, at the line's
-/// end, and a character wider than `width` stands alone. Every character is kept, so the lines join back into `s`.
-fn wrap(s: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    let mut used = 0;
-    // Where the current line may break: the byte offset after its last space, and the columns before it.
-    let mut after_space: Option<(usize, usize)> = None;
-    for c in s.chars() {
-        let w = columns(c);
-        let line = lines.last_mut().expect("one line stands");
-        if c != ' ' && used + w > width && !line.is_empty() {
-            let tail = match after_space {
-                Some((at, before)) if at < line.len() && used - before + w <= width => {
-                    used -= before;
-                    line.split_off(at)
-                }
-                _ => {
-                    used = 0;
-                    String::new()
-                }
-            };
-            lines.push(tail);
-            after_space = None;
-        }
-        let line = lines.last_mut().expect("one line stands");
-        line.push(c);
-        used += w;
-        if c == ' ' {
-            after_space = Some((line.len(), used));
-        }
-    }
-    lines
-}
-
 /// `s` with every control character and the backslash escaped, so a value's exact bytes stay readable on one
 /// line: `\\`, `\t`, `\n`, `\r`, and `\u{..}` for the rest.
 pub fn escaped(s: &str) -> String {
@@ -145,14 +79,11 @@ pub fn escaped(s: &str) -> String {
     out
 }
 
-/// The detail being built, whose values take so many columns.
-pub struct Lines(pub Vec<DetailLine>, usize);
+/// The detail being built.
+#[derive(Default)]
+pub struct Lines(pub Vec<DetailLine>);
 
 impl Lines {
-    pub fn new(columns: usize) -> Lines {
-        Lines(Vec::new(), columns)
-    }
-
     pub fn heading(&mut self, h: &str) {
         self.0.push(DetailLine {
             heading: true,
@@ -178,19 +109,16 @@ impl Lines {
     pub fn folded(self, opened: bool) -> Vec<DetailLine> {
         let mut l = self.0;
         if let Some(k) = l.iter().position(|x| x.act == Some(Act::EngineRecord)) {
-            l[k].label = if opened {
-                "\u{25be} Engine record, for debugging".to_owned()
-            } else {
-                let n = l.len() - k - 1;
+            l[k].label = "Engine record, for debugging".to_owned();
+            if !opened {
+                l[k].value = counted((l.len() - k - 1) as u64, "line");
                 l.truncate(k + 1);
-                format!("\u{25b8} Engine record, for debugging: {n} lines")
-            };
+            }
         }
         l
     }
 
-    /// `label` and `value`, each escaped and wrapped in its own column, side by side: the field takes the lines
-    /// of the taller cell, and the other continues with empty lines.
+    /// `label` and `value`, each escaped.
     pub fn field(&mut self, label: &str, value: &str) {
         self.toned(label, &escaped(value), Tone::Plain);
     }
@@ -200,7 +128,7 @@ impl Lines {
         self.acting(label, value, tone, None);
     }
 
-    /// The same, each of whose lines does `act` when it is clicked.
+    /// The same, which does `act` when it is clicked.
     pub fn acting(&mut self, label: &str, value: &str, tone: Tone, act: Option<LineAct>) {
         let value: String = value
             .chars()
@@ -209,29 +137,19 @@ impl Lines {
                 c => c.to_string(),
             })
             .collect();
-        let mut labels = wrap(&escaped(label), LABEL_COLUMNS);
-        let mut values = wrap(&value, self.1);
-        let n = labels.len().max(values.len());
-        labels.resize(n, String::new());
-        values.resize(n, String::new());
-        for (label, value) in labels.into_iter().zip(values) {
-            self.0.push(DetailLine {
-                heading: false,
-                label,
-                value,
-                tone,
-                act: act.map(Act::Form),
-            });
-        }
+        self.0.push(DetailLine {
+            heading: false,
+            label: escaped(label),
+            value,
+            tone,
+            act: act.map(Act::Form),
+        });
     }
 
-    /// `label` and `value`, each of whose lines does `act` when it is clicked.
+    /// `label` and `value`, which do `act` when they are clicked.
     pub fn link(&mut self, label: &str, value: &str, act: Act) {
-        let from = self.0.len();
         self.toned(label, value, Tone::Link);
-        for l in &mut self.0[from..] {
-            l.act = Some(act);
-        }
+        self.0.last_mut().expect("the line just pushed").act = Some(act);
     }
 
     pub fn opt(&mut self, label: &str, value: &Option<String>) {
@@ -517,9 +435,9 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
 
 /// What an attacker decides of the request, and what it takes for the page to send it.
 fn reach(l: &mut Lines, a: &ApiRow) {
-    if let Some(can) = record_row::attacker_part(a) {
+    if let Some(can) = row_parts::attack(a) {
         l.heading("What an attacker can do");
-        l.toned("", &can, Tone::Attacker);
+        l.toned("", &can.said, Tone::Attacker);
         if !a.safe_method {
             let method = match a.method.unknown {
                 None => a.method.spelled(),
@@ -552,7 +470,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
-    let reachable = record_row::attacker_part(a).is_some();
+    let reachable = row_parts::attack(a).is_some();
     if reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
             let from = plain_words::source(&i.source, &a.partition);
@@ -575,7 +493,13 @@ fn api(l: &mut Lines, a: &ApiRow) {
         l.heading("Operation");
         let of = a.operations.iter().map(record_row::operation);
         let of: Vec<String> = of.collect();
-        l.field("named", &format!("{}, by the example body", of.join(", ")));
+        l.field(
+            "named",
+            &match of.is_empty() {
+                true => "by none in the example body".to_owned(),
+                false => format!("{}, by the example body", of.join(", ")),
+            },
+        );
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);
@@ -747,13 +671,13 @@ fn finding_title(f: &FindingRow) -> String {
 
 /// The parts of an endpoint's path that were taken for values by their looks, each with the values seen there and a click
 /// that lists them one by one, and the ones the person split, with the click that puts them together.
-pub fn guesses(row: &Row, columns: usize) -> Vec<DetailLine> {
+pub fn guesses(row: &Row) -> Vec<DetailLine> {
     let (key, split, params) = match row {
         Row::Group(g) => (&g.key, &g.split, &g.params[..]),
         Row::Observed(o) => (&o.key, &o.split, &[][..]),
         _ => return Vec::new(),
     };
-    let mut l = Lines::new(columns);
+    let mut l = Lines::default();
     let parts = key.template.iter().enumerate();
     let guessed = parts.filter(|(k, p)| {
         let likely = matches!(p, Part::Param { basis, .. } if *basis == Basis::Likely);
@@ -922,8 +846,8 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
 /// request) has none.
-pub fn lines(row: &Row, opened: bool, columns: usize) -> Vec<DetailLine> {
-    let mut l = Lines::new(columns);
+pub fn lines(row: &Row, opened: bool) -> Vec<DetailLine> {
+    let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a),
         Row::Finding(f) => finding(&mut l, f),
@@ -1001,7 +925,6 @@ pub fn tests_row() -> ApiRow {
 mod tests {
     use super::*;
 
-    const COLUMNS: usize = 45;
     use apiclient_view::unknown::Span;
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no
@@ -1010,7 +933,7 @@ mod tests {
     fn address_bytes_by_source() {
         let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
-            let mut l = Lines::new(COLUMNS);
+            let mut l = Lines::default();
             api(&mut l, a);
             l.0.iter()
                 .skip_while(|x| !(x.heading && x.label == "Address bytes"))
@@ -1036,7 +959,7 @@ mod tests {
 
     #[test]
     fn a_request_finding_states_its_request() {
-        let mut l = Lines::new(COLUMNS);
+        let mut l = Lines::default();
         left_request(
             &mut l,
             &LeftRequest {
@@ -1069,79 +992,11 @@ mod tests {
         );
     }
 
-    /// A value breaks at COLUMNS columns, a wide character taking two, and only its first line is labelled.
-    #[test]
-    fn values_wrap_by_columns() {
-        assert_eq!(columns_in(crate::panel_state::TEST_COLUMNS), COLUMNS);
-        let mut l = Lines::new(COLUMNS);
-        l.field("k", &"x".repeat(COLUMNS + 1));
-        l.field("w", &"\u{6f22}".repeat(COLUMNS / 2 + 1));
-        let v: Vec<(&str, usize)> =
-            l.0.iter()
-                .map(|x| (x.label.as_str(), x.value.chars().count()))
-                .collect();
-        assert_eq!(v, [("k", COLUMNS), ("", 1), ("w", COLUMNS / 2), ("", 1)]);
-    }
-
-    /// A label wider than its column wraps in it beside the value, after a space where one stands, so a source's
-    /// name used as a label never runs into the value.
-    #[test]
-    fn labels_wrap_in_their_column() {
-        let mut l = Lines::new(COLUMNS);
-        l.field("message.data:009e6c283bed1f44", "string");
-        l.field(
-            "origin candidates",
-            &format!("{} b", "a".repeat(COLUMNS - 1)),
-        );
-        let v: Vec<(&str, &str)> =
-            l.0.iter()
-                .map(|x| (x.label.as_str(), x.value.as_str()))
-                .collect();
-        let a = format!("{} ", "a".repeat(COLUMNS - 1));
-        assert_eq!(
-            v,
-            [
-                ("message.data:009", "string"),
-                ("e6c283bed1f44", ""),
-                ("origin ", a.as_str()),
-                ("candidates", "b"),
-            ]
-        );
-    }
-
-    /// Every wrapped line fits its width but for a hanging space or a lone character wider than it, and the lines
-    /// join back into the text.
-    #[test]
-    fn wrap_keeps_every_character() {
-        let w = |s: &str| -> usize { s.chars().map(columns).sum() };
-        for s in [
-            "",
-            " ",
-            "a  b   c",
-            " bbb\u{6f22}",
-            "aaaa    b",
-            "undefined | null | boolean | string | number | bigint | object",
-            "\u{6f22}\u{6f22}a \u{6f22}\u{6f22}",
-        ] {
-            for width in 1..8 {
-                let lines = wrap(s, width);
-                assert_eq!(lines.concat(), s, "{s:?} at {width}");
-                for line in &lines {
-                    let text = line.trim_end_matches(' ');
-                    assert!(
-                        w(text) <= width || text.chars().count() == 1,
-                        "{line:?} of {s:?} at {width}"
-                    );
-                }
-            }
-        }
-    }
-
     #[test]
     fn the_steps_of_an_attack_are_numbered() {
         use crate::poc_steps::tests::{does, open};
         use apiclient_view::attack::{Gesture, Place};
-        let mut l = Lines::new(COLUMNS);
+        let mut l = Lines::default();
         let steps_of = [
             open("https://v.test/#x", Place::Window(None)),
             does(Gesture::Click, "#go", &[]),

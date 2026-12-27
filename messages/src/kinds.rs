@@ -120,6 +120,14 @@ choice! {
         FrameIs { request: Request, document: Document, } = 13,
         /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
         FrameLoaded { request: Request, took: u32, } = 14,
+        /// The next bytes of the `visit::Content` of a document, which is a page of the browser's own, and whether they are the last. It has
+        /// them by an input that comes with these, so many milliseconds after the page began.
+        Content {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 15,
     }
 }
 
