@@ -75,17 +75,15 @@ impl<L: Deref<Target = List>> Picture<L> {
         let firsts = self.backdrops.iter().flatten().map(|of| of.first);
         let last = firsts.filter(|first| runs.contains(first)).max();
         let wide = self.drawn_for(runs, area);
-        // What goes through a filter shows beside itself.
-        let is_plain = self.filters.is_empty() && self.backdrops.is_empty();
         let mut all: Option<Area> = None;
         for Changed { run: at, items } in changed {
             let Run { place, part } = &self.list.runs[*at];
             let group = place.group;
-            // What is below a backdrop shows beside itself.
-            let seen = match last {
-                Some(last) if *at < last => wide,
-                _ => area,
-            };
+            // What is below a backdrop shows beside itself, and what goes through a filter.
+            let is_below = last.is_some_and(|last| *at < last);
+            let seen = if is_below { wide } else { area };
+            let has_filter = |of: u32| self.filters.get(of as usize).is_some_and(Option::is_some);
+            let is_plain = !is_below && !self.list.chain(group).any(has_filter);
             let mut behind = self.list.chain(group).filter_map(|of| self.behind(of));
             if self.list.reaches_outside(group)
                 || self.fills(group, seen)
