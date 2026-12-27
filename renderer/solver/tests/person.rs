@@ -47,7 +47,7 @@ fn runs(explorer: &mut Explorer<'_>) -> Waits {
 
 #[test]
 fn an_input_has_its_moment_among_timers_and_answers() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut page = opened(&store);
     assert_eq!(runs(&mut page), Waits::Time(20.0));
     page.does(10.0, wide(500));

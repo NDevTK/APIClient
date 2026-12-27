@@ -8,7 +8,7 @@ use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
 
 /// The pages asks, each with how many scripts had printed by then, and what it printed. `parts`: how the markup comes.
 fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 30));
     let sources = [("location.href", "https://a.test/")];

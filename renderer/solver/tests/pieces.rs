@@ -18,7 +18,7 @@ fn came(ask: &Ask) -> Came {
 
 /// What each path printed. `late`: a piece is told only once the page has nothing more to do without it.
 fn run(pieces: &[(&str, f64)], late: bool, ceiling: usize) -> Vec<Vec<String>> {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let sources = [("location.href", ADDRESS), ("window.name", "")];
     let visit = Visit::of(&sources);
     let mut explorer = Explorer::in_pieces(ceiling, &store, &visit);
