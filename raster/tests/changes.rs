@@ -244,6 +244,42 @@ fn a_tile_that_nothing_changed_in_is_kept() {
     assert_eq!(kept(|list| drop(list.runs.remove(13))), [0; 2]);
 }
 
+/// What a mask leaves is another in its group alone, wherever the mask is.
+#[test]
+fn a_mask_changes_what_is_masked() {
+    let masked = |by: f32| {
+        move |list: &mut List| {
+            let group = |parent, mode| Group {
+                parent,
+                opacity: 1.0,
+                begins_below: false,
+                mode,
+                clip: None,
+                is_light: false,
+                filters: None,
+                backdrop: None,
+            };
+            list.groups.truncate(0);
+            list.groups
+                .extend([group(None, Mode::SrcOver), group(Some(0), Mode::DstIn)]);
+            list.runs.truncate(12);
+            list.runs.push(item(
+                [None, None, Some(0)],
+                [40.0, 30.0, 50.0, 20.0],
+                [9, 90, 200, 255],
+            ));
+            list.runs.push(item(
+                [None, None, Some(1)],
+                [40.0, 30.0, by, 20.0],
+                [0, 0, 0, 255],
+            ));
+        }
+    };
+    let [tiles, _] = kept_from(masked(20.0), masked(26.0));
+    // Those that the group is in, of two pixels more on each side.
+    assert_eq!(tiles, 80 - 4 * 2);
+}
+
 /// What a pattern repeats is no item, and those that are painted with it change with it.
 #[test]
 fn a_pattern_changes_with_what_it_repeats() {

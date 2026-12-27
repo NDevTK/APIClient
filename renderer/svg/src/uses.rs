@@ -6,9 +6,18 @@ use renderer_heap::Ref;
 use renderer_layout::place::Laid;
 use std::cell::RefCell;
 
-/// The elements that were asked for by their ids, each from an element in the drawing or in one of those before it, with its stamp.
+/// The elements that were asked for by their ids.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Uses(Vec<(Ref<Node>, String, Option<(Ref<Node>, u64)>)>);
+pub struct Uses(Vec<Use>);
+
+#[derive(Clone, PartialEq, Debug)]
+struct Use {
+    /// An element in the drawing or in one of those before this.
+    from: Ref<Node>,
+    id: String,
+    /// What that was, with its stamp.
+    found: Option<(Ref<Node>, u64)>,
+}
 
 impl Uses {
     /// What `read` finds, noting whatever it asks for.
@@ -16,8 +25,11 @@ impl Uses {
         let all = RefCell::new(&mut self.0);
         let named = |from: Ref<Node>, id: &str| {
             let found = (laid.named)(from, id);
-            let with = found.map(|r| (r, laid.boxes.stamp(r)));
-            let new = (from, id.to_string(), with);
+            let new = Use {
+                from,
+                id: id.to_string(),
+                found: found.map(|r| (r, laid.boxes.stamp(r))),
+            };
             let mut all = all.borrow_mut();
             if !all.contains(&new) {
                 all.push(new);
@@ -32,9 +44,9 @@ impl Uses {
 
     /// Whether each is the same, and nothing in it changed. The elements in the drawing are.
     pub fn stand(&self, laid: Laid<'_>) -> bool {
-        self.0.iter().all(|(from, id, was)| {
-            let now = (laid.named)(*from, id);
-            now.map(|r| (r, laid.boxes.stamp(r))) == *was
+        self.0.iter().all(|own| {
+            let now = (laid.named)(own.from, &own.id);
+            now.map(|r| (r, laid.boxes.stamp(r))) == own.found
         })
     }
 }

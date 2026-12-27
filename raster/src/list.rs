@@ -278,8 +278,7 @@ pub struct Picture<L> {
     album: Arc<Album>,
     /// What each clip leaves of a square, by the square's origin.
     regions: Mutex<Regions>,
-    /// What is made once for an item, by its run and its place there.
-    made: Mutex<HashMap<[usize; 2], Arc<Mutex<Option<Again>>>>>,
+    made: Mutex<Items>,
     is_swatch: bool,
     /// Those of the list's swatches that were drawn.
     drawn: Drawn,
@@ -309,6 +308,9 @@ enum Again {
     Pixels([i32; 2], Arc<Pixels>),
     Shadow([f32; 6], Arc<shadow::Made>),
 }
+
+/// What is made once for an item, by its run and its place there.
+type Items = HashMap<[usize; 2], Arc<Mutex<Option<Again>>>>;
 
 /// Each is made by the first thread that asks for it, and the others wait.
 type Regions = HashMap<([i32; 2], u32), Arc<OnceLock<Arc<Region>>>>;
