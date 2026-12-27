@@ -1,0 +1,14 @@
+<!DOCTYPE html><style>
+@property --l { syntax: "<length>"; inherits: true; initial-value: 0px }
+html { font: 20px/1 Ahem } body { margin: 0; font-size: 10px } #a { font-size: 30px } #q { container-type: inline-size; width: 300px } #q p { width: 1px } @container (min-width: 25ch) { #q p { width: 2px } } @container (min-width: 31ch) { #q p { width: 3px } }
+</style><div id=a><div id=d></div></div><div id=q><p id=p></p></div>
+<script>/*print*/
+// What the units of a font come to, by the element's own font, its parent's and the root's.
+const of = (name) => getComputedStyle(d)[name], units = ["ex", "ch", "cap", "ic", "rex", "rch", "rcap", "ric", "em", "rem"];
+const t = (css) => { d.style.cssText = css; print(css, "|", units.map((unit) => { d.style.width = "10" + unit; return unit + " " + of("width"); }).join(" ")); };
+for (const css of ["", "font-size: 16px", "font-size: 2ex", "font-size: 2cap", "font-size: 2rex", "font-size: 13.3px", "font-size: 0"]) t(css);
+for (const css of ["width: calc(3ch + 1ex)", "line-height: 2ex; width: 1lh", "--l: 3ch; width: var(--l)", "--l: 3ch; font-size: 5px; width: var(--l)", "margin-left: -2ex; width: 5px", "border: 1ex solid", "transform: translate(1ex, 2ch)", "text-indent: 3ex", "letter-spacing: .1ch"]) {
+  d.style.cssText = css; print(css, "|", of("width"), of("lineHeight"), of("--l"), of("marginLeft"), of("borderTopWidth"), of("transform"), of("textIndent"), of("letterSpacing"));
+}
+print(getComputedStyle(p).width);
+</script>
