@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -36,6 +37,8 @@ jobs:
         with:
           node-version: 22
       - run: node testing/ci/results_site.mjs ci-results "$RUNNER_TEMP/site"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site

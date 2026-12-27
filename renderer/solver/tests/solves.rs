@@ -1401,6 +1401,23 @@ fn an_unknown_text_as_an_object_is_solved() {
     );
 }
 
+/// What a built-in function gives for an unknown is of one sort, and so it is a key or a number as any of that sort is.
+#[test]
+fn what_a_function_gives_is_of_its_sort() {
+    finds(
+        "var o = { b: 'found' }; print(o[unknown('h', '').trim()] === 'found' ? 'found' : 'none', new Set(['b']).has(unknown('h', '').trim()));",
+        &[("", "none false"), ("b", "found true")],
+    );
+    finds(
+        "var o = Object.fromEntries([[unknown('h', ''), 'x']]); print(o.wide === 'x' ? 'wide' : 'other');",
+        &[("", "other"), ("wide", "wide")],
+    );
+    finds(
+        "var o = { ...unknown('h', '') }; print(o[0] === 'k' ? 'k' : 'other');",
+        &[("", "other"), ("k", "k")],
+    );
+}
+
 /// A method that is read from a member which the text at hand lacks, or has as another sort, is the one of that sort.
 #[test]
 fn a_method_of_a_member_of_json_is_called() {
