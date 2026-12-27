@@ -1,14 +1,16 @@
 //! What an `svg` in a page shows: SVG 2 §3 Rendering Model, the elements in it painted in the order of the document, as Blink's
 //! SVGRootPainter and SVGShapePainter have them.
 //!
-//! Residual. Not covered: text, images and foreign elements, markers, patterns, filters, masks that are images, dashes, lines that do not
+//! Residual. Not covered: text, images and foreign elements, markers, patterns, masks that are images, dashes, lines that do not
 //! scale, and clips of several shapes that leave a part of each other out. The next diffs build: each of them here. Absence shows as: its name among the gaps, and an icon that is not there.
 
 use crate::background;
+use crate::filter;
 use crate::paint::pixels;
 use crate::server;
 use crate::style::{color, color_of, has};
 use raster::arc::Arc as Ellipse;
+use raster::filter::Filter;
 use raster::list::{Paint, Shape};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
@@ -40,6 +42,14 @@ pub trait Canvas {
     fn faded(&mut self, within: Within, clip: Option<u32>, opacity: f32) -> Within;
     /// The space within one that is drawn as one picture and laid so on what is below it. `is_light`: how light it is counts alone.
     fn grouped(&mut self, within: Within, mode: Mode, is_light: bool) -> Within;
+    /// The space within one whose picture goes through these. filter-effects-1 §5: what is around it, a clip as well, cuts what they make,
+    /// and not what is put into it. `is_own`: the group around it is of the same element.
+    fn filtered(
+        &mut self,
+        place: (Within, Option<u32>),
+        steps: Vec<Filter>,
+        is_own: bool,
+    ) -> Within;
     fn put(&mut self, within: Within, clip: Option<u32>, shape: Shape, paint: Paint);
     fn gap(&mut self, what: &'static str);
 }
@@ -594,9 +604,6 @@ impl Walk {
             });
             return None;
         }
-        if !is(style.named("filter"), "none") {
-            canvas.gap("`filter`");
-        }
         // As in Chrome 159 an element whose one mask is none is painted without it.
         let mask = match style.named("mask-image").items() {
             [Item::Keyword(kw::NONE)] => None,
@@ -637,7 +644,8 @@ impl Walk {
         } else if !is(style.named("clip-path"), "none") {
             canvas.gap("`clip-path`");
         }
-        if opacity < 1.0 || mask.is_some() {
+        let has_group = opacity < 1.0 || mask.is_some();
+        if has_group {
             place.within = canvas.faded(place.within, place.clip, opacity);
         }
         let mask = mask.map(|of| {
@@ -657,6 +665,15 @@ impl Walk {
                 is_light: has(style, "mask-mode", "luminance") || is_own && is_light(tree, of),
             }
         });
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        match filter::steps(style, "filter", current) {
+            Ok(None) => {}
+            Ok(Some(steps)) => {
+                let place_in = (place.within, place.clip.take());
+                place.within = canvas.filtered(place_in, steps, has_group);
+            }
+            Err(gap) => canvas.gap(gap),
+        }
         let level = self.content(tree, (r, tag), style, figure, place, canvas);
         let Some(mask) = mask else {
             return level;
