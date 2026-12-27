@@ -4,10 +4,13 @@ use crate::canvas::{self, Stays};
 use crate::clone;
 use crate::event;
 use crate::exception;
+use crate::frames;
 use crate::given::Given;
 use crate::handler;
 use crate::member::{Act, Built, NEW, does, steps, web};
+use crate::others;
 use crate::platform;
+use crate::remote;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
@@ -128,12 +131,17 @@ fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, target: Value, data: Valu
 /// The task that brings a message to the target in `A`: its data, its ports and of one to a window its source and its origin.
 pub fn deliver(s: &mut Step<'_, '_>) -> Next {
     let (target, data, ports) = (s.at(A), s.at(B), s.at(C));
+    let (data, kind) = match data {
+        // What came says no value.
+        Value::HOLE => (Value::NULL, "messageerror"),
+        data => (data, "message"),
+    };
     let mut given = vec![("data", data), ("ports", ports)];
     if s.at(D) != Value::HOLE {
         given.extend([("source", s.at(D)), ("origin", s.at(E))]);
     }
     let home = Home::MessageEvent;
-    let new = event::create(s.interpreter, s.mem, home, "message", 0, &given);
+    let new = event::create(s.interpreter, s.mem, home, kind, 0, &given);
     let given = [Value::object(new), target, Value::int(OUTSIDE)];
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
@@ -180,10 +188,12 @@ pub enum Kind {
     /// From who made a worker to the worker's global object, and back.
     Worker,
     Global,
+    /// To a window of another renderer.
+    Far,
 }
 
 /// The cells of the `Row` that says where: a `Kind`; the context of the member; what it was called on; the target; and of a message to a
-/// window its source and its origin.
+/// window its source and its origin. One to a window of another renderer has the frames of both, and the origin that alone is to have it.
 const KIND: u32 = 0;
 const CONTEXT: u32 = 1;
 const FROM: u32 = 2;
@@ -221,12 +231,29 @@ pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
                 transfer = s.given_field(1, 0);
                 origin
             };
-            let goes = match goes(s, origin) {
-                Ok(goes) => goes,
+            let aim = match aim(s, origin) {
+                Ok(aim) => aim,
                 Err(next) => return next,
             };
             let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
             let from = window::of_realm(s.mem, s.interpreter.caller);
+            let object = this.as_object().expect("a window");
+            if let Some(to) = remote::frame_of(s.interpreter, s.mem, object) {
+                let target = match aim {
+                    Aim::Any => "*".to_owned(),
+                    Aim::Own => s.show(window::origin_of(s.mem, from)),
+                    Aim::Origin(origin) => origin,
+                };
+                let target = Value::name(s.interpreter.store.name(&target).0);
+                let from = s.mem.get(from).frame;
+                let to = [frames::value(to), frames::value(from), target];
+                return leaves(s, (Kind::Far, home), (transfer, to), (GOT, SENT, THREW));
+            }
+            let own = window::origin(s.interpreter, s.mem);
+            let goes = match aim {
+                Aim::Any | Aim::Own => true,
+                Aim::Origin(origin) => origin != "null" && s.show(own) == origin,
+            };
             let source = Value::object(s.mem.get(s.interpreter.caller).global);
             let origin = window::origin_of(s.mem, from);
             to = [if goes { global } else { Value::HOLE }, source, origin];
@@ -251,22 +278,33 @@ pub fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
             };
             (realm, to[0]) = worker::other_side(s.mem, worker, kind == Kind::Worker);
         }
-        Kind::Window | Kind::Clone => {}
+        Kind::Window | Kind::Clone | Kind::Far => {}
     }
+    leaves(s, (kind, realm), (transfer, to), (GOT, SENT, THREW))
+}
+
+/// `send` of what the member was given, in the realm of who has it.
+fn leaves(
+    s: &mut Step<'_, '_>,
+    (kind, realm): (Kind, Ref<Realm>),
+    (transfer, to): (Value, [Value; 3]),
+    (got, sent, threw): (usize, i32, i32),
+) -> Next {
+    let (this, home) = (s.at(B), s.interpreter.realm);
     let web = web(s.interpreter.store);
     let context = web.context_of(s.interpreter.store, s.mem, s.object(A));
     let cells = [Value::int(kind as i32), Value::int(context), this];
     let cells = List::default().extend(s.mem, cells.into_iter().chain(to));
     let cells = Row::value(Row::of(s.mem, cells));
-    s.catch_at(THREW);
+    s.catch_at(threw);
     let given = [s.given(0), transfer, cells];
     if realm == home {
-        return s.run(web.send, given, GOT, SENT);
+        return s.run(web.send, given, got, sent);
     }
     let [value, transfer, cells] = given;
     let send = Value::int(web.send.number());
     let given = [realm_value(realm), send, value, transfer, cells];
-    s.run(Machine::InRealm, given, GOT, SENT)
+    s.run(Machine::InRealm, given, got, sent)
 }
 
 /// The transferable objects.
@@ -392,6 +430,9 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
     const COPY: usize = OWN;
     /// A `Row` of what is transferred, each with the new one, which has what it holds once the value is copied.
     const MOVED: usize = OWN + 1;
+    /// What is said of the copy to another renderer.
+    const KEPT: usize = OWN + 2;
+    const IS_KEPT: i32 = 2;
     let to = s.mem.get(s.row(C)).cells;
     let to = [KIND, CONTEXT, FROM, TARGET, SOURCE, ORIGIN]
         .map(|i| to.get(s.mem, i).expect("each cell of where it goes"));
@@ -437,6 +478,12 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         let given = [s.at(A), to[CONTEXT as usize], seen];
         return s.run(web(s.interpreter.store).clone, given, COPY, 1);
     }
+    if s.stage() == IS_KEPT {
+        let frames = [SOURCE, TARGET].map(|at| frames::at(to[at as usize]));
+        let kept = s.row(KEPT);
+        others::posts(s.interpreter, s.mem, frames, to[ORIGIN as usize], kept);
+        return Next::Return(Value::UNDEFINED);
+    }
     let moved = s.mem.get(s.row(MOVED)).cells;
     let moved = Vec::from_iter(moved.iter(s.mem).filter_map(ObjectValue::as_object));
     let moved = Vec::from_iter(moved.as_chunks().0.iter().map(|[old, new]| (*old, *new)));
@@ -444,6 +491,13 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
         Ok(ports) => ports,
         Err(next) => return next,
     };
+    if kind(Kind::Far) {
+        if !ports.is_empty() {
+            others::lacks_ports(s.interpreter);
+            return Next::Return(Value::UNDEFINED);
+        }
+        return s.run(web(s.interpreter.store).keep, [s.at(COPY)], KEPT, IS_KEPT);
+    }
     let ports = List::default().extend(s.mem, ports);
     let ports = Row::value(Row::of(s.mem, ports));
     let (data, target) = (s.at(COPY), to[TARGET as usize]);
@@ -493,21 +547,26 @@ fn is_dictionary(s: &Step<'_, '_>, i: usize) -> bool {
     first.is_some_and(|first| first.as_object().is_none())
 }
 
-/// Whether a message for this target origin goes to the window: HTML §9.3.3, the "window post message steps".
-fn goes(s: &mut Step<'_, '_>, target: Value) -> Result<bool, Next> {
+/// §9.3.3 "window post message steps", steps 4 to 6: whom a message is for.
+enum Aim {
+    Any,
+    /// Documents of the origin of who sends it.
+    Own,
+    Origin(String),
+}
+
+fn aim(s: &mut Step<'_, '_>, target: Value) -> Result<Aim, Next> {
     let target = s.show(target);
-    if target == "*" || target == "/" {
-        return Ok(true);
+    match &target[..] {
+        "*" => return Ok(Aim::Any),
+        "/" => return Ok(Aim::Own),
+        _ => {}
     }
     let Some(url) = Url::parse(&target, None) else {
         let why = format!("Invalid target origin '{target}' in a call to 'postMessage'.");
         return Err(exception::next(s, "SyntaxError", &why));
     };
-    let (own, origin) = (
-        window::origin(s.interpreter, s.mem),
-        url.origin().to_string(),
-    );
-    Ok(origin != "null" && s.show(own) == origin)
+    Ok(Aim::Origin(url.origin().to_string()))
 }
 
 pub const WINDOW: &[Built] = &[

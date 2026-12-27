@@ -744,6 +744,7 @@ pub mod tests {
                 destination: Destination::Frame,
                 mode: Mode::Navigate,
                 frame: Some(FrameOf {
+                    window: apiclient_messages::windows::Navigable(1),
                     name: Str::new("").expect("it is short"),
                     sandbox,
                     allow: Str::new("").expect("it is short"),

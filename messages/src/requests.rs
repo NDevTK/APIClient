@@ -2,6 +2,7 @@
 //! §2.2.6 Responses.
 
 use crate::field::{choice, record};
+use crate::windows::Navigable;
 use crate::{Field, Piece, Str, Wrong};
 
 /// The number that a renderer gives a request, from 1 on, each the next one.
@@ -56,6 +57,8 @@ choice! {
 record! {
     /// HTML §7.4.2.2 "navigate" of a frame: what its container and the navigation say of the document that comes.
     pub struct FrameOf {
+        /// The window that gets the document.
+        pub window: Navigable,
         /// §7.3.1 "target name", which `window.name` begins with.
         pub name: Str<{ 4 * 1024 }>,
         /// The `sandbox` attribute, if it has one: §7.1.5 Sandboxing.

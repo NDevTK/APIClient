@@ -357,6 +357,7 @@ impl Of {
         (self.destination, self.mode) = (Destination::Frame, Mode::Navigate);
         self.cache = Cache::Default;
         self.frame = Some(FrameOf {
+            window: apiclient_messages::windows::Navigable(1),
             name: short(""),
             sandbox: None,
             allow: short(""),

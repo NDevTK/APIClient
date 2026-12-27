@@ -5,7 +5,7 @@
 use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
-use renderer_page::{Act, Changed, Key, Keys, Pages, Pointer, Window};
+use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Window};
 use std::collections::VecDeque;
 
 /// What the person does.
@@ -17,6 +17,14 @@ pub enum Input {
     Key(Typed),
     /// So many entries on in the session history.
     Goes(i32),
+    /// What `Changed` has of the same names, with their texts and bytes.
+    Windows(Became),
+    PostsTaken(u32),
+    Posted {
+        windows: [u32; 2],
+        origin: String,
+        value: Vec<u8>,
+    },
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         markup: String,
@@ -69,6 +77,17 @@ impl Input {
                 keys: of.keys,
             }),
             Input::Content { markup, seen } => Changed::Content { markup, seen },
+            Input::Windows(what) => Changed::Windows(what),
+            Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
+            Input::Posted {
+                windows,
+                origin,
+                value,
+            } => Changed::Posted {
+                windows: *windows,
+                origin,
+                value,
+            },
             Input::Goes(delta) => return Err(*delta),
         })
     }

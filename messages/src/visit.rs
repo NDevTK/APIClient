@@ -2,6 +2,7 @@
 //! a message may be, and go in parts of it.
 
 use crate::field::{choice, record};
+use crate::windows::{Change, Navigable, Post};
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
@@ -60,6 +61,10 @@ record! {
     pub struct Within {
         /// HTML §7.2.4 `location.ancestorOrigins`: each document's origin as its serialization, the innermost first.
         pub around: List<Str<1024>, DEEPEST>,
+        /// Their windows, in the same order.
+        pub windows: List<Navigable, DEEPEST>,
+        /// The other windows of the page, each as it is there.
+        pub others: List<Change, DEEPEST>,
         /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
         pub sandbox: Option<Str<1024>>,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
@@ -183,6 +188,10 @@ choice! {
         Key { key: Key, } = 3,
         /// They go to another entry of the session history that is of this document.
         Goes { delta: Delta, } = 4,
+        /// A window of the page that another renderer shows, or whose container it has, is another one now.
+        Windows { change: Change, } = 5,
+        /// So many bytes of the messages that the page posted to other renderers went on, so it may say as many more.
+        PostsTaken { bytes: u32, } = 6,
     }
 }
 
@@ -289,6 +298,10 @@ choice! {
         Icon { address: Text, } = 10,
         /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
         Cursor { name: Str<16>, } = 11,
+        /// A window whose container it has is there, or gone, or has another name, or its own has.
+        Windows { change: Change, } = 12,
+        /// It posts a message to a window of another renderer.
+        Posts { post: Post, } = 13,
     }
 }
 

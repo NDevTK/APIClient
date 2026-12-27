@@ -27,6 +27,7 @@ pub use renderer_web::loading::Reads;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
+pub use renderer_web::others::{Became, Post};
 pub use renderer_web::outside::Around;
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};

@@ -239,6 +239,11 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Posted {
+                document,
+                last: true,
+                ..
             } => {
                 let state = self.documents.get(document);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
@@ -247,7 +252,7 @@ impl Conversation {
                 *self.inputs.entry(*document).or_default() += 1;
                 return;
             }
-            ToRenderer::Content { .. } => return,
+            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -670,6 +675,7 @@ mod tests {
             policy: Policy::Unstated,
             is_prefetch,
             frame: Some(FrameOf {
+                window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
                 sandbox: None,
                 allow: Str::new("").unwrap(),
