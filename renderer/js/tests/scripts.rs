@@ -1396,6 +1396,91 @@ fn a_variable_keeps_its_value_where_what_it_waits_for_throws() {
     );
 }
 
+/// The compiler has an instruction write the result of an expression into the variable that it is for, so none may write it before it is known
+/// not to throw.
+#[test]
+fn a_variable_keeps_its_value_where_what_it_is_given_throws() {
+    let forms = r#"
+        x = 5 + E()
+        x = a + b + E()
+        x = 5 - E()
+        x = [1, E()]
+        x = [...[1], E()]
+        x = [...bad]
+        x = {a: 1, b: E()}
+        x = {...{a:1}, b: E()}
+        x = {[E()]: 1}
+        x = 0 || E()
+        x = 1 && E()
+        x = null ?? E()
+        x = 1 ? E() : 2
+        x = (1, E())
+        x = `a${1}${E()}`
+        x = `a${{toString:E}}`
+        x = f(1, E())
+        x = f(1)(E())
+        x = new F(1, E())
+        x = new G()
+        x = o.g
+        x = o[E()]
+        x = o?.g
+        x = o.f(E())
+        x = p.q
+        x = q.g
+        x = typeof E()
+        x = void E()
+        x = !E()
+        x = -{valueOf:E}
+        x = ~{valueOf:E}
+        x = +sym
+        x = 1 in 2
+        x = 1 instanceof 2
+        x = later
+        x = nowhere
+        x = o.s = 5
+        x = y = E()
+        x += E()
+        x += sym
+        x = o.v += E()
+        x = class { static a = E() }
+        x = class extends E() {}
+        x = class { [E()]() {} }
+        x = class extends 5 {}
+        x = tag`a${E()}`
+        x = RegExp("(")
+        [x, y] = [1, E()]
+        ({a: x} = {get a() { return E() }})
+        [x = E()] = []
+        for (x of [E()]) ;
+        for (x of bad) ;
+        x = ({ m() { return super.zz.y } }).m()
+        x = x + 1 + E()
+        x = symo.a++
+        x = 1n + 1
+        x = 1n / 0n
+        x = (void 0)?.a + E()
+        x = eval("throw 1")
+        x = JSON.parse("{")
+        x = (() => E())()
+        x = Object.defineProperty(1,"a",{})
+        x = Reflect.construct(1)
+    "#;
+    let page = r#"
+        const E = () => { throw new Error('late'); }, tag = () => 1, f = v => v => v, sym = Symbol(), a = 1, b = 'b';
+        const o = { get g() { return E(); }, f: a => a, set s(v) { E(); }, v: 1 }, q = Object.create(o), symo = { a: sym };
+        const p = new Proxy({}, { get: E }), bad = { [Symbol.iterator]: () => ({ next: E }) };
+        function F() {}
+        function G() { E(); }
+        for (const form of FORMS.trim().split('\n')) {
+          const body = `let x = 'kept', y = 'kept'; try { ${form}; } catch { return x === 'kept' && y === 'kept'; } let later = 1;`;
+          const holds = [eval(`(function () { ${body} })()`), eval(`(function* () { ${body} })().next().value`)];
+          if (!holds.every(Boolean)) print(form.trim(), holds);
+        }
+        print('done');
+    "#;
+    check(&page.replace("FORMS", &format!("{forms:?}")), &["done"]);
+}
+
 #[test]
 fn json_is_read_and_written() {
     check(

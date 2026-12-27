@@ -297,7 +297,7 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "has more guards than it said",
             false,
-            guarded(ask(1, &own("behind")), 1, &["*", "*"]),
+            guarded(ask(1, &own("a")), 1, &["*", "*"]),
         ),
         (
             "has more words in its guards than there may be",

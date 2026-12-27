@@ -1,0 +1,99 @@
+<!-- lasts 9000 -->
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // What takes a trusted value where a policy asks for one: of a text what is thrown and what is told of it, and of a value of the right
+  // type, of another, and with a default policy what becomes of it.
+  const sinks = {
+    innerHTML: v => { const p = document.createElement("p"); p.innerHTML = v; return p.innerHTML; },
+    "innerHTML of null": () => { const p = document.createElement("p"); p.innerHTML = null; return p.innerHTML; },
+    "innerHTML of a root": v => { const r = document.createElement("p").attachShadow({ mode: "open" }); r.innerHTML = v; return r.innerHTML; },
+    outerHTML: v => { const p = document.createElement("p"); p.append(document.createElement("b")); p.firstChild.outerHTML = v; return p.innerHTML; },
+    insertAdjacentHTML: v => { const p = document.createElement("p"); p.insertAdjacentHTML("beforeend", v); return p.innerHTML; },
+    setHTMLUnsafe: v => { const p = document.createElement("p"); p.setHTMLUnsafe(v); return p.innerHTML; },
+    parseHTMLUnsafe: v => Document.parseHTMLUnsafe(v).body.innerHTML,
+    parseFromString: v => new DOMParser().parseFromString(v, "text/html").body.innerHTML,
+    createContextualFragment: v => document.createRange().createContextualFragment(v).childNodes.length,
+    write: v => { document.write(v, v); return "written"; },
+    writeln: v => { document.writeln(v); return "written"; },
+    srcdoc: v => { const f = document.createElement("iframe"); f.srcdoc = v; return f.srcdoc; },
+    "script.text": v => { const s = document.createElement("script"); s.text = v; return s.text; },
+    "script.textContent": v => { const s = document.createElement("script"); s.textContent = v; return s.text; },
+    "script.innerText": v => { const s = document.createElement("script"); s.innerText = v; return s.text; },
+    "script.src": v => { const s = document.createElement("script"); s.src = v; return s.getAttribute("src"); },
+    "script.append": () => { const s = document.createElement("script"); s.append("said('ran')"); document.head.append(s); return s.text; },
+    "setAttribute src": v => { const s = document.createElement("script"); s.setAttribute("src", v); return s.getAttribute("src"); },
+    "setAttribute SRC": v => { const s = document.createElement("script"); s.setAttribute("SRC", v); return s.getAttribute("src"); },
+    "setAttribute onclick": v => { const s = document.createElement("p"); s.setAttribute("onclick", v); return s.getAttribute("onclick"); },
+    "setAttribute srcdoc": v => { const s = document.createElement("iframe"); s.setAttribute("srcdoc", v); return s.getAttribute("srcdoc"); },
+    "setAttribute title": v => { const s = document.createElement("p"); s.setAttribute("title", v); return s.getAttribute("title"); },
+    "setAttributeNS href": v => { const s = document.createElementNS("http://www.w3.org/2000/svg", "script"); s.setAttributeNS("http://www.w3.org/1999/xlink", "href", v); return s.getAttribute("href"); },
+    "attribute node": v => { const s = document.createElement("script"), a = document.createAttribute("src"); a.value = v; s.setAttributeNode(a); return s.getAttribute("src"); },
+    "attribute value": v => { const s = document.createElement("p"); s.setAttribute("title", 1); const a = s.getAttributeNode("title"); a.value = v; return a.value; },
+    eval: v => eval(v),
+    "indirect eval": v => (0, eval)(v),
+    Function: v => new Function("a", v)(),
+    setTimeout: v => setTimeout(v, 0) > 0,
+    Worker: v => String(new Worker(v)),
+    "a javascript address": v => { const a = document.createElement("a"); a.href = "javascript:" + v; document.body.append(a); a.click(); return "clicked"; },
+  };
+  let told = [], outcomes = [];
+  window.said = (...given) => told.push(given.join(" ").replaceAll("\n", "\\n"));
+  const tells = e => said(`${e.effectiveDirective} ${e.blockedURI} ${JSON.stringify(e.sample)}`);
+  const wait = milliseconds => new Promise(done => setTimeout(done, milliseconds));
+  async function all(title, make) {
+    print("--", title);
+    for (const [name, sink] of Object.entries(sinks)) {
+      told = [];
+      // The document that write() opens has no listeners.
+      document.addEventListener("securitypolicyviolation", tells);
+      let outcome;
+      try { outcome = JSON.stringify(sink(make(name))); } catch (e) { outcome = `${e.name}: ${e.message}`; }
+      await wait(25);
+      print(name, outcome, told.join("; "));
+    }
+  }
+  const text = name => /src|Worker|href/i.test(name) && !/srcdoc/.test(name) ? "ran.js?x" : /HTML|write|Fragment|parse|srcdoc|title/.test(name) ? "<i>a</i>" : "said('ran')";
+  onload = async () => {
+    for (const [title, run] of Object.entries({
+      factory: () => [String(trustedTypes), trustedTypes.defaultPolicy, String(trustedTypes.emptyHTML), JSON.stringify(trustedTypes.emptyScript), trustedTypes.isHTML(trustedTypes.emptyHTML), trustedTypes.isHTML("x"), trustedTypes.isScript(trustedTypes.emptyHTML), trustedTypes.isHTML(Object.create(TrustedHTML.prototype))],
+      types: () => [["script", "src"], ["SCRIPT", "SRC"], ["p", "onclick"], ["p", "title"], ["iframe", "srcdoc"], ["embed", "src"], ["object", "data"], ["script", "href", "http://www.w3.org/2000/svg"], ["script", "href", "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"], ["p", "onfoo"], ["p", "onclick", "http://www.w3.org/2000/svg"]].map(of => trustedTypes.getAttributeType(...of)),
+      properties: () => [["script", "src"], ["script", "text"], ["script", "innerText"], ["script", "textContent"], ["p", "innerHTML"], ["p", "outerHTML"], ["p", "innerText"], ["iframe", "srcdoc"], ["embed", "src"], ["foo", "bar"]].map(of => trustedTypes.getPropertyType(...of)),
+      "without a policy": () => { const p = trustedTypes.createPolicy("a", { createHTML: (s, ...more) => s + more, createScript: () => null, createScriptURL: () => undefined }); return [p.name, String(p), String(p.createHTML("x", 1, 2)), JSON.stringify(p.createHTML("<b>")), String(p.createScript("x")), String(p.createScriptURL("x")), p.createHTML("x") instanceof TrustedHTML, Object.keys(p)]; },
+      "a missing function": () => trustedTypes.createPolicy("b", {}).createHTML("x"),
+      "one that throws": () => trustedTypes.createPolicy("b", { createHTML() { throw new RangeError("mine"); } }).createHTML("x"),
+      "the same name": () => trustedTypes.createPolicy("b", {}).name,
+      "no function": () => trustedTypes.createPolicy("c", { createHTML: 1 }),
+      construct: () => new TrustedHTML(),
+      "another type": () => { const p = document.createElement("p"); p.innerHTML = trustedTypes.createPolicy("d", { createScript: s => s }).createScript("<u>"); return p.innerHTML; },
+    })) { try { print(title, JSON.stringify(run())); } catch (e) { print(title, `${e.name}: ${e.message}`); } }
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "Content-Security-Policy";
+    meta.content = "require-trusted-types-for 'script'";
+    document.head.append(meta);
+    const p = trustedTypes.createPolicy("e", { createHTML: s => s, createScript: s => s, createScriptURL: s => s });
+    const right = name => /src|Worker|href|attribute node/i.test(name) && !/srcdoc/.test(name) ? p.createScriptURL(text(name)) : /HTML|write|Fragment|parse|srcdoc/.test(name) ? p.createHTML(text(name)) : p.createScript(text(name));
+    await all("a text", text);
+    await all("the right type", right);
+    await all("another type", name => right(/HTML|write|Fragment|parse|srcdoc/.test(name) ? "eval" : "innerHTML"));
+    let calls = [];
+    trustedTypes.createPolicy("default", {
+      createHTML(...given) { said("createHTML", ...given); return "<s>h</s>"; },
+      createScript(...given) { said("createScript", ...given); return given[0]; },
+      createScriptURL(...given) { said("createScriptURL", ...given); return "ran.js"; },
+    });
+    await all("a default policy", text);
+    const names = document.createElement("meta");
+    names.httpEquiv = "Content-Security-Policy";
+    names.content = "trusted-types f g";
+    document.head.append(names);
+    for (const name of ["f", "f", "x", "default", "g"]) {
+      told = [];
+      let outcome;
+      try { outcome = trustedTypes.createPolicy(name, {}).name; } catch (e) { outcome = `${e.name}: ${e.message}`; }
+      await wait(25);
+      print("the name", name, outcome, told.join("; "));
+    }
+  };
+</script>

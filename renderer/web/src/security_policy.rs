@@ -19,6 +19,7 @@ use crate::request::{self, How, Request, SourceGuard, Use};
 use crate::script;
 use crate::tasks;
 use crate::tree::is_connected;
+use crate::trusted_types;
 use crate::window::{self, Window};
 use crypto::digest::EvpMd;
 use csp::{Algorithm, Inline, Load, Policy as Parsed};
@@ -65,6 +66,9 @@ record! {
         policies: List<Value>,
         /// The reports of violations that were sent, each once.
         reported: List<Value>,
+        /// Trusted Types §2.3.2 TrustedTypePolicyFactory: its "created policy names", and its "default policy" or a hole.
+        types: List<Value>,
+        default_types: Value,
     }
 }
 
@@ -218,8 +222,10 @@ struct Act {
     resource: String,
     /// Its "element", or none.
     element: Ref<Node>,
-    /// The source, of which a policy with 'report-sample' tells a part.
+    /// The source, of which a policy with 'report-sample' tells a part, and one of Trusted Types always.
     source: Option<Text>,
+    /// Trusted Types §4.2.4: the name of the sink, which stands before that part.
+    sink: Option<String>,
 }
 
 /// Asks each policy whether it blocks the act, and reports each that does. The text of the first directive that is enforced and does.
@@ -270,11 +276,14 @@ fn violates(
         interpreter.wants_place.set(row);
         row
     });
-    let sample = act
-        .source
-        .as_ref()
-        .filter(|_| parsed.samples(act.directive));
-    let sample = sample.map_or(Vec::new(), |text| text.units().take(40).collect());
+    let is_told = matches!(act.directive, SINKS | TYPES) || parsed.samples(act.directive);
+    let source = act.source.as_ref().filter(|_| is_told);
+    let sink = act
+        .sink
+        .iter()
+        .flat_map(|sink| sink.encode_utf16().chain([0x7C]));
+    let mut sample: Vec<u16> = sink.collect();
+    sample.extend(source.into_iter().flat_map(|text| text.units().take(40)));
     let name = |text: &str| Value::name(interpreter.store.name(text).0);
     let cells = [
         Value::handle::<{ tag::STATE }, _>(r),
@@ -577,6 +586,7 @@ impl Asked {
             },
             element: Ref::NONE,
             source: None,
+            sink: None,
         }
     }
 }
@@ -763,6 +773,7 @@ pub fn blocks_inline(
         resource: "inline".to_owned(),
         element,
         source: Some(source.clone()),
+        sink: None,
     };
     judge(interpreter, mem, &act, &mut |policy, _| {
         policy.blocks_inline(kind, nonce.as_deref(), is_parsers, &mut digest)
@@ -957,6 +968,7 @@ pub fn blocks_address(
         resource: stripped(&whole),
         element: Ref::NONE,
         source: None,
+        sink: None,
     };
     let refused = judge(interpreter, mem, &act, &mut |policy, own| {
         policy.blocks_address(directive, &url, own, 0)
@@ -967,20 +979,136 @@ pub fn blocks_address(
     refused.is_some()
 }
 
+/// The directives of Trusted Types.
+const SINKS: &str = "require-trusted-types-for";
+const TYPES: &str = "trusted-types";
+
+/// Trusted Types §4.2.3 "Does sink type require trusted types?", the policies that only report among them.
+pub fn requires_types(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    !has_none(interpreter, mem)
+        && all(interpreter, mem)
+            .iter()
+            .any(|(_, parsed)| parsed.requires_types())
+}
+
+/// Trusted Types §4.2.4 "Should sink type mismatch violation be blocked by Content Security Policy?"
+pub fn blocks_sink(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    sink: &str,
+    source: Value,
+) -> bool {
+    let mut source = text::whole(interpreter.store, mem, source);
+    if sink == "Function" {
+        let text = source.to_string();
+        let heads = ["function", "async function", "function*", "async function*"];
+        let is_head = |head: &&&str| text.starts_with(&format!("({head} anonymous("));
+        if let Some(head) = heads.iter().find(is_head) {
+            // The parenthesis before it stays, as in Chrome 159.
+            source = text["(".len() + head.len() + " anonymous".len()..].into();
+        }
+    }
+    let act = Act {
+        directive: SINKS,
+        resource: "trusted-types-sink".to_owned(),
+        element: Ref::NONE,
+        source: Some(source),
+        sink: Some(sink.to_owned()),
+    };
+    let blocks = judge(interpreter, mem, &act, &mut |policy, _| {
+        policy.requires_types()
+    });
+    blocks.is_some()
+}
+
+/// What `trusted-types` says of the name of a policy.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Named {
+    Allowed,
+    Refused,
+    /// There is one of the name.
+    Again,
+}
+
+/// Trusted Types §4.2.5 "Should Trusted Type policy creation be blocked by Content Security Policy?" `is_known`: there is a policy of the
+/// name.
+pub fn blocks_type_policy(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    name: &str,
+    is_known: bool,
+) -> Named {
+    let mut named = Named::Allowed;
+    let act = Act {
+        directive: TYPES,
+        resource: "trusted-types-policy".to_owned(),
+        element: Ref::NONE,
+        source: Some(name.into()),
+        sink: None,
+    };
+    let blocks = judge(interpreter, mem, &act, &mut |policy, _| {
+        let Some(allowed) = policy.type_names() else {
+            return false;
+        };
+        let is = match is_known && !allowed.duplicates {
+            true => Named::Again,
+            false if allowed.any || allowed.names.contains(&name) => Named::Allowed,
+            false => Named::Refused,
+        };
+        if is != Named::Allowed && named == Named::Allowed {
+            named = is;
+        }
+        is != Named::Allowed
+    });
+    blocks.map_or(Named::Allowed, |_| named)
+}
+
+/// The names of the policies that the window's factory made.
+pub fn type_policies(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<String> {
+    let container = mem.get(window::window(interpreter, mem)).container;
+    let all = container.some().map(|of| mem.get(of).types);
+    let all = all.unwrap_or_default();
+    let name = |v| text::whole(interpreter.store, mem, v).to_string();
+    all.iter(mem).map(name).collect()
+}
+
+/// Its "default policy", or null.
+pub fn default_types(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
+    let container = mem.get(window::window(interpreter, mem)).container;
+    match container.some().map(|of| mem.get(of).default_types) {
+        None | Some(Value::HOLE) => Value::NULL,
+        Some(policy) => policy,
+    }
+}
+
+pub fn keep_type_policy(interpreter: &Interpreter<'_>, mem: &mut Mem, name: Value, policy: Value) {
+    let container = container(interpreter, mem);
+    let names = mem.get(container).types.push(mem, name);
+    mem.edit(container).types = names;
+    if *"default" == text::whole(interpreter.store, mem, name).to_string() {
+        mem.edit(container).default_types = policy;
+    }
+}
+
 /// §4.4.1 "EnsureCSPDoesNotBlockStringCompilation" of a text: the directive that blocks it.
 pub fn blocks_eval(interpreter: &Interpreter<'_>, mem: &mut Mem, source: Value) -> Option<String> {
     if has_none(interpreter, mem) {
         return None;
     }
     let source = text::whole(interpreter.store, mem, source);
+    let has_types = |(r, parsed): &(Ref<Policy>, Arc<Parsed>)| {
+        mem.get(*r).is_enforced != 0 && parsed.requires_types()
+    };
+    let has_types = all(interpreter, mem).iter().any(has_types);
     let act = Act {
         directive: "script-src",
         resource: "eval".to_owned(),
         element: Ref::NONE,
         source: Some(source.clone()),
+        sink: None,
     };
     judge(interpreter, mem, &act, &mut |policy, _| {
-        policy.blocks_eval(false)
+        policy.blocks_eval(has_types)
     })
 }
 
@@ -994,22 +1122,52 @@ pub fn blocks_wasm(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Strin
         resource: "wasm-eval".to_owned(),
         element: Ref::NONE,
         source: None,
+        sink: None,
     };
     judge(interpreter, mem, &act, &mut |policy, _| {
         policy.blocks_wasm()
     })
 }
 
-/// `Tables::may_compile`.
+/// `Tables::may_compile`: §4.4.1 "EnsureCSPDoesNotBlockStringCompilation" and §4.5.1. An object that is no trusted script is returned as it
+/// is, which `eval` then does too.
+///
+/// In Chrome 159 the text of `Function` is judged as one, whatever its parts were.
 pub fn may_compile(s: &mut Step<'_, '_>) -> Next {
-    let text = s.at(A);
-    if s.at(B) == Value::int(Compiles::Wasm as i32) {
+    const GOT: usize = OWN;
+    const JUDGED: i32 = 1;
+    let given = s.frame[A];
+    let by = s.at(B);
+    if by == Value::int(Compiles::Wasm as i32) {
         let directive = blocks_wasm(s.interpreter, s.mem);
         let said = directive.map(|of| text::of_str(s.mem, &of));
         return Next::Return(said.unwrap_or(Value::UNDEFINED));
     }
-    let Some(directive) = blocks_eval(s.interpreter, s.mem, text) else {
-        return Next::Return(text);
+    let trusted = trusted_types::data(s.mem, given, trusted_types::Kind::Script);
+    let source = trusted.unwrap_or(given);
+    if source.as_object().is_some() {
+        return Next::Return(source);
+    }
+    if trusted.is_none() && requires_types(s.interpreter, s.mem) {
+        if s.stage() == 0 {
+            let sink = match by == Value::int(Compiles::Eval as i32) {
+                true => "eval",
+                false => "Function",
+            };
+            return trusted_types::ask(s, given, trusted_types::Kind::Script, sink, GOT, JUDGED);
+        }
+        let got = s.at(GOT);
+        let is_same = text::is_text(got) && {
+            let of = |v| text::whole(s.interpreter.store, s.mem, v);
+            of(got) == of(given)
+        };
+        if !is_same {
+            let why = "Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.";
+            return s.error(Intrinsic::EvalErrorPrototype, why);
+        }
+    }
+    let Some(directive) = blocks_eval(s.interpreter, s.mem, source) else {
+        return Next::Return(source);
     };
     let why = format!(
         "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed \

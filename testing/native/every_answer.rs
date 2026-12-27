@@ -386,8 +386,11 @@ impl Of {
 /// A request for this path of the test's own.
 fn own_request(request: Request, own: &str, path: &str) -> Vec<u8> {
     let mut ask = ask(0, request, [own, own], 0, true).swap_remove(0);
-    if let ToHost::Ask { address, .. } = &mut ask {
-        *address = short(&format!("{own}{path}"));
+    if let ToHost::Ask {
+        address, guards, ..
+    } = &mut ask
+    {
+        (*address, *guards) = (short(&format!("{own}{path}")), 0);
     }
     frame(&ask)
 }

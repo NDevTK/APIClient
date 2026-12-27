@@ -7,6 +7,7 @@ use crate::request::ImageFile;
 use crate::security_policy;
 use crate::select::Queries;
 use crate::style::Blocks;
+use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
@@ -145,6 +146,8 @@ struct Bound {
 /// What this crate keeps beside js's tables.
 pub struct Web {
     bound: Vec<Bound>,
+    /// What each of them gives an injection sink.
+    pub sinks: Vec<Takes>,
     /// The machines of `convert` and of `tree`.
     pub convert: Machine,
     pub insert: Machine,
@@ -282,6 +285,8 @@ pub struct Web {
     pub consumed: Machine,
     pub compiles_wasm: Machine,
     pub violation: Machine,
+    pub comply: Machine,
+    pub judged: Machine,
     pub streams_wasm: Machine,
     promised: Machine,
     /// Those of `clone` and `channel`.
@@ -476,6 +481,16 @@ impl Web {
     /// The interface whose member the function of this number is.
     pub fn home(&self, number: u16) -> Home {
         self.bound[usize::from(number)].home
+    }
+
+    /// How Trusted Types §3 "Algorithms" names the function of this number as a sink.
+    pub fn sink_name(&self, number: u16) -> String {
+        let bound = &self.bound[usize::from(number)];
+        let of = bound.home.interface().name;
+        match bound.side {
+            Side::New => format!("{of} constructor"),
+            Side::Get | Side::Set | Side::Call => format!("{of} {}", bound.name),
+        }
     }
 
     /// `context` of a function's member, for a message that is about no argument.
@@ -677,7 +692,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if matches!(bound.does, Does::Sets(_)) {
         // The value goes on as it is.
         let given = [call.argument(0)];
-        return does_with(call, bound, &given);
+        return does_judged(call, bound, &given);
     }
     let count = call.arguments.len() as u32;
     let Some(takes) = takes(call.interpreter, call.mem, number, call.arguments) else {
@@ -720,10 +735,23 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             }
         }
     }
-    does_with(call, bound, &converted)
+    does_with(call, number, &converted)
 }
 
-fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<Value, Stop> {
+/// Asks for what goes to an injection sink before the function does what it does.
+fn does_with(call: &mut Call<'_, '_>, number: u16, given: &[Value]) -> Result<Value, Stop> {
+    let web = web(call.interpreter.store);
+    let bound = &web.bound[usize::from(number)];
+    match web.sinks[usize::from(number)] {
+        Takes::None => does_judged(call, bound, given),
+        _ => {
+            let given = trusted_types::judge(call, given)?;
+            does_judged(call, bound, &given)
+        }
+    }
+}
+
+fn does_judged(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<Value, Stop> {
     let mut call = Call {
         interpreter: call.interpreter,
         mem: call.mem,
@@ -806,7 +834,7 @@ pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     for home in chain.into_iter().rev() {
         let getters = web.bound.iter();
         for bound in getters.filter(|of| of.home == home && of.side == Side::Get) {
-            let value = does_with(call, bound, &[])?;
+            let value = does_judged(call, bound, &[])?;
             let key = Key::of(
                 call.interpreter.store,
                 call.interpreter.store.name(bound.name),
@@ -847,8 +875,31 @@ pub fn perform(
     given: &[Value],
     new_target: Value,
 ) -> Next {
+    let mut call = call_of(s, callee, this, new_target);
+    came(does_with(&mut call, number, given))
+}
+
+/// The same behind `trusted_types::judged`.
+pub fn perform_judged(
+    s: &mut Step<'_, '_>,
+    number: u16,
+    callee: Ref<Object>,
+    this: Value,
+    given: &[Value],
+    new_target: Value,
+) -> Next {
     let bound = &web(s.interpreter.store).bound[usize::from(number)];
-    let mut call = Call {
+    let mut call = call_of(s, callee, this, new_target);
+    came(does_judged(&mut call, bound, given))
+}
+
+fn call_of<'a, 'i>(
+    s: &'a mut Step<'_, 'i>,
+    callee: Ref<Object>,
+    this: Value,
+    new_target: Value,
+) -> Call<'a, 'i> {
+    Call {
         interpreter: s.interpreter,
         mem: s.mem,
         this,
@@ -856,8 +907,11 @@ pub fn perform(
         new_target,
         callee,
         with: Value::HOLE,
-    };
-    match does_with(&mut call, bound, given) {
+    }
+}
+
+fn came(gives: Result<Value, Stop>) -> Next {
+    match gives {
         Ok(v) => Next::Return(v),
         Err(stop) => next(stop),
     }
@@ -893,7 +947,9 @@ pub fn tables() -> Tables {
     let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
     let report = machine(&mut tables, "report", 3, crate::target::report);
     let violation = machine(&mut tables, "violation", 1, security_policy::report);
-    let may_compile = machine(&mut tables, "may_compile", 0, security_policy::may_compile);
+    let comply = machine(&mut tables, "comply", 1, trusted_types::comply);
+    let judged = machine(&mut tables, "judged", 2, trusted_types::judged);
+    let may_compile = machine(&mut tables, "may_compile", 1, security_policy::may_compile);
     tables.may_compile = Some(may_compile);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
@@ -1212,6 +1268,7 @@ pub fn tables() -> Tables {
         }
     }
     tables.more = Box::new(Web {
+        sinks: bound.iter().map(sinks_of).collect(),
         bound,
         convert,
         insert,
@@ -1315,6 +1372,8 @@ pub fn tables() -> Tables {
         consumed,
         compiles_wasm,
         violation,
+        comply,
+        judged,
         streams_wasm,
         promised,
         clone,
@@ -1463,6 +1522,15 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
     }
     // An element of the interface is made whatever stands of it, so its constructor is there to ask what an element is.
     (home.is(Home::HTMLElement) || home.is(Home::SVGElement)).then(Vec::new)
+}
+
+fn sinks_of(bound: &Bound) -> Takes {
+    match bound.side {
+        Side::Get => Takes::None,
+        Side::Set | Side::Call | Side::New => {
+            trusted_types::takes(bound.home, bound.name, &bound.takes)
+        }
+    }
 }
 
 fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {

@@ -37,7 +37,7 @@ pub const HTML: &[Built] = &[
 ];
 
 /// The "get the text steps".
-fn read(s: &mut Step<'_, '_>) -> Next {
+pub fn read(s: &mut Step<'_, '_>) -> Next {
     let this = s.object(B);
     let page = window::document(s.interpreter, s.mem);
     if s.mem.get(this).owner() != page || !is_connected(s.mem, this) {
