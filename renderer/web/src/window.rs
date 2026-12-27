@@ -143,7 +143,8 @@ record! {
         pub order: f64,
         /// How often something was drawn on a canvas.
         pub drawn: u32,
-        gap3: u32,
+        /// How many dialogs were asked for: see `simple_dialog`.
+        pub dialogs: u32,
     }
 }
 

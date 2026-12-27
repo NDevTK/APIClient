@@ -16,6 +16,7 @@ use crate::pointer;
 use crate::refresh;
 use crate::root::{self, Around};
 use crate::security_policy;
+use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
 use crate::window::{self, Site};
@@ -280,6 +281,13 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
+    /// A script stands still for the person's answer to a dialog with this text, and of a prompt with what is written there at first.
+    Asks {
+        number: u32,
+        kind: simple_dialog::Kind,
+        said: String,
+        first: String,
+    },
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
     Stored {
         kind: Kind,

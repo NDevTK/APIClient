@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Brand, Browser, Delta, Did, Hints, How, Input, Key as OfKey, Keys,
-    LONGEST, Opens, Owner, Policy, Size, Target, Window, Within,
+    Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
+    Keys, LONGEST, Opens, Owner, Policy, Size, Target, Window, Within,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -40,6 +40,7 @@ use crate::font_service::FontService;
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::own_page::OwnPage;
+use crate::page_dialog::{self, PageDialog};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
@@ -103,6 +104,8 @@ struct Tab {
     loads: String,
     /// `document.title` of the page.
     title: String,
+    /// What the page asks the person.
+    dialog: Option<PageDialog>,
 }
 
 /// What the window shows, and what the person does in it.
@@ -507,6 +510,7 @@ impl Session {
         of.title.clear();
         of.page = Page::None;
         of.icon.leaves();
+        of.dialog = None;
         if let Some(page) = of.solved.take() {
             self.leaves_page(page, is_its);
         }
@@ -685,6 +689,14 @@ impl Session {
     /// Hands the window the pictures that are due. When the next one is.
     fn take_pictures(&mut self) -> Option<Instant> {
         for root in self.solving.lost() {
+            let is_its = |of: &PageDialog| (of.page, of.of) == root;
+            let tab = self.tab_of(root.0);
+            let of = tab.and_then(|tab| self.tabs.get_mut(tab));
+            // What asked is gone, and nobody waits for the answer.
+            let dialog = of.and_then(|of| of.dialog.take_if(|of| is_its(of)));
+            if dialog.is_some() {
+                self.is_changed();
+            }
             if let Some(view) = &self.view {
                 (view.link.lets_go)(root);
             }
@@ -750,6 +762,15 @@ impl Session {
                 return self.solving.passes((page, of), passed);
             }
             Did::Cursor { name } => return self.points(page, &name),
+            Did::Asks {
+                number,
+                kind,
+                said,
+                first,
+            } => {
+                let shown = (&kind, said.to_string(), &first[..]);
+                return self.asks((page, of), number, shown, &document);
+            }
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
@@ -814,6 +835,7 @@ impl Session {
             | Did::Tabs { .. }
             | Did::Passes { .. }
             | Did::Cursor { .. }
+            | Did::Asks { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
@@ -822,6 +844,76 @@ impl Session {
                     self.load(tab, entry, CacheMode::Default, by, None);
                 }
             }
+        }
+    }
+
+    /// A page has a script wait for the person's answer.
+    fn asks(
+        &mut self,
+        own: (solving::PageId, Document),
+        number: u32,
+        shown: (&Dialog, String, &str),
+        document: &DocumentRecord,
+    ) {
+        let (page, kind) = (own.0, shown.0.clone());
+        let tab = self.tab_of(page).filter(|_| self.view.is_some());
+        let Some(tab) = tab else {
+            // Nobody has it before them.
+            return self.solving.answers(page, number, None);
+        };
+        self.closes_dialog(tab);
+        let is_front = tab == self.tabs.active();
+        if !is_front && kind != Dialog::Alert {
+            return self.solving.answers(page, number, None);
+        }
+        let top = self.solving.top_of(page);
+        let top = self.solving.origin(top);
+        let title = page_dialog::title(&document.origin, &top.unwrap_or(document.origin.clone()));
+        let mut dialog = PageDialog::new(own, number, title, shown);
+        if !is_front {
+            // It is there once the person comes to the tab, and the page does not wait for that.
+            self.solving.answers(page, number, None);
+            dialog.is_answered = true;
+        }
+        self.tabs[tab].dialog = Some(dialog);
+        self.is_changed();
+    }
+
+    /// The dialog that a tab has stands there no more, and what waits for it hears that nobody said OK.
+    fn closes_dialog(&mut self, tab: TabId) {
+        let dialog = self.tabs[tab].dialog.take();
+        if let Some(of) = dialog.filter(|of| !of.is_answered) {
+            self.solving.answers(of.page, of.number, None);
+        }
+    }
+
+    /// The person answers the dialog before them.
+    fn answers_dialog(&mut self, is_ok: bool) {
+        let tab = self.tabs.active();
+        let dialog = self.tabs[tab].dialog.take();
+        if let Some(of) = dialog.filter(|of| !of.is_answered) {
+            let written = of.shown.field.map_or(String::new(), |field| field.text);
+            let answer = is_ok.then_some(&written[..]);
+            self.solving.answers(of.page, of.number, answer);
+        }
+    }
+
+    /// A key of the person's while a dialog stands before them.
+    fn dialog_key(&mut self, key: &Key) {
+        let tab = self.tabs.active();
+        let Some(dialog) = &mut self.tabs[tab].dialog else {
+            unreachable!("asked while there is one");
+        };
+        let is_meant = !key.repeat && dialog.is_meant(Instant::now());
+        match (&key.key[..], &mut dialog.shown.field) {
+            ("Escape", _) => self.answers_dialog(false),
+            ("Enter", _) | (" ", None) if is_meant => {
+                self.answers_dialog(true);
+            }
+            (_, Some(field)) => {
+                field.key(key);
+            }
+            _ => {}
         }
     }
 
@@ -1049,6 +1141,19 @@ impl Session {
     fn comes_to_front(&mut self, was: TabId) {
         let tab = self.tabs.active();
         self.is_changed();
+        if tab != was
+            && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
+        {
+            // An alert stays for when the person comes back, and its page goes on. The others are over.
+            match of.shown.is_alert {
+                true if !std::mem::replace(&mut of.is_answered, true) => {
+                    let (page, number) = (of.page, of.number);
+                    self.solving.answers(page, number, None);
+                }
+                true => {}
+                false => self.closes_dialog(was),
+            }
+        }
         let Some(view) = self.view.as_mut().filter(|_| tab != was) else {
             return;
         };
@@ -1519,6 +1624,11 @@ impl Session {
                     self.edit(&key);
                 }
             }
+            PersonAct::Key(key) if self.tabs[self.tabs.active()].dialog.is_some() => {
+                if key.pressed {
+                    self.dialog_key(&key);
+                }
+            }
             PersonAct::Key(key) if view.is_in_page || !view.is_panel_open => {
                 let page = self.tabs[self.tabs.active()].solved;
                 if let (Some(page), Some(key)) = (page, keyed(&key)) {
@@ -1537,6 +1647,12 @@ impl Session {
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
             PersonAct::On(Act::CloseTab(tab)) => self.closes(tab),
             PersonAct::On(Act::NewTab) => self.opens_empty(),
+            PersonAct::On(Act::Answers(is_ok)) => {
+                let dialog = self.tabs[self.tabs.active()].dialog.as_ref();
+                if dialog.is_some_and(|of| of.is_meant(Instant::now())) {
+                    self.answers_dialog(is_ok);
+                }
+            }
             PersonAct::On(act) => {
                 view.is_in_page = false;
                 view.panel.leave_field();
@@ -1591,7 +1707,7 @@ impl Session {
                 let view = self.view.as_mut().expect("the person acts in a window");
                 view.toggle_panel();
             }
-            Act::Tab(_) | Act::CloseTab(_) | Act::NewTab => {
+            Act::Tab(_) | Act::CloseTab(_) | Act::NewTab | Act::Answers(_) => {
                 unreachable!("they were taken before");
             }
         }
@@ -1626,6 +1742,10 @@ impl Session {
         };
         view.changed = false;
         let active = self.tabs.active();
+        let dialog = self.tabs[active].dialog.as_mut().map(|of| {
+            of.is_shown(Instant::now());
+            of.shown.clone()
+        });
         let of = &self.tabs[active];
         let page = match (&of.page, of.solved) {
             (Page::None, Some(page)) if self.solving.is_live(page) => Page::Runs,
@@ -1674,6 +1794,7 @@ impl Session {
             refused: of.refused.clone(),
             is_panel_open: view.is_panel_open,
             is_panel_gone,
+            dialog,
             findings,
             requests,
             is_early,

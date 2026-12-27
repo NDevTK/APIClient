@@ -1,11 +1,11 @@
-//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements and §8.9.1 Simple dialogs,
+//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements,
 //! User-Agent Client Hints §4, Device Memory, Network Information, Battery Status, Screen Orientation, Permissions, Storage §8, CSSOM View
 //! §11 VisualViewport, and Navigation Timing's PerformanceNavigation.
 //!
 //! What no part of this browser measures is what a machine at rest says: power at the wall, a fast connection, no permission given.
 //!
-//! Residual. Not covered: a dialog that a person answers, and a permission that a person gives. The next diff builds: the message for
-//! each, which the page waits for. Absence shows as: confirm() that is false whatever a page asks.
+//! Residual. Not covered: a permission that a person gives. The next diff builds: the message for it, as `simple_dialog` has one, and the question that
+//! the zone draws. Absence shows as: a page that asks where the person is and hears that it may not.
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
@@ -125,10 +125,6 @@ pub const WINDOW: &[Built] = &[
     does("visualViewport", |call| {
         platform::same(call, "visualViewport", Home::VisualViewport)
     }),
-    // §8.9.1: what they are where nobody is asked.
-    does("alert", |_| Ok(Value::UNDEFINED)),
-    does("confirm", |_| Ok(Value::FALSE)),
-    does("prompt", |_| Ok(Value::NULL)),
 ];
 
 pub const EXTERNAL: &[Built] = &[

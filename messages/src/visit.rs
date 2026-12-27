@@ -247,6 +247,8 @@ choice! {
         /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
         /// of turns and may cancel them. It may until this is said.
         Holds { window: Navigable, is_held: bool, } = 15,
+        /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
+        Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 16,
     }
 }
 
@@ -331,6 +333,17 @@ impl Field for Place {
     }
 }
 
+/// Bytes of a text that a dialog shows, and of what a person writes there.
+pub const DIALOG: usize = 8000;
+
+choice! {
+    pub enum Dialog {
+        Alert = 1,
+        Confirm = 2,
+        Prompt = 3,
+    }
+}
+
 choice! {
     /// What the page did on the path that is the visit.
     pub enum Did {
@@ -371,6 +384,9 @@ choice! {
         /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
         /// is for that document: it comes there first, or leaves where `leaves`.
         Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
+        /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
+        /// what is in the field of a prompt at first.
+        Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 19,
     }
 }
 

@@ -24,6 +24,9 @@ node testing/window_native.mjs --host out/apiclient-host
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
+`testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
+another tab, by closing its own, by a reload and by an address, each without an answer.
+
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
 

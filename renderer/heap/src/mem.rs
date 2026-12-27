@@ -406,6 +406,11 @@ impl Mem {
     /// A new record, every field and the `tail` elements of its row zero.
     #[inline(always)]
     pub fn make<T: Record + ?Sized>(&mut self, tail: usize) -> (Ref<T>, &mut T) {
+        debug_assert!(
+            self.heap.kinds[T::KIND as usize].is_some(),
+            "a record of kind {} is made in a heap that was not told of it: its crate's KINDS lacks it",
+            T::KIND
+        );
         let places = T::places(tail);
         if places > self.left {
             self.open(places);

@@ -1705,6 +1705,23 @@ impl Solving {
         })
     }
 
+    /// The person said OK to the dialog of this number, with what they wrote, or did not.
+    pub fn answers(&mut self, page: PageId, number: u32, answer: Option<&str>) {
+        let text = Str::new(answer.unwrap_or_default());
+        let input = Input::Answers {
+            number,
+            is_ok: answer.is_some(),
+            // Nobody writes so much by hand, and the field of a page's own text is no longer.
+            text: text.unwrap_or_else(|| Str::new("").expect("it is short")),
+        };
+        self.has(page, input);
+    }
+
+    /// The origin of the page's own document, by the zone's record.
+    pub fn origin(&self, page: PageId) -> Option<Origin> {
+        self.pages.get(&page).map(|of| of.document.origin.clone())
+    }
+
     /// A document of the page has this window have the focus.
     pub fn focuses(&mut self, page: PageId, window: Navigable, is_left: bool) {
         self.windows.focuses(page, window, is_left);

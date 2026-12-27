@@ -873,3 +873,65 @@ fn documents_beside_each_other_are_in_one_world() {
     assert_eq!(pages.interpreter.printed, expected);
     assert_eq!(loaded, [0, 7, 8]);
 }
+
+/// A script stands still for each until it is answered, and what the page does behind it comes then.
+#[test]
+fn a_dialog_is_answered_before_the_script_goes_on() {
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    (pages.notes, pages.has_person) = (true, true);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    let sources = [("location.href", ADDRESS)];
+    pages.open(&mut world, &plain(&sources));
+    let script = "<script>setTimeout(() => print('a task'), 0);
+        print(alert('one'), confirm(2), confirm(), prompt('three', 'x'), prompt(), prompt('', 'y'));</script>";
+    feed(&mut world, &store, script);
+    let answers = [
+        (true, ""),
+        (true, ""),
+        (false, ""),
+        (true, "z"),
+        (false, "w"),
+        (true, ""),
+    ];
+    let (mut asked, mut stood) = (Vec::new(), 0);
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        for of in pages.happened(&mut world) {
+            if let Happened::Asks {
+                number,
+                kind,
+                said,
+                first,
+            } = of.what
+            {
+                asked.push((number, format!("{kind:?} {said} {first}")));
+            }
+        }
+        if rest == Rest::Done {
+            break;
+        }
+        // It stands there for a while, and one that is over is answered by nobody.
+        stood += 1;
+        if let Some((number, _)) = asked.last()
+            && stood % 5 == 0
+        {
+            pages.answers_dialog(&mut world, number - 1, true, "late");
+            let (is_ok, text) = answers[asked.len() - 1];
+            pages.answers_dialog(&mut world, *number, is_ok, text);
+        }
+        goes_on(&store, &mut world, rest);
+    }
+    let asked: Vec<&str> = asked.iter().map(|(_, of)| &of[..]).collect();
+    let expected = [
+        "Alert one ",
+        "Confirm 2 ",
+        "Confirm  ",
+        "Prompt three x",
+        "Prompt  ",
+        "Prompt  y",
+    ];
+    assert_eq!(asked, expected);
+    let printed = std::mem::take(&mut pages.interpreter.printed);
+    assert_eq!(printed, ["undefined true false z null ", "a task"]);
+}

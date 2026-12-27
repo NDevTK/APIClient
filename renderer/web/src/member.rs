@@ -402,6 +402,8 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
+    /// Whether a person has the page before them, who answers its dialogs.
+    pub has_person: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1518,6 +1520,7 @@ pub fn tables(is_asked: bool) -> Tables {
             listens: Vec::new(),
             curves: HashMap::default(),
             notes: false,
+            has_person: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
