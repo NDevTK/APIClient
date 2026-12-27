@@ -61,6 +61,10 @@ onload = async () => {
     const decoder = new TextDecoder(label); print("decoder", decoder.encoding, ...given.map((bytes, i) => hex(decoder.decode(new Uint8Array(bytes), { stream: i < given.length - 1 })) || "-"));
     try { print(hex(new TextDecoder(label, { fatal: true }).decode(new Uint8Array(given.flat())))); } catch (error) { print(String(error)); }
   }
+  for (const [label, bytes, next] of [["utf-8", [0x41, 0xFF, 0x42], [0xEF, 0xBB, 0xBF, 0x43]], ["iso-2022-jp", [0x1B, 0x28, 0x4A, 0xFF], [0x7E]], ["shift_jis", [0x93, 0xFF], [0x41]]]) {
+    const decoder = new TextDecoder(label, { fatal: true });
+    try { decoder.decode(new Uint8Array(bytes), { stream: true }); } catch (error) { print("fatal", label, error.name, hex(decoder.decode(new Uint8Array(next), { stream: true }))); }
+  }
   for (const label of ["replacement", "hz-gb-2312", "", "utf-7"]) { try { new TextDecoder(label); print("made"); } catch (error) { print(String(error)); } }
 
   const word = q + z + "\u20ac'\"&\r\n%";
