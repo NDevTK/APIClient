@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<script>/*print*/
+// A Request's signal depends on the one that it was made with; Fetch §5.4.
+const none = new Request("a"); print(String(none.signal), none.signal === none.signal, none.signal.aborted, none.signal.reason, none.clone().signal === none.signal, new Request(none).signal === none.signal);
+const c = new AbortController(), log = []; const one = new Request("a", { signal: c.signal }), copy = one.clone(), next = new Request(one), free = new Request(one, { signal: null }), other = new Request(one, { signal: new AbortController().signal });
+print(one.signal === c.signal, copy.signal === one.signal, [one, copy, next, free, other].map(r => r.signal.aborted).join());
+[["one", one], ["copy", copy], ["next", next], ["free", free], ["other", other]].forEach(([name, r]) => { r.signal.onabort = e => log.push(name + (e.target === r.signal) + e.isTrusted); }); c.signal.onabort = () => { log.push("given " + [one, copy, next].map(r => r.signal.aborted).join()); Promise.resolve().then(() => log.push("a job")); };
+const asked = fetch(one).catch(why => log.push("rejected " + why)), too = fetch("echo", { signal: c.signal }).catch(why => log.push("rejected too " + why));
+c.abort("why"); print(log.join("; ")); print([one, copy, next, free, other].map(r => r.signal.aborted + " " + r.signal.reason).join("; "));
+const late = new Request("a", { signal: c.signal }); print(late.signal.aborted, late.signal.reason, new Request("a", { signal: AbortSignal.abort() }).signal.reason.name);
+Promise.all([asked, too]).then(async () => { print(log.slice(4).join("; ")); const d = new AbortController(), r = new Request("echo", { signal: d.signal }), answer = await fetch(r); d.abort(); print(answer.status, r.signal.aborted); await fetch(r).catch(e => print(e.name, e.message)); });
+try { new Request("a", { signal: 1 }); } catch (e) { print(e.name, e.message); } print(Object.getOwnPropertyDescriptor(Request.prototype, "signal").set, "signal" in Request.prototype);
+</script>

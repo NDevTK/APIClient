@@ -694,6 +694,21 @@ fn style_sheets_hold_and_block_as_in_chrome() {
 }
 
 #[test]
+fn a_data_transfer_that_a_script_makes_is_what_chrome_makes() {
+    check("transfer");
+}
+
+#[test]
+fn touches_and_sensors_have_the_events_that_chrome_gives_them() {
+    check("sensors");
+}
+
+#[test]
+fn a_request_has_the_signal_that_chrome_gives_it() {
+    check("signals");
+}
+
+#[test]
 fn what_a_page_fetches_is_what_chrome_gives_it() {
     check("fetch");
 }

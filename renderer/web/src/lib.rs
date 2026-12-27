@@ -29,6 +29,7 @@ pub mod cookie_store;
 pub mod crypto;
 pub mod css;
 pub mod custom_elements;
+pub mod data_transfer;
 pub mod details;
 pub mod devices;
 mod dialog;
@@ -104,6 +105,7 @@ pub mod script;
 pub mod search_params;
 pub mod select;
 pub mod selection;
+mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
@@ -123,6 +125,7 @@ pub mod tasks;
 pub mod timeline;
 mod toggling;
 pub mod tokens;
+mod touch;
 pub mod traversal;
 pub mod tree;
 mod typing;
@@ -153,6 +156,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<data_transfer::Transfer>(),
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
@@ -236,7 +240,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::CloseWatcher, &[close_watcher::CLOSE_WATCHER]),
     (Home::Comment, &[character_data::COMMENT]),
-        (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::DataTransfer, &[data_transfer::TRANSFER]),
+    (Home::DataTransferItem, &[data_transfer::ITEM]),
+    (Home::DataTransferItemList, &[data_transfer::LIST]),
+    (Home::DeviceMotionEvent, &[event::NEW_ONE, sensors::MOTION]),
+    (Home::DeviceMotionEventAcceleration, &[sensors::ACCELERATION]),
+    (Home::DeviceMotionEventRotationRate, &[sensors::ROTATION]),
+    (Home::DeviceOrientationEvent, &[event::NEW_ONE, sensors::ORIENTATION]),
     (Home::CookieChangeEvent, &[event::NEW_ONE]),
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
@@ -532,12 +543,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TaskController, &[scheduler::CONTROLLER]),
     (Home::TaskPriorityChangeEvent, &[event::NEW_ONE]),
     (Home::TaskSignal, &[scheduler::SIGNAL]),
+    (Home::TextEvent, &[event::TEXT]),
     (Home::TextMetrics, &[canvas::METRICS]),
     (Home::Text, &[character_data::TEXT, shadow::SLOTTABLE]),
     (Home::TextDecoder, &[encoding::DECODER]),
     (Home::TextDecoderStream, &[streams::DECODER]),
     (Home::TextEncoder, &[encoding::ENCODER]),
     (Home::TextEncoderStream, &[streams::ENCODER]),
+    (Home::Touch, &[touch::TOUCH]),
+    (Home::TouchEvent, &[event::NEW_ONE, touch::EVENT]),
+    (Home::TouchList, &[touch::LIST]),
     (Home::TransformStream, &[streams::TRANSFORM]),
     (Home::TransformStreamDefaultController, &[streams::TRANSFORM_CONTROLLER]),
     (Home::TreeWalker, &[traversal::WALKER]),
