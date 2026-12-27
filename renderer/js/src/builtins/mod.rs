@@ -532,7 +532,8 @@ impl Call<'_, '_> {
 
     pub fn truthy(&mut self, v: Value) -> Result<bool, Stop> {
         let v = self.known(v)?;
-        Ok(operate::truthy(self.interpreter.store, self.mem, v))
+        let is = operate::truthy(self.interpreter.store, self.mem, v);
+        Ok(is.expect("a value that is known"))
     }
 
     /// `this` as an object of the class: ECMAScript §10.1.15 RequireInternalSlot ( O, internalSlot ).

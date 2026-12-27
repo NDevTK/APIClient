@@ -1,0 +1,105 @@
+# Google Chrome for Testing 159.0.8154.112
+container-type:inline-size;width:150px;height:50px (width > 100px) true; (width: 150px) true; (min-width: 150px) true; (max-width:149.9px) false; (100px < width <= 150px) true; (inline-size>=150px) true; (height > 10px) false; (block-size: 50px) false
+container-type:inline-size;width:150px;height:50px (orientation: landscape) false; (aspect-ratio: 3/1) false; (aspect-ratio > 1) false; (width) true; not (width < 100px) true; (width > 100px) and (height > 10px) false; (width > 100px) or (height > 10px) false; (width > 10em) true
+container-type:inline-size;width:150px;height:50px (width > 1px) or (foo: bar) false; (width > 1px) or foo() false; not (foo) false; ((width > 1px) and (width < 200px)) true; (width > 1000px), (width > 1px) true; (foo), (width > 1px) true; (width > calc(10px * 3)) true; (width > 50%) false
+container-type:size;width:150px;height:50px (width > 100px) true; (width: 150px) true; (min-width: 150px) true; (max-width:149.9px) false; (100px < width <= 150px) true; (inline-size>=150px) true; (height > 10px) true; (block-size: 50px) true
+container-type:size;width:150px;height:50px (orientation: landscape) true; (aspect-ratio: 3/1) true; (aspect-ratio > 1) true; (width) true; not (width < 100px) true; (width > 100px) and (height > 10px) true; (width > 100px) or (height > 10px) true; (width > 10em) true
+container-type:size;width:150px;height:50px (width > 1px) or (foo: bar) false; (width > 1px) or foo() false; not (foo) false; ((width > 1px) and (width < 200px)) true; (width > 1000px), (width > 1px) true; (foo), (width > 1px) true; (width > calc(10px * 3)) true; (width > 50%) false
+width:150px;height:50px (width > 100px) false; (width: 150px) false; (min-width: 150px) false; (max-width:149.9px) false; (100px < width <= 150px) false; (inline-size>=150px) false; (height > 10px) false; (block-size: 50px) false
+width:150px;height:50px (orientation: landscape) false; (aspect-ratio: 3/1) false; (aspect-ratio > 1) false; (width) false; not (width < 100px) false; (width > 100px) and (height > 10px) false; (width > 100px) or (height > 10px) false; (width > 10em) false
+width:150px;height:50px (width > 1px) or (foo: bar) false; (width > 1px) or foo() false; not (foo) false; ((width > 1px) and (width < 200px)) false; (width > 1000px), (width > 1px) false; (foo), (width > 1px) false; (width > calc(10px * 3)) false; (width > 50%) false
+container-type:inline-size;width:150px;height:50px;border:5px solid;padding:10px;box-sizing:border-box (width: 120px) true; (width: 150px) false; (width: 130px) false
+container-type:inline-size;width:150px;height:50px;font-size:20px (width > 10em) false; (width > 7em) true; (width > 9rem) true; (width > 100vw) false; (width > 1vw) true
+container-type:inline-size;width:150px;height:50px;container-name:a b a (width > 1px) true; b (width > 1px) true; c (width > 1px) false; A (width > 1px) false; a true; c false; a, c true; not (width < 1px) true
+container-type:inline-size;display:inline;width:150px (width > 1px) false; (width = 150px) false; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:inline-block;width:150px (width > 1px) true; (width = 150px) true; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:table;width:150px (width > 1px) false; (width = 150px) false; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:table-cell;width:150px (width > 1px) false; (width = 150px) false; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:flex;width:150px (width > 1px) true; (width = 150px) true; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:grid;width:150px (width > 1px) true; (width = 150px) true; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:contents;width:150px (width > 1px) false; (width = 150px) false; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:none;width:150px (width > 1px) false; (width = 150px) false; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:flow-root;width:150px (width > 1px) true; (width = 150px) true; (width = 200px) false; (width < 1px) false
+container-type:inline-size;display:list-item;width:150px (width > 1px) true; (width = 150px) true; (width = 200px) false; (width < 1px) false
+ | <div style="container:a/size;width:120px;height:40px"><div style="container-type:inline-size;width:60px"><p>x</p></div></div> | p{width:5px}@container (width > 100px){p{width:10px}}@container (width < 100px){p{width:20px}}@container (height > 1px){p{height:30px}}@container a (width > 100px){p{margin-left:7px}} => 40 | div 0,0,120,40; div 0,0,60,30; p 7,0,20,30
+ | <div style="container:a/size;width:120px;height:40px"><div style="container:a/inline-size;width:60px"><p>x</p></div></div> | @container a (width > 100px){p{width:10px}}@container a (height > 1px){p{height:30px}}@container a (width < 100px) and (height > 1px){p{margin-left:7px}} => 40 | div 0,0,120,40; div 0,0,60,30; p 0,0,60,30
+ | <div style="container:a/size;width:120px;height:40px"><div style="container-type:inline-size;width:60px"><p>x</p></div></div> | @container (width < 100px){@container a (height > 10px){p{width:10px}@media (width > 1px){p{height:3px}}}}@container (width < 100px){@container a (height > 100px){p{width:11px}}} => 40 | div 0,0,120,40; div 0,0,60,3; p 0,0,10,3
+ | <div class=c style=width:80px><p>x</p></div><p>x</p> | @container (width > 1px){p{width:10px}div{width:9px}} => 20 | div 0,0,80,10; p 0,0,10,10; p 0,10,200,10
+ | <div class=c><p class=c style="display:inline-block;width:50px"><i>x</i></p></div> | i{display:inline-block;width:20cqw}@container (width = 200px){i{height:20px}}@container (width = 50px){i{height:30px}} => 30 | div 0,0,200,30; p 0,0,50,30; i 0,0,10,30
+ | <div class=c><p class=c style="display:table;width:50px"><i>x</i></p></div> | i{display:inline-block;width:20cqw}@container (width = 200px){i{height:20px}}@container (width = 50px){i{height:30px}} => 10 | div 0,0,200,10; p 0,0,50,10; i 0,0,40,10
+ | <div class=c><p class=c style="display:inline;width:50px"><i>x</i></p></div> | i{display:inline-block;width:20cqw}@container (width = 200px){i{height:20px}}@container (width = 50px){i{height:30px}} => 10 | div 0,0,200,10; p 0,0,40,10; i 0,0,40,10
+ | <div class=c><p class=c style="display:contents;width:50px"><i>x</i></p></div> | i{display:inline-block;width:20cqw}@container (width = 200px){i{height:20px}}@container (width = 50px){i{height:30px}} => 10 | div 0,0,200,10; p 0,0,0,0; i 0,0,40,10
+ | <div class=c><p class=c style="display:none;width:50px"><i>x</i></p></div> | i{display:inline-block;width:20cqw}@container (width = 200px){i{height:20px}}@container (width = 50px){i{height:30px}} => 0 | div 0,0,200,0; p 0,0,0,0; i 0,0,0,0
+display:flex | <div class=c style=flex:1><p>xx</p></div><div class=c style=flex:2><p>xx</p><p>xx</p></div> | @container (width > 120px){p{height:20px}}@container (width < 70px){p{height:30px;width:50%}} => 40 | div 0,0,66.672,40; p 0,0,33.328,30; div 66.672,0,133.328,40; p 66.672,0,133.328,20; p 66.672,20,133.328,20
+display:grid;grid-template-columns:1fr 2fr | <div class=c style=flex:1><p>xx</p></div><div class=c style=flex:2><p>xx</p><p>xx</p></div> | @container (width > 120px){p{height:20px}}@container (width < 70px){p{height:30px;width:50%}} => 40 | div 0,0,66.656,40; p 0,0,33.328,30; div 66.656,0,133.344,40; p 66.656,0,133.344,20; p 66.656,20,133.344,20
+display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr)) | <div class=c style=flex:1><p>xx</p></div><div class=c style=flex:2><p>xx</p><p>xx</p></div> | @container (width > 120px){p{height:20px}}@container (width < 70px){p{height:30px;width:50%}} => 20 | div 0,0,100,20; p 0,0,100,10; div 100,0,100,20; p 100,0,100,10; p 100,10,100,10
+ | <div class=c style=flex:1><p>xx</p></div><div class=c style=flex:2><p>xx</p><p>xx</p></div> | @container (width > 120px){p{height:20px}}@container (width < 70px){p{height:30px;width:50%}} => 60 | div 0,0,200,20; p 0,0,200,20; div 0,20,200,40; p 0,20,200,20; p 0,40,200,20
+display:flex | <div class=c><p>xx</p></div><div>x</div> | @container (width < 1px){p{height:20px}} => 20 | div 0,0,0,20; p 0,0,0,20; div 0,0,10,20
+ | <div class=c style=float:left><p>xx</p></div> | @container (width < 1px){p{height:20px}} => 0 | div 0,0,0,20; p 0,0,0,20
+ | <div class=c style=position:absolute;left:10px;right:20px><p>xx</p></div> | @container (width = 170px){p{height:20px}} => 0 | div 10,0,170,20; p 10,0,170,20
+ | <div class=s><p>xx</p></div> | @container (height < 1px){p{height:20px}} => 0 | div 0,0,200,0; p 0,0,200,20
+ | <div class=s style=min-height:30px><p>xx</p></div> | @container (height = 30px){p{height:20px}} => 30 | div 0,0,200,30; p 0,0,200,10
+ | <div class=s style='min-height:30px;height:10px'><p>x</p></div><div class=s style=contain-intrinsic-height:25px><p>x</p></div> | p{height:50cqh}@container (height = 0px){p{width:9px}} => 55 | div 0,0,200,30; p 0,0,200,15; div 0,30,200,25; p 0,30,9,0
+height:90px | <div class=s style=height:50%><p>xx</p></div> | @container (height = 45px){p{height:20px}} => 90 | div 0,0,200,45; p 0,0,200,20
+display:flex;height:70px | <div class=s style=width:50px><p>xx</p></div> | @container (height = 70px){p{height:20px}} => 70 | div 0,0,50,70; p 0,0,50,20
+display:flex;height:70px;flex-direction:column | <div class=s style=flex:1><p>xx</p></div><div class=s style=flex:2><p>x</p></div> | @container (height > 40px){p{height:20px}} => 70 | div 0,0,200,23.328; p 0,0,200,10; div 0,23.328,200,46.672; p 0,23.328,200,20
+ | <div class=s style=aspect-ratio:2><p>xx</p></div> | @container (height = 100px){p{height:20px}} => 100 | div 0,0,200,100; p 0,0,200,20
+ | <div class=s style=display:table><p>xx</p></div> | @container (width > 1px){p{height:20px}} => 10 | div 0,0,20,10; p 0,0,20,10
+ | <div class=s style=display:table-cell><p>xx</p></div> | @container (width > 1px){p{height:20px}} => 10 | div 0,0,20,10; p 0,0,20,10
+ | <div class=s style=display:inline><p>xx</p></div> | @container (width > 1px){p{height:20px}} => 10 | div 0,0,200,10; p 0,0,200,10
+ | <div style=display:table-cell><div class=s style=width:20px><p style=height:7px></p><p>x</p><p>x</p></div></div> |  => 0 | div 0,0,20,0; div 0,0,20,0; p 0,0,20,7; p 0,7,20,10; p 0,17,20,10
+display:flex;align-items:baseline | <p>x</p><div class=c style=width:20px><p style=height:7px></p><p>x</p></div><div class=s style=width:20px><p style=height:9px></p><p>x</p></div> |  => 19 | p 0,9,10,10; div 10,2,20,17; p 10,2,20,7; p 10,9,20,10; div 30,0,20,0; p 30,0,20,9; p 30,9,20,10
+ | <div class=c><p class=c style=width:50%><i style=display:block>x</i></p><p class=c><i style=display:block>x</i></p></div> | @container (width = 200px){p{padding:0 5px}}@container (width = 100px){i{height:20px}}@container (width = 190px){i{height:30px}} => 50 | div 0,0,200,50; p 0,0,110,20; i 5,0,100,20; p 0,20,200,30; i 5,20,190,30
+ | <div class=c><p><i style=display:block>x</i></p></div> | @container (width > 100px){p{container-type:inline-size;width:44px}}@container (width = 44px){i{height:20px}} => 20 | div 0,0,200,20; p 0,0,44,20; i 0,0,44,20
+ | <div class=c><div><p>xx</p></div></div> | @container (width > 100px){div{display:flex}p{display:none}div::after{content:'xx';width:40px}} => 20 | div 0,0,200,20; div 0,0,200,10; p 0,0,0,0
+ | <div class=c><p style=margin:10px>xx</p></div> |  => 30 | div 0,0,200,30; p 10,10,180,10
+ | <div class=c><p style=float:left;height:30px>xx</p></div> |  => 30 | div 0,0,200,30; p 0,0,20,30
+ | <div style=height:20px></div><div class=c><p style=position:absolute;top:0;left:3px>xx</p></div> |  => 20 | div 0,0,200,20; div 0,20,200,0; p 3,0,20,10
+ | <p style=float:left;width:50px;height:30px></p><div class=c><p>x</p></div> | @container (width = 150px){p{height:9px}} => 9 | p 0,0,50,30; div 50,0,150,9; p 50,0,150,9
+p.#@0 p.#two@1 p.#@0 div.s#@2 p.#@1
+xx 1
+30 20 3 30
+ | <div style="container-type:inline-size;width:80px;height:40px"><p>x</p></div> | p{width:50cqw;height:10cqh;margin-left:10cqi;padding:0 10cqmin;border:0 solid;border-width:0 2cqmax 0 1cqb} => 40 | div 0,0,80,40; p 8,0,77,72
+ | <div style="container-type:size;width:80px;height:40px"><p>x</p></div> | p{width:50cqw;height:10cqh;margin-left:10cqi;padding:0 10cqmin;border:0 solid;border-width:0 2cqmax 0 1cqb} => 40 | div 0,0,80,40; p 8,0,50,4
+ | <div style="container-type:normal;width:80px;height:40px"><p>x</p></div> | p{width:50cqw;height:10cqh;margin-left:10cqi;padding:0 10cqmin;border:0 solid;border-width:0 2cqmax 0 1cqb} => 40 | div 0,0,80,40; p 128,0,816,72
+container-type:size;height:50px | <div class=c style=width:20cqw><p>x</p></div> | div{height:10cqw}p{width:50cqi;height:50cqb}p::before{content:'';display:block;width:50cqw} => 50 | div 0,0,40,20; p 0,0,20,25
+ | <div class=c><p class=c style=width:40px><i style=display:inline-block>x</i></p></div> | p{font-size:5cqw}i::before{content:'';display:inline-block;width:50cqw}i{width:1em} => 20 | div 0,0,200,20; p 0,0,40,20; i 0,0,10,20
+ | <div class=c><p>x</p></div> | @container (width > 50cqw){p{height:5px}}@container (width > calc(5cqw + 1em)){p{width:5px}} => 10 | div 0,0,200,10; p 0,0,5,10
+ | <div class=c style=width:90px><p class=c style=width:30px>x</p></div> | @container (width = 30px){p::before{content:'';display:block;height:7px}}@container (width = 90px){p::after{content:'';display:block;height:11px}} => 17 | div 0,0,90,17; p 0,0,30,17
+wide 5px rgb(0, 0, 0) 5 200 5 0
+narrow 9px rgb(255, 0, 0) 9 60 9 1
+named 9px rgb(255, 0, 0) 9 4 9 1
+alike 9px rgb(255, 0, 0) 9 4 9 1
+one more 9px rgb(255, 0, 0) 9 4 18 1
+18
+by what is around 9px rgb(255, 0, 0) 9 4 18 1
+a text 9px rgb(255, 0, 0) 9 4 18 1
+none 5px rgb(0, 0, 0) 5 50 10 0
+size 9px rgb(255, 0, 0) 9 4 0 1
+gone 5px rgb(0, 0, 0) 0 0 0 0
+back 9px rgb(255, 0, 0) 9 4 0 0
+
+100px 20px 40px
+50px 10px 20px
+true
+20 7 33
+(width>100px) => CSSContainerRule | (width > 100px) |  | (width > 100px) | @container (width > 100px) { p { width: 1px; } }
+a => CSSContainerRule | a | a |  | @container a { p { width: 1px; } }
+a (WIDTH > 1PX) => CSSContainerRule | a (width > 1px) | a | (width > 1px) | @container a (width > 1px) { p { width: 1px; } }
+a   not (height<1px) => CSSContainerRule | a not (height < 1px) | a | not (height < 1px) | @container a not (height < 1px) { p { width: 1px; } }
+(min-width:10em) and (orientation:portrait) => CSSContainerRule | (min-width: 10em) and (orientation: portrait) |  | (min-width: 10em) and (orientation: portrait) | @container (min-width: 10em) and (orientation: portrait) { p { width: 1px; } }
+(foo) => CSSContainerRule | (foo) |  | (foo) | @container (foo) { p { width: 1px; } }
+a, (width>1px) => CSSContainerRule | a, (width > 1px) |  |  | @container a, (width > 1px) { p { width: 1px; } }
+none (width>1px) => none
+and => none
+(width) => CSSContainerRule | (width) |  | (width) | @container (width) { p { width: 1px; } }
+ => none
+style(--a:b) => CSSContainerRule | style(--a: b) |  | style(--a: b) | @container style(--a: b) { p { width: 1px; } }
+a style( --a : b ) and (width > 1px) => CSSContainerRule | a style(--a: b) and (width > 1px) | a | style(--a: b) and (width > 1px) | @container a style(--a: b) and (width > 1px) { p { width: 1px; } }
+scroll-state(stuck: top) => CSSContainerRule | scroll-state(stuck: top) |  | scroll-state(stuck: top) | @container scroll-state(stuck: top) { p { width: 1px; } }
+(1px<width<2px) => CSSContainerRule | (1px < width < 2px) |  | (1px < width < 2px) | @container (1px < width < 2px) { p { width: 1px; } }
+a b (width > 1px) => none
+(width > 1px) (width > 2px) => none
+a, b, => none
+CSSMediaRule screen and (width > 1px)
+CSSSupportsRule (color:red) or (a:b)

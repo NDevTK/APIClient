@@ -273,7 +273,7 @@ pub const ANIMATION: &[Built] = &[
         let state = Value::name(call.interpreter.store.name("persisted").0);
         let this = call.this;
         set(call.mem, this, of::REPLACE, state);
-        relist(call.interpreter, call.mem, this);
+        relist(call.interpreter, call.mem, this, false);
         Ok(Value::UNDEFINED)
     }),
     does("commitStyles", commit),

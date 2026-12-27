@@ -634,6 +634,16 @@ fn the_frames_of_a_frameset_load_as_in_chrome() {
 }
 
 #[test]
+fn web_audio_has_and_refuses_what_it_does_in_chrome() {
+    check("sounds");
+}
+
+#[test]
+fn an_audio_graph_renders_what_it_does_in_chrome() {
+    check("audio");
+}
+
+#[test]
 fn dialogs_open_and_close_as_in_chrome() {
     check("dialogs");
 }
@@ -859,6 +869,11 @@ fn grids_are_laid_out_as_in_chrome() {
 #[test]
 fn tables_are_laid_out_as_in_chrome() {
     check("table_layout");
+}
+
+#[test]
+fn containers_are_asked_for_their_size_as_in_chrome() {
+    check("containers");
 }
 
 #[test]

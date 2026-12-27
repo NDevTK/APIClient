@@ -28,6 +28,7 @@ fn values_come_to_those_of_chrome() {
         around,
         root,
         attribute: &|_| None,
+        containers: &|| [None; 2],
         place: &|| (1, 1),
         kind: Kind::Plain,
     };

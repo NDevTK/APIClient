@@ -152,8 +152,9 @@ struct Worker {
     /// How many slices of work it was given, and how many inputs of the person.
     slices: u64,
     inputs: u32,
-    /// How many bytes of memory it had as it rested last.
+    /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
+    at: u32,
     /// How many requests of it have no answer, and questions about fonts.
     open: usize,
     crashed: Option<String>,
@@ -314,6 +315,7 @@ impl Worker {
             frames: HashMap::new(),
             slices: 1,
             holds: 0,
+            at: 0,
             inputs: 0,
             open: 0,
             crashed: None,
@@ -389,19 +391,24 @@ impl Worker {
         None
     }
 
-    /// An answer came that it may have rested for.
+    /// An answer came that it may have rested for, and which may come before the moment that it rests until.
     fn goes_on(&mut self) {
-        if self.state == State::Rests(Waits::Answers) {
+        if let State::Rests(Waits::Answers | Waits::Time { .. }) = self.state {
             self.state = State::Rests(Waits::Paths);
         }
     }
 
-    /// When it would go on with more work, in milliseconds since its page began.
-    fn due(&self) -> Option<u32> {
+    /// The moment that it rests until, in milliseconds since its page began.
+    fn moment(&self) -> Option<u32> {
         match self.state {
             State::Rests(Waits::Time { at }) => Some(at),
-            _ => self.has_more().then_some(0),
+            _ => None,
         }
+    }
+
+    /// When it would go on with more work.
+    fn due(&self) -> Option<u32> {
+        self.moment().or_else(|| self.has_more().then_some(0))
     }
 
     /// Whether it rests and would go on with more work.
@@ -690,17 +697,24 @@ impl Solving {
         }
     }
 
-    /// When the next of them has something to do.
+    /// When the next visit has something to do, or the next solver that waits for a moment.
     pub fn next_run(&self) -> Option<Instant> {
-        let all = self.pages.values();
-        all.filter_map(|page| Some(page.moment(page.due()?))).min()
+        let all = self.pages.values().flat_map(|page| {
+            let solver = page.solver.as_ref().and_then(Worker::moment);
+            [page.due(), solver].map(|at| Some(page.moment(at?)))
+        });
+        all.flatten().min()
     }
 
-    /// The pages whose solvers would go on with more work, each with the slices it had.
-    pub fn ready(&self) -> impl Iterator<Item = (PageId, u64)> {
-        self.solvers()
-            .filter(|(_, solver)| solver.has_more())
-            .map(|(id, solver)| (id, solver.slices))
+    /// The pages whose solvers would go on with more work now, each with the slices it had.
+    pub fn ready(&self, now: Instant) -> impl Iterator<Item = (PageId, u64)> {
+        let is_due = move |page: &Visited, solver: &Worker| {
+            solver.has_more() && solver.moment().is_none_or(|at| at <= page.at(now))
+        };
+        self.pages.iter().filter_map(move |(id, page)| {
+            let solver = page.solver.as_ref()?;
+            is_due(page, solver).then_some((*id, solver.slices))
+        })
     }
 
     /// How many bytes each solver may have where the machine has `room` left for them and so many more are to come.
@@ -719,9 +733,10 @@ impl Solving {
     /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
     pub fn solve(&mut self, page: PageId, room: u64) {
         let memory = self.memory(room, 0);
-        let page = self.pages.get_mut(&page);
-        let solver = page.and_then(|page| page.solver.as_mut());
-        solver.expect("a page that is ready").runs(u32::MAX, memory);
+        let page = self.pages.get_mut(&page).expect("a page that is ready");
+        let at = page.at(Instant::now());
+        let solver = page.solver.as_mut();
+        solver.expect("a page that is ready").runs(at, memory);
     }
 
     fn solvers(&self) -> impl Iterator<Item = (PageId, &Worker)> {
@@ -802,9 +817,18 @@ impl Solving {
         solvers.filter(|(_, of)| of.state == State::Runs).count()
     }
 
-    /// Ends every renderer.
+    /// Ends every renderer, and says how far each solver came: in the solver's units, what it was given but for the slice it is at.
     pub fn end_all(&mut self) {
         for page in self.pages.values_mut() {
+            if let Some(solver) = page.solver.as_ref().filter(|of| of.state != State::Ends) {
+                let given = solver.slices - u64::from(solver.state == State::Runs);
+                let open: Vec<&str> = page.replay.open().take(8).collect();
+                eprintln!(
+                    "[host] @SOLVERWORK {}",
+                    json_object!("url": &page.document.url, "units": given * u64::from(SLICE), "memory": solver.holds,
+                        "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
+                );
+            }
             let workers = page.visit.iter_mut().chain(&mut page.solver);
             workers.for_each(Worker::end);
         }
@@ -867,7 +891,7 @@ impl Visited {
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 let has_all = inputs == worker.inputs;
-                worker.holds = memory;
+                (worker.holds, worker.at) = (memory, at);
                 worker.state = State::Rests(if has_all { waits } else { Waits::Paths });
                 if is_visits {
                     self.replay.passes(at);

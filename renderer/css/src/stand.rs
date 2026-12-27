@@ -3,6 +3,7 @@
 //! what it was, and which had none: docs/renderer-design.md §13 "Animations". Like the park it is of one session.
 
 use crate::cascade::{Origin, is_logical};
+use crate::containers::Size;
 use crate::matching::Matching;
 use crate::properties::LONGHANDS;
 use crate::recalc::{Past, children};
@@ -14,6 +15,7 @@ use renderer_base::{Text, Work};
 use renderer_content::store::Store;
 use renderer_dom::{Node, node, shadow};
 use renderer_heap::{Mem, Ref};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,6 +38,8 @@ pub struct Stands {
     pub all: Vec<(Ref<Node>, Stand)>,
     /// Nodes with a change whose reach goes by what the path has no answer to yet.
     pub pending: Vec<Ref<Node>>,
+    /// The sizes of the containers, which the styles of what is in them went by.
+    pub sizes: Vec<(Ref<Node>, Size)>,
 }
 
 impl Stands {
@@ -46,7 +50,8 @@ impl Stands {
             _ => 0,
         };
         let texts: usize = self.all.iter().map(text).sum();
-        texts + size_of_val(&self.all[..]) + size_of_val(&self.pending[..])
+        let sizes = size_of_val(&self.sizes[..]);
+        texts + sizes + size_of_val(&self.all[..]) + size_of_val(&self.pending[..])
     }
 }
 
@@ -114,7 +119,15 @@ impl Resolver {
             element,
             around: around.map(|entry| &entry.passed),
             root: root.as_ref(),
-            found: &entry.rules,
+            found: &self.holding(
+                maker,
+                rules,
+                of,
+                (element, false),
+                &entry.rules,
+                &Cell::new(false),
+            ),
+            containers: &|| self.sizes(of, element, false),
         };
         let over = [(maker.over_all(of.store, text), Origin::Transition)];
         Some(maker.made_over(&subject, &over, false).0)
@@ -131,6 +144,7 @@ impl Resolver {
         let mut stands = Stands {
             all: Vec::new(),
             pending: self.round.changes().to_vec(),
+            sizes: Vec::new(),
         };
         self.round.keeps_all = true;
         let work = &mut Work::new(u32::MAX);
@@ -139,6 +153,7 @@ impl Resolver {
         let moved = std::mem::take(&mut self.round.moved);
         let mut open = within(of.mem, document);
         while let Some(r) = open.pop() {
+            stands.sizes.extend(self.size(r).map(|size| (r, size)));
             let before = match there.get(r) {
                 Some(_) => moved.get(&r).cloned(),
                 None => match self.round.past.as_ref().and_then(|past| past.of(r)) {
@@ -182,6 +197,9 @@ impl Resolver {
         document: Ref<Node>,
         stands: &Stands,
     ) {
+        for (r, size) in &stands.sizes {
+            self.sizes.entry(*r, || *size);
+        }
         let all: HashMap<Ref<Node>, &Stand> = stands.all.iter().map(|(r, s)| (*r, s)).collect();
         let mut open = within(of.mem, document);
         while let Some(r) = open.pop() {

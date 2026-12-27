@@ -14,7 +14,7 @@ use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::{Tree, raised};
+use renderer_dom::raised;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -187,7 +187,7 @@ impl Unit {
     }
 
     pub fn inline(self, laid: Laid<'_>) -> &Inline {
-        match &laid.contents.get(self.of).content {
+        match laid.content(self.of, self.fragment(laid)) {
             Content::Lines(inline) => inline,
             _ => unreachable!("a box with lines has a text"),
         }
@@ -292,7 +292,7 @@ impl Walk {
                     within: placed.within,
                 }
             };
-        match (&laid.contents.get(unit.of).content, &fragment.parts) {
+        match (laid.content(unit.of, fragment), &fragment.parts) {
             (
                 content @ (Content::Blocks(_) | Content::Table(_) | Content::Part(_)),
                 Parts::Blocks(parts),
@@ -560,7 +560,6 @@ pub struct Order {
 /// The box of the root element.
 pub fn root(laid: Laid<'_>) -> Option<Unit> {
     let (of, shown) = (laid.boxes.root?, laid.boxes.first_shown);
-    let document = laid.mem.get(laid.boxes.shown(shown).of).owner();
     let root = laid.layouter.get(laid.run.fragment());
     Some(Unit {
         of,
@@ -570,7 +569,7 @@ pub fn root(laid: Laid<'_>) -> Option<Unit> {
         clip: None,
         decoration: None,
         space: Space::default(),
-        within: laid.outside(document),
+        within: laid.outside(laid.document()),
     })
 }
 
@@ -592,7 +591,7 @@ impl Order {
             found.hold(laid, root.shown, &laid.run.away, origin, around);
             // css-position-4 §3: each is a stacking context over all before it, in no clip and no space but that of the window. The box that
             // was made second is that of the backdrop.
-            let document = laid.mem.get(root.shown(laid).of).owner();
+            let document = laid.document();
             for r in raised::top(laid.mem, document).into_iter().rev() {
                 let mut boxes: Vec<_> = found.top.iter().filter(|(of, _)| of.of == r).collect();
                 boxes.sort_by_key(|(of, _)| of.part);

@@ -1,4 +1,4 @@
-//! Touch Events §5.1 Touch Interface, §5.2 TouchList Interface and §5.3 TouchEvent Interface, which only a script makes one of: the machine has
+//! Touch Events §3 Touch Interface, §4 TouchList Interface and §5 TouchEvent Interface, which only a script makes one of: the machine has
 //! no screen that is touched, so `ontouchstart` is no member of a window and createEvent() knows no TouchEvent, as in Chrome 159.
 
 use crate::blob;

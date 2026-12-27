@@ -1,9 +1,11 @@
 //! ECMAScript Math.sumPrecise ( items ): the sum of doubles without a rounding but the last.
 
+use crate::assumed::Assumed;
 use crate::builtins::{Native, steps};
 use crate::bytes::Bytes;
 use crate::machine::native::{A, OWN};
 use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::object::tag::STATE;
 use crate::operate;
 use crate::realm::Intrinsic::Math;
@@ -59,6 +61,7 @@ fn run(s: &mut Step<'_, '_>) -> Next {
                     _ => f64::NAN,
                 }));
             }
+            let v = need!(s.assume(v, Assumed::Looked));
             let Some(v) = v.as_number() else {
                 let kind = operate::type_of(s.mem, v);
                 let kind = s.show(kind);

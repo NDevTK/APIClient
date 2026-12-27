@@ -16,11 +16,13 @@ pub mod members;
 pub mod playback;
 pub mod timing;
 
+use crate::member::thread;
 use crate::tasks::{self, FRAME};
 use crate::tree::is_connected;
 use crate::{platform, rendering, sheets, window};
 use members::timeline;
-use playback::{tell_playback, update};
+use playback::{bring, plan, tell_playback};
+use renderer_base::Work;
 use renderer_css::effects::Layer;
 use renderer_dom::node::{Changes, Node};
 use renderer_dom::shadow;
@@ -181,8 +183,20 @@ pub(crate) fn timing(store: &Store, mem: &Mem, effect: Value) -> Timing {
         iterations: number(effect::ITERATIONS).unwrap_or(1.0),
         duration: number(effect::DURATION).unwrap_or_default(),
         direction: direction.expect("a word of its type").1,
-        easing: keyframes::curve(store, mem, cell(mem, effect, effect::EASING)),
     }
+}
+
+/// The progress of an effect that is so far, by its easing function, whose text is read once.
+fn progress(interpreter: &mut Interpreter<'_>, mem: &Mem, effect: Value, at: &At) -> Option<f64> {
+    let (store, easing) = (interpreter.store, cell(mem, effect, effect::EASING));
+    at.progress(|| {
+        let curves = &mut thread(interpreter).curves;
+        let text = text::whole(store, mem, easing);
+        let curve = curves.entry(text);
+        curve
+            .or_insert_with(|| keyframes::curve(store, mem, easing))
+            .clone()
+    })
 }
 
 /// "Associated effect end".
@@ -284,7 +298,7 @@ fn is_relevant(interpreter: &Interpreter<'_>, mem: &Mem, animation: Value) -> bo
     let timing = timing(interpreter.store, mem, effect);
     let at = at(interpreter, mem, animation, &timing);
     let rate = effective_rate(mem, animation);
-    at.progress.is_some()
+    at.directed.is_some()
         || match at.phase {
             Phase::Active => true,
             Phase::Before => rate > 0.0,
@@ -361,8 +375,9 @@ fn compare(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
     by_order.then_with(|| name(a).cmp(&name(b)))
 }
 
-/// Has the lists of its element and of the document hold it as long as it is relevant, and the element's style be made again.
-fn relist(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
+/// Has the lists of its element and of the document hold it as long as it is relevant, and the element's style be made again. `is_there`: it
+/// is known to be in the document's.
+fn relist(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value, is_there: bool) {
     let is_kept = !is_removed(interpreter.store, mem, animation);
     let is_relevant = is_kept && is_relevant(interpreter, mem, animation);
     // One that nothing is seen of any longer ends all the same.
@@ -371,7 +386,11 @@ fn relist(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
         || css::is_untold(mem, animation);
     let document = window::document(interpreter, mem);
     let own = target(mem, animation).map(|r| (r, is_relevant));
-    for (r, belongs) in own.into_iter().chain([(document, is_relevant || waits)]) {
+    let of_document = (document, is_relevant || waits);
+    for (r, belongs) in own.into_iter().chain([of_document]) {
+        if r == document && belongs && is_there {
+            continue;
+        }
         let mut list = all_of(interpreter.store, mem, r);
         let has = list.iter().position(|of| *of == animation);
         match (has, belongs) {
@@ -435,7 +454,7 @@ fn remove_replaced(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         let time = time(interpreter, mem, animation);
         let now = Some(clock(interpreter, mem));
         tell_playback(interpreter, mem, animation, "remove", (time, now));
-        relist(interpreter, mem, animation);
+        relist(interpreter, mem, animation, false);
     }
 }
 
@@ -458,11 +477,12 @@ fn order_again(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<No
 }
 
 /// Has the style of its element be made again if the animation makes another of it than when it was asked last.
-fn note(interpreter: &Interpreter<'_>, mem: &mut Mem, animation: Value) {
+fn note(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
     let effect = cell(mem, animation, of::EFFECT);
     let progress = (effect != Value::NULL).then(|| {
         let timing = timing(interpreter.store, mem, effect);
-        at(interpreter, mem, animation, &timing).progress
+        let at = at(interpreter, mem, animation, &timing);
+        progress(interpreter, mem, effect, &at)
     });
     let progress = resolved(progress.flatten());
     if cell(mem, animation, of::SHOWN) != progress {
@@ -473,8 +493,14 @@ fn note(interpreter: &Interpreter<'_>, mem: &mut Mem, animation: Value) {
     }
 }
 
-/// Before a style is asked: what animations change with the time is of now.
-pub fn tick(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+/// Before a style is asked: what animations change with the time is of now. What else changes one has it noted then.
+pub fn tick(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let frames = rendering::of(interpreter, mem);
+    let now = clock(interpreter, mem) + 1.0;
+    if mem.get(frames).ticked == now {
+        return;
+    }
+    mem.edit(frames).ticked = now;
     let document = window::document(interpreter, mem);
     for animation in all_of(interpreter.store, mem, document) {
         note(interpreter, mem, animation);
@@ -514,14 +540,19 @@ pub fn said(interpreter: &Interpreter<'_>, mem: &mut Mem, text: Value) {
     }
 }
 
+/// What it costs to bring one animation to another time, with its place in the lists.
+const MOVE: u64 = 32;
+
 /// §4.4 Animation Frames, "update animations and send events": brings each to the time of the frame. Whether there is any, or an event.
-pub fn update_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
+pub fn update_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, work: &mut Work) -> bool {
     let document = window::document(interpreter, mem);
     let all = all_of(interpreter.store, mem, document);
+    work.charge(MOVE * all.len() as u64);
     for animation in &all {
-        update(interpreter, mem, *animation, false, false);
+        bring(interpreter, mem, *animation, false, false);
+        plan(interpreter, mem, *animation);
         css::tell(interpreter, mem, *animation);
-        relist(interpreter, mem, *animation);
+        relist(interpreter, mem, *animation, true);
     }
     remove_replaced(interpreter, mem);
     let frames = rendering::of(interpreter, mem);

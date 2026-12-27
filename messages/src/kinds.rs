@@ -57,7 +57,8 @@ choice! {
             work: u32,
             /// The same as in `Commit`, from now on. What its paths can do without goes where it is less than they have.
             memory: u64,
-            /// How many milliseconds are gone since the page began: the clock of a visit goes no further.
+            /// How many milliseconds are gone since the page began: the clock of a visit goes no further, and that of another path no further
+            /// while a request of it has no answer.
             at: u32,
         } = 3,
         /// The head of the answer to a request, which so many `AnswerHeader`s follow and then its body in `AnswerBytes`.
@@ -262,7 +263,8 @@ choice! {
         Answers = 4,
         /// Paths that do one more thing to the page from outside, the next of them behind so many.
         Acts { behind: u32, } = 5,
-        /// The moment at which the visit does something by itself, in milliseconds since the page began.
+        /// The moment at which the visit does something by itself, or a path that a request without an answer holds, in milliseconds since the
+        /// page began.
         Time { at: u32, } = 6,
         /// More memory than there is for its paths: none goes on.
         Memory = 7,
