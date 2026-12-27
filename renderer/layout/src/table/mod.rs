@@ -685,7 +685,7 @@ impl Layouter {
                     let fragment = fragment.expect("it is laid out");
                     let own = self.get(fragment);
                     let place = [
-                        left_of(style, own.size[0], own_width, is_rtl),
+                        left_of(style, own.size[0], own_width, (None, is_rtl)),
                         *top + own.before.sum(),
                     ];
                     *top = place[1] + own.size[1] + own.behind.sum();
