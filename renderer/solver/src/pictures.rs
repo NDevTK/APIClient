@@ -14,6 +14,9 @@ use std::task::Poll;
 /// A placeholder: Chrome 159 has a frame every 100 ms at least while it parses, and how long a picture takes was measured on no real site.
 const BETWEEN: u64 = 4;
 
+/// A frame of a screen that shows 60 of them in a second.
+const FRAME: f64 = 1000.0 / 60.0;
+
 /// The page as it stood at a moment, in milliseconds since it began, by its own clock.
 struct Moment {
     at: f64,
@@ -33,6 +36,10 @@ pub(crate) struct Pictures {
     /// The work of the visit's path as it was seen last, and that of the pictures since.
     last: u64,
     spent: u64,
+    /// Whether the window takes another picture, as Chrome's BeginFrame says it.
+    looks: bool,
+    /// When the page shows something else by its animations alone, in milliseconds since it began: known once it is painted.
+    moves: Option<f64>,
 }
 
 impl Pictures {
@@ -54,7 +61,33 @@ impl Explorer<'_> {
             heard: false,
             last: 0,
             spent: 0,
+            looks: true,
+            moves: None,
         });
+    }
+
+    /// The window takes another picture from now on, or no more until it says so: while it takes none nothing moves.
+    pub fn looks(&mut self, is_on: bool) {
+        if let Some(pictures) = &mut self.pictures {
+            pictures.looks = is_on;
+        }
+    }
+
+    /// When the visit, which rests, has a frame for its animations alone, if the person sees one move.
+    pub fn moves_at(&self) -> Option<f64> {
+        let pictures = self.pictures.as_ref()?;
+        let is_free = pictures.looks && pictures.now.is_none();
+        pictures.moves.filter(|_| is_free)
+    }
+
+    /// The visit is at a moment that its animations have a frame at.
+    pub(crate) fn moved(&mut self) {
+        self.pages.moves(&mut self.world);
+        let (shows, at) = (self.pages.shows(&self.world), self.since());
+        if let Some(pictures) = &mut self.pictures {
+            // Where nothing came of it no picture says when the next one is.
+            pictures.moves = (shows == pictures.seen).then_some(at + FRAME);
+        }
     }
 
     /// Whether [`Explorer::paint`] has something to do.
@@ -120,6 +153,9 @@ impl Explorer<'_> {
             Poll::Ready(Some(picture)) => {
                 let next = pictures.next.take();
                 pictures.now = next.map(|next| (next, Painting::default()));
+                let next =
+                    |later: f64| (at + later).max((at / FRAME + 0.01).floor() * FRAME + FRAME);
+                pictures.moves = picture.moves.map(next);
                 Some((at, picture))
             }
             step => {

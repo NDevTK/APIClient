@@ -200,6 +200,8 @@ struct Worker {
     at: u32,
     /// An answer reached it since its slice began.
     is_told: bool,
+    /// When something that the person sees of the visit moves by itself.
+    moves: Option<u32>,
     /// How many requests of it have no answer, its document's among them until all of that is there, and questions about fonts. A socket is one
     /// until nothing more comes of it on the visit, and for the solver, which is done with what came so far, until it is open.
     open: usize,
@@ -430,6 +432,7 @@ impl Worker {
             taken: 0,
             open: (!is_whole).into(),
             is_told: false,
+            moves: None,
             crashed: None,
             news: 0,
         })
@@ -448,7 +451,7 @@ impl Worker {
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
         self.state = State::Runs;
-        self.is_told = false;
+        (self.is_told, self.moves) = (false, None);
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
             work: SLICE,
@@ -559,9 +562,11 @@ impl Worker {
         }
     }
 
-    /// When it would go on with more work.
+    /// When it would go on with more work, or something that the person sees of it moves.
     fn due(&self) -> Option<u32> {
-        self.moment().or_else(|| self.has_more().then_some(0))
+        let own = self.moment().or_else(|| self.has_more().then_some(0));
+        let rests = matches!(self.state, State::Rests(_));
+        own.into_iter().chain(self.moves.filter(|_| rests)).min()
     }
 
     /// Whether it rests and would go on with more work.
@@ -1460,6 +1465,11 @@ impl Visited {
                 if is_visits {
                     self.replay.passes(at);
                 }
+                return None;
+            }
+            Event::Said(ToHost::Moves { at, .. }) => {
+                let worker = self.worker(is_visits).as_mut().expect("just seen");
+                worker.moves = Some(at);
                 return None;
             }
             Event::Said(ToHost::Drawn { frame, .. }) => {

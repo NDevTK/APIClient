@@ -296,7 +296,7 @@ pub const OBSERVER: &[Built] = &[
 ];
 
 /// The sides of an area from the left on: where it begins along both axes, and where it ends.
-type Sides = [f64; 4];
+pub type Sides = [f64; 4];
 
 const ALL: Sides = [
     f64::NEG_INFINITY,
@@ -310,7 +310,7 @@ fn sides([left, top, width, height]: Rect) -> Sides {
 }
 
 /// What two areas have in common, which ends before it begins where that is nothing.
-fn common(a: Sides, b: Sides) -> Sides {
+pub fn common(a: Sides, b: Sides) -> Sides {
     let [left, top] = [0, 1].map(|axis: usize| a[axis].max(b[axis]));
     let [right, bottom] = [2, 3].map(|axis: usize| a[axis].min(b[axis]));
     [left, top, right, bottom]
@@ -405,6 +405,19 @@ fn left_by(view: &View<'_>, asks: &Asks, r: Option<Ref<Node>>, known: &mut Left)
         known.insert(r, left);
     }
     left
+}
+
+/// What the window and all boxes around an element leave of it, or none where they leave nothing.
+pub fn left_around(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
+    let nothing = [(0.0, false); 4];
+    let asks = Asks {
+        root: None,
+        root_margin: nothing,
+        scroll_margin: nothing,
+        thresholds: Vec::new(),
+    };
+    let left = left_by(view, &asks, view.container(r), &mut Left::default())?;
+    Some(common(left, sides(window(view))))
 }
 
 /// What a frame finds of a target.

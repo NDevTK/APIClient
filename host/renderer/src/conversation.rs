@@ -307,6 +307,7 @@ impl Conversation {
             | ToHost::Socket { .. }
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
+            | ToHost::Moves { .. }
             | ToHost::FrameGone { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
@@ -424,6 +425,11 @@ impl Conversation {
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
+                ToHost::Moves { document, .. } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
@@ -513,7 +519,7 @@ impl Conversation {
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
         // The document of a frame does not rest by itself.
         let page = match message {
-            ToHost::Resting { .. } => document,
+            ToHost::Resting { .. } | ToHost::Moves { .. } => document,
             _ => self.page(document),
         };
         let state = self
@@ -522,7 +528,10 @@ impl Conversation {
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
-            (State::Resting, ToHost::Gap { .. } | ToHost::FrameGone { .. }) => Ok(()),
+            (
+                State::Resting,
+                ToHost::Gap { .. } | ToHost::FrameGone { .. } | ToHost::Moves { .. },
+            ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }

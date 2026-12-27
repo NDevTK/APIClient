@@ -18,8 +18,9 @@ use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 use renderer_paint::{Caret, Hole, Page, Painted, Painter, Seen};
+use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
-use renderer_web::{canvas, document, frames, member, sheets, window};
+use renderer_web::{canvas, document, frames, member, rendering, sheets, window};
 use std::task::Poll;
 
 /// What a page shows.
@@ -38,6 +39,8 @@ pub struct Picture {
     /// window: left, top, right and bottom of each part.
     pub wheels: u32,
     pub holds: Vec<[u32; 4]>,
+    /// How many milliseconds later something in it that is seen is another by an animation alone.
+    pub moves: Option<f64>,
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
@@ -156,11 +159,15 @@ impl One {
                     scrolled: seen.at.map(whole),
                     bars: seen.bars.map(whole),
                     seen,
+                    moves: None,
                 });
                 There::Yes
             })
         });
         member::thread(interpreter).images = reads;
+        if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
+            shows.moves = moving::next(interpreter, mem, &styled, &mut faces.clone());
+        }
         step
     }
 }
@@ -196,6 +203,21 @@ fn cut(at: Rect, size: [u32; 2]) -> [u32; 4] {
 }
 
 impl Pages<'_> {
+    /// Brings the animations of the page and its frames to its time without a frame that they hear of, for who looks at it.
+    pub fn moves(&mut self, world: &mut World) {
+        let interpreter = &mut self.interpreter;
+        interpreter.stand(&world.mem, Self::path(world));
+        let document = world.mem.get(world.anchor::<crate::Page>()).document;
+        let mem = &mut world.mem;
+        let inner = frames::documents(interpreter, mem).into_iter();
+        let all: Vec<_> = [document].into_iter().chain(inner.map(|of| of.0)).collect();
+        for document in all {
+            frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+                rendering::moves(interpreter, mem);
+            });
+        }
+    }
+
     /// What a picture of the page would be of, or none while it is render-blocked.
     pub fn shows(&self, world: &World) -> Option<Shows> {
         let mem = &world.mem;
@@ -281,6 +303,8 @@ impl Painting {
             filled.reverse();
             let shows = shows.map(|mut of| {
                 let filled = filled.into_iter().map(|(hole, inner)| {
+                    let both = of.moves.into_iter().chain(inner.moves);
+                    of.moves = both.min_by(f64::total_cmp);
                     let is_larger = (0..2).any(|axis| inner.size[axis] > hole.size()[axis]);
                     if is_larger || !inner.holds.is_empty() {
                         of.holds.push(cut(hole.area, of.size));

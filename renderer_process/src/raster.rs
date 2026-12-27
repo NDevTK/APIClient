@@ -50,6 +50,8 @@ struct Drawing {
     wants: Option<Wanted>,
     /// Whether no frame has the picture yet.
     is_new: bool,
+    /// Whether it was told that no other picture is taken for now.
+    is_full: bool,
 }
 
 /// A page as it was at a moment of its clock.
@@ -586,7 +588,7 @@ pub fn run(
     memory: &Arc<Region>,
     hands: &Hands,
     files: Arc<Files>,
-    say: &dyn Fn(&ToHost),
+    (say, looks): (&dyn Fn(&ToHost), &dyn Fn(Document, bool)),
 ) {
     let of = files.clone();
     let mut art = Art {
@@ -625,6 +627,13 @@ pub fn run(
                 let document = *document;
                 say(&ToHost::Drawn { document, frame });
                 has_more = true;
+            }
+        }
+        for (document, of) in &mut documents {
+            let is_full = !of.waiting.is_empty() || !of.has_turn();
+            if of.is_full != is_full {
+                of.is_full = is_full;
+                looks(*document, !is_full);
             }
         }
     }
