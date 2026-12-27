@@ -48,6 +48,74 @@ struct Said {
 pub(crate) struct Recorder {
     said: HashMap<Shape, Said>,
     count: u32,
+    /// Where requests went, each with the names in them: see [`names`].
+    names: HashSet<(String, String)>,
+}
+
+/// A text whose values from outside are left out.
+fn plain(runs: &Runs) -> String {
+    let of = |run: &Run| match (&run.text, run.from.is_empty()) {
+        (Some(text), true) => text.clone(),
+        _ => "{}".to_owned(),
+    };
+    runs.iter().map(of).collect()
+}
+
+/// The names of the members of JSON in a text, one text or many: each string before a colon. Of a member that says which operation of its
+/// server a request is for, as host/view/src/endpoint.rs has them, the value too.
+fn members(text: &str) -> Vec<String> {
+    const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
+    let mut found = Vec::new();
+    let mut operation = None;
+    let mut rest = text;
+    while let Some((before, behind)) = rest.split_once('"') {
+        let is_value = before.trim() == ":";
+        let mut is_escaped = false;
+        let end = behind.find(|c: char| {
+            let ends = c == '"' && !is_escaped;
+            is_escaped = c == '\\' && !is_escaped;
+            ends
+        });
+        let Some(end) = end else {
+            break;
+        };
+        let string = &behind[..end];
+        rest = &behind[end + 1..];
+        if rest.trim_start().starts_with(':') {
+            operation = OPERATIONS.contains(&string).then_some(string);
+            found.push(string.to_owned());
+        } else if let Some(of) = operation.take().filter(|_| is_value) {
+            found.push(format!("{of}={string}"));
+        }
+    }
+    found
+}
+
+/// Where a request goes, without its parameters, and the names of these, of its headers and of the members of its body: what a request
+/// says of the API beside its values.
+fn names(
+    method: &Runs,
+    address: &Runs,
+    headers: &[(String, Runs)],
+    body: Option<&Body>,
+) -> (String, Vec<String>) {
+    let address = plain(address);
+    let address = address.split('#').next().unwrap_or_default();
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let pairs = |text: &str| -> Vec<String> {
+        let name = |pair: &str| pair.split('=').next().unwrap_or_default().to_owned();
+        text.split('&').map(name).collect()
+    };
+    let mut all = pairs(query);
+    all.extend(headers.iter().map(|(name, _)| name.to_ascii_lowercase()));
+    if let Some(Body::Text { kind, runs }) = body {
+        let text = plain(runs);
+        all.extend(match kind.contains("urlencoded") {
+            true => pairs(&text),
+            false => members(&text),
+        });
+    }
+    (format!("{} {path}", plain(method)), all)
 }
 
 /// The sources that a record names, in the order in which it does.
@@ -337,14 +405,15 @@ fn is_sought(fact: &Fact) -> bool {
 
 impl Explorer<'_> {
     /// Says the request that the path asks for, unless one like it was said: then only the values that are new in it, if the page
-    /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`.
+    /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`. Whether it goes where none went,
+    /// or has a name that none had there.
     ///
     /// Residual: a script's place in the code is not said. It comes with the interpreter's own knowledge of where a call stands;
     /// until then `Record::at` is none.
-    pub(crate) fn record(&mut self, here: &Here, asked: Asked, number: Option<u32>) {
+    pub(crate) fn record(&mut self, here: &Here, asked: Asked, number: Option<u32>) -> bool {
         if here.attack().is_some() {
             // Its texts are markup, and what they lead to was asked for before.
-            return;
+            return false;
         }
         let (store, mem) = (self.store, &self.world.mem);
         let parts = self.pages.parts(&self.world, asked);
@@ -413,6 +482,12 @@ impl Explorer<'_> {
                 Body::Parts(_) => unreachable!("no body is made of parts yet"),
             }),
         };
+        let (to, all) = names(&method, &address, &headers, body.as_ref());
+        let known = &mut self.recorder.names;
+        let mut brings = false;
+        for name in all {
+            brings |= known.insert((to.clone(), name));
+        }
         let (marks, lacks, held) = (Marks::of(way), named.lacks, named.held());
         let next = self.recorder.count;
         let said = self.recorder.said.entry(shape).or_insert(Said {
@@ -432,7 +507,7 @@ impl Explorer<'_> {
                     held: (0..).zip(held).collect(),
                 });
             }
-            return;
+            return brings;
         }
         said.paths.push((marks, lacks));
         said.number = next;
@@ -471,5 +546,28 @@ impl Explorer<'_> {
             unexplained: way.given() - given as u32,
             assumed: words(way.assumed).collect(),
         });
+        brings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::members;
+
+    #[test]
+    fn the_members_of_json_are_found() {
+        let text = r#"{"a" : "b\"c\":", "operationName":"Home","d":[{"e":1}]}
+            {"query": {}, "f": "query"}"#;
+        let all = [
+            "a",
+            "operationName",
+            "operationName=Home",
+            "d",
+            "e",
+            "query",
+            "f",
+        ];
+        assert_eq!(members(text), all);
+        assert_eq!(members(r#""a": "b"#), ["a"]);
     }
 }

@@ -21,7 +21,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::frames::Frame;
 pub use renderer_web::markup::Gives;
-pub use renderer_web::member::{Faces, Images, ReadsImage};
+pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
@@ -528,6 +528,13 @@ impl<'s> Pages<'s> {
         self.at_top(world, |interpreter, mem| {
             let global = interpreter.intrinsic(mem, Intrinsic::Global);
             target::has(interpreter, mem, global, kind)
+        })
+    }
+
+    /// Whether the person sees something of the page's own document: HTML §8.1.7.3 has no rendering of one that is render-blocked.
+    pub fn is_shown(&mut self, world: &mut World) -> bool {
+        self.at_top(world, |interpreter, mem| {
+            !tasks::is_render_blocked(interpreter, mem)
         })
     }
 

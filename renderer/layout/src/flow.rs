@@ -5,6 +5,7 @@
 //! diffs build: each of them. Absence shows as: a page whose rows and cells stand one below the other.
 
 use crate::away::{Placed, Placing, Waits};
+use crate::columns::page::{Broke, Broken, Page, Turn};
 use crate::fields::Field;
 use crate::floats::{Beside, BesideId, Floats};
 use crate::form;
@@ -67,6 +68,8 @@ pub struct Space {
     pub above: LayoutUnit,
     /// By how much the width is less than what the paddings above and below content are shares of: a cell has those of the whole table.
     pub more: LayoutUnit,
+    /// The columns that it goes down through.
+    pub page: Option<Page>,
 }
 
 impl Space {
@@ -89,6 +92,7 @@ impl Space {
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
             more: LayoutUnit::ZERO,
+            page: None,
         }
     }
 }
@@ -183,6 +187,8 @@ pub(crate) struct Layout {
     /// Its content went over its right or its lower edge, so it has the scroll bar for that: css-overflow-3 §3.2.
     is_over: [bool; 2],
     state: Option<State>,
+    /// The children that begin a column for what stands behind them.
+    starts: Vec<usize>,
     /// It is finished but for the boxes that it holds, which are placed.
     fragment: Option<Fragment>,
     /// As in the fragment of it.
@@ -196,6 +202,7 @@ impl Layout {
             space,
             is_over: [false; 2],
             state: None,
+            starts: Vec::new(),
             fragment: None,
             grown: None,
         }
@@ -215,8 +222,8 @@ pub(crate) struct State {
     /// How many children or items are done.
     at: usize,
     /// How far down the children go, the margins of the last one that are still open, and those that go out above.
-    down: LayoutUnit,
-    open: Strut,
+    pub(crate) down: LayoutUnit,
+    pub(crate) open: Strut,
     before: Strut,
     /// Nothing of the box stands above its children's margins that they do not collapse with.
     is_through: bool,
@@ -253,6 +260,9 @@ pub(crate) struct State {
     passes: bool,
     /// Its text goes from the right.
     is_rtl: bool,
+    pub(crate) broken: Broken,
+    /// What the child that is being laid out was last.
+    asked: Space,
 }
 
 /// A place for a child, by which floats are beside it.
@@ -319,7 +329,7 @@ impl Measure {
     }
 }
 
-fn margin(style: &BoxStyle, side: usize, whole: LayoutUnit) -> LayoutUnit {
+pub(crate) fn margin(style: &BoxStyle, side: usize, whole: LayoutUnit) -> LayoutUnit {
     let margin = style.margin[side].as_ref();
     margin.map_or(LayoutUnit::ZERO, |margin| margin.get(whole))
 }
@@ -339,6 +349,7 @@ pub(crate) fn edges(style: &BoxStyle, whole: Point) -> Sides<LayoutUnit> {
 /// Whether the box begins a formatting context of its own, which no margin goes out of: CSS 2 §9.4.1.
 fn is_context(style: &BoxStyle) -> bool {
     style.inner != Inner::Flow
+        || style.columns.is_some()
         || style.scrolls()
         || style.is_floating()
         || style.is_out_of_flow()
@@ -463,6 +474,7 @@ impl Run {
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
             more: LayoutUnit::ZERO,
+            page: None,
         }
     }
 }
@@ -704,6 +716,14 @@ impl Layouter {
                 }
                 return;
             }
+            Content::Columns(kids) => match self.columns(contents, state, kids, node.text.is_rtl) {
+                Ok(content) => state.finish(layout.space, content, None),
+                Err(waits) => {
+                    run.stack.push(Frame::Layout(layout));
+                    run.stack.extend(waits);
+                    return;
+                }
+            },
             Content::Flex(kids) | Content::Grid(kids) => {
                 let (space, is_rtl) = (layout.space, node.text.is_rtl);
                 let found = match node.style.grid {
@@ -730,10 +750,59 @@ impl Layouter {
                         state.put_beside(done, &kid, start);
                     } else {
                         match state.stands(&own.style, &kid, None, tried) {
-                            Stands::There(at) => state.place(&own.style, done, &kid, at),
+                            Stands::There([_, from]) if own.style.is_floating() => {
+                                if let Some(page) = state.float(own, done, &kid, from) {
+                                    let page = Some(page);
+                                    let space = Space {
+                                        page,
+                                        ..state.asked
+                                    };
+                                    run.stack.push(Frame::Layout(layout));
+                                    self.lay(run, id, space);
+                                    return;
+                                }
+                            }
+                            Stands::There(at) => {
+                                let (node, number) = (own, state.at - 1);
+                                let numbers = [number, kids.len()];
+                                match state.turn(node, &kid, numbers, at[1], &layout.starts) {
+                                    Turn::Place(top, end) => {
+                                        state.place(node, done, &kid, [at[0], top], end);
+                                        state.placed(node, &kid, number, top);
+                                    }
+                                    Turn::Ask(page) => {
+                                        // One that goes on to the next column has other floats beside it.
+                                        let mut asked = state.asked;
+                                        let top = state.broken.asked().unwrap_or(at[1]);
+                                        if top != at[1] && !state.floats.is_empty() {
+                                            let tried = Tried {
+                                                top,
+                                                taken: LayoutUnit::ZERO,
+                                                is_again: true,
+                                            };
+                                            asked = self.space_at(state, &own.style, &kid, tried);
+                                        }
+                                        let space = Space {
+                                            page: Some(page),
+                                            ..asked
+                                        };
+                                        state.tried = tried;
+                                        run.stack.push(Frame::Layout(layout));
+                                        self.lay(run, id, space);
+                                        return;
+                                    }
+                                    Turn::Begins(number) => {
+                                        layout.starts.push(number);
+                                        layout.state = None;
+                                        run.stack.push(Frame::Layout(layout));
+                                        return;
+                                    }
+                                }
+                            }
                             Stands::Again(tried) => {
                                 let space = self.space_at(state, &own.style, &kid, tried);
                                 state.tried = Some(tried);
+                                state.asked = space;
                                 run.stack.push(Frame::Layout(layout));
                                 self.lay(run, id, space);
                                 return;
@@ -752,6 +821,7 @@ impl Layouter {
                         fits: style.is_floating() || style.is_marker,
                         ..state.inner
                     };
+                    state.asked = space;
                     run.stack.push(Frame::Layout(layout));
                     self.lay(run, *kid, space);
                     return;
@@ -836,6 +906,7 @@ impl Layouter {
                     }
                 }
                 let mut broken = state.lines.done();
+                broken.height += state.break_lines(&mut broken.lines, corner, node.text.kept);
                 let mut corner = corner;
                 if node.field.as_ref().is_some_and(|field| field.is_middle) {
                     let around = state.edges[TOP] + state.edges[BOTTOM] + state.bars[1];
@@ -1124,6 +1195,7 @@ impl Layouter {
                 taken: LayoutUnit::ZERO,
                 above: LayoutUnit::ZERO,
                 more: LayoutUnit::ZERO,
+                page: None,
             },
             at: 0,
             down: edges[TOP],
@@ -1133,6 +1205,8 @@ impl Layouter {
             is_cleared: false,
             kids: Vec::new(),
             floats,
+            broken: Broken::new(space.page),
+            asked: space,
             tried: None,
             lines: Breaking::default(),
             measured: None,
@@ -1207,6 +1281,14 @@ impl Layouter {
             },
             Content::Part(_) => unreachable!("the table measures its parts"),
             Content::Later(_) => unreachable!("a container is as wide as if it were empty"),
+            Content::Columns(kids) => match self.column_widths(contents, measure.id, kids) {
+                Ok(found) => measure.found = found,
+                Err(waits) => {
+                    run.stack.push(Frame::Measure(measure));
+                    run.stack.extend(waits);
+                    return;
+                }
+            },
             Content::Flex(kids) | Content::Grid(kids) => {
                 let found = match node.style.grid {
                     Some(_) => self.grid_widths(contents, measure.id, kids),
@@ -1490,6 +1572,8 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         is_replaced: true,
         grown: None,
         floats: Vec::new(),
+        cut: None,
+        broke: Broke::default(),
     }
 }
 
@@ -1656,8 +1740,16 @@ impl State {
         }
     }
 
-    /// CSS 2 §9.5.1 Positioning the float: the corner of its border box.
-    fn float(&mut self, style: &BoxStyle, size: Point, from: LayoutUnit) -> Point {
+    /// CSS 2 §9.5.1 Positioning the float: puts it there, or says for which columns it is to be laid
+    /// out first.
+    fn float(
+        &mut self,
+        node: &BoxNode,
+        id: FragmentId,
+        kid: &Fragment,
+        from: LayoutUnit,
+    ) -> Option<Page> {
+        let (style, size): (&BoxStyle, Point) = (&node.style, kid.size);
         let whole = self.inner.width;
         let margins = [TOP, RIGHT, BOTTOM, LEFT].map(|side| margin(style, side, whole));
         let below = self.floats.below(style.clear);
@@ -1668,25 +1760,47 @@ impl State {
         ];
         let within = [self.edges[LEFT], self.edges[LEFT] + whole];
         let is_right = style.float == Side::Right;
-        let at = self.floats.put(is_right, size, from, within);
+        let before = self.floats.clone();
+        let mut at = self.floats.put(is_right, size, from, within);
+        let would = at[1] + margins[TOP];
+        let ends = [self.edges[TOP], self.down, margins[TOP]];
+        let (top, page) = self.broken.float(node, kid, would, ends);
+        if page.is_some() {
+            self.floats = before;
+            return page;
+        }
+        if top != would {
+            self.floats = before;
+            at = self.floats.put(is_right, size, top - margins[TOP], within);
+        }
         self.across = self.across.max(at[0] + size[0]);
-        [at[0] + margins[LEFT], at[1] + margins[TOP]]
+        let at = [at[0] + margins[LEFT], at[1] + margins[TOP]];
+        let at = shifted(style, at, self.inner);
+        let step = self.kids.len() as u32;
+        let loose = kid.loose.iter();
+        self.loose.extend(loose.map(|loose| loose.within(step, at)));
+        self.reach = self.reach.with(at, kid.extent());
+        self.kids.push((at, Some(id)));
+        None
     }
 
     /// Puts a child where it stands: CSS 2 §8.3.1 Collapsing margins.
-    fn place(&mut self, style: &BoxStyle, id: FragmentId, kid: &Fragment, [left, top]: Point) {
+    fn place(
+        &mut self,
+        node: &BoxNode,
+        id: FragmentId,
+        kid: &Fragment,
+        [left, top]: Point,
+        broken: Option<LayoutUnit>,
+    ) {
+        let style: &BoxStyle = &node.style;
         let whole = self.inner.width;
         let loose = kid.loose.iter();
-        if style.is_floating() {
-            let at = self.float(style, kid.size, top);
-            let at = shifted(style, at, self.inner);
-            let step = self.kids.len() as u32;
-            self.loose.extend(loose.map(|loose| loose.within(step, at)));
-            self.reach = self.reach.with(at, kid.extent());
-            self.kids.push((at, Some(id)));
-            return;
-        }
-        if top != self.below(kid.before) {
+        if let Some(end) = broken {
+            // css-break-3 §5.2: the margins that a break is in end there.
+            self.is_through = false;
+            (self.down, self.open) = (end, kid.behind);
+        } else if top != self.below(kid.before) {
             // It is pushed below floats, which parts its margin from those before.
             self.is_through = false;
             self.is_cleared = true;
@@ -1718,6 +1832,15 @@ impl State {
         self.across = self.across.max(end);
         let at = shifted(style, [left, top], self.inner);
         let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
+        // CSS 2 §10.8.1 has an inline-block go by its last line box, which Chrome 159 seeks in no table, and has at the lower margin edge of
+        // a block that scrolls.
+        let last = match style.inner {
+            Inner::Table => None,
+            Inner::Flow | Inner::FlowRoot if style.scrolls() => {
+                Some(top + kid.size[1] + margin(style, BOTTOM, whole))
+            }
+            _ => last,
+        };
         self.baselines = [self.baselines[0].or(first), last.or(self.baselines[1])];
         self.reach = self.reach.with(at, kid.extent());
         let step = self.kids.len() as u32;
@@ -1925,7 +2048,12 @@ impl State {
         });
     }
 
-    /// How high the border box is that so high a content with its edges would make.
+    /// How high its content may be, where its style says that much.
+    pub(crate) fn most_inner(&self) -> Option<LayoutUnit> {
+        let most = said_height(&self.style, &self.style.most[1], self.inner, &self.edges)?;
+        Some((most - self.edges[TOP] - self.edges[BOTTOM]).or_zero())
+    }
+
     /// That of the content box of a container, along the axes that it is one for. As in Chrome 159 one whose height is `auto` has none for
     /// what is in it, whatever `min-height` or `contain-intrinsic-height` make of it.
     fn size(&self) -> InnerSize {
@@ -1937,6 +2065,7 @@ impl State {
         ]
     }
 
+    /// How high the border box is that so high a content with its edges would make.
     pub(crate) fn outer_height(&self, space: Space, content: LayoutUnit) -> LayoutUnit {
         let style: &BoxStyle = &self.style;
         let said = height_of(style, space, &self.edges);
@@ -2050,6 +2179,8 @@ impl State {
             frame: self.frame,
             slots: self.slots.take(),
             seen: Vec::new(),
+            cut: None,
+            broke: std::mem::take(&mut self.broken.broke),
             is_replaced: false,
             floats: if is_context {
                 Vec::new()

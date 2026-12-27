@@ -33,10 +33,12 @@ use crate::fetch::{
     DocumentRecord, FetchId, Outcome, SentBy, ZoneFetch, serialized_origin, site_of_origin,
 };
 use crate::font_service::FontService;
+use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
+use crate::own_page::OwnPage;
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
-use crate::panel_page::{self, PanelPage};
+use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
@@ -48,6 +50,8 @@ use crate::screen::{Act, Page, Shown};
 use crate::solving::{self, Solving};
 use crate::tab_icon::{self, TabIcon};
 use crate::text_edit::TextEdit;
+use crate::title_page::TitlePage;
+use crate::toolbar;
 use crate::ui::{Link, PersonAct};
 use crate::visit::{self, Form, To};
 use crate::web_storage::WebStorage;
@@ -77,6 +81,7 @@ struct View {
     link: Link,
     panel: PanelView,
     panel_page: PanelPage,
+    title_page: TitlePage,
     /// The address as the person edits it.
     editing: Option<TextEdit>,
     /// What stands in the page's area, but for a page that runs.
@@ -87,8 +92,8 @@ struct View {
     /// The person clicked in the page last, and it has the keys.
     is_in_page: bool,
     panel_width: PanelWidth,
-    /// The sizes of the page's area and of the panel's, in the window's pixels.
-    areas: [[u32; 2]; 2],
+    /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
+    areas: [[u32; 2]; 3],
     display: Option<Display>,
     /// The window as the page was told of it last.
     told: Window,
@@ -125,7 +130,13 @@ pub struct Session {
 impl View {
     fn toggle_panel(&mut self) {
         self.is_panel_open ^= true;
-        self.panel_page.is_asked();
+        self.panel_page.own.is_asked();
+    }
+
+    /// The browser's own document that this page is, if it is one.
+    fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
+        let all = [&self.panel_page.own, &self.title_page.own];
+        all.into_iter().find(|own| own.page() == Some(page))
     }
 
     /// The window as a page is told of it, or none while it has no size.
@@ -259,13 +270,14 @@ impl Session {
             link,
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
+            title_page: TitlePage::default(),
             editing: None,
             page: Page::None,
             refused: None,
             is_panel_open: true,
             is_in_page: false,
             panel_width,
-            areas: [[0; 2]; 2],
+            areas: [[0; 2]; 3],
             display: None,
             told: Window::COMMON,
             loads: String::new(),
@@ -395,6 +407,11 @@ impl Session {
         self.zone.withdraw(&mut self.net, &fetches);
     }
 
+    /// Every page from now on has its visit and nobody who solves it.
+    pub fn disable_solver(&mut self) {
+        self.solving.is_disabled = true;
+    }
+
     /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
     fn solve(&mut self, document: visit::Document, state: &[u8]) {
         // MIME Sniffing §4 its essence, before its parameters.
@@ -474,8 +491,11 @@ impl Session {
         loop {
             match self.solving.next_picture(Instant::now()) {
                 Ok(picture) => match &self.view {
-                    Some(view) if view.panel_page.page() == Some(picture.page) => {
+                    Some(view) if view.panel_page.own.page() == Some(picture.page) => {
                         (view.link.show_panel)(Some(picture));
+                    }
+                    Some(view) if view.title_page.own.page() == Some(picture.page) => {
+                        (view.link.show_title)(Some(picture));
                     }
                     Some(view) => (view.link.show_page)(Some(picture)),
                     // Nobody looks, and the next one may be drawn.
@@ -498,9 +518,14 @@ impl Session {
             did,
             document,
         } = act;
-        let own = self.view.as_ref().and_then(|view| view.panel_page.page());
-        if own == Some(page) {
-            return self.panel_did(did);
+        if let Some(view) = &self.view
+            && view.own(page).is_some()
+        {
+            // The title's has nothing that the person can act on.
+            if view.panel_page.own.page() == Some(page) {
+                self.panel_did(did);
+            }
+            return;
         }
         let origin = serialized_origin(&document.origin);
         match did {
@@ -663,13 +688,13 @@ impl Session {
         if let Some(gone) = heard.gone {
             self.says_gone(who, &document, &gone);
         }
-        let own = self.view.as_ref().and_then(|view| view.panel_page.page());
-        if own.is_some_and(|own| Solving::is_of(who, own)) {
+        let own = self.view.as_ref().and_then(|view| view.own(who.page()));
+        if let Some(own) = own {
             for said in heard.said {
-                // What the panel's page comes to that is not built is a defect of this browser and nothing of the person's page.
+                // What such a page comes to that is not built is a defect of this browser and nothing of the person's page.
                 eprintln!(
-                    "[host] @PANELSAID {}",
-                    json_object!("what": format!("{said:?}"))
+                    "[host] @OWNSAID {}",
+                    json_object!("page": own.name(), "what": format!("{said:?}"))
                 );
             }
             return;
@@ -685,16 +710,12 @@ impl Session {
         }
     }
 
-    /// A renderer ended before its time: that of the page, whose place says so then, that of its solver, of which the panel does, or the
-    /// panel's own.
+    /// A renderer ended before its time: that of the page, whose place says so then, that of its solver, of which the panel does, or one of
+    /// the browser's own.
     fn says_gone(&mut self, who: solving::Who, document: &DocumentRecord, gone: &solving::Gone) {
-        let own = self.view.as_mut().map(|view| &mut view.panel_page);
-        let own = own.filter(|own| own.page().is_some_and(|page| Solving::is_of(who, page)));
+        let own = self.view.as_ref().and_then(|view| view.own(who.page()));
         let what = match own {
-            Some(own) => {
-                own.ended();
-                "PANEL"
-            }
+            Some(_) => "OWN",
             None if gone.is_visits => "PAGE",
             None => "SOLVER",
         };
@@ -704,8 +725,13 @@ impl Session {
         );
         if let Some(view) = &mut self.view {
             view.changed = true;
-            if view.panel_page.page().is_none() {
+            if view.panel_page.own.page() == Some(who.page()) {
+                view.panel_page.ended();
                 (view.link.show_panel)(None);
+            }
+            if view.title_page.own.page() == Some(who.page()) {
+                view.title_page.ended();
+                (view.link.show_title)(None);
             }
         }
     }
@@ -827,6 +853,7 @@ impl Session {
             self.take_person();
             if let Some(view) = &mut self.view {
                 view.panel_page.goes_on(&mut self.solving);
+                view.title_page.goes_on(&mut self.solving);
             }
             self.give_work();
             // What each of these left to another is due at once.
@@ -976,7 +1003,7 @@ impl Session {
             PersonAct::Page(page, pointer) => {
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     view.editing = None;
-                    view.is_in_page = view.panel_page.page() != Some(page);
+                    view.is_in_page = view.panel_page.own.page() != Some(page);
                     if view.is_in_page {
                         view.panel.leave_field();
                     }
@@ -1005,7 +1032,7 @@ impl Session {
             PersonAct::Key(key) => {
                 // One that the panel has no use for scrolls its document.
                 if !(key.pressed && view.panel.key(&key))
-                    && let (Some(page), Some(key)) = (view.panel_page.page(), keyed(&key))
+                    && let (Some(page), Some(key)) = (view.panel_page.own.page(), keyed(&key))
                 {
                     self.solving.person(page, Input::Key { key });
                 }
@@ -1090,15 +1117,21 @@ impl Session {
             .panel
             .state(self.store.feed(), &self.zone, &self.speakers);
         let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
-        let is_panel_gone = view.panel_page.is_gone();
+        let is_panel_gone = view.panel_page.own.is_gone();
         if view.is_panel_open {
-            let window = panel_page::window(view.areas[1]);
             let own = (&self.pump, &mut self.solving);
-            view.panel_page.show(own, panel, window);
+            view.panel_page.show(own, panel, view.areas[1]);
         }
+        let title = view.title.trim();
+        let is_title_apart = !lettering::draws(title) && {
+            let letters = toolbar::letters(view.display.map_or(1.0, |of| of.scale_factor));
+            let own = (&self.pump, &mut self.solving);
+            view.title_page.show(own, title, letters, view.areas[2])
+        };
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
             title: view.title.clone(),
+            is_title_apart,
             editing: view.editing.clone(),
             loading,
             can_back: self.history.around().0 > 0,

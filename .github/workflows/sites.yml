@@ -1,0 +1,66 @@
+# What the browser's release programs make of real sites (testing/sites.mjs), on a machine that does nothing else, so that a solver has
+# its processors. Started by hand, for one question at a time (docs/coordination.md):
+#   node tools/sites_run.mjs <rev> <dir> <name>=<address>...
+# What it finds is of other people's sites, and a run's files are open to others. So nothing of it is printed, and the one file that is
+# kept is encrypted to the certificate of whoever asked.
+name: sites
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision whose programs run (full SHA; programs.yml built them)"
+        required: true
+      sites:
+        description: "<name>=<address>, with a space between two"
+        required: true
+      seconds:
+        description: "How long each site is open"
+        default: "60"
+      certificate:
+        description: "X.509 certificate that the result is encrypted to, as base64 of its DER form"
+        required: true
+
+run-name: "sites ${{ inputs.ref }}"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sites:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF: ${{ inputs.ref }}
+      SITES: ${{ inputs.sites }}
+      SECONDS_EACH: ${{ inputs.seconds }}
+      CERTIFICATE: ${{ inputs.certificate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Programs
+        run: node tools/getbuild.mjs "$REF" "$RUNNER_TEMP/programs"
+      # As tests.yml: a runner that restricts user namespaces gets the profile an install would carry.
+      - name: AppArmor profile
+        run: |
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$RUNNER_TEMP/programs/**"
+      - name: Sites
+        run: |
+          read -ra sites <<<"$SITES"
+          mkdir "$RUNNER_TEMP/out"
+          node testing/sites.mjs "$RUNNER_TEMP/programs/programs-${REF:0:8}" "$RUNNER_TEMP/out" --seconds "$SECONDS_EACH" --at-once 1 \
+            "${sites[@]}" > "$RUNNER_TEMP/out/said.txt" 2>&1 || echo "sites.mjs ended with $?" >> "$RUNNER_TEMP/out/said.txt"
+          tar -C "$RUNNER_TEMP/out" -czf "$RUNNER_TEMP/out.tgz" .
+          base64 -d <<<"$CERTIFICATE" > "$RUNNER_TEMP/to.der"
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/out.tgz" -out "$RUNNER_TEMP/sites.cms" \
+            <(openssl x509 -inform DER -in "$RUNNER_TEMP/to.der")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sites-${{ inputs.ref }}
+          path: ${{ runner.temp }}/sites.cms
+          retention-days: 1
+          if-no-files-found: error

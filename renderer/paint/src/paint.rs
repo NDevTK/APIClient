@@ -7,6 +7,7 @@
 use crate::background::{self, Ground, Kind, Layer, has_mask};
 use crate::bars;
 use crate::border;
+use crate::columns;
 use crate::control;
 use crate::corners::Rounded;
 use crate::decoration;
@@ -247,6 +248,37 @@ fn enclosing(at: Point, size: Point) -> Rect {
     let [right, bottom] = [at[0] + size[0], at[1] + size[1]].map(|v| v.float().ceil());
     let [left, top] = at.map(|v| v.float().floor());
     Rect::new(left, top, right, bottom)
+}
+
+/// As good as without an end, in pixels.
+const FAR: f32 = 1e6;
+
+/// css-break-3 §5.4.1 `slice`: which part of an inline box a line has.
+struct Slice {
+    /// Whether it begins and ends there.
+    ends: [bool; 2],
+    /// How wide its parts at the left and at the right are together, which are in other lines: a picture is laid on all as if they
+    /// stood beside each other.
+    beside: [LayoutUnit; 2],
+}
+
+impl Default for Slice {
+    fn default() -> Slice {
+        Slice {
+            ends: [true; 2],
+            beside: [LayoutUnit::ZERO; 2],
+        }
+    }
+}
+
+/// How wide the parts of an item are in the lines before one, and in those behind it.
+fn widths_beside(lines: &[Line], line: usize, item: u32) -> [LayoutUnit; 2] {
+    let wide = |lines: &[Line]| {
+        let pieces = lines.iter().flat_map(|line| &line.pieces);
+        let own = pieces.filter(|piece| piece.item == item);
+        own.fold(LayoutUnit::ZERO, |sum, piece| sum + piece.size[0])
+    };
+    [wide(&lines[..line]), wide(&lines[line + 1..])]
 }
 
 fn background(style: &Style) -> Option<[u8; 4]> {
@@ -729,6 +761,31 @@ impl Drawing {
             Some([at, size]) => [[unit.at[0] + at[0], unit.at[1] + at[1]], size],
             None => [unit.at, fragment.size],
         };
+        // css-break-3 §5.4.1 `slice`: a part of a box shows what is in it of the box as a whole, and at an end of that what is around it.
+        let (area, place_in) = match fragment.cut {
+            Some(cut) => {
+                let ([[x, y], [width, _]], height) = (area, fragment.size[1]);
+                let area = match fragment.frame {
+                    Some(_) => area,
+                    None => [[x, y - cut.above], [width, cut.whole]],
+                };
+                let part = pixels(unit.at, fragment.size);
+                let top = if cut.above > LayoutUnit::ZERO {
+                    part.top
+                } else {
+                    -FAR
+                };
+                let bottom = if cut.above + height < cut.whole {
+                    part.bottom
+                } else {
+                    FAR
+                };
+                let shape = Shape::Rect(Rect::new(-FAR, top, FAR, bottom));
+                let clip = self.clipped(unit.space, unit.clip, shape);
+                (area, (unit.space, clip))
+            }
+            None => (area, place_in),
+        };
         let look = match is(style.named("appearance"), "none") {
             true => None,
             false => (page.look)(shown.of),
@@ -740,10 +797,15 @@ impl Drawing {
             let border = has_rules.then(|| own.border.map(LayoutUnit::float));
             let sizes = (area, padding, border);
             let of = (style, page.image);
-            self.paint_box(of, sizes, place_in, [true; 2], is_canvas);
+            self.paint_box(of, sizes, place_in, Slice::default(), is_canvas);
         }
         for (shape, color) in shapes {
             self.put(place_in, shape, color);
+        }
+        if own.columns.is_some() {
+            for (shape, color) in columns::rules(laid, unit, style, &mut self.painted.gaps) {
+                self.put(place_in, shape, color);
+            }
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
             let scrolled = (laid.scrolled)(shown.of);
@@ -842,6 +904,7 @@ impl Drawing {
             (Some(None), _) => return,
             (Some(Some(own)), _) => Source::Own(own.clone()),
             (None, Pictured::Image(image)) => Source::Named(image),
+            (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
                 self.painted.gaps.insert("what a replaced element shows");
                 return;
@@ -870,9 +933,10 @@ impl Drawing {
         (style, image): (&Style, Images<'_>),
         ([at, size], padding, border): ([Point; 2], [f32; 4], Option<[f32; 4]>),
         clip: In,
-        ends: [bool; 2],
+        slice: Slice,
         is_canvas: bool,
     ) {
+        let ends = slice.ends;
         unpainted(style, &mut self.painted.gaps);
         let area = pixels(at, size);
         let mut area = Rounded::of(style, area, size.map(LayoutUnit::float));
@@ -899,8 +963,19 @@ impl Drawing {
             self.put(clip, filled.shape(), color);
         }
         if !is_canvas && !area.rect.is_empty() {
-            let gaps = &mut self.painted.gaps;
             let of = (style, image, Kind::Background);
+            let beside = slice.beside.map(LayoutUnit::float);
+            let mut all = area;
+            all.rect.left -= beside[0];
+            all.rect.right += beside[1];
+            // BackgroundBleedAvoidance: no more of a picture than of the colour is below a round border.
+            let seen = borders.around(area);
+            let within = match seen == all {
+                true => clip.1,
+                false => self.clipped(clip.0, clip.1, seen.shape()),
+            };
+            let (whole, clip) = (Ground { area: all, ..whole }, (clip.0, within));
+            let gaps = &mut self.painted.gaps;
             let layers = background::layers(of, whole, None, current, gaps);
             self.lay(clip, layers);
         }
@@ -1038,18 +1113,34 @@ impl Drawing {
                 if beside.any(|item| matches!(item, OfText::Block(_))) {
                     return;
                 }
-                let has = |line: Option<&Line>| {
+                let is_in = |line: Option<&Line>| {
                     let mut pieces = line.into_iter().flat_map(|line| &line.pieces);
                     pieces.any(|of| of.item == piece.item)
                 };
                 let before = line.checked_sub(1).and_then(|line| lines.get(line));
-                let ends = [!has(before), !has(lines.get(line + 1))];
+                let ends = [!is_in(before), !is_in(lines.get(line + 1))];
                 let padding = ["top", "right", "bottom", "left"].map(|side| {
                     let of = style.named(&format!("padding-{side}")).number();
                     of.map_or(0.0, |(width, _)| width as f32)
                 });
                 let of = (style, page.image);
-                self.paint_box(of, ([at, piece.size], padding, None), place_in, ends, false);
+                let has_image = !is(style.named("background-image"), "none");
+                let beside = match has_image && ends != [true; 2] {
+                    true => widths_beside(lines, line, piece.item),
+                    false => [LayoutUnit::ZERO; 2],
+                };
+                let beside = match has(style, "direction", "rtl") {
+                    true => [beside[1], beside[0]],
+                    false => beside,
+                };
+                let slice = Slice { ends, beside };
+                self.paint_box(
+                    of,
+                    ([at, piece.size], padding, None),
+                    place_in,
+                    slice,
+                    false,
+                );
             }
             _ => unreachable!("a text is of an item that is one"),
         }

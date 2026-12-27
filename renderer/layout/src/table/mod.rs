@@ -8,6 +8,7 @@ mod columns;
 pub mod model;
 mod rows;
 
+use crate::columns::page::Broken;
 use crate::flow::{Frame, Layouter, Set, Space, State, bars, bordered, edges, left_of};
 use crate::fragment::{Extent, Fragment, FragmentId, Loose, Point};
 use crate::place::Area;
@@ -278,6 +279,72 @@ struct Places {
 }
 
 impl Places {
+    /// css-break-3 §4.1: moves each row to the next column that has no room in its own. By how much more all are high.
+    ///
+    /// Residual. Not covered: a row that is higher than a column, which is cut through its lines, and the head that each column would begin
+    /// with. The next diffs build: the breaks of a cell, and a head for each fragment. Absence shows as: a long table in columns with one
+    /// head.
+    fn broken(&mut self, table: &Table, broken: &mut Broken, corner: LayoutUnit) -> LayoutUnit {
+        let tall = self.rows.iter().map(|[top, end]| *end - *top).max();
+        broken.broke.tall = broken.broke.tall.max(tall.unwrap_or(ZERO));
+        let Some(page) = broken.page else {
+            return ZERO;
+        };
+        let was = self.whole;
+        let tail = self.rows.last().map(|[_, end]| was - *end);
+        let mut by = ZERO;
+        // Where what is above a row ends.
+        let mut above = corner;
+        for (row, [top, end]) in self.rows.iter_mut().enumerate() {
+            let (y, height) = (corner + *top + by, *end - *top);
+            let is_first = row == 0 && page.is_first;
+            // As in Chrome 159 the spacing before a row that begins a column is cut off, as a margin is.
+            let next = page.end(above);
+            let is_out = if is_first {
+                page.at + y >= page.height
+            } else {
+                y > next && next > above
+            };
+            let mut place = y;
+            if is_out {
+                place = if is_first { page.next(ZERO) } else { next };
+            } else if !page.within(y).is_zero() && !page.holds(y, height) {
+                place = page.next(y);
+            }
+            if place != y {
+                let from = match (is_first, is_out) {
+                    (true, _) => page.at + y,
+                    (false, true) => page.height,
+                    (false, false) => page.within(y),
+                };
+                broken.broke.lacks(from + height - page.height);
+                broken.broke.is_pushed |= row == 0 && !page.is_first;
+                broken.broke.is_bad |= is_first;
+                by += place - y;
+            }
+            (*top, *end) = (*top + by, *end + by);
+            above = corner + *end;
+        }
+        let mut last = ZERO;
+        for (section, own) in table.sections.iter().zip(&mut self.sections) {
+            let rows = self
+                .rows
+                .get(section.rows[0] as usize..section.rows[1] as usize);
+            *own = match rows {
+                Some([first, .., last]) => [first[0], last[1].max(first[1])],
+                Some([one]) => *one,
+                _ => [last, last + own[1] - own[0]],
+            };
+            last = own[1];
+        }
+        self.whole += by;
+        if tail.is_some_and(|tail| above + tail > page.end(above)) {
+            // The spacing below the last row ends with its column.
+            self.whole = page.end(above) - corner;
+        }
+        self.whole - was
+    }
+
     /// From the first of some rows to the end of the last.
     fn area(&self, [from, to]: Range) -> [LayoutUnit; 2] {
         match self.rows.get(from as usize..to as usize) {
@@ -550,8 +617,17 @@ impl Layouter {
             down.fill(whole - around);
         }
         // §5.4.2: what is gone is taken from what a table with all of it is given.
-        let tracks = down.stand(table, |row| row.is_gone);
+        let mut tracks = down.stand(table, |row| row.is_gone);
         let whole = whole - (down.stand(table, |_| false).whole - tracks.whole);
+        // Captions stand above it.
+        let mut top = state.edges[TOP];
+        for ((_, _, is_below), id) in captions.iter().zip(captioned.iter().flatten()) {
+            let own = self.get(*id);
+            if !is_below {
+                top += own.before.sum() + own.size[1] + own.behind.sum();
+            }
+        }
+        let whole = whole + tracks.broken(table, &mut state.broken, top);
 
         // §3.10.6 Table-cell content layout (second pass), and then once more where its content does not stand at the top.
         let mut found = Vec::with_capacity(first.len());

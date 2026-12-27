@@ -1,0 +1,12 @@
+# Google Chrome for Testing 159.0.8154.112
+sound as data: loadstart,durationchange,loadedmetadata,progress,suspend,loadeddata,canplay,canplaythrough
+1,4,0.01,
+no video as data: loadstart,error
+3,0,NaN,4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed
+nothing as data: loadstart,error
+3,0,NaN,4 MEDIA_ELEMENT_ERROR: Format error
+sound as a blob: loadstart,durationchange,loadedmetadata,progress,suspend,loadeddata,canplay,canplaythrough
+1,4,0.01,
+no blob: loadstart,error
+3,0,NaN,4 MEDIA_ELEMENT_ERROR: Format error
+end

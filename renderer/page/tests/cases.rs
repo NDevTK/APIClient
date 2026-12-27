@@ -18,8 +18,8 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, ImageFile, Images, Key, Keys, Leaves, Pages, Pointer, Reply, Rest,
-    Sent, Use, Visit, Window,
+    Act, Answer, Asked, Changed, Destination, ImageFile, Images, Key, Keys, Leaves, Pages, Played,
+    Pointer, Reply, Rest, Sent, Use, Visit, Window,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -232,8 +232,8 @@ struct Files(Mutex<Vec<Vec<u8>>>);
 impl Images for Files {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
         let Some(fragment) = drawn else {
-            // As any image that comes over the network.
-            return Some(ImageFile::of([3, 4], 1));
+            // As any image that comes over the network, but for what the pages have as none.
+            return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
         let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
         let mut files = self.0.lock().expect("no one panicked");
@@ -249,6 +249,11 @@ impl Images for Files {
 
     fn pixels(&self, _: u32) -> Option<Pixels> {
         None
+    }
+
+    fn played(&self, file: &[u8]) -> Option<Played> {
+        let of = media::facts(file)?;
+        Some((of.size.unwrap_or_default(), of.duration))
     }
 }
 
@@ -335,7 +340,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
-                    let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
+                    let is_image = sent.destination == Destination::Image;
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
@@ -626,6 +631,12 @@ fn rsa_and_ed25519_do_what_they_do_in_chrome() {
 #[test]
 fn media_say_what_they_do_in_chrome() {
     check("media");
+}
+
+/// Files that the page has itself, by a `data:` and a `blob:` address.
+#[test]
+fn media_of_the_page_itself_are_read() {
+    check("media-here");
 }
 
 #[test]
@@ -922,6 +933,11 @@ fn inline_boxes_are_painted_in_the_order_of_chrome() {
 }
 
 #[test]
+fn columns_break_where_they_do_in_chrome() {
+    check("columns");
+}
+
+#[test]
 fn containers_are_asked_for_their_size_as_in_chrome() {
     check("containers");
 }
@@ -944,6 +960,17 @@ fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
 #[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
+}
+
+#[test]
+fn a_missing_image_is_its_text_or_a_frame() {
+    check("broken-images");
+    check("broken-images-quirks");
+}
+
+#[test]
+fn a_block_without_a_line_has_a_baseline_in_what_holds_it() {
+    check("inner-baselines");
 }
 
 #[test]
