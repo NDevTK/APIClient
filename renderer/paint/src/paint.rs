@@ -4,7 +4,7 @@
 //! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
 //! empty.
 
-use crate::background::{self, Ground};
+use crate::background::{self, Ground, Kind, has_mask};
 use crate::bars;
 use crate::border;
 use crate::control;
@@ -47,7 +47,7 @@ use std::task::Poll;
 type In = (Space, Option<u32>);
 
 /// What says the number and the size of an image by its address.
-pub type Images<'a> = &'a dyn Fn(&str) -> Option<Natural>;
+pub type Images<'a> = &'a dyn Fn(&str, bool) -> Option<Natural>;
 
 /// A page that is laid out.
 #[derive(Clone, Copy)]
@@ -234,6 +234,13 @@ pub fn pixels(at: Point, size: Point) -> Rect {
     Rect::new(at[0], at[1], end[0], end[1])
 }
 
+/// ToEnclosingRect: the whole pixels that a box reaches into.
+fn enclosing(at: Point, size: Point) -> Rect {
+    let [right, bottom] = [at[0] + size[0], at[1] + size[1]].map(|v| v.float().ceil());
+    let [left, top] = at.map(|v| v.float().floor());
+    Rect::new(left, top, right, bottom)
+}
+
 fn background(style: &Style) -> Option<[u8; 4]> {
     color(style, "background-color").filter(|color| color[3] > 0)
 }
@@ -319,7 +326,7 @@ impl Painter {
                 false => own.border[side],
             });
             list::Clip {
-                parent: clip.parent,
+                parent: settled(clip.parent, order.found.clips.len()),
                 transform: clip.of.space.transform,
                 shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
             }
@@ -397,6 +404,10 @@ impl Eye for Hand<'_> {
         }
     }
 
+    fn leave(&mut self, _: Laid<'_>, unit: Unit) {
+        self.drawing.mask(self.page, unit);
+    }
+
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
         self.drawing
             .paint_piece(self.page, found, of, self.faces, work);
@@ -409,20 +420,57 @@ impl Drawing {
     fn enter(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Unit> {
         let shown = unit.shown(laid).style.as_deref();
         let style = shown.expect("a box that makes a context has a style");
+        let is_masked = has_mask(style);
         // Without its mask a box would be seen where Chrome shows a part of it or nothing.
-        if !is(style.named("mask-image"), "none") {
-            self.painted.gaps.insert("`mask-image`");
+        if let Some(gap) = background::unmasked(style).filter(|_| is_masked) {
+            self.painted.gaps.insert(gap);
             return None;
         }
-        let mut space = unit.space;
+        let (mut space, mut clip) = (unit.space, unit.clip);
         let opacity = opacity(style) as f32;
         if opacity <= 0.0 {
             return None;
         }
-        if opacity < 1.0 {
-            space = self.faded(space, unit.clip, opacity);
+        if opacity < 1.0 || is_masked {
+            space = self.faded(space, clip, opacity);
         }
-        Some(Unit { space, ..unit })
+        if is_masked {
+            // What is in it ends where its box does, as MaskClip has it, and the mask itself does not.
+            let area = enclosing(unit.at, unit.fragment(laid).size);
+            clip = self.clipped(space, clip, Shape::Rect(area));
+        }
+        Some(Unit {
+            space,
+            clip,
+            ..unit
+        })
+    }
+
+    /// css-masking-1 §3 Masks: what is in the group of a box stays as far as the layers of its mask are there.
+    fn mask(&mut self, page: Page<'_>, unit: Unit) {
+        let laid = page.laid;
+        let style = unit.shown(laid).style.as_deref();
+        let style = style.expect("a box that makes a context has a style");
+        if !has_mask(style) {
+            return;
+        }
+        let space = self.faded(unit.space, unit.clip, 1.0);
+        let group = space.group.expect("just made") as usize;
+        self.painted.list.groups[group].mode = Mode::DstIn;
+        self.held[group].has = Has::More;
+        let fragment = unit.fragment(laid);
+        let area = pixels(unit.at, fragment.size);
+        let ground = Ground {
+            area: Rounded::of(style, area, fragment.size.map(LayoutUnit::float)),
+            border: border::widths(style),
+            padding: fragment.padding.map(LayoutUnit::float),
+        };
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let gaps = &mut self.painted.gaps;
+        let of = (style, page.image, Kind::Mask);
+        for (shape, paint) in background::layers(of, ground, None, current, gaps) {
+            self.put_with((space, None), shape, paint);
+        }
     }
 
     /// The space of a group that is drawn as one picture.
@@ -484,7 +532,8 @@ impl Drawing {
     fn fold(&mut self) {
         let list = &mut self.painted.list;
         for group in &mut list.groups {
-            group.begins_below = self.has_text;
+            // A mask is nothing where none of its layers is.
+            group.begins_below = self.has_text && group.mode == Mode::SrcOver;
         }
         for (held, group) in self.held.iter().zip(&list.groups) {
             let Has::Item(item) = held.has else {
@@ -532,7 +581,7 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        let said = (style, page.image);
+        let said = (style, page.image, Kind::Background);
         for (shape, paint) in background::layers(said, ground, Some(page.canvas), current, gaps) {
             self.put_with(place_in, shape, paint);
         }
@@ -654,7 +703,9 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        for (shape, paint) in background::layers((style, image), whole, None, current, gaps) {
+        for (shape, paint) in
+            background::layers((style, image, Kind::Background), whole, None, current, gaps)
+        {
             self.put_with(place_in, shape, paint);
         }
     }
@@ -736,7 +787,9 @@ impl Drawing {
         }
         if !is_canvas && !area.rect.is_empty() {
             let gaps = &mut self.painted.gaps;
-            for (shape, paint) in background::layers((style, image), whole, None, current, gaps) {
+            for (shape, paint) in
+                background::layers((style, image, Kind::Background), whole, None, current, gaps)
+            {
                 self.put_with(clip, shape, paint);
             }
         }

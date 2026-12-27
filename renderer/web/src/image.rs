@@ -462,10 +462,15 @@ pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Reque
     mem.edit(frames).pictured += 1;
 }
 
-/// The image of this address, once it is there.
-pub fn named(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<ImageFile> {
+/// The image of this address that was asked for by CORS or not, once it is there.
+pub fn named(
+    store: &Store,
+    mem: &Mem,
+    images: Ref<Map>,
+    (address, by_cors): (&str, bool),
+) -> Option<ImageFile> {
     let all = images.some()?;
-    let how = How::of_element(None);
+    let how = How::of_element(by_cors.then_some("anonymous"));
     let key = format!("{} {} {address}", how.mode, how.credentials);
     let key = Value::name(store.name(&key).0);
     let found = Map::get(store, mem, all, key)?.value;
