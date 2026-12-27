@@ -3,7 +3,7 @@
 use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
-use apiclient_messages::visit::{Scheme, Size};
+use apiclient_messages::visit::{Owner, Size};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
@@ -170,7 +170,7 @@ impl Requests {
         &self,
         page: Document,
         number: u32,
-        (size, scheme): (Size, Scheme),
+        (size, owner): (Size, Owner),
     ) -> Option<ToHost> {
         let request = self.number(page, number - 1)?;
         let document = *self.askers.get(&request)?;
@@ -178,7 +178,7 @@ impl Requests {
             document,
             request,
             size,
-            scheme,
+            owner,
         })
     }
 

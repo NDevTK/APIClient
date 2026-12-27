@@ -1351,6 +1351,7 @@ dependencies = [
  "renderer-heap",
  "renderer-locale",
  "renderer-regexp",
+ "renderer-temporal",
  "renderer-wasm",
  "unicode",
 ]
@@ -1376,6 +1377,7 @@ dependencies = [
 name = "renderer-locale"
 version = "0.0.0"
 dependencies = [
+ "math",
  "unicode",
 ]
 
@@ -1474,6 +1476,14 @@ dependencies = [
  "renderer-js",
  "renderer-layout",
  "unicode",
+]
+
+[[package]]
+name = "renderer-temporal"
+version = "0.0.0"
+dependencies = [
+ "math",
+ "renderer-locale",
 ]
 
 [[package]]

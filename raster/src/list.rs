@@ -192,7 +192,7 @@ impl Shape {
     }
 
     /// A rectangle around it.
-    fn bounds(&self) -> Option<Rect> {
+    pub fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
             Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
             Shape::Path(path, _) | Shape::Sharp(path, _) => return path.bounds(),

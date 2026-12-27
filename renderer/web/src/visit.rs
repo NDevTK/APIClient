@@ -136,8 +136,26 @@ pub struct Window {
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
-    /// The element that shows the document in another one is of the dark scheme.
-    pub is_on_dark: bool,
+    pub owner: Framing,
+}
+
+/// What a document in a frame has of its container: Blink's FrameOwnerProperties.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Framing {
+    /// It is of the dark scheme.
+    pub is_dark: bool,
+    /// See `frames::has_bars` and `frames::margins`.
+    pub has_bars: bool,
+    pub margins: [Option<u32>; 2],
+}
+
+impl Framing {
+    /// That of a page.
+    pub const NONE: Framing = Framing {
+        is_dark: false,
+        has_bars: true,
+        margins: [None; 2],
+    };
 }
 
 impl Default for Window {
@@ -147,7 +165,7 @@ impl Default for Window {
             outer: [1280, 807],
             screen: [1920, 1080],
             prefers_dark: false,
-            is_on_dark: false,
+            owner: Framing::NONE,
         }
     }
 }
@@ -266,8 +284,9 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
-    /// The frame that shows it has a content box of this size from now on: first as it begins to.
-    FrameSized(u32, [u32; 2], [bool; 2]),
+    /// The frame that shows it has a content box of this size from now on, and gives what it shows this, with whether the dark scheme is asked
+    /// for: first as it begins to.
+    FrameSized(u32, [u32; 2], (Framing, bool)),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.

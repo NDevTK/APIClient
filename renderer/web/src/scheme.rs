@@ -15,6 +15,8 @@ use renderer_js::text;
 /// The bits of `window::Extent`: the element that shows the document is of the dark scheme, and the document is asked for that one.
 pub const AROUND: u16 = 1;
 pub const ASKED: u16 = 2;
+/// Of a document whose container is in another renderer: its window may have no scroll bars.
+pub const BARE: u16 = 4;
 
 fn content(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let get = |name| attributes::get(mem, r, QName::plain(store.name(name)));

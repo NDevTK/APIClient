@@ -656,7 +656,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Input, Scheme, Size};
+    use apiclient_messages::visit::{Input, Owner, Size};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
@@ -1338,7 +1338,7 @@ mod tests {
                 width: 300,
                 height: 150,
             },
-            scheme: Scheme::LIGHT,
+            owner: Owner::NONE,
         };
         let wrong = |request| Err(Broken::Request(Request(request)));
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));

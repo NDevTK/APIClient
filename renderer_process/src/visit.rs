@@ -3,14 +3,14 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Scheme, Size,
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Owner, Place, Size,
     Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Happened, Hints,
+    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Framing, Happened, Hints,
     How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit, Window,
     others,
 };
@@ -140,8 +140,12 @@ fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         outer: size(&of.whole),
         screen: size(&of.screen),
-        prefers_dark: of.scheme.asks_dark,
-        is_on_dark: of.scheme.is_dark,
+        prefers_dark: of.owner.asks_dark,
+        owner: Framing {
+            is_dark: of.owner.is_dark,
+            has_bars: of.owner.has_bars,
+            margins: [of.owner.margin_width, of.owner.margin_height],
+        },
     }
 }
 
@@ -312,8 +316,8 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
-    /// The content box of that frame is so large and of this scheme.
-    Sized(u32, (Size, Scheme)),
+    /// The content box of that frame is so large and of this owner.
+    Sized(u32, (Size, Owner)),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -333,11 +337,17 @@ pub fn did((at, did): (f64, Done)) -> Told {
             ..
         }) => return Told::Gone(number),
         Done::Here(Noted {
-            what: Happened::FrameSized(number, [width, height], [is_dark, asks_dark]),
+            what: Happened::FrameSized(number, [width, height], (of, asks_dark)),
             ..
         }) => {
-            let scheme = Scheme { is_dark, asks_dark };
-            return Told::Sized(number, (Size { width, height }, scheme));
+            let owner = Owner {
+                is_dark: of.is_dark,
+                asks_dark,
+                has_bars: of.has_bars,
+                margin_width: of.margins[0],
+                margin_height: of.margins[1],
+            };
+            return Told::Sized(number, (Size { width, height }, owner));
         }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {

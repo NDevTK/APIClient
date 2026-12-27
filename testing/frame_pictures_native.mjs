@@ -43,9 +43,10 @@ ${frame('b', 'bare', 'left:460px;top:260px')}
 ${frame('c', 'quiet', 'left:640px;top:560px;width:140px;height:200px')}
 ${frame('c', 'plain#5', 'position:fixed;left:460px;top:400px')}
 <div style="position:absolute;left:240px;top:60px;width:300px;height:20px;background:#0a0"></div>
+${frame('b', 'quiet', 'left:470px;top:140px;width:80px;height:40px', 'scrolling=no marginwidth=0 marginheight=10')}
 ${frame('b', 'plain#6', 'left:20px;top:900px')}`,
   plain: `<!doctype html><body style="margin:0">${NOTES}${boxes('#fc0', 'rgb(0 0 200 / .5)')}<style>div:hover { background: #f0f !important }</style><p id=t style="margin:0;font:16px sans-serif">Some text</p><script>r0.onclick = () => { r0.style.background = "#000"; }</script>`,
-  quiet: '<!doctype html><body style="margin:0;background:#cdf"><div style="width:50px;height:50px;background:#06c"></div>',
+  quiet: '<!doctype html><style>body { background: #cdf }</style><body><div style="width:50px;height:50px;background:#06c"></div>',
   bare: `<!doctype html><body style="margin:0">${NOTES}<div style="width:50px;height:50px;background:#080"></div>`,
   tall: `<!doctype html><body style="margin:0">${NOTES}${boxes('#111', '#333', '#555', '#777', '#999', '#bbb', '#ddd', '#fff', '#c00')}`,
   around: `<!doctype html><body style="margin:0;background:#cfc">${NOTES}<iframe src="http://c.test:PORT/plain#7" style="position:absolute;left:60px;top:20px;width:150px;height:70px;border:0"></iframe>`,
@@ -118,13 +119,15 @@ await send('Page.bringToFront');
 const evaluate = async (of) => JSON.parse((await send('Runtime.evaluate', { expression: `JSON.stringify(${of})` })).result.value);
 const { windowId } = await send('Browser.getWindowForTarget');
 const bounds = (width, height) => send('Browser.setWindowBounds', { windowId, bounds: { left: 0, top: 0, width, height } });
-await bounds(1000, 800);
-await nap(500);
-const [outer, inner] = await evaluate('[[outerWidth, outerHeight], [innerWidth, innerHeight]]');
-await bounds(SIZE[0] + outer[0] - inner[0], SIZE[1] + outer[1] - inner[1]);
-await nap(500);
-const place = await evaluate('[innerWidth, innerHeight, screenX + (outerWidth - innerWidth) / 2, screenY + outerHeight - innerHeight]');
-if (`${place.slice(0, 2)}` !== `${SIZE}`) throw new Error(`Chrome's page is ${place}`);
+let place = null;
+for (let left = 40; left && `${place?.slice(0, 2)}` !== `${SIZE}`; left--) {
+  // The page follows its window after a while, and what is around it is known once it is there.
+  const [outer, inner] = await evaluate('[[outerWidth, outerHeight], [innerWidth, innerHeight]]');
+  if (outer[0] > inner[0] - 1 && outer[1] > inner[1]) await bounds(SIZE[0] + outer[0] - inner[0], SIZE[1] + outer[1] - inner[1]);
+  await nap(500);
+  place = await evaluate('[innerWidth, innerHeight, screenX + (outerWidth - innerWidth) / 2, screenY + outerHeight - innerHeight]');
+}
+if (`${place.slice(0, 2)}` !== `${SIZE}`) { await c.stop(); throw new Error(`Chrome's page is ${place}`); }
 const pointer = await pointerOf(c.pid());
 await pointer.move(0, 0);
 await send('Page.navigate', { url: seed });

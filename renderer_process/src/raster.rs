@@ -35,7 +35,7 @@ const WAITING: usize = 8;
 pub enum Told {
     /// The document looks so at this moment of its own clock, in milliseconds.
     Looks(Document, u32, New),
-    /// The window shows this frame of it, and is to have this part.
+    /// The window shows this frame of it, and is to have this part, or nothing of it until it asks again.
     Shown(Document, u32, Wanted),
     /// The frame that showed it shows it no more, and nothing of it is seen.
     Gone(Document),
@@ -961,6 +961,13 @@ pub fn run(
                 }
                 Told::Shown(document, frame, wants) => {
                     let of = documents.entry(document).or_default();
+                    if wants.all.right == 0 {
+                        // Its tiles are free: the window shows none of these frames any more.
+                        (of.shown, of.wants) = (frame, None);
+                        of.frames.clear();
+                        of.tiles.clear();
+                        continue;
+                    }
                     (of.shown, of.wants) = (frame, Some(wants));
                     of.frames.retain(|(number, _)| *number >= frame);
                 }

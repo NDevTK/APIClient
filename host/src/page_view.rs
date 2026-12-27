@@ -247,6 +247,8 @@ pub struct PageView {
     seen: raster::path::Area,
     /// What of the window's surroundings its picture is drawn for ahead, where it is that of a document in a frame.
     near: Option<raster::path::Area>,
+    /// The last frame of one whose tiles its renderer was given back, until which nothing of it can be seen.
+    let_go: u32,
     /// How far the person has it scrolled, to the right and down, and each box of the frame that scrolls, by its place there.
     at: [f64; 2],
     inner: Vec<[f64; 2]>,
@@ -270,6 +272,7 @@ impl PageView {
     pub fn show(&mut self, new: Option<Picture>) {
         let of = |of: &Option<Picture>| of.as_ref().map(|of| of.of);
         if of(&self.picture) != of(&new) {
+            self.let_go = 0;
             (self.turns, self.ahead) = (0, VecDeque::new());
         }
         // It may say of turns that nobody made.
@@ -429,6 +432,9 @@ impl PageView {
             return Vec::new();
         };
         let frame = &picture.frame;
+        if frame.number <= self.let_go {
+            return Vec::new();
+        }
         let stands = self.stands(frame);
         let of = |embed: &Embed| {
             let on = &frame.layers[embed.layer as usize].on;
@@ -634,6 +640,14 @@ impl PageView {
         Some(sees)
     }
 
+    /// Its renderer has the memory of its tiles back, if it was told of them: it is far from what is seen.
+    pub fn lets_go(&mut self) -> Option<Sees> {
+        self.told.take()?;
+        let picture = self.picture.as_ref()?;
+        self.let_go = picture.frame.number;
+        Some(Sees::nothing(picture))
+    }
+
     /// What tiles of a document in a frame are seen, and which are where the person may be soon: as many as `wanted` has.
     fn wanted_near(&self, near: raster::path::Area) -> [[u32; 4]; 2] {
         let by = self.scrolled();
@@ -763,7 +777,11 @@ impl PageView {
     /// What of its picture is another than it was, which the pixels are of from now on: all where nothing is known of that. None where
     /// there is no picture.
     pub fn damage(&mut self, width: u32) -> Option<Damage> {
-        let picture = self.picture.clone()?;
+        let picture = self.picture.clone();
+        let Some(picture) = picture.filter(|of| of.frame.number > self.let_go) else {
+            self.shown = None;
+            return None;
+        };
         let new = Shown {
             stands: self.stands(&picture.frame),
             picture,

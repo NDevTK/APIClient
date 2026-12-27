@@ -10,7 +10,7 @@ use crate::requests::{
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
-use crate::visit::{Input, Scheme, Size};
+use crate::visit::{Input, Owner, Size};
 use crate::windows::Navigable;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -111,7 +111,8 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 10,
-        /// The window shows this frame, and this part of the page is to be drawn from now on.
+        /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
+        /// far any more.
         Shown {
             document: Document,
             /// 0 before the first.
@@ -276,9 +277,9 @@ choice! {
         } = 11,
         /// No frame of the visit shows any more what this request led to in another renderer.
         FrameGone { document: Document, request: Request, } = 12,
-        /// The frame of the visit that shows what this request led to in another renderer has a content box of this size and this scheme from now
+        /// The frame of the visit that shows what this request led to in another renderer has a content box of this size and this owner from now
         /// on. The first comes behind the word that it is there, and before that the document does not begin.
-        FrameSized { document: Document, request: Request, size: Size, scheme: Scheme, } = 17,
+        FrameSized { document: Document, request: Request, size: Size, owner: Owner, } = 17,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
         /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it

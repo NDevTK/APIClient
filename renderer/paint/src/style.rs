@@ -36,6 +36,28 @@ pub fn color(style: &Style, name: &str) -> Option<Color> {
     }
 }
 
+/// The colour of the glyphs of a text and that of the lines around them, if they are seen, and how wide those are, if there are any: compat
+/// §4.3.
+pub fn inks(style: &Style) -> (Option<Color>, Option<(Color, f32)>, Option<f32>) {
+    let seen = |name| color(style, name).filter(|color| color[3] > 0);
+    let width = style.named("-webkit-text-stroke-width").number();
+    let width = width.map(|(width, _)| width as f32);
+    let width = width.filter(|width| *width > 0.0);
+    let line = seen("-webkit-text-stroke-color").zip(width);
+    (seen("-webkit-text-fill-color"), line, width)
+}
+
+/// That of the lines along the texts in a box: ComputedStyle::DecorationColorIncludingFallback has `currentcolor` as what is seen of these.
+pub fn of_decoration(style: &Style) -> Option<Color> {
+    match style.named("text-decoration-color").is(kw::CURRENTCOLOR) {
+        true => match inks(style) {
+            (_, Some((line, _)), _) => Some(line),
+            _ => color(style, "-webkit-text-fill-color"),
+        },
+        false => color(style, "text-decoration-color"),
+    }
+}
+
 /// What the style asks of its box's own picture that painting does not do yet, by the longhands that ask it.
 pub fn unpainted(style: &Style, gaps: &mut std::collections::BTreeSet<&'static str>) {
     const ELSE: [(&str, &str, &str); 2] = [

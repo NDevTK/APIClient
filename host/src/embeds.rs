@@ -96,8 +96,10 @@ impl Embeds {
 
     fn sees(&mut self) -> impl Iterator<Item = Sees> + '_ {
         let all = self.all.values_mut();
-        let all = all.filter(|of| of.is_placed && of.view.is_near());
-        all.filter_map(|of| of.view.sees())
+        all.filter_map(|of| match of.is_placed && of.view.is_near() {
+            true => of.view.sees(),
+            false => of.view.lets_go(),
+        })
     }
 
     /// What of the window is another by their pictures: see `PageView::damage`.
@@ -410,6 +412,31 @@ mod tests {
         tab.gone((PageId::for_test(8), Document(1)));
         tab.paint(&mut target, 300, true);
         assert_eq!(at(&target, [20, 0]), GROUND);
+    }
+
+    /// One that is far from what is seen has no tiles, and its next frame has them again.
+    #[test]
+    fn a_frame_far_away_gives_its_tiles_back() {
+        let mut tab = tab();
+        let mut target = vec![0; 300 * 100];
+        tab.show(Some(around(1, embed([10.0, 20.0], [0, 0, 300, 100]), 1.0)));
+        tab.show(Some(within(1, Vec::new())));
+        assert_eq!(tab.sees().len(), 2);
+        tab.turn((200.0, 50.0), (0.0, 500.0));
+        let of = |all: Vec<Sees>| {
+            let mut own = all.into_iter().filter(|of| of.of.0 == PageId::for_test(8));
+            own.next().map(|of| (of.frame, of.wants().all.right))
+        };
+        assert_eq!(of(tab.sees()), Some((1, 0)));
+        assert_eq!(of(tab.sees()), None);
+        tab.turn((200.0, 50.0), (0.0, -500.0));
+        assert_eq!(of(tab.sees()), Some((1, TILE)));
+        tab.paint(&mut target, 300, false);
+        assert_eq!(at(&target, [20, 30]), GROUND);
+        tab.show(Some(within(2, Vec::new())));
+        assert_eq!(of(tab.sees()), Some((2, TILE)));
+        tab.paint(&mut target, 300, true);
+        assert_eq!(at(&target, [20, 30]), BLUE);
     }
 
     /// As much as its container's layer is seen, by its opacity and by the alpha of its tiles.

@@ -22,7 +22,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
 | emoji-segmenter | 0.4.0 | `renderer/faces/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
 | HarfBuzz | 15.0.0 | `fonts/src/shape.rs` and `fonts/src/shape`, for what the OpenType specification leaves to a shaper: the stages, the fallbacks for a font without marks or tables, and the limits, from `src/hb-ot-{map,shape}.cc`, `src/hb-ot-shape-{normalize,fallback}.cc`, `src/hb-ot-shaper-{arabic,hangul,hebrew,thai}.cc` and `src/hb-ot-layout-gsubgpos.hh`; the glyphs in `fonts/tests/shapes.txt` are its answers | Old MIT |
-| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc`; `renderer/faces/src/lib.rs`'s `Wish`, from `third_party/blink/renderer/platform/fonts/{skia/font_cache_skia,linux/font_cache_linux}.cc` and `third_party/blink/renderer/core/css/css_segmented_font_face.cc`; `renderer/layout/src/caret.rs`'s caret where two directions meet, from `third_party/blink/renderer/core/editing/bidi_adjustment.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `renderer/faces/src/runs.rs`'s scripts of a text, from `third_party/blink/renderer/platform/fonts/script_run_iterator.cc`; `renderer/faces/src/lib.rs`'s `Wish`, from `third_party/blink/renderer/platform/fonts/{skia/font_cache_skia,linux/font_cache_linux}.cc` and `third_party/blink/renderer/core/css/css_segmented_font_face.cc`; `renderer/layout/src/caret.rs`'s caret where two directions meet, from `third_party/blink/renderer/core/editing/bidi_adjustment.cc`; from `third_party/blink/renderer`: `renderer/layout/src/ellipsis.rs`, from `core/layout/inline/line_truncator.cc`, `justify.rs`, from `core/layout/inline/justification_utils.cc`, `platform/text/{justification_opportunity.cc,character_property_data.h}` and `platform/fonts/shaping/shape_result_spacing.cc`, `stops.rs`, from `core/layout/inline/line_breaker.cc` and `platform/fonts/font.cc`, and `renderer/paint/src/through.rs`, after `core/paint/{box_painter_base,box_fragment_painter}.cc` | BSD-3-Clause |
 | skcms, as Skia carries it | Skia 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/images/src/color/{convert,curve,matrix}.rs`, whose arithmetic follows `modules/skcms/{skcms.cc,src/Transform_inl.h}`, and the sample bytes of `host/images/src/color.rs`'s `TRIED` | BSD-3-Clause |
 | fontconfig | 2.15.0 | `host/fonts/src/{face,folding,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
 | The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
@@ -53,8 +53,8 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Linux man-pages, resolv.conf(5) | man-pages-6.20 | `host/net_stack/src/dns/public/res_state.rs`, written from its description of the format | BSD-4-Clause-UC-style (the man page's PERMISSIVE_MISC notice, below) |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
 | The Unicode CLDR | 48.1 | `renderer/locale/src/collation.bin`, from `common/uca` and `common/collation` of core.zip | Unicode-3.0 |
-| The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,japanese,persian,roc}-full | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
-| ICU | as Chromium 159.0.8154.112 carries it | `renderer/locale/src`: `pattern.rs`'s distances and order of patterns, after `i18n/dtptngen.cpp`, and the order of `date.rs`'s and `number.rs`'s choices, after `i18n/smpdtfmt.cpp` and `i18n/number_*.cpp` | Unicode-3.0 |
+| The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,chinese,coptic,dangi,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full, and `common/main/root.xml` of its repository | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
+| ICU | as Chromium 159.0.8154.112 carries it | `renderer/locale/src`: `pattern.rs`'s distances and order of patterns, after `i18n/dtptngen.cpp`, the order of `date.rs`'s and `number.rs`'s choices, after `i18n/smpdtfmt.cpp` and `i18n/number_*.cpp`, `range.rs`, after `i18n/dtitvfmt.cpp` and `i18n/dtitvinf.cpp`, and `calendar/moon.rs`, after `i18n/astro.cpp`, `i18n/chnsecal.cpp`, `i18n/dangical.cpp` and `i18n/islamcal.cpp` | Unicode-3.0 |
 | The Unicode Character Database, with its emoji sequences and its IDNA mapping table | 17.0.0 | `unicode/src`: `tables.bin` and `names.rs` | Unicode-3.0 |
 
 ## Specification text
@@ -262,7 +262,9 @@ The name and trademarks of copyright holders may NOT be used in advertising or p
 ### Ecma International
 
 This document includes material copied from or derived from ECMAScript® 2027 Language Specification
-<https://tc39.es/ecma262/>. Copyright © Ecma International.
+<https://tc39.es/ecma262/>, from the ECMAScript® 2027 Internationalization API Specification
+<https://tc39.es/ecma402/>, and from the proposals Temporal <https://tc39.es/proposal-temporal/> and Intl era and
+monthCode <https://tc39.es/proposal-intl-era-monthcode/>. Copyright © Ecma International.
 
 ```text
 Copyright Notice

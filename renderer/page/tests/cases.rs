@@ -999,6 +999,21 @@ fn a_button_stands_on_its_last_line_as_in_chrome() {
 }
 
 #[test]
+fn lines_are_justified_as_in_chrome() {
+    check("justified");
+}
+
+#[test]
+fn lines_have_hyphens_as_in_chrome() {
+    check("hyphens");
+}
+
+#[test]
+fn lines_have_tabs_as_in_chrome() {
+    check("tabs");
+}
+
+#[test]
 fn lines_are_cut_as_in_chrome() {
     check("cut-lines");
 }
@@ -1618,6 +1633,7 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("frame-margins");
     check("storage-frames");
 }
 

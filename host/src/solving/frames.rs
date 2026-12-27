@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Scheme, Size, Target, Window, Within};
+use apiclient_messages::visit::{Owner, Size, Target, Window, Within};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
@@ -50,7 +50,7 @@ pub struct Framed {
     pub base: String,
     pub top_level_site: String,
     /// The content box of its container, and what the document has of that.
-    pub sized: (Size, Scheme),
+    pub sized: (Size, Owner),
 }
 
 /// What a request for the document of a frame led to in no renderer of its container.
@@ -328,7 +328,7 @@ impl Container<'_> {
             document,
             base,
             top_level_site: top,
-            sized: (Window::COMMON.page, Scheme::LIGHT),
+            sized: (Window::COMMON.page, Owner::NONE),
         }))
     }
 }

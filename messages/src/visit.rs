@@ -136,18 +136,24 @@ record! {
         /// `outerWidth` and `outerHeight`.
         pub whole: Size,
         pub screen: Size,
-        pub scheme: Scheme,
+        pub owner: Owner,
     }
 }
 
 record! {
-    /// css-color-adjust-1 §2.3 "Effects of the used color scheme": what a frame's document has of its container.
+    /// What a frame's document has of its container beside its size: Blink's FrameOwnerProperties.
     #[derive(Copy)]
-    pub struct Scheme {
-        /// Whether that is of the dark scheme, so that a document which is not has a ground of its own.
+    pub struct Owner {
+        /// css-color-adjust-1 §2.3 "Effects of the used color scheme": whether that is of the dark scheme, so that a document which is not has a
+        /// ground of its own.
         pub is_dark: bool,
         /// Whether the document is asked for the dark one.
         pub asks_dark: bool,
+        /// HTML §15.3.2 "The page": whether its window may have scroll bars, and the margins of its body from the edges at the left and right and
+        /// from those above and below.
+        pub has_bars: bool,
+        pub margin_width: Option<u32>,
+        pub margin_height: Option<u32>,
     }
 }
 
@@ -158,11 +164,14 @@ record! {
     }
 }
 
-impl Scheme {
-    /// Of a page, whose window is light until there is a setting.
-    pub const LIGHT: Scheme = Scheme {
+impl Owner {
+    /// That of a page, whose window is light until there is a setting.
+    pub const NONE: Owner = Owner {
         is_dark: false,
         asks_dark: false,
+        has_bars: true,
+        margin_width: None,
+        margin_height: None,
     };
 }
 
@@ -181,7 +190,7 @@ impl Window {
             width: 1920,
             height: 1080,
         },
-        scheme: Scheme::LIGHT,
+        owner: Owner::NONE,
     };
 }
 

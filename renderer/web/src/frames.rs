@@ -15,7 +15,8 @@
 use crate::address::{self, Resolved};
 use crate::body;
 use crate::boxes::{self, View, content_size};
-use crate::element::change;
+use crate::document;
+use crate::element::{self, change};
 use crate::given::Given;
 use crate::headers::Headers;
 use crate::history;
@@ -34,13 +35,14 @@ use crate::script;
 use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
-use crate::visit::{self, Happened};
+use crate::visit::{self, Framing, Happened};
 use crate::window::{self, Window};
 use crate::worker;
 use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_base::Work;
+use renderer_css::hints;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -182,15 +184,59 @@ pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
 
 /// HTML §15.3.2 "The page", the attribute `scrolling`: whether the window of the realm that runs may have bars.
 pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let element = mem.get(current(interpreter, mem)).element;
-    let said = element
-        .some()
-        .and_then(|element| attribute_of(interpreter, mem, element, "scrolling"));
+    match mem.get(current(interpreter, mem)).element.some() {
+        Some(element) => gives_bars(interpreter, mem, element),
+        None => window::sizes(interpreter, mem).owner.has_bars,
+    }
+}
+
+fn gives_bars(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
+    let said = attribute_of(interpreter, mem, element, "scrolling");
     said.is_none_or(|said| {
         let said = text::whole(interpreter.store, mem, said).to_string();
         let words = ["no", "off", "noscroll"];
         !words.iter().any(|word| said.eq_ignore_ascii_case(word))
     })
+}
+
+/// The attributes `marginwidth` and `marginheight` of a container.
+fn gives_margins(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> [Option<u32>; 2] {
+    ["marginwidth", "marginheight"].map(|name| {
+        let said = attribute_of(interpreter, mem, element, name)?;
+        hints::integer(&text::whole(interpreter.store, mem, said).to_string())
+    })
+}
+
+/// The margins of a container for the body that the document of the realm that runs has.
+fn gives_body(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let document = window::document(interpreter, mem);
+    if let Some(body) = document::body(mem, document).some() {
+        has_body(interpreter, mem, body);
+    }
+}
+
+/// HTML §15.3.2 "The page": a `body` came into the document whose realm runs. As in Chrome 159 it has the margins that the container gives it
+/// as attributes from then on (Blink's HTMLBodyElement::DidNotifySubtreeInsertionsToDocument).
+///
+/// Residual. Not covered: a margin that the container has another of later, where another renderer has the document. The next diff builds: the
+/// margins of each word on its size given to the body here. Absence shows as: an embedded page that keeps its edge as a script takes that away.
+pub fn has_body(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let is_its = mem.get(r).owner() == window::document(interpreter, mem);
+    if mem.get(r).name() != QName::html(Name::BODY) || !is_its {
+        return;
+    }
+    let margins = match mem.get(current(interpreter, mem)).element.some() {
+        Some(element) => gives_margins(interpreter, mem, element),
+        None => window::sizes(interpreter, mem).owner.margins,
+    };
+    for (name, margin) in ["marginwidth", "marginheight"].into_iter().zip(margins) {
+        if let Some(margin) = margin {
+            let store = interpreter.store;
+            let value = Value::name(store.name(&margin.to_string()).0);
+            let name = QName::plain(store.name(name));
+            element::change_of(interpreter, mem, r, name, Some(value));
+        }
+    }
 }
 
 /// What stands for a navigable whose container is in another renderer, in the document that `around` shows.
@@ -450,6 +496,7 @@ fn realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) ->
         let rest = html.parse(store, mem, parser, &mut Work::new(1 << 10));
         debug_assert_eq!(rest, renderer_html::Rest::Done, "it has no text");
         Parser::take_made(mem, parser);
+        gives_body(interpreter, mem);
         mem.edit(frame).parser = Ref::NONE;
         let all = tasks::of(interpreter, mem);
         mem.edit(all).ready = Ready::Complete as u16;
@@ -693,7 +740,26 @@ fn goal(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Optio
 /// §4.8.5 "process the iframe attributes" with an attribute that changed.
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
     let is = |of| name == QName::plain(interpreter.store.name(of));
-    if !is_container(mem, r) || !is("src") && !is("srcdoc") && !is("loading") {
+    if !is_container(mem, r) {
+        return;
+    }
+    let is_margin = is("marginwidth") || is("marginheight");
+    if is_margin || is("scrolling") {
+        let frame = of_element(interpreter, mem, r);
+        let Some(realm) = frame.and_then(|frame| realm_here(mem, frame)) else {
+            return;
+        };
+        return within(
+            interpreter,
+            mem,
+            realm,
+            |interpreter, mem| match is_margin {
+                true => gives_body(interpreter, mem),
+                false => window::is_resized(interpreter, mem),
+            },
+        );
+    }
+    if !is("src") && !is("srcdoc") && !is("loading") {
         return;
     }
     if is("loading") {
@@ -895,9 +961,10 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
 fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<([u32; 2], u16), Next> {
     let element = s.mem.get(frame).element;
     let styled = boxes::ready_as_is(s)?;
+    let bare = u16::from(!gives_bars(s.interpreter, s.mem, element)) * scheme::BARE;
     let size = |view: Option<View<'_>>| {
         let view = view?;
-        let shows = scheme::within(&view.style(element), styled.schemes);
+        let shows = scheme::within(&view.style(element), styled.schemes) | bare;
         let own = view.own(element).map(|own| content_size(&own))?;
         let size = own.map(|side| side.round().pixels().max(0.0) as u32);
         Some((size, shows))
@@ -909,11 +976,17 @@ fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<([u32; 2], u16), 
 fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, (size, shows): ([u32; 2], u16)) {
     let of = s.mem.edit(frame);
     of.told = size;
-    of.is_far = of.is_far & (SCHEME - 1) | shows * SCHEME;
+    of.is_far = (of.is_far & (SCHEME - 1)) | (shows * SCHEME);
     let number = of.shown;
-    let scheme = [scheme::AROUND, scheme::ASKED].map(|bit| shows & bit != 0);
+    let element = of.element;
+    let framing = Framing {
+        is_dark: shows & scheme::AROUND != 0,
+        has_bars: shows & scheme::BARE == 0,
+        margins: gives_margins(s.interpreter, s.mem, element),
+    };
+    let asks_dark = shows & scheme::ASKED != 0;
     visit::happened(s.interpreter, s.mem, || {
-        Happened::FrameSized(number, size, scheme)
+        Happened::FrameSized(number, size, (framing, asks_dark))
     });
 }
 
