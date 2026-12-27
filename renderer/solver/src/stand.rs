@@ -30,7 +30,7 @@ impl Replay {
         came.reverse();
         Rc::new(Replay {
             answers,
-            given: way.given(),
+            given: way.given_answers(),
             came,
             acts: way.acts.len(),
             work: way.work,
@@ -54,9 +54,9 @@ impl Replay {
     pub fn next(&self, way: &Way) -> Option<bool> {
         let answer = self.answers.get(way.questions() as usize).copied();
         assert!(
-            answer.is_some() || way.given() == self.given,
+            answer.is_some() || way.given_answers() == self.given,
             "a page that ran again answered {} questions of a path otherwise, which was {}",
-            way.given(),
+            way.given_answers(),
             self.given
         );
         answer

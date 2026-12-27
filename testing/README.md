@@ -56,6 +56,18 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 
 `testing/usecounters.mjs` ranks what is not built by Chrome's use counters.
 
+## Published apps, against what their servers state
+
+`testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
+end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
+many of the endpoints it named, how many of them with usable values, and which requests no endpoint takes. The archives, by their addresses and
+hashes, stand in the file, and stay in the directory that `--dir` names.
+
+```
+cargo build --release -p renderer-solver --example explore
+node testing/apps.mjs --explore <target directory>/release/examples/explore --dir <directory> [--list] [open-webui]
+```
+
 ## Proofs in real Chrome
 
 `testing/poc_chrome.mjs` opens the attacks a result calls proven in real Chrome, from an attacker's page and with

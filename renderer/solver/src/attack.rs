@@ -17,14 +17,13 @@ use crate::units;
 use crate::way::{Unforced, Way};
 use renderer_base::{Text, decode};
 use renderer_content::source::Entry;
-use renderer_heap::{Ref, Value};
-use renderer_html::Parser;
+use renderer_heap::Value;
 use renderer_js::origin::Bound;
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
 use renderer_page::source::Class;
-use renderer_page::{Gives, Sent};
+use renderer_page::{Behind, Gives, Reads, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -142,7 +141,7 @@ impl Sink {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Stands {
     /// In markup: where the parser is when it comes to them.
-    Markup(renderer_html::Place),
+    Markup(Behind),
     /// In an address, behind this.
     Address(String),
     /// In a program, where these fit.
@@ -151,7 +150,7 @@ enum Stands {
 
 /// How a sink uses its text.
 enum Takes<'a> {
-    Markup(Ref<Parser>),
+    Markup(Reads),
     Address,
     Program(&'a Entry),
 }
@@ -285,7 +284,7 @@ fn opened(address: &str, set: &[(String, String)]) -> String {
 
 impl Explorer<'_> {
     /// A script gives the parser `text` by this member.
-    pub(crate) fn write(&mut self, here: &Here, by: Gives, parser: Ref<Parser>, text: Value) {
+    pub(crate) fn write(&mut self, here: &Here, by: Gives, parser: Reads, text: Value) {
         let sink = match by {
             Gives::Write => Sink::DocumentWrite,
             Gives::Inner => Sink::InnerHtml,
@@ -464,17 +463,12 @@ impl Explorer<'_> {
     fn leads(&mut self, way: &Rc<Way>, steps: Rc<[Step]>, text: &str, at: u32) {
         let fact = Fact::holding(Text::from(text), Place::At(at), steps);
         let sought = Rc::new(way.seeking(fact.clone()));
-        let aim = Aim::fill(way.questions());
+        let aim = Aim::fill(way);
         self.seek(way, &sought, Some(&Learned::Text(fact)), aim);
     }
 
     /// Where the parser stands once it has read the text that a script writes up to this unit, and the calls that write it.
-    fn stands(
-        &mut self,
-        parser: Ref<Parser>,
-        text: Value,
-        at: u32,
-    ) -> (renderer_html::Place, Vec<(u32, u32)>) {
+    fn stands(&mut self, parser: Reads, text: Value, at: u32) -> (Behind, Vec<(u32, u32)>) {
         let other = self.world.fork();
         let mine = self.world.switch(other);
         let [from, to] = [0, at].map(Bound::Start);

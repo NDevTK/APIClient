@@ -1,0 +1,237 @@
+/* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
+ * built and whose server states its endpoints, each explored as from a server that gives its files to anyone and refuses the rest with 401.
+ *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--list] [<app>...]
+ * <program> is the solver's example `explore`, and <directory> keeps the archives, each fetched once, and what each run said. A run is as
+ * long as the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
+ *   in scripts   those whose path the front end's files spell, the most that a run can come to
+ *   named        those that a request of some path goes to, its method and its path
+ *   usable       those of them with an example for each unknown of one such request
+ *   wrong        requests to the app's API that no endpoint takes: another path, or the path with another method
+ * --list names those in scripts that no run came to, and the wrong ones. */
+
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+
+const die = (said) => { console.error('[apps] ' + said); process.exit(2); };
+
+const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+
+/* The endpoints of an OpenAPI file in YAML as FastAPI writes it: a path at two spaces, a method at four. */
+function ofOpenApi(file) {
+  const all = [];
+  let path = null;
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (/^\S/.test(line)) path = null;
+    const at = /^ {2}(\/.*):$/.exec(line);
+    if (at) path = at[1];
+    const method = /^ {4}([a-z]+):$/.exec(line);
+    if (path && method && METHODS.includes(method[1])) all.push([method[1].toUpperCase(), path]);
+  }
+  if (!all.length) die(`${file} states no endpoint`);
+  return all;
+}
+
+/* The endpoints of a FastAPI program by its decorators: a file's `router`, under the prefix that who includes it gives it. */
+function ofFastApi(root) {
+  const all = [];
+  const read = (file, name, prefix) => {
+    const text = readFileSync(file, 'utf8');
+    const decorated = new RegExp(`^@${name}\\.(${METHODS.join('|')})\\(\\s*(['"])(.*?)\\2`, 'gm');
+    for (const [, method, , path] of text.matchAll(decorated)) all.push([method.toUpperCase(), prefix + path]);
+    const included = new RegExp(`^ *${name}\\.include_router\\(\\s*(\\w+?)(?:\\.router|_router)(?:, prefix=(['"])(.*?)\\2)?`, 'gm');
+    for (const [, module, , under] of text.matchAll(included)) {
+      const places = [join(root, 'routers', `${module}.py`), join(root, 'routers', module, '__init__.py'), join(dirname(file), `${module}.py`)];
+      const place = places.find((of) => existsSync(of));
+      if (place && place !== file) read(place, 'router', prefix + (under ?? ''));
+    }
+  };
+  read(join(root, 'main.py'), 'app', '');
+  if (!all.length) die(`${root} states no endpoint`);
+  return all;
+}
+
+/* Each app: its archive, by its address and SHA-256; the site as its server gives it, made in `site` of what the archive holds; its
+ * endpoints; and which paths are of its API. */
+const APPS = {
+  'open-webui': {
+    archive: 'https://files.pythonhosted.org/packages/06/c0/fdead379a6be2bb2a9b3af4ac1d6486e58af909b8194a9882960750020e8/open_webui-0.14.3-py3-none-any.whl',
+    sha256: '3ac23e4b582f73fafa2ad3c91a1798ede29821b1531b893c46ed701b0289a2d6',
+    parts: ['open_webui/frontend/*', 'open_webui/routers/*', 'open_webui/main.py'],
+    site: (of, site) => cpSync(join(of, 'open_webui/frontend'), site, { recursive: true }),
+    endpoints: (of) => ofFastApi(join(of, 'open_webui')),
+    api: /^\/(api|ollama|openai|oauth)\//,
+  },
+  airflow: {
+    archive: 'https://files.pythonhosted.org/packages/6f/f1/0e03c01c210bb50296da1d838d5780a2eb2a07e1c2f2bf50533ad6a8b798/apache_airflow_core-3.4.1-py3-none-any.whl',
+    sha256: '4559a86cb0de1725abbe5edf32c19407ce5fdcf4f2dea262007e65e705ca474f',
+    parts: ['airflow/ui/dist/*', 'airflow/api_fastapi/*.yaml'],
+    /* The page is a template of Jinja2, with the address of the server and what a plugin adds, which is nothing. */
+    site: (of, site) => {
+      cpSync(join(of, 'airflow/ui/dist'), join(site, 'static'), { recursive: true });
+      const page = readFileSync(join(site, 'static/index.html'), 'utf8');
+      const said = page.replace(/\{% for[^]*?endfor %\}/, '').replace('{{ backend_server_base_url }}', '/');
+      writeFileSync(join(site, 'index.html'), said);
+    },
+    endpoints: (of) => ['core_api/openapi/v2-rest-api-generated.yaml', 'core_api/openapi/_private_ui.yaml']
+      .flatMap((file) => ofOpenApi(join(of, 'airflow/api_fastapi', file))),
+    api: /^\/(api|ui)\//,
+  },
+};
+
+const ORIGIN = 'https://app.test';
+
+function filesOf(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((of) => of.isFile()).map((of) => join(of.parentPath, of.name));
+}
+
+/* The app's directory, with `site` and `archive` in it, made once. */
+function prepared(name, dir) {
+  const app = APPS[name];
+  const own = join(dir, name);
+  if (existsSync(join(own, 'site'))) return own;
+  const fresh = join(dir, `${name}.new`);
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(join(fresh, 'archive'), { recursive: true });
+  const file = join(fresh, basename(app.archive));
+  const curl = spawnSync('curl', ['-sSfL', '--retry', '3', '-o', file, app.archive], { stdio: 'inherit' });
+  if (curl.status !== 0) die(`${app.archive} did not come`);
+  const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
+  if (digest !== app.sha256) die(`${app.archive} has the SHA-256 ${digest}, and not ${app.sha256}`);
+  const unzip = spawnSync('unzip', ['-q', file, ...app.parts, '-d', join(fresh, 'archive')], { stdio: 'inherit' });
+  if (unzip.status !== 0) die(`${file} was not unpacked`);
+  app.site(join(fresh, 'archive'), join(fresh, 'site'));
+  rmSync(file);
+  renameSync(fresh, own);
+  return own;
+}
+
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/* Whether the scripts spell the path of an endpoint: its own parts, an expression or a name in braces for each parameter, from the
+ * start or behind the base that they put before it, which leaves two parts of it at least. */
+function isSpelled(path, text) {
+  const segments = path.split('/').slice(1);
+  const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
+  const spelled = segments.slice(Math.max(own, 0))
+    .map((of) => (of.startsWith('{') ? '(?:\\$\\{[^`]{1,80}?\\}|\\{\\w+\\})' : escaped(of)));
+  return new RegExp(`/${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`).test(text);
+}
+
+/* The segments of a request's path, each with its text and whether an unknown is in it, or null where that is no address of the app. */
+function pathOf(record) {
+  let at = 0;
+  const marked = record.address.map(({ text, from }) => {
+    const is = { text: text ?? '', start: at, isUnknown: from.length > 0 || text === null, isKnown: text !== null && text !== '' };
+    at += is.text.length;
+    return is;
+  });
+  const whole = marked.map((of) => of.text).join('');
+  if (!whole.startsWith(ORIGIN + '/')) return null;
+  const end = whole.search(/[?#]/);
+  const segments = [];
+  let start = ORIGIN.length + 1;
+  for (const text of whole.slice(start, end < 0 ? undefined : end).split('/')) {
+    const stop = start + text.length;
+    const inside = marked.filter((of) => of.isUnknown && of.start <= stop && of.start + of.text.length >= start
+      && (of.text !== '' ? of.start < stop && of.start + of.text.length > start : true));
+    segments.push({
+      text,
+      isUnknown: inside.length > 0 || /^(undefined|null|NaN|\[object%20Object\])$/.test(text),
+      isKnown: inside.every((of) => of.isKnown) && !/^(undefined|null|NaN|\[object%20Object\]|)$/.test(text),
+    });
+    start = stop + 1;
+  }
+  return segments;
+}
+
+/* How many of the endpoint's own segments the request has, or -1 where it does not go there. */
+function fits(path, segments) {
+  const own = path.split('/').slice(1);
+  const isLong = own.some((of) => of.endsWith(':path}'));
+  if (own.length !== segments.length && !(isLong && segments.length > own.length)) return -1;
+  let same = 0;
+  let k = 0;
+  for (const of of own) {
+    if (of.startsWith('{')) {
+      if (segments[k].text === '' && !segments[k].isUnknown) return -1;
+      k += of.endsWith(':path}') ? segments.length - own.length + 1 : 1;
+      continue;
+    }
+    if (segments[k].isUnknown || segments[k].text !== of) return -1;
+    same += 1;
+    k += 1;
+  }
+  return same;
+}
+
+/* What a run said until so much work. */
+function read(records, endpoints, app, most) {
+  const [named, usable, wrong] = [new Map(), new Set(), new Set()];
+  for (const record of records.filter((of) => of.at <= most)) {
+    const segments = pathOf(record);
+    const method = record.method.map((of) => of.text ?? '').join('');
+    const path = segments && '/' + segments.map((of) => (of.isUnknown ? '{}' : of.text)).join('/');
+    if (!segments || !app.api.test(path)) continue;
+    let [best, most] = [null, -1];
+    for (const of of endpoints) {
+      const same = of[0] === method ? fits(of[1], segments) : -1;
+      if (same > most) [best, most] = [of.join(' '), same];
+    }
+    if (!best) {
+      wrong.add(`${method} ${path}`);
+      continue;
+    }
+    if (!named.has(best)) named.set(best, record.at);
+    const values = [...segments, ...(record.body ?? []).map((of) => ({ isKnown: !of.from.length || !!of.text }))];
+    if (values.every((of) => of.isKnown)) usable.add(best);
+  }
+  return { named, usable, wrong };
+}
+
+const given = process.argv.slice(2);
+const option = (name, otherwise) => {
+  const at = given.indexOf(name);
+  return at < 0 ? otherwise : given.splice(at, 2)[1] ?? die(`${name} wants a value`);
+};
+const isListed = given.includes('--list') && given.splice(given.indexOf('--list'), 1).length > 0;
+const explore = resolve(option('--explore') ?? die('--explore <program> is needed'));
+const dir = resolve(option('--dir') ?? die('--dir <directory> is needed'));
+const marks = option('--at', '20,60,200').split(',').map(Number);
+const memory = option('--memory', '4000');
+const names = given.length ? given : Object.keys(APPS);
+if (!marks.every((of) => of > 0)) die('--at wants numbers of millions of units');
+mkdirSync(dir, { recursive: true });
+
+for (const name of names) {
+  const app = APPS[name] ?? die(`no app is called ${name}: ${Object.keys(APPS).join(', ')}`);
+  const own = prepared(name, dir);
+  const site = join(own, 'site');
+  const stated = new Map(app.endpoints(join(own, 'archive')).map((of) => [of.join(' '), of]));
+  const endpoints = [...stated.values()].filter((of) => app.api.test(of[1] + '/'));
+  const scripts = filesOf(site).filter((of) => of.endsWith('.js')).map((of) => readFileSync(of, 'utf8')).join('\n');
+  const spelled = new Set(endpoints.filter((of) => isSpelled(of[1], scripts)).map((of) => of.join(' ')));
+  const said = join(own, 'said.txt');
+  const sources = { href: `${ORIGIN}/`, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: '/', search: '', hash: '' };
+  const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
+  const run = spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, 'index.html'), ...given,
+    'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, 'json', String(Math.max(...marks))]);
+  const lines = readFileSync(said, 'utf8').split('\n');
+  const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
+  const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
+  const end = work ? `${Math.floor(work / 1e6)}M units` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
+  console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}, in ${said}`);
+  let last;
+  for (const most of marks) {
+    last = read(records, endpoints, app, most * 1e6);
+    const known = [...last.named.keys()].filter((of) => spelled.has(of)).length;
+    const share = Math.round((known / spelled.size) * 1000) / 10;
+    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.wrong.size} wrong`);
+  }
+  if (isListed) {
+    for (const of of [...spelled].filter((of) => !last.named.has(of)).sort()) console.log(`  not reached: ${of}`);
+    for (const of of [...last.wrong].sort()) console.log(`  wrong: ${of}`);
+  }
+}

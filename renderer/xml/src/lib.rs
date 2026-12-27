@@ -8,11 +8,13 @@
 mod declaration;
 mod doctype;
 mod lexer;
+mod place;
 mod reader;
 mod tag;
 mod tree;
 
 use crate::lexer::{Lexer, Position, State as Lexing};
+pub use crate::place::Place;
 use crate::reader::{Buffer, Reader, Seen, State, Written};
 use renderer_base::Work;
 use renderer_dom::{Node, Tree};

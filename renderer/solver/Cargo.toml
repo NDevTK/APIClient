@@ -12,6 +12,7 @@ renderer-content = { workspace = true }
 renderer-faces = { workspace = true }
 renderer-heap = { workspace = true }
 renderer-html = { workspace = true }
+renderer-xml.workspace = true
 renderer-js = { workspace = true }
 renderer-page = { workspace = true }
 renderer-regexp = { workspace = true }

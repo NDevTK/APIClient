@@ -461,6 +461,8 @@ pub struct Reply {
     /// Whether a redirect led there.
     pub redirected: bool,
     pub kind: Filter,
+    /// Nobody sent it: a path has it to see what the page does with one.
+    pub is_made: bool,
 }
 
 impl Reply {

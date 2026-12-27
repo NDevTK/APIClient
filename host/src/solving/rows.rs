@@ -481,6 +481,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         operations,
         operations_by_example: body_spans.iter().any(|of| of.unknown.is_some()),
         provenance,
+        made_up: record.made_up.iter().map(|of| of.to_string()).collect(),
         door: match asked.map(|asked| asked.destination) {
             Some(Destination::None) | None => "fetch".to_owned(),
             Some(destination) => destination.name().to_owned(),

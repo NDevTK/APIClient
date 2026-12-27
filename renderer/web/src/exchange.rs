@@ -227,11 +227,12 @@ pub const MEMBERS: &[Built] = &[
         };
         Ok(body::address(call.interpreter.store, call.mem, reply))
     }),
-    does("status", |call| {
-        let reply = call.mem.get(this(call)).reply();
-        Ok(Value::int(
-            reply.map_or(0, |reply| call.mem.get(reply).status as i32),
-        ))
+    steps("status", 1, |s| {
+        let r = of(s.mem, s.this_node());
+        Next::Return(match s.mem.get(r).reply() {
+            Some(reply) => need!(body::status_of(s, reply, 1)),
+            None => Value::int(0),
+        })
     }),
     does("statusText", |call| {
         let reply = call.mem.get(this(call)).reply();

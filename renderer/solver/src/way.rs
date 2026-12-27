@@ -2,7 +2,7 @@
 
 use crate::act::Act;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
-use crate::network::Requests;
+use crate::network::{Made, Requests};
 use crate::sources::{Read, Source, Sources};
 use crate::step;
 use crate::table::Table;
@@ -60,6 +60,8 @@ pub(crate) struct Way {
     asked_at: Trail<(u32, u32)>,
     /// How many of the answers are not those of its texts: see [`Way::with`].
     given: u32,
+    /// How often it went on with what nobody did: see [`Way::force`].
+    forces: u32,
     /// The arms it comes from.
     pub marks: Trail<Mark>,
     /// What it was asked of values in JSON that are no texts.
@@ -83,6 +85,8 @@ pub(crate) struct Way {
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
     pub requests: Requests,
+    /// The replies to its requests that nobody sent.
+    pub made: Trail<Rc<Made>>,
     /// What the attacker's server answered it, in the order of the requests.
     pub served: Vec<step::Step>,
     /// The last that it came to and that is not built, where it went on without it.
@@ -174,6 +178,7 @@ impl Way {
             asked: RefCell::default(),
             digest: 0,
             read,
+            is_made: false,
             within: Some(held.clone()),
         });
     }
@@ -223,17 +228,22 @@ impl Way {
 
     /// The path as a visit of the page, if it is one.
     pub fn unforced(&self) -> Option<Unforced<'_>> {
-        (self.given == 0).then_some(Unforced(self))
+        (self.given() == 0).then_some(Unforced(self))
     }
 
     /// What follows is done by nobody: the path is no visit from here on.
     pub fn force(&mut self) {
-        self.given += 1;
+        self.forces += 1;
     }
 
     /// Whether somebody outside does something to the page on it.
     pub fn has_acts(&self) -> bool {
         !self.acts.is_empty() || !self.due.is_empty()
+    }
+
+    /// How much of what it rests on nobody did yet: acts of others, and replies that were made up.
+    pub fn count_steps(&self) -> usize {
+        self.count_acts() + self.made.len() as usize
     }
 
     pub fn count_acts(&self) -> usize {
@@ -299,7 +309,12 @@ impl Way {
         self.questions
     }
 
+    /// How much of it is no visit's.
     pub fn given(&self) -> u32 {
+        self.given + self.forces
+    }
+
+    pub fn given_answers(&self) -> u32 {
         self.given
     }
 

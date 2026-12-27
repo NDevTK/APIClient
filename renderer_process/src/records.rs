@@ -186,6 +186,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
         cut: u32::try_from(cut).ok()?,
         unexplained: of.unexplained,
         assumed: list(of.assumed.iter().map(|of| Str::new(*of)))?,
+        made_up: list(of.made_up.iter().map(|of| text(of)))?,
     };
     Some(Long::Record { record })
 }
