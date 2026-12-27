@@ -13,6 +13,10 @@ impl Request {
     /// to send says so as a gap: the zone holds a request whole before it judges it.
     pub const HEADERS: usize = 512 * 1024;
     pub const BODY: usize = 64 * 1024 * 1024;
+    /// The most `AskGuard`s of one, and the most words that these have together: each redirect costs the zone a look at each. A request with
+    /// more does not leave, since one that is left out would permit.
+    pub const GUARDS: u32 = 64;
+    pub const SOURCES: usize = 4096;
 }
 
 impl Field for Request {
@@ -152,6 +156,8 @@ choice! {
         /// Of the script that a dedicated worker begins with, which has the mode "same-origin". Where one comes, the worker is a document
         /// to the zone, as a frame's is: `ToRenderer::FrameIs`.
         Worker = 14,
+        /// Of a report of what a Content Security Policy forbids, whose answer nobody hears.
+        Report = 15,
     }
 }
 

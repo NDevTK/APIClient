@@ -4,6 +4,7 @@
 use crate::animation;
 use crate::convert::{self, Now};
 use crate::request::ImageFile;
+use crate::security_policy;
 use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Noted;
@@ -31,7 +32,9 @@ use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -278,6 +281,7 @@ pub struct Web {
     pub fetched: Machine,
     pub consumed: Machine,
     pub compiles_wasm: Machine,
+    pub violation: Machine,
     pub streams_wasm: Machine,
     promised: Machine,
     /// Those of `clone` and `channel`.
@@ -399,6 +403,8 @@ pub struct Thread {
     pub styles: Blocks,
     pub sheets: sheets::Read,
     pub canvases: canvas::Canvases,
+    /// What each Content Security Policy says, by its text and whether a `meta` element states it.
+    pub policies: RefCell<HashMap<(Name, bool), Arc<csp::Policy>>>,
     /// The key under which a canvas keeps its context.
     pub canvas: Name,
 }
@@ -886,6 +892,9 @@ pub fn tables() -> Tables {
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
     let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
     let report = machine(&mut tables, "report", 3, crate::target::report);
+    let violation = machine(&mut tables, "violation", 1, security_policy::report);
+    let may_compile = machine(&mut tables, "may_compile", 0, security_policy::may_compile);
+    tables.may_compile = Some(may_compile);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
     let compile = machine(&mut tables, "compile", 2, handler::compile);
@@ -1305,6 +1314,7 @@ pub fn tables() -> Tables {
         fetched,
         consumed,
         compiles_wasm,
+        violation,
         streams_wasm,
         promised,
         clone,
@@ -1384,6 +1394,7 @@ pub fn tables() -> Tables {
             scrolled: platform::own_name(store, "scrolled"),
             canvas: platform::own_name(store, "canvas"),
             canvases: canvas::Canvases::default(),
+            policies: RefCell::default(),
             faces: None,
             images: None,
             has_measured: false,

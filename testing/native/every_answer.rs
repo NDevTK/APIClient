@@ -278,6 +278,10 @@ fn ask(
         "sha256-a",
         "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
     ]);
+    // An address behind a redirect matches one of these, or the other, or neither.
+    let guards: Vec<(bool, &str)> = (0..chance.below(3))
+        .map(|_| (chance.below(2) == 0, chance.one(&["*", "'self'", "'none'"])))
+        .collect();
     let ask = ToHost::Ask {
         document: PAGE,
         client: Client::Itself,
@@ -300,10 +304,20 @@ fn ask(
         is_prefetch: chance.below(8) == 0,
         frame: asked.frame,
         integrity: short(integrity),
+        guards: guards.len() as u32,
         headers: asked.headers.len() as u32,
         bytes: asked.body.map(|count| count as u32),
         wants: asked.wants,
     };
+    let own = short(origins[0]);
+    let guards = guards
+        .into_iter()
+        .map(|(is_enforced, words)| ToHost::AskGuard {
+            request,
+            is_enforced,
+            own: own.clone(),
+            words: short(words),
+        });
     let headers = asked.headers.iter().map(|(name, value)| ToHost::AskHeader {
         request,
         name: short(name),
@@ -314,7 +328,8 @@ fn ask(
         request,
         bytes: Bytes::new(bytes).expect("a chunk is no longer"),
     });
-    [ask].into_iter().chain(headers).chain(body).collect()
+    let head = [ask].into_iter().chain(guards);
+    head.chain(headers).chain(body).collect()
 }
 
 /// What of a request the kinds of them differ in.

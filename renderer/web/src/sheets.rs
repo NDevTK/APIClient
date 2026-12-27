@@ -416,6 +416,7 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     let store: &Store = interpreter.store;
     if !is_link(mem, r) {
         let is_one = is_css(word(store, mem, r, "type"));
+        let is_one = is_one && node::refused(mem, r, Name::EMPTY).is_none();
         let text = is_one.then(|| script::child_text(store, mem, r).ok());
         return Some([text.flatten()?, Value::HOLE, Value::HOLE]);
     }

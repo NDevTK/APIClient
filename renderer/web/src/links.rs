@@ -6,6 +6,7 @@ use crate::address::{self, Resolved};
 use crate::member::web;
 use crate::referrer;
 use crate::request::{self, How, Request, Use};
+use crate::security_policy;
 use crate::tree::is_connected;
 use crate::{document, module, script, sheets, source_set, tasks, window};
 use renderer_dom::attributes;
@@ -242,13 +243,21 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         && let Some(address) = address(interpreter, mem, wanted.href)
     {
         let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
+        let nonce = security_policy::nonce_of(interpreter, mem, r);
         let out = request::ask_ahead(
             interpreter,
             mem,
             wanted.purpose,
             address,
             wanted.how,
-            (integrity, referrer::ahead(interpreter, mem, r, 0)),
+            (
+                [
+                    integrity,
+                    nonce.unwrap_or(Value::HOLE),
+                    referrer::ahead(interpreter, mem, r, 0),
+                ],
+                false,
+            ),
         );
         if let Some(out) = out {
             hear(interpreter, mem, r, out);
@@ -259,7 +268,8 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         Some(Err(())) => script::fail(interpreter, mem, r),
         Some(Ok(wanted)) => {
             if let Some(address) = address(interpreter, mem, wanted.href) {
-                module::preload(interpreter, mem, address, wanted, integrity, r);
+                let nonce = security_policy::nonce_of(interpreter, mem, r);
+                module::preload(interpreter, mem, address, wanted, [integrity, nonce], r);
             }
         }
     }

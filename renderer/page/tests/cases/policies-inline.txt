@@ -1,0 +1,49 @@
+# Google Chrome for Testing 159.0.8154.112
+-- 'unsafe-inline' 
+script ran
+script with a nonce ran
+handler ran
+handler with a nonce ran
+javascript address ran
+-- 'unsafe-inline' 'nonce-a' 
+script script-src-elem inline "" SCRIPT
+script with a nonce ran
+handler script-src-attr inline "" IMG
+handler with a nonce script-src-attr inline "" IMG
+javascript address script-src-elem inline "" IFRAME
+-- HASH 'unsafe-hashes' 
+script ran
+script with a nonce ran
+handler ran
+handler with a nonce ran
+javascript address script-src-elem inline "" IFRAME
+-- 'report-sample' 
+script script-src-elem inline "ran()" SCRIPT
+script with a nonce script-src-elem inline "ran()" SCRIPT
+handler script-src-attr inline "ran()" IMG
+handler with a nonce script-src-attr inline "ran()" IMG
+javascript address script-src-elem inline "javascript:top.said(23, 'ran')" IFRAME
+-- 'nonce-a' 'strict-dynamic' 
+script made ran
+script written script-src-elem inline "" SCRIPT about true
+script fragment ran
+handler made script-src-attr inline "" #document about true
+handler run script-src-attr inline "" #document about true
+link script-src-elem inline "" #document about true
+location script-src-elem inline "" #document about true
+eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'nonce-a' 'strict-dynamic'".; script-src eval "" #document about true
+indirect eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'nonce-a' 'strict-dynamic'".; script-src eval "" #document about true
+Function EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'nonce-a' 'strict-dynamic'".; script-src eval "" #document about true
+timer false; script-src eval "" #document about true
+-- 'nonce-a' HASH 'report-sample' 
+script made ran
+script written ran
+script fragment ran
+handler made script-src-attr inline "ran()" #document about true
+handler run script-src-attr inline "ran()" #document about true
+link script-src-elem inline "javascript:ran()" #document about true
+location script-src-elem inline "javascript:ran()" #document about true
+eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'nonce-a' 'sha256-BY23S/0okv57JHrZu2Xv+Ypf08QZSH39c+7NbDmDC4I=' 'report-sample'".; script-src eval "ran()" #document about true
+indirect eval EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'nonce-a' 'sha256-BY23S/0okv57JHrZu2Xv+Ypf08QZSH39c+7NbDmDC4I=' 'report-sample'".; script-src eval "ran()" #document about true
+Function EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'nonce-a' 'sha256-BY23S/0okv57JHrZu2Xv+Ypf08QZSH39c+7NbDmDC4I=' 'report-sample'".; script-src eval "(function anonymous(a\n) {\nran()\n})" #document about true
+timer false; script-src eval "ran()" #document about true

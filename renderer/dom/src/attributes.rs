@@ -160,6 +160,13 @@ pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value:
     }
 }
 
+/// The attribute `style` where its text has declarations: a policy may have refused them.
+pub fn style(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<Value> {
+    let name = store.name("style");
+    let value = get(mem, element, QName::plain(name))?;
+    (!node::is_refused(mem, element, name, value)).then_some(value)
+}
+
 /// DOM §4.9 "remove an attribute by namespace and local name": what it was, if the element had it.
 pub fn remove(mem: &mut Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     let old = node::attributes(mem, element);

@@ -34,6 +34,7 @@ apiclient-net-stack.workspace = true
 apiclient-renderer.workspace = true
 apiclient-zone.workspace = true
 crypto.workspace = true
+csp.workspace = true
 url.workspace = true
 cookie_jar.workspace = true
 fetch_metadata.workspace = true

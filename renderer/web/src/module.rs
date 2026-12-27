@@ -12,6 +12,7 @@ use crate::links;
 use crate::member::web;
 use crate::request::{self, How, Request, Use, request};
 use crate::script;
+use crate::security_policy;
 use crate::tasks;
 use crate::url_record;
 use crate::window;
@@ -41,8 +42,12 @@ record! {
         /// Its "base URL", which for one from outside is the address it came from. Null for the `about:blank` of a classic script whose
         /// "muted errors" are true.
         address: Value,
-        /// Its "referrer policy" as a text.
+        /// Its "referrer policy" as a text, and its "cryptographic nonce" or a hole.
         policy: Value,
+        nonce: Value,
+        /// 1 where its "parser metadata" is "parser-inserted".
+        is_parsers: u32,
+        gap: u32,
         /// The module of js, or a hole while there is none.
         module: Value,
         /// "Parse error", or a hole.
@@ -111,7 +116,8 @@ fn make(mem: &mut Mem, address: Value, options: Options) -> Ref<Script> {
     let (r, new) = mem.make::<Script>(0);
     (new.address, new.module, new.error) = (address, Value::HOLE, Value::HOLE);
     new.credentials = options.how.credentials.into();
-    new.policy = options.policy;
+    (new.policy, new.nonce) = (options.policy, options.nonce);
+    new.is_parsers = options.is_parsers.into();
     r
 }
 
@@ -123,6 +129,9 @@ pub struct Options {
     pub by: Ref<Request>,
     /// Whether what names it has no referrer to say.
     pub is_unnamed: bool,
+    /// A hole for none.
+    pub nonce: Value,
+    pub is_parsers: bool,
 }
 
 impl Options {
@@ -133,6 +142,18 @@ impl Options {
             policy,
             by: Ref::NONE,
             is_unnamed: false,
+            nonce: Value::HOLE,
+            is_parsers: false,
+        }
+    }
+
+    /// The same with what the request of the script element says for a policy.
+    fn with(self, mem: &Mem, r: Ref<Request>) -> Options {
+        let of = mem.get(r);
+        Options {
+            nonce: of.nonce,
+            is_parsers: of.is_parsers != 0,
+            ..self
         }
     }
 
@@ -151,6 +172,8 @@ impl Options {
                 _ => of.request,
             },
             is_unnamed: of.address == Value::NULL,
+            nonce: of.nonce,
+            is_parsers: of.is_parsers != 0,
         }
     }
 }
@@ -179,7 +202,11 @@ pub fn classic(
         true => Value::NULL,
         false => body::shown_address(interpreter.store, mem, reply, asked),
     };
-    let made = make(mem, address, Options::of(how, policy));
+    let options = Options {
+        nonce: mem.get(r).nonce,
+        ..Options::of(how, policy)
+    };
+    let made = make(mem, address, options);
     let new = mem.edit(made);
     (new.state, new.request) = (State::Ready as u16, r);
     value(made)
@@ -235,6 +262,7 @@ fn load(
     if options.is_unnamed {
         of.referrer = Value::name(Name::EMPTY.0);
     }
+    (of.nonce, of.is_parsers) = (options.nonce, options.is_parsers.into());
     mem.edit(r).request = request;
     worker::asks_for(interpreter, mem, request);
     request::ask(interpreter, mem, request);
@@ -247,7 +275,7 @@ pub fn preload(
     mem: &mut Mem,
     address: Value,
     wanted: links::Wanted,
-    integrity: Option<Value>,
+    [integrity, nonce]: [Option<Value>; 2],
     link: Ref<Node>,
 ) {
     let kind = match wanted.purpose {
@@ -255,7 +283,11 @@ pub fn preload(
         _ => Kind::Script,
     };
     let policy = script::policy_attribute(interpreter, mem, link);
-    let options = Options::of(wanted.how, policy);
+    let nonce = nonce.unwrap_or(Value::HOLE);
+    let options = Options {
+        nonce,
+        ..Options::of(wanted.how, policy)
+    };
     let r = load(interpreter, mem, address, kind, options, integrity);
     if !is(mem, r, State::Fetching) {
         let is_there = is(mem, r, State::Ready);
@@ -331,7 +363,7 @@ pub fn load_for(
     to: Ref<Request>,
 ) {
     let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
-    let options = Options::of(how, policy);
+    let options = Options::of(how, policy).with(mem, to);
     let root = load(interpreter, mem, address, Kind::Script, options, integrity);
     let graph = begin(mem, root, request::value(to));
     if let Some(done) = done(interpreter, mem, graph) {
@@ -377,7 +409,8 @@ pub fn load_text(
     let document = window::document(interpreter, mem);
     let base = address::base_of(interpreter, mem, document);
     let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
-    let root = make(mem, base, Options::of(mem.get(to).how(), policy));
+    let options = Options::of(mem.get(to).how(), policy).with(mem, to);
+    let root = make(mem, base, options);
     begin(mem, root, request::value(to));
     let arrived = web(interpreter.store).arrived;
     tasks::queue(
@@ -630,6 +663,24 @@ fn imports(
     Ok(())
 }
 
+/// The [[HostDefined]] of an inline classic script: its nonce and its referrer policy are those of its `import()`s. Undefined where it has none.
+pub fn inline(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>) -> Value {
+    let nonce = security_policy::nonce_of(interpreter, mem, element);
+    let policy = script::policy_attribute(interpreter, mem, element);
+    if nonce.is_none() && text::len(interpreter.store, mem, policy) == 0 {
+        return Value::UNDEFINED;
+    }
+    let document = window::document(interpreter, mem);
+    let base = address::base_of(interpreter, mem, document);
+    let options = Options {
+        nonce: nonce.unwrap_or(Value::HOLE),
+        ..Options::of(How::FETCH, policy)
+    };
+    let made = make(mem, base, options);
+    mem.edit(made).state = State::Ready as u16;
+    value(made)
+}
+
 /// Begins the next `import()` of the path. What ends it at once, the operands of `Machine::EndImport`, where nothing is to be
 /// fetched for it, or nothing where it waits.
 pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<Option<[Value; 3]>> {
@@ -648,7 +699,10 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
         }
         host => {
             let by = script(host);
-            options = Options::below(mem, by);
+            options = Options {
+                is_parsers: false,
+                ..Options::below(mem, by)
+            };
             mem.get(by).address
         }
     };

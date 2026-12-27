@@ -21,10 +21,16 @@ use url::percent;
 
 const SCHEME: &str = "javascript:";
 
+pub fn is_one(interpreter: &Interpreter<'_>, mem: &Mem, address: Value) -> bool {
+    text::whole(interpreter.store, mem, address)
+        .to_string()
+        .starts_with(SCHEME)
+}
+
 /// Whether the address is one that runs, and then its task is queued.
 ///
 /// Residual: a text with an escape that is none, as `%zz`, is not known to come from what the address was made of. The diff that decodes such
-/// a text with its origin ends that; until then no attack is sought where the page goes to an address with one. CSP §4.2.4 "should navigation request of type be blocked" comes with the policies of a document.
+/// a text with its origin ends that; until then no attack is sought where the page goes to an address with one.
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) -> bool {
     let store = interpreter.store;
     let whole = text::whole(store, mem, address).to_string();

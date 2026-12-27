@@ -332,7 +332,8 @@ impl Parser {
         !mem.get(r).marks.is_empty()
     }
 
-    /// The iframe elements, and the img, link, details and meta elements with attributes, that were made since this was asked last:
+    /// The iframe elements, and of those with attributes the img, link, details, meta and base elements and any that has a style, a nonce or a
+    /// handler, which were made since this was asked last:
     /// `made` of the web's element.rs is for each. Of a parser that reads ahead the base and script elements too.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
