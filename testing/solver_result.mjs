@@ -4,12 +4,13 @@
  *   gaps     what a page came to that is not built, once each
  *   threw    what scripts threw and nothing caught
  *   gone     why a renderer ended that was to go on
- *   solving  how many pages were given to a renderer, and `solved` how many of them came to have nothing left */
+ *   solving  how many pages were given to a renderer, and `solved` how many of them came to have nothing left
+ *   units    the work that the solvers standing at the end were given, in the engine's units */
 "use strict";
 
 export function solverResult() {
   const found = [], records = new Map(), gaps = new Set(), threw = new Set(), gone = [];
-  let solving = 0, solved = 0;
+  let solving = 0, solved = 0, units = 0;
   return {
     /* One record of the host, by its name. */
     take(name, body) {
@@ -20,7 +21,8 @@ export function solverResult() {
       else if (name === '@SOLVERGONE' || name === '@PAGEGONE') gone.push(body.why);
       else if (name === '@SOLVING' && body.solved) solving++;
       else if (name === '@SOLVED') solved++;
+      else if (name === '@SOLVERWORK') units += body.units;
     },
-    document: () => ({ found, records: [...records.values()], gaps: [...gaps], threw: [...threw], gone, solving, solved }),
+    document: () => ({ found, records: [...records.values()], gaps: [...gaps], threw: [...threw], gone, solving, solved, units }),
   };
 }

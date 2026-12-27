@@ -14,7 +14,6 @@ use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::Tree;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -539,7 +538,6 @@ pub struct Order {
 /// The box of the root element.
 pub fn root(laid: Laid<'_>) -> Option<Unit> {
     let (of, shown) = (laid.boxes.root?, laid.boxes.first_shown);
-    let document = laid.mem.get(laid.boxes.shown(shown).of).owner();
     let root = laid.layouter.get(laid.run.fragment());
     Some(Unit {
         of,
@@ -549,7 +547,7 @@ pub fn root(laid: Laid<'_>) -> Option<Unit> {
         clip: None,
         decoration: None,
         space: Space::default(),
-        within: laid.outside(document),
+        within: laid.outside(laid.document()),
     })
 }
 

@@ -802,9 +802,16 @@ impl Solving {
         solvers.filter(|(_, of)| of.state == State::Runs).count()
     }
 
-    /// Ends every renderer.
+    /// Ends every renderer, and says how far each solver came: in the solver's units, what it was given but for the slice it is at.
     pub fn end_all(&mut self) {
         for page in self.pages.values_mut() {
+            if let Some(solver) = page.solver.as_ref().filter(|of| of.state != State::Ends) {
+                let given = solver.slices - u64::from(solver.state == State::Runs);
+                eprintln!(
+                    "[host] @SOLVERWORK {}",
+                    json_object!("url": &page.document.url, "units": given * u64::from(SLICE), "memory": solver.holds)
+                );
+            }
             let workers = page.visit.iter_mut().chain(&mut page.solver);
             workers.for_each(Worker::end);
         }
