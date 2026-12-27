@@ -34,6 +34,8 @@ pub struct Upgraded {
     pub stream: Box<dyn WebSocketStream>,
     pub sub_protocol: Vec<u8>,
     pub extensions: Vec<u8>,
+    /// The values of its `Set-Cookie` fields.
+    pub cookies: Vec<Vec<u8>>,
     /// Told the channel that takes the stream, to which the connection's ends of a wait go from then on.
     pub set_channel: Box<dyn FnOnce(Weak<WebSocketChannel>)>,
 }
@@ -92,6 +94,7 @@ impl WebSocketHandshakeStreamCreateHelper {
 pub(super) struct Chosen {
     sub_protocol: Vec<u8>,
     extensions: Vec<u8>,
+    cookies: Vec<Vec<u8>>,
     deflate: Option<WebSocketDeflateParameters>,
 }
 
@@ -103,9 +106,14 @@ impl Chosen {
     ) -> Result<Self, String> {
         let sub_protocol = validate_sub_protocol(headers, requested_sub_protocols)?;
         let (extensions, deflate) = validate_extensions(headers)?;
+        let mut line = 0;
+        let cookies = std::iter::from_fn(|| headers.enumerate_header_lines(&mut line));
+        let cookies = cookies.filter(|(name, _)| name.eq_ignore_ascii_case(b"set-cookie"));
+        let cookies = cookies.map(|(_, value)| value.to_vec()).collect();
         Ok(Self {
             sub_protocol,
             extensions,
+            cookies,
             deflate,
         })
     }
@@ -126,6 +134,7 @@ impl Chosen {
             stream,
             sub_protocol: self.sub_protocol,
             extensions: self.extensions,
+            cookies: self.cookies,
             set_channel,
         }
     }

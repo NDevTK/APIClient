@@ -163,7 +163,9 @@ fn messages(zone: &mut Zone, listener: &TcpListener, port: u16) {
     std::thread::spawn(move || {
         let mut c = accept(&listener);
         c.upgrade(
-            &format!("Sec-WebSocket-Protocol: b\r\n{DEFLATE}"),
+            &format!(
+                "Sec-WebSocket-Protocol: b\r\nSet-Cookie: a=1\r\nset-cookie: b=2\r\n{DEFLATE}"
+            ),
             b"\x81\x05early",
         );
         gives.send(c).expect("the test waits");
@@ -175,7 +177,8 @@ fn messages(zone: &mut Zone, listener: &TcpListener, port: u16) {
             id,
             FromSocket::Opened {
                 protocol: "b".to_owned(),
-                extensions: "permessage-deflate".to_owned()
+                extensions: "permessage-deflate".to_owned(),
+                cookies: vec![b"a=1".to_vec(), b"b=2".to_vec()],
             }
         )
     );
