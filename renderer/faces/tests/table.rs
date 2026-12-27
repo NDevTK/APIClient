@@ -1,6 +1,7 @@
 //! A table that is given Ahem, whose letters are all as wide as the text is high, as the machine's one font.
 
 use renderer_faces::{Ask, FaceTable, Font, Question};
+use renderer_layout::justify::Justify;
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::style::{
     Collapse, Family, Float, Font as Asked, Length, LineHeight, TextAlign, TextStyle,
@@ -30,7 +31,10 @@ fn style(families: &[&str]) -> TextStyle {
         word_spacing: Float::of(3.0),
         collapse: Collapse::Collapse,
         wraps: true,
-        align: TextAlign::Start,
+        aligns: [TextAlign::Start; 2],
+        justify: Justify::Auto,
+        is_hyphened: true,
+        hyphen: None,
         divides: false,
         indent: Length::ZERO,
         is_rtl: false,

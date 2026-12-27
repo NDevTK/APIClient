@@ -80,9 +80,16 @@ fn is_space(c: u32) -> bool {
 }
 
 /// The grapheme clusters of a text, each by its first code point.
-struct Characters<'a> {
+pub(crate) struct Characters<'a> {
     units: &'a [u16],
-    at: usize,
+    /// How many units were gone by.
+    pub at: usize,
+}
+
+impl Characters<'_> {
+    pub fn of(units: &[u16]) -> Characters<'_> {
+        Characters { units, at: 0 }
+    }
 }
 
 impl Iterator for Characters<'_> {

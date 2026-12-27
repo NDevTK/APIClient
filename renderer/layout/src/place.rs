@@ -4,7 +4,8 @@
 //! Absence shows as: a `span` with `position: sticky` that scrolls out of sight.
 
 use crate::flow::{Layouter, Run};
-use crate::fragment::{Away, Extent, Fragment, Parts, Piece, Point, Shows};
+use crate::fragment::{Away, Extent, Fragment, Line, Parts, Piece, Point, Shows};
+use crate::justify::widened;
 use crate::lines::Units;
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
@@ -230,6 +231,7 @@ struct Texts<'a> {
     of: &'a Inline,
     items: (u32, u32),
     pieces: Vec<&'a Piece>,
+    lines: &'a [Line],
 }
 
 /// A text with its areas and what moves them, and its `text_places`.
@@ -328,7 +330,10 @@ impl<'a> Laid<'a> {
                         let Found::Inline(own, stages, texts) = found else {
                             continue;
                         };
-                        let is_text = |piece: &Piece| matches!(piece.shows, Shows::Text(from, to) if from < to);
+                        let is_text = |piece: &Piece| match piece.shows {
+                            Shows::Text(from, to) => from < to,
+                            shows => matches!(shows, Shows::Hyphen(_)),
+                        };
                         let has_text = texts.pieces.iter().any(|piece| is_text(piece));
                         let own = own.into_iter().zip(texts.pieces);
                         let own = own.filter(|(_, piece)| is_text(piece) == has_text);
@@ -457,6 +462,12 @@ impl<'a> Laid<'a> {
                 let (start, end, style) = match (piece.shows, &texts.of.items[piece.item as usize])
                 {
                     (Shows::Text(start, end), Item::Text(.., style)) => (start, end, style),
+                    (Shows::Hyphen(behind), _) => {
+                        if (from..=to).contains(&behind) {
+                            full.push(rect([at, size]));
+                        }
+                        continue;
+                    }
                     (Shows::Text(own, _), Item::Break(_)) => {
                         if (from..to).contains(&own) {
                             full.push(rect([at, size]));
@@ -471,6 +482,7 @@ impl<'a> Laid<'a> {
                 }
                 let (from, to) = (from.max(start), to.min(end));
                 let widths = advances(style, &texts.of.units, piece.units());
+                let widths = widened(texts.lines, start, widths);
                 let (before, behind) = (&widths[..(from - start) as usize], (to - start) as usize);
                 let sum = |widths: &[f32]| widths.iter().sum::<f32>();
                 let (first, last, is_all) = match piece.is_rtl() {
@@ -482,7 +494,9 @@ impl<'a> Laid<'a> {
                     false => (before, sum(&widths[..behind]), to == end),
                 };
                 let left = LayoutUnit::floor_of(sum(first));
-                let right = if is_all {
+                let right = if last == sum(first) {
+                    left
+                } else if is_all {
                     size[0]
                 } else {
                     LayoutUnit::ceil_of(last)
@@ -524,6 +538,7 @@ impl<'a> Laid<'a> {
             of,
             items: (0, of.items.len() as u32),
             pieces: pieces.clone(),
+            lines,
         };
         Some((
             areas.collect(),
@@ -763,7 +778,10 @@ impl<'a> Laid<'a> {
                 .filter(|piece| (first..last).contains(&piece.item))
                 .peekable();
             let piece = pieces.peek()?;
-            if !matches!(piece.shows, Shows::Text(..) | Shows::Inline(_)) {
+            if !matches!(
+                piece.shows,
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_)
+            ) {
                 let (Item::Atomic(kid) | Item::Aside(kid) | Item::Block(kid)) =
                     &inline.items[first as usize]
                 else {
@@ -797,6 +815,7 @@ impl<'a> Laid<'a> {
                 of: inline,
                 items: (first, last),
                 pieces: pieces.clone(),
+                lines,
             };
             return Some(Found::Inline(areas.collect(), stages, texts));
         }

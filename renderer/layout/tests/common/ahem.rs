@@ -89,6 +89,7 @@ impl Faces for Ahem {
             Drawn {
                 face: self.0.clone(),
                 glyph: glyph.glyph,
+                unit: glyph.cluster,
                 at: [before.iter().sum(), 0.0],
             }
         });
