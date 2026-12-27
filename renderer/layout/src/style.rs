@@ -505,6 +505,8 @@ pub struct Font {
     /// In percent.
     pub stretch: Float,
     pub is_italic: bool,
+    /// §7.3 Synthesized faces: whether one may be made bold where there is none, and slanted.
+    pub makes: [bool; 2],
     /// css-fonts-4 §8.2 `font-optical-sizing`: whether a font with the axis `opsz` is taken at the text's size.
     pub is_optical: bool,
     /// §8.3 `font-variation-settings`: axes and their values.
@@ -1411,7 +1413,16 @@ impl Font {
             size: Float::of(number(style.named("font-size"))),
             weight: Float::of(number(weight)),
             stretch: Float::of(number(stretch)),
-            is_italic: words(slope).first() != Some(&"normal"),
+            // As in Chrome 159 a slant of less than that is none.
+            is_italic: match slope.items() {
+                [_, angle] => slope
+                    .values()
+                    .number(*angle)
+                    .is_none_or(|(angle, _)| angle >= 14.0),
+                _ => words(slope).first() != Some(&"normal"),
+            },
+            makes: ["font-synthesis-weight", "font-synthesis-style"]
+                .map(|name| word(style, name) != "none"),
             is_optical: word(style, "font-optical-sizing") == "auto",
             axes: axes(variations),
             features: features::of(style, is_spaced),
