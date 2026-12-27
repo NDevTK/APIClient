@@ -207,8 +207,20 @@ pub enum Refusal {
     OfModule,
     /// ECMAScript §10.4.5.3 [[DefineOwnProperty]] ( P, Desc ): a typed array has no such element.
     NoIndex,
-    /// A named property of the web is to be an accessor.
+    /// Web IDL §3.9.3 [[DefineOwnProperty]]: what the web keeps under an index or a name is to be an accessor.
     Named,
+    /// It is written, and its interface has no setter.
+    OfWeb,
+    /// It is defined, and its interface has no setter.
+    WebDefines,
+}
+
+impl Refusal {
+    /// What `Reflect.set` and `Reflect.defineProperty` give. Of an object of the web Chrome 159 says that it was done, where
+    /// Web IDL §3.9.3 returns false.
+    pub fn says(self) -> bool {
+        matches!(self, Refusal::Named | Refusal::OfWeb | Refusal::WebDefines)
+    }
 }
 
 /// Keys past which an object that gets them by computed names keeps them in a map.
@@ -701,6 +713,11 @@ impl Interpreter<'_> {
                     Put::Setter(setter)
                 };
             }
+            let is_of_web =
+                property.place == Place::Computed && mem.get(holder).class().is_exotic();
+            if is_of_web && (Value::object(holder) == receiver || !property.has(WRITABLE)) {
+                return Put::Refused(Refusal::OfWeb);
+            }
             if !property.has(WRITABLE) {
                 return Put::Refused(Refusal::ReadOnly);
             }
@@ -732,7 +749,15 @@ impl Interpreter<'_> {
                 return self.write(mem, r, own.place, value);
             }
         }
+        if self.keeps_own(mem, r, key) {
+            return Put::Refused(Refusal::OfWeb);
+        }
         self.add(mem, r, key, value, PLAIN)
+    }
+
+    /// Whether the web alone says what is under a key of an object of it, there or not.
+    fn keeps_own(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
+        mem.get(r).class().is_exotic() && (self.store.tables.exotic.keeps)(self, mem, r, key)
     }
 
     /// Writes the value of a data property where it lies.
@@ -986,6 +1011,14 @@ impl Interpreter<'_> {
             } else {
                 Put::Setter(setter)
             };
+        }
+        if self.keeps_own(mem, r, key) {
+            let is_accessor = to.is_accessor() && matches!(key, Key::Index(_));
+            return Put::Refused(if is_accessor {
+                Refusal::Named
+            } else {
+                Refusal::WebDefines
+            });
         }
         // §10.4.6.7 [[DefineOwnProperty]] ( P, Desc ).
         if mem.get(r).is(Class::Namespace)

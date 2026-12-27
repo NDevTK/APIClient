@@ -4,7 +4,6 @@
 //! Residual: a document that is not the page's, as one of DOMImplementation, has no parser to write to. The diff that gives frames
 //! their documents gives a parser to every one; until then a script that writes into such a document ends there.
 
-use crate::custom_elements;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, does, steps, web};
@@ -89,7 +88,7 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
 /// HTML §8.4 "throw-on-dynamic-markup-insertion counter": why the member of this name is refused, while the parser waits for the
 /// constructor of a custom element.
 fn refused(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Option<String> {
-    let registry = custom_elements::active(interpreter, mem)?;
+    let registry = node::customs(mem, window::document(interpreter, mem)).some()?;
     (mem.get(registry).refuses_markup != 0)
         .then(|| format!("Custom Element constructor should not use {name}()."))
 }

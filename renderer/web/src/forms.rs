@@ -725,12 +725,20 @@ const LENGTH: Built = Built {
             return Next::Return(Value::UNDEFINED);
         }
         let count = to as usize - all.len();
-        append(s, select, count, None)
+        let how = tree::does(s, Insert::InsertUnchecked);
+        append(s, select, count, None, how)
     })),
 };
 
 /// Puts so many empty options at the end of a select, and then the one that is given.
-fn append(s: &mut Step<'_, '_>, select: Ref<Node>, count: usize, last: Option<Ref<Node>>) -> Next {
+/// `how`: the fifth operand of `insert`.
+fn append(
+    s: &mut Step<'_, '_>,
+    select: Ref<Node>,
+    count: usize,
+    last: Option<Ref<Node>>,
+    how: Value,
+) -> Next {
     let (store, document) = (s.interpreter.store, s.mem.get(select).owner());
     let all = node::fragment(s.mem, document, QName::plain(Name::EMPTY));
     for _ in 0..count {
@@ -745,14 +753,14 @@ fn append(s: &mut Step<'_, '_>, select: Ref<Node>, count: usize, last: Option<Re
         node::link(s.mem, all, last, Ref::NONE);
     }
     s.work.charge(count as u64);
-    tree::insert_last(
-        s,
-        all,
-        select,
-        Ref::NONE,
+    let given = [
+        Value::object(all),
+        Value::object(select),
+        Value::NULL,
         Value::UNDEFINED,
-        Insert::InsertUnchecked,
-    )
+        how,
+    ];
+    s.run_last(crate::member::web(store).insert, given)
 }
 
 const SELECTED_INDEX: Built = attribute(
@@ -914,7 +922,12 @@ pub fn write_index(s: &mut Step<'_, '_>, this: Ref<Object>, index: u32, value: V
             ];
             s.run_last(crate::member::web(store).insert, given)
         }
-        None => append(s, select, index as usize - all.len(), Some(new)),
+        // As many as Chrome 159 makes: the bound of `length`.
+        None if index as usize > all.len() && index >= 100_000 => Next::Return(Value::UNDEFINED),
+        None => {
+            let how = Value::int(Insert::InsertUnchecked as i32);
+            append(s, select, index as usize - all.len(), Some(new), how)
+        }
     }
 }
 
