@@ -16,8 +16,8 @@ use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::source::is_attackers;
 use renderer_page::{
-    Aim, Answer, Asked, Comes, Destination, Ends, Filter, Heard, Leaves, Pages, Reply, Says, Sent,
-    Use,
+    Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Pages, Reply,
+    Says, Sent, Use, Wants,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -479,7 +479,7 @@ impl Explorer<'_> {
             let asked = self.network.entries[open.entry as usize].asked;
             (open.at + self.gone - asked, open.entry)
         };
-        let out = of.open.iter().filter(|open| self.awaits_at(open.entry));
+        let out = of.open.iter().filter(|open| self.awaits_at(open));
         let first = out.map(late).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((until, entry)) = first {
             let moments = [next.map(|next| next.at), passes.map(|passes| now + passes)];
@@ -539,11 +539,34 @@ impl Explorer<'_> {
         next
     }
 
-    /// Whether the request at this place may have an answer yet that a path's clock waits for. A socket that is open and an event stream
-    /// that has begun hold none.
-    fn awaits_at(&self, entry: u32) -> bool {
-        let of = &self.network.entries[entry as usize];
-        of.came.is_none() && of.heard.is_empty()
+    /// Whether something may come of the request that a path's clock waits for: its answer, or the next piece of a body, where none is there
+    /// that the path has not. A socket that is open and an event stream that has begun hold no clock.
+    fn awaits_at(&self, open: &Open) -> bool {
+        let of = &self.network.entries[open.entry as usize];
+        let holds = matches!(of.sent.wants, Wants::Sniffed)
+            || of.sent.wants == Wants::Pieces && of.sent.destination != Destination::Events;
+        let is_first = open.heard == 0;
+        of.came.is_none() && of.heard.len() <= open.heard as usize && (is_first || holds)
+    }
+
+    /// Notes what the page did on the visit, which who drives it is told.
+    pub(crate) fn happened(&mut self, here: &Here) {
+        let at = self.since();
+        for of in self.pages.happened(&mut self.world) {
+            let did = match of.what {
+                // One that has ended has no more to come.
+                Happened::Took { request, bytes } => {
+                    let mut open = here.way.requests.open.iter();
+                    let Some(open) = open.find(|open| open.id == request) else {
+                        continue;
+                    };
+                    let number = open.entry;
+                    Did::Took { number, bytes }
+                }
+                _ => Did::Here(of),
+            };
+            self.did.push((at, did));
+        }
     }
 
     /// Whether anything may come yet of one of them.

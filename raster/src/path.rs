@@ -153,6 +153,16 @@ impl Area {
         }
     }
 
+    /// The smallest around both.
+    pub fn with(self, other: Area) -> Area {
+        Area {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
     pub fn meet(self, other: Area) -> Area {
         Area {
             left: self.left.max(other.left),

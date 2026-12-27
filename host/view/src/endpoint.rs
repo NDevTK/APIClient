@@ -111,6 +111,22 @@ pub struct GroupKey {
     pub operation: Option<Operation>,
 }
 
+impl fmt::Display for GroupKey {
+    /// The endpoint in one line, each unknown as `{}`: two are one line only where they are one endpoint.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.method, self.origin)?;
+        for part in &self.template {
+            let (before, behind) = part.bytes();
+            write!(f, "/{before}")?;
+            if let Some(behind) = behind {
+                write!(f, "{{}}{behind}")?;
+            }
+        }
+        let operation = self.operation.as_ref();
+        operation.map_or(Ok(()), |of| write!(f, " {}", of.value))
+    }
+}
+
 /// What a request is, by who composes it and what answers it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum RequestKind {

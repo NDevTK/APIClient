@@ -24,6 +24,7 @@ use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
+use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -764,7 +765,8 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance))
+                                       "provenance": format!("{:?}", row.provenance),
+                                       "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
                     top_level_site: site_of_origin(&document.origin),
@@ -923,6 +925,7 @@ impl Session {
                 self.solving.hear_socket(socket, event);
             }
             for (send, event) in self.net.take_stream_events() {
+                self.zone.on_stream(&mut self.net, send, &event);
                 let mut zone = solving::Zone {
                     net: &mut self.net,
                     fetch: &mut self.zone,
@@ -1313,7 +1316,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                     "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
                     "request": row.requests.len(), "status": status, "redirected": r.redirected,
                     "params": r.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-                    "body": r.body.is_some(),
+                    "body": r.body.is_some(), "endpoint": row.key.to_string(),
                     "operation": row.key.operation.as_ref().map(|o| o.value.clone()))
             );
         }

@@ -2,6 +2,7 @@
 
 use crate::clip::{Masked, Region};
 use crate::fill::fill;
+use crate::filter::{self, Filters};
 use crate::gradient::{Color, Gradient, Made, Shades};
 use crate::hair;
 use crate::image::{self, Album, Pixels, Stretched};
@@ -69,7 +70,17 @@ impl List {
         self.clips.extend(all);
         let all = inner.groups.into_iter().map(|of| Group {
             parent: grouped(of.parent),
-            clip: of.clip.and_then(|clip| within(Some(clip), clips)),
+            // What a filter makes goes on where the items end.
+            clip: match (of.clip, &of.filters) {
+                (None, None) => None,
+                (clip, _) => within(clip, clips),
+            },
+            filters: of.filters.map(|own| {
+                Box::new(Filters {
+                    transform: within(own.transform, transforms),
+                    ..*own
+                })
+            }),
             ..of
         });
         self.groups.extend(all);
@@ -116,6 +127,8 @@ pub struct Group {
     pub clip: Node,
     /// Whether only how light it is counts, as its alpha: SkLumaColorFilter.
     pub is_light: bool,
+    /// What its picture goes through first.
+    pub filters: Option<Box<Filters>>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -228,6 +241,8 @@ pub struct Picture<L> {
     made: Mutex<HashMap<usize, Again>>,
     /// The rectangle around each item, or none where all of the picture may be in it.
     bounds: Vec<Option<Rect>>,
+    /// What each group's picture goes through on the screen, if any does so.
+    filters: Vec<Option<filter::Made>>,
 }
 
 /// What is made once for an item and the scale it is drawn in.
@@ -250,7 +265,16 @@ impl<L: Deref<Target = List>> Picture<L> {
             let matrix = list.matrix(item.transform);
             Path::rect(item.shape.bounds()?).mapped(&matrix).bounds()
         };
+        let made = |group: &Group| {
+            let own = group.filters.as_ref()?;
+            Some(filter::Made::new(&own.steps, &list.matrix(own.transform)))
+        };
+        let filters = match list.groups.iter().any(|group| group.filters.is_some()) {
+            true => list.groups.iter().map(made).collect(),
+            false => Vec::new(),
+        };
         Picture {
+            filters,
             bounds: list.items.iter().map(bounds).collect(),
             list,
             area,
@@ -273,19 +297,40 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// Whether any of these items may show in the area.
     pub fn is_near(&self, items: Range<usize>, area: Area) -> bool {
-        let is_in = |bounds: &Option<Rect>| bounds.is_none_or(|bounds| is_near(bounds, area));
-        self.bounds[items].iter().any(is_in)
+        let is_in = |at: usize| {
+            let area = || self.needed(self.list.items[at].group, area);
+            self.bounds[at].is_none_or(|bounds| is_near(bounds, area()))
+        };
+        items.into_iter().any(is_in)
+    }
+
+    /// Of which area the items of a group are needed for this area of the picture.
+    fn needed(&self, group: Node, area: Area) -> Area {
+        if self.filters.is_empty() {
+            return area;
+        }
+        let chain = std::iter::successors(group, |at| self.list.groups[*at as usize].parent);
+        let chain: Vec<u32> = chain.collect();
+        let made = chain
+            .iter()
+            .rev()
+            .filter_map(|at| self.filters[*at as usize].as_ref());
+        made.fold(area, |area, made| made.needs(area))
     }
 
     /// Draws a part of the picture with the origin of its coordinates here.
     fn draw_square(&self, numbers: Range<usize>, area: Area, origin: [i32; 2], tile: &mut Tile) {
         let [x, y] = origin;
-        let seen = tile.area.shifted(-x, -y);
         let shift = Matrix::shift(-x as f32, -y as f32);
         let tile_area = tile.area;
+        // What is beside the picture shows in it by a filter.
+        let area = (0..self.filters.len() as u32)
+            .fold(area, |all, group| all.with(self.needed(Some(group), area)));
         let region = |node: Node| self.region(node, area.shifted(-x, -y), origin);
+        let mut near = (None, tile_area);
         let mut layers = Layers {
             groups: &self.list.groups,
+            filters: &self.filters,
             open: Vec::new(),
             tile,
             region: &region,
@@ -296,7 +341,10 @@ impl<L: Deref<Target = List>> Picture<L> {
             if self.list.reaches_outside(item.group) {
                 layers.of(item.group);
             }
-            if bounds.is_some_and(|bounds| !is_near(bounds, tile_area)) {
+            if near.0 != item.group {
+                near = (item.group, self.needed(item.group, tile_area));
+            }
+            if bounds.is_some_and(|bounds| !is_near(bounds, near.1)) {
                 continue;
             }
             let mut region = region(item.clip);
@@ -305,7 +353,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                 let area = self.region(Some(clip), area.shifted(-x, -y), origin).area;
                 region = Arc::new(Region { area, mask: None });
             }
-            if region.area.meet(seen).is_empty() {
+            if region.area.meet(near.1.shifted(-x, -y)).is_empty() {
                 continue;
             }
             let matrix = shift.after(&self.list.matrix(item.transform));
@@ -457,7 +505,8 @@ impl List {
 
     /// What a group as a whole is cut to.
     fn clip_of(&self, group: Node) -> Node {
-        self.groups[group? as usize].clip
+        let group = &self.groups[group? as usize];
+        group.clip.filter(|_| group.filters.is_none())
     }
 
     /// What a transform and those above it make of the coordinates in it.
@@ -487,6 +536,7 @@ fn is_near(bounds: Rect, area: Area) -> bool {
 /// The groups that are being drawn, each on a tile of its own.
 struct Layers<'l, 't> {
     groups: &'l [Group],
+    filters: &'l [Option<filter::Made>],
     open: Vec<(u32, Tile)>,
     tile: &'t mut Tile,
     /// What a clip leaves of the picture.
@@ -505,9 +555,11 @@ impl Layers<'_, '_> {
         self.close(same);
         for of in &chain[same..] {
             let below = self.open.last().map_or(&*self.tile, |(_, tile)| tile);
-            let layer = match self.groups[*of as usize].begins_below {
-                true => below.clone(),
-                false => Tile::new(below.area),
+            let filter = self.filters.get(*of as usize).and_then(Option::as_ref);
+            let layer = match (filter, self.groups[*of as usize].begins_below) {
+                (Some(filter), _) => Tile::new(filter.needs(below.area)),
+                (None, true) => below.clone(),
+                (None, false) => Tile::new(below.area),
             };
             self.open.push((*of, layer));
         }
@@ -526,17 +578,26 @@ impl Layers<'_, '_> {
                 None => &mut *self.tile,
             };
             let group = &self.groups[of as usize];
+            let is_plain = group.mode == Mode::SrcOver && group.clip.is_none();
+            let region = (self.region)(group.clip);
+            if let Some(Some(filter)) = self.filters.get(of as usize) {
+                if group.mode == Mode::SrcOver && group.opacity >= 1.0 && region.mask.is_none() {
+                    let [x, y] = self.origin;
+                    filter.lay(layer, below, region.area.shifted(x, y));
+                    continue;
+                }
+                layer = filter.part(layer, below.area);
+            }
             if group.is_light {
                 layer
                     .pixels
                     .iter_mut()
                     .for_each(|pixel| *pixel = light(*pixel));
             }
-            if group.mode == Mode::SrcOver && group.clip.is_none() {
+            if is_plain {
                 layer.lay_on(below, group.opacity);
                 continue;
             }
-            let region = (self.region)(group.clip);
             let alpha = (group.opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             let mut painter = Painter {
                 tile: below,

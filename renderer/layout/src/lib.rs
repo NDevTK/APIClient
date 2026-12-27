@@ -20,6 +20,7 @@ pub mod lines;
 pub mod lists;
 pub mod order;
 pub mod place;
+pub mod shape;
 pub mod stacking;
 pub mod store;
 pub mod style;

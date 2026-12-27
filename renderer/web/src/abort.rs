@@ -1,12 +1,14 @@
 //! DOM §3 Aborting ongoing activities.
 
 use crate::close_watcher;
+use crate::coming;
 use crate::event;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::request::{self, Request};
+use crate::streams::{self, Do, task};
 use crate::target::{self, Listener, Listeners};
 use crate::tasks;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -101,10 +103,12 @@ pub fn ends(mem: &mut Mem, signal: Value, r: Ref<Request>) {
     }
 }
 
-/// The request has its answer without it.
-pub fn ends_not(mem: &mut Mem, signal: Value, r: Ref<Request>) {
-    if let Some(signal) = signal.as_object() {
-        does_not(mem, signal, request::value(r));
+/// The request has its answer without its signal, which ends nothing of it any more.
+pub fn is_answered(mem: &mut Mem, r: Ref<Request>) {
+    let signal = mem.get(r).signal;
+    if let Some(of) = signal.as_object() {
+        does_not(mem, of, request::value(r));
+        lets_go(mem, signal);
     }
 }
 
@@ -311,6 +315,13 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
         if let Some(r) = request::of_value(s.mem, tasks) {
             request::cancel(s.interpreter, s.mem, r);
             promise = s.mem.get(r).promise;
+            if let Some(body) = s.mem.get(r).coming.some() {
+                let reason = s.mem.get(signal).reason;
+                let mut all = vec![task(Do::Reject, [promise, reason])];
+                all.extend(coming::aborts(s.mem, body, reason));
+                let (machine, given) = streams::doing(s.interpreter.store, s.mem, &all);
+                return s.run(machine, given, GOT, 1);
+            }
         }
         if promise.as_object().is_some() {
             if !promise::is_pending(s.mem, promise) {

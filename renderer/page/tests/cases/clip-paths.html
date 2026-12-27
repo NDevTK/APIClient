@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}#o{position:absolute;left:10px;top:10px;width:60px;height:40px;padding:4px;border:3px solid;border-radius:14px}</style><body><div id=o><b id=i>xx</b></div>
+<script>/*print*/
+// Which points of a grid find the element, under each `clip-path`.
+const seen = () => {
+  const rows = [];
+  for (let y = 7.1; y < 72; y += 5) {
+    let row = "";
+    for (let x = 7.3; x < 92; x += 5) { const at = document.elementFromPoint(x, y); row += at === o ? "o" : at === i ? "i" : "."; }
+    rows.push(row);
+  }
+  return rows.join("/");
+};
+for (const value of [
+  "none", "inset(10px 5px)", "inset(10% 20% 30% 5px round 12px)", "inset(4px round 30px / 10px)", "inset(60% 1px)", "rect(5px 50px 90% auto round 10px)", "xywh(10px 5px 50% 50%)",
+  "circle()", "circle(20px at 10px 40%)", "circle(farthest-side at 20px 10px)", "circle(30%)", "ellipse()", "ellipse(40% farthest-side at right 10px bottom 5px)", "ellipse(closest-side 10px)",
+  "polygon(50% 0, 100% 100%, 0 80%)", "polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, 20px 15px, 20px 40px, 50px 40px, 50px 15px, 20px 15px)", "polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 20px 15px, 20px 40px, 50px 40px, 50px 15px, 20px 15px)",
+  "path('M10 5h40v20a15 15 0 0 1-30 5q-20 0 0-20z')", "path(evenodd, 'M5 5c60 0 60 40 0 40s60-40 60 0t0 0z')", "path('M30 5a20 20 0 1 0 10 0a10 15 30 0 1 20 20z')",
+  "shape(from 5px 5px, hline to 80%, curve by -10px 60% with 20px 20%, line to 30% 100%, smooth to 0 50% with 0 90%, arc to 5px 5px of 18px cw, close)", "shape(evenodd from 0 0, vline by 100%, line by 50px 0, close, move to 20px 0, curve to 60px 50px with 0 50px / 100% 0 from start, arc by -20px -30px of 20px 30px large rotate 30deg)",
+  "border-box", "content-box", "circle() content-box", "inset(0) padding-box", "margin-box",
+]) { o.style.clipPath = value; print(value, seen()); }
+o.style.clipPath = "circle(20px)"; o.style.transform = "translate(10px, 5px) rotate(30deg) scale(1.2, .8)"; print("turned", seen()); o.style.transform = "";
+// What is in it, floats and what is positioned as well, is cut with it.
+o.innerHTML = "<b id=i style='position:absolute;left:30px;top:20px;width:40px;height:30px'></b>"; print("positioned", seen()); o.style.clipPath = "none"; print("none", seen());
+// It changes neither the boxes nor what is around them.
+o.style.clipPath = "inset(100%)"; const { x, y, width, height } = i.getBoundingClientRect(); print(x, y, width, height, document.documentElement.scrollWidth <= innerWidth, getComputedStyle(o).clipPath);
+</script>

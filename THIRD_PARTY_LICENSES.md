@@ -85,7 +85,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-73 drafts of the CSS Working Group and other W3C groups, each
+76 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -120,6 +120,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Inline Layout Module Level 3, <https://drafts.csswg.org/css-inline-3/> (fetched 2026-09-03)
 - CSS Lists and Counters Module Level 3, <https://drafts.csswg.org/css-lists-3/> (fetched 2026-10-03)
 - CSS Logical Properties and Values Module Level 1, <https://drafts.csswg.org/css-logical-1/> (fetched 2026-09-19)
+- CSS Masking Module Level 1, <https://drafts.csswg.org/css-masking-1/> (fetched 2026-12-24)
 - CSS Multi-column Layout Module Level 1, <https://drafts.csswg.org/css-multicol-1/> (fetched 2026-12-27)
 - CSS Nesting Module Level 1, <https://drafts.csswg.org/css-nesting-1/> (fetched 2026-09-06)
 - CSS Object Model (CSSOM), <https://drafts.csswg.org/cssom/> (fetched 2026-09-03)
@@ -128,6 +129,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Positioned Layout Module Level 4, <https://drafts.csswg.org/css-position-4/> (fetched 2026-09-03)
 - CSS Properties and Values API Level 1, <https://drafts.css-houdini.org/css-properties-values-api-1/> (fetched 2026-09-06)
 - CSS Shadow Module Level 1, <https://drafts.csswg.org/css-shadow-1/> (fetched 2026-09-06)
+- CSS Shapes Module Level 1, <https://drafts.csswg.org/css-shapes-1/> (fetched 2026-12-24)
 - CSS Syntax Module Level 3, <https://drafts.csswg.org/css-syntax-3/> (fetched 2026-09-03)
 - CSS Table Module Level 3, <https://drafts.csswg.org/css-tables-3/> (fetched 2026-10-11)
 - CSS Text Module Level 3, <https://drafts.csswg.org/css-text-3/> (fetched 2026-09-03)
@@ -142,6 +144,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSSOM View Module, <https://drafts.csswg.org/cssom-view/> (fetched 2026-09-06)
 - DOM Parsing and Serialization, <https://w3c.github.io/DOM-Parsing/> (fetched 2026-09-06)
 - File API, <https://w3c.github.io/FileAPI/> (fetched 2026-09-06)
+- Filter Effects Module Level 1, <https://drafts.csswg.org/filter-effects-1/> (fetched 2026-12-24)
 - Geometry Interfaces Module Level 1, <https://drafts.csswg.org/geometry-1/> (fetched 2026-12-24)
 - High Resolution Time, <https://w3c.github.io/hr-time/> (fetched 2026-09-03)
 - Indexed Database API, <https://w3c.github.io/IndexedDB/> (fetched 2026-09-03)

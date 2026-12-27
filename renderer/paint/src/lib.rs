@@ -10,6 +10,7 @@ mod columns;
 mod control;
 mod corners;
 mod decoration;
+mod filter;
 mod glyphs;
 mod gradient;
 mod image;

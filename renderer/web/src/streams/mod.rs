@@ -582,6 +582,8 @@ impl Cx<'_, '_, '_> {
         match ALGORITHMS[number as usize] {
             Algorithm::Start => self.give(of),
             Algorithm::Body => self.body_pull(of),
+            Algorithm::Comes => self.comes(of),
+            Algorithm::LetsGo => self.is_let_go(of),
             Algorithm::TeePull1 => self.tee_pull(tee::at(of), 0),
             Algorithm::TeePull2 => self.tee_pull(tee::at(of), 1),
             Algorithm::TeeCancel1 => self.tee_cancel(tee::at(of), 0, a),
@@ -612,6 +614,9 @@ algorithms! {
     /// Comes to `of`, the promise that the halves of a transform stream start with.
     Start,
     Body,
+    /// Of a body that comes.
+    Comes,
+    LetsGo,
     TeePull1,
     TeePull2,
     TeeCancel1,

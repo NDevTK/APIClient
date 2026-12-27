@@ -5,9 +5,9 @@
  * <programs> is a directory of the three (out/, or what tools/getbuild.mjs fetched). Without addresses it takes those of
  * testing/sites.json. <out> has for each site <name>.log, what the host wrote, and <name>.result.json; <out>/sites.md is the table:
  *   calls      the endpoints that the page's own code asked on the visit
- *   learned    those that no request of the visit was for: other paths of the page compose them, and they are not sent
- *   found      the attacks proven; gone, a process that ended before its time, with why; threw and gaps, what stops scripts and what
- *              is not built
+ *   learned    those that no request of the visit was for, which other paths compose and which are not sent; apart, requests of which
+ *              no run determined where they go
+ *   found      the attacks proven; gone, a process that ended before its time; threw and gaps, what stops scripts and is not built
  * With --chrome, the followed Chrome opens each address twice before, and `missing` and `more` are the requests that both of its loads
  * made and we did not, and ours that neither made, by method, origin and path.
  *
@@ -36,7 +36,8 @@ const sites = named.length ? named.map((n) => ({ name: n.slice(0, n.indexOf('=')
 mkdirSync(out, { recursive: true });
 
 const pathOf = (method, address) => { const u = new URL(address); return `${method} ${u.origin}${u.pathname}`; };
-const endpoint = (o) => `${o.method} ${o.origin}/${o.template.join('/')}${o.operation ? ` ${o.operation}` : ''}`;
+/* What an endpoint takes: `{}` stands for one segment's part. */
+const taking = (endpoint) => new RegExp(`^${endpoint.split('{}').map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')}$`);
 
 async function visit({ name, url }) {
   const profile = mkdtempSync(join(tmpdir(), 'sites-')), log = createWriteStream(join(out, name + '.log'));
@@ -55,7 +56,7 @@ async function visit({ name, url }) {
       solver.take(record[1], body);
       if (record[1] === '@SEND') sent.add(pathOf(body.method, body.url));
       if (record[1] === '@SEED' && (body.status === 403 || body.status === 429)) refused = body.status;
-      if (record[1] === '@OBSERVED' && body.kind === 'call' && !body.redirected) calls.add(endpoint(body));
+      if (record[1] === '@OBSERVED' && body.kind === 'call' && !body.redirected) calls.add(body.endpoint);
     }
   });
   let code = null;
@@ -67,8 +68,9 @@ async function visit({ name, url }) {
   const said = solver.document();
   // SIGTERM is how it is told to end, and it does so by itself.
   if (code !== 0) said.gone.push(`the browser itself ended with ${code}: ${panic}`);
-  const learned = new Set(said.records.filter((r) => r.kind === 'Call' && r.provenance !== 'Observed').map((r) => `${r.method} ${r.address}`));
-  return { name, url, code, refused, calls: [...calls].sort(), learned: [...learned].sort(), sent: [...sent].sort(), solving: said.solving, units: said.units, found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
+  const of = (kind) => new Set(said.records.filter((r) => r.kind === kind && r.provenance !== 'Observed').flatMap((r) => r.endpoints));
+  const learned = [...of('Call')].filter((e) => { const takes = taking(e); return ![...calls].some((c) => takes.test(c)); });
+  return { name, url, code, refused, calls: [...calls].sort(), learned: learned.sort(), apart: [...of('Undetermined')].sort(), sent: [...sent].sort(), solving: said.solving, units: said.units, found: said.found, gone: said.gone, threw: said.threw, gaps: said.gaps };
 }
 
 /* What Chrome asks for on two loads, each in a context of its own. A person's Chrome says that it has a head and is not driven. */
@@ -101,7 +103,7 @@ async function lane() {
     }
     writeFileSync(join(out, site.name + '.result.json'), JSON.stringify(s, null, 1));
     done.push(s);
-    console.log(`${s.name}: ${s.calls.length} calls, ${s.learned.length} learned in ${millions(s)}M units, ${s.found.length} found, ${s.gone.length} gone, ${s.threw.length} threw, ${s.gaps.length} gaps` +
+    console.log(`${s.name}: ${s.calls.length} calls, ${s.learned.length} learned and ${s.apart.length} apart in ${millions(s)}M units, ${s.found.length} found, ${s.gone.length} gone, ${s.threw.length} threw, ${s.gaps.length} gaps` +
                 (loads ? `, ${s.missing.length} missing, ${s.more.length} more` : '') + (s.refused ? `, answered ${s.refused}` : ''));
   }
 }
@@ -112,8 +114,8 @@ await Promise.all(Array.from({ length: Number(opt['at-once']) }, lane));
 done.sort((a, b) => sites.findIndex((s) => s.name === a.name) - sites.findIndex((s) => s.name === b.name));
 const count = (of) => { const n = new Map(); for (const s of done) for (const w of new Set(s[of])) n.set(w, [...(n.get(w) ?? []), s.name]); return [...n].sort((a, b) => b[1].length - a[1].length); };
 const cell = (t) => String(t).replace(/\|/g, '\\|').slice(0, 300);
-const md = [`# Sites, ${opt.seconds} s each`, '', '| site | calls | learned | million units | found | gone | threw | gaps |' + (opt.chrome ? ' missing | more |' : ''), '|---|---|---|---|---|---|---|---|' + (opt.chrome ? '---|---|' : ''),
-  ...done.map((s) => `| ${s.name}${s.refused ? ` (${s.refused})` : ''} | ${s.calls.length} | ${s.learned.length} | ${millions(s)} | ${s.found.length} | ${s.gone.length} | ${s.threw.length} | ${s.gaps.length} |` + (opt.chrome ? ` ${s.missing.length} | ${s.more.length} |` : ''))];
+const md = [`# Sites, ${opt.seconds} s each`, '', '| site | calls | learned | apart | million units | found | gone | threw | gaps |' + (opt.chrome ? ' missing | more |' : ''), '|---|---|---|---|---|---|---|---|---|' + (opt.chrome ? '---|---|' : ''),
+  ...done.map((s) => `| ${s.name}${s.refused ? ` (${s.refused})` : ''} | ${s.calls.length} | ${s.learned.length} | ${s.apart.length} | ${millions(s)} | ${s.found.length} | ${s.gone.length} | ${s.threw.length} | ${s.gaps.length} |` + (opt.chrome ? ` ${s.missing.length} | ${s.more.length} |` : ''))];
 for (const [of, what] of [['gone', 'Processes that ended before their time'], ['threw', 'What scripts threw'], ['gaps', 'What is not built']]) {
   md.push('', `## ${what}`, '', '| sites | which | what |', '|---|---|---|', ...count(of).map(([w, on]) => `| ${on.length} | ${on.join(', ')} | ${cell(w)} |`));
 }

@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use apiclient_messages::Request;
 use apiclient_messages::streams::Ends;
+use apiclient_net::Header;
 use apiclient_net::stream::FromStream;
 use apiclient_renderer::{Answer, Comes};
 
@@ -22,6 +23,10 @@ pub struct Stream {
     /// Its place among the visit's requests, and when it was asked for.
     place: Option<usize>,
     since: Instant,
+    /// The head that waits for as much of the body as tells its type, and that.
+    held: Option<(Comes, Vec<u8>)>,
+    /// Whether nobody is told what comes.
+    is_silent: bool,
 }
 
 /// Those of a page, by their sends.
@@ -33,12 +38,13 @@ pub struct Streams {
 impl Streams {
     /// How many are the visit's.
     pub fn of_visit(&self) -> usize {
-        self.all.values().filter(|of| of.is_visits).count()
+        let of = |of: &&Stream| of.is_visits && !of.is_silent;
+        self.all.values().filter(of).count()
     }
 
     /// The send of a request of the visit's.
     pub fn of(&self, request: Request) -> Option<u64> {
-        let is_it = |of: &Stream| of.is_visits && of.request == request;
+        let is_it = |of: &Stream| of.is_visits && !of.is_silent && of.request == request;
         let found = self.all.iter().find(|(_, of)| is_it(of));
         found.map(|(send, _)| *send)
     }
@@ -56,6 +62,56 @@ pub struct Begun {
     /// `Response::stream`, or the whole body where the zone had the response itself.
     pub stream: Option<u64>,
     pub body: Vec<u8>,
+    /// Whether the head waits for as much of the body as tells its type.
+    pub waits: bool,
+    /// Whether no script may read the body: the answer is told at once, and what comes is for the HTTP cache alone.
+    pub is_opaque: bool,
+}
+
+/// As many bytes tell the type of a body: `net::kMaxBytesToSniff`.
+const SNIFFED: usize = 1024;
+
+/// Whether Chrome looks into the body for the type, as `net::ShouldSniffMimeType` has it.
+///
+/// Residual. Not covered: a body whose first bytes tell enough, as the magic number of an image does, waits for all of [`SNIFFED`]. The next
+/// diff builds: what `net::SniffMimeType` says of having enough. Absence shows as: an XMLHttpRequest for a short file without a type
+/// whose server pauses in it, which is told of the head later than in Chrome.
+pub fn is_sniffed(headers: &[Header]) -> bool {
+    let of = |name: &str| {
+        let mut all = headers.iter();
+        all.find(|of| of.name.eq_ignore_ascii_case(name.as_bytes()))
+    };
+    let options = of("x-content-type-options");
+    if options.is_some_and(|of| of.value.eq_ignore_ascii_case(b"nosniff")) {
+        return false;
+    }
+    let kind = of("content-type").map(|of| String::from_utf8_lossy(&of.value).to_ascii_lowercase());
+    let kind = kind.unwrap_or_default();
+    let kind = kind.split(';').next().expect("a first part").trim();
+    const KINDS: [&str; 21] = [
+        "text/plain",
+        "application/octet-stream",
+        "text/xml",
+        "application/xml",
+        "unknown/unknown",
+        "application/unknown",
+        "*/*",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.ms-excel.sheet.macroenabled.12",
+        "application/vnd.ms-word.document.macroenabled.12",
+        "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+        "application/mspowerpoint",
+        "application/msexcel",
+        "application/vnd.ms-word",
+        "application/vnd.ms-word.document.12",
+        "application/vnd.msword",
+    ];
+    !kind.contains('/') || KINDS.contains(&kind)
 }
 
 impl Visited {
@@ -73,17 +129,32 @@ impl Visited {
             request: owed.asked.request,
             place: owed.place,
             since: owed.since,
+            held: None,
+            is_silent: false,
         };
         if let (false, Some(solver)) = (is_visits, &mut self.solver) {
             solver.open -= 1;
         }
         let is_head = matches!(begun.first, Comes::Head(_));
+        if let (Some(send), true, true) = (begun.stream, begun.waits, is_head) {
+            let held = Some((begun.first, Vec::new()));
+            self.streams.all.insert(send, Stream { held, ..of });
+            return;
+        }
         self.tells(&of, begun.first, took);
+        if is_head && begun.is_opaque {
+            self.tells(&of, Comes::Ends(Ends::Whole), took);
+            if let Some(send) = begun.stream {
+                let is_silent = true;
+                self.streams.all.insert(send, Stream { is_silent, ..of });
+            }
+            return;
+        }
         match begun.stream {
             Some(send) if is_head => {
                 self.streams.all.insert(send, of);
             }
-            Some(send) => zone.net.drop_stream(send),
+            Some(send) => zone.fetch.drop_stream(zone.net, send),
             None if is_head => {
                 for piece in Comes::bytes(&begun.body) {
                     self.tells(&of, piece, took);
@@ -108,8 +179,33 @@ impl Visited {
     }
 
     pub(super) fn streams_on(&mut self, send: u64, event: FromStream, zone: &mut Zone<'_>) {
-        let of = self.streams.all.remove(&send).expect("it is of this page");
+        let mut of = self.streams.all.remove(&send).expect("it is of this page");
         let took = took(of.since);
+        if of.is_silent {
+            if let FromStream::Bytes(bytes) = event {
+                zone.net.stream_taken(send, bytes.len());
+                self.streams.all.insert(send, of);
+            }
+            return;
+        }
+        let mut event = event;
+        if let Some((head, mut held)) = of.held.take() {
+            if let FromStream::Bytes(bytes) = &mut event {
+                held.append(bytes);
+                if held.len() < SNIFFED {
+                    of.held = Some((head, held));
+                    self.streams.all.insert(send, of);
+                    return;
+                }
+                *bytes = held;
+                self.tells(&of, head, took);
+            } else {
+                self.tells(&of, head, took);
+                for piece in Comes::bytes(&held) {
+                    self.tells(&of, piece, took);
+                }
+            }
+        }
         let end = match event {
             FromStream::Bytes(bytes) => {
                 for piece in Comes::bytes(&bytes) {
@@ -130,7 +226,7 @@ impl Visited {
     /// The visit wants no answer to its request any more.
     pub(super) fn cancels(&mut self, request: Request, zone: &mut Zone<'_>, heard: &mut Heard) {
         if let Some(send) = self.streams.of(request) {
-            zone.net.drop_stream(send);
+            zone.fetch.drop_stream(zone.net, send);
             let of = self.streams.all.remove(&send).expect("just seen");
             // What the server would have said to a path that goes on is not known.
             let of = Stream { place: None, ..of };

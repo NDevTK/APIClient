@@ -72,7 +72,7 @@ struct Use {
     site: Rc<Site>,
     /// The path that came there, and what makes the text.
     way: Rc<Way>,
-    steps: Vec<Step>,
+    steps: Rc<[Step]>,
     /// The unit where the first of the attacker's stands.
     at: u32,
 }
@@ -461,7 +461,7 @@ impl Explorer<'_> {
 
     /// Another path goes on with this text there. Where what the attacker sets is empty, no unit of it says what the page does with it from
     /// here on, such as the code of a listener or the address of a link.
-    fn leads(&mut self, way: &Rc<Way>, steps: Vec<Step>, text: &str, at: u32) {
+    fn leads(&mut self, way: &Rc<Way>, steps: Rc<[Step]>, text: &str, at: u32) {
         let fact = Fact::holding(Text::from(text), Place::At(at), steps);
         let sought = Rc::new(way.seeking(fact.clone()));
         let aim = Aim::fill(way.questions());
