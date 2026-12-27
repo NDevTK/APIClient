@@ -33,6 +33,8 @@ pub fn changes(s: &mut Step<'_, '_>) -> Next {
     let is_hidden = s.at(A) == Value::TRUE;
     let window = window::window(s.interpreter, s.mem);
     if s.stage() == 0 {
+        let extent = s.mem.get(window).extent;
+        s.mem.edit(extent).is_hidden = is_hidden.into();
         if is_hidden == self::is_hidden(s.interpreter, s.mem) {
             return Next::Return(Value::UNDEFINED);
         }

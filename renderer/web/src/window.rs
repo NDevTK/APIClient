@@ -163,6 +163,9 @@ record! {
         pub framed: [u32; 2],
         /// See `Framing`, of one whose container is in another renderer: each one more, or 0.
         margins: [u32; 2],
+        /// 1 while the tab that it is in is behind another, whatever its document is.
+        pub is_hidden: u32,
+        gap: u32,
     }
 }
 
@@ -416,7 +419,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
     let root = of.root;
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
-    let (container, is_hidden) = (of.container, of.is_hidden);
+    let container = of.container;
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
@@ -424,7 +427,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
     (new.extent, new.container, new.root) = (extent, container, root);
-    new.is_hidden = is_hidden;
+    new.is_hidden = sizes.is_hidden.into();
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -885,11 +888,12 @@ impl Extent {
                 has_bars: self.scheme & scheme::BARE == 0,
                 margins: self.margins.map(|margin| margin.checked_sub(1)),
             },
-            is_hidden: false,
+            is_hidden: self.is_hidden != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
+        self.is_hidden = of.is_hidden.into();
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
         self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
         self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
