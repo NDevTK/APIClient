@@ -23,6 +23,7 @@ use crate::request::{self, How, Request, Use};
 use crate::target;
 use crate::tasks;
 use crate::window;
+use crate::worker;
 use ::encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node;
@@ -190,7 +191,7 @@ pub const MEMBERS: &[Built] = &[
         |call| Ok(Value::number(call.mem.get(this(call)).timeout)),
         |call| {
             let r = this(call);
-            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+            if is_documents(call.interpreter, call.mem) && call.mem.get(r).has(flag::SYNCHRONOUS) {
                 let why = "Timeouts cannot be set for synchronous requests made from a document.";
                 return Err(exception::throw(call, "InvalidAccessError", why));
             }
@@ -280,7 +281,7 @@ pub const MEMBERS: &[Built] = &[
                     "The response type cannot be set if the object's state is LOADING or DONE.";
                 return Err(exception::throw(call, "InvalidStateError", why));
             }
-            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+            if is_documents(call.interpreter, call.mem) && call.mem.get(r).has(flag::SYNCHRONOUS) {
                 let why = "The response type cannot be changed for synchronous requests made from a document.";
                 return Err(exception::throw(call, "InvalidAccessError", why));
             }
@@ -315,6 +316,11 @@ pub const MEMBERS: &[Built] = &[
         document(s, r)
     }),
 ];
+
+/// Whether a document makes the request, and no worker.
+fn is_documents(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    worker::of_realm(mem, interpreter.realm).is_none()
+}
 
 fn not_opened(call: &mut Call<'_, '_>) -> Stop {
     let why = "The object's state must be OPENED.";
@@ -369,12 +375,13 @@ fn open(s: &mut Step<'_, '_>) -> Next {
         address = Value::name(store.name(url.as_str()).0);
     }
     let is_synchronous = !matches!(s.given(2), Value::HOLE | Value::TRUE);
+    let is_refused = is_synchronous && is_documents(s.interpreter, s.mem);
     let of = s.mem.get(r);
-    if is_synchronous && of.timeout != 0.0 {
+    if is_refused && of.timeout != 0.0 {
         let why = "Synchronous requests from a document must not set a timeout.";
         return exception::next(s, "InvalidAccessError", why);
     }
-    if is_synchronous && of.kind != empty() {
+    if is_refused && of.kind != empty() {
         let why = "Synchronous requests from a document must not set a response type.";
         return exception::next(s, "InvalidAccessError", why);
     }
@@ -562,7 +569,7 @@ fn send(s: &mut Step<'_, '_>) -> Next {
             s.set(REQUEST, request::value(new));
             if is_synchronous {
                 request::ask(s.interpreter, s.mem, new);
-                let given = [Value::name(store.name(PAUSES).0), request::value(new)];
+                let given = pauses(store, new);
                 return s.run(Machine::Host, given, GOT, CAME);
             }
             progress(s, me, "loadstart", [0.0; 2], 0, GOT, HEARD)
@@ -603,6 +610,11 @@ fn send(s: &mut Step<'_, '_>) -> Next {
 
 /// The name under which the host is told of a request that a script stands still for.
 const PAUSES: &str = "XMLHttpRequest";
+
+/// What tells the host so.
+pub fn pauses(store: &Store, r: Ref<Request>) -> [Value; 2] {
+    [Value::name(store.name(PAUSES).0), request::value(r)]
+}
 
 /// The request that a `Rest::Host` of this name and value waits for, if it is of one.
 pub fn paused(store: &Store, call: Name, value: Value) -> Option<Ref<Request>> {

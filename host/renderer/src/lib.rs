@@ -7,6 +7,7 @@ mod requests;
 mod sockets;
 
 pub use conversation::{Broken, Conversation, Heard};
+use requests::is_first_of_worker;
 pub use requests::{Answer, Asked, Comes, Reply};
 
 use apiclient_messages::fonts::File;
@@ -162,10 +163,12 @@ impl Renderer {
         }
     }
 
-    /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one of a frame.
+    /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one, of a frame or a
+    /// worker.
     pub fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) -> Option<Document> {
         let request = asked.request;
-        let is_one = asked.frame.is_some() && matches!(answer, Answer::Reply(_));
+        let brings = asked.frame.is_some() || is_first_of_worker(&asked.destination, &asked.mode);
+        let is_one = brings && matches!(answer, Answer::Reply(_));
         let document = is_one.then(|| Document(self.last + 1));
         if let Some(document) = document {
             self.last = document.0;

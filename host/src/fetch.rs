@@ -58,6 +58,8 @@ pub struct DocumentRecord {
     /// Its policy container's.
     pub referrer_policy: ReferrerPolicy,
     pub record: DocRecord,
+    /// Whether it is a worker.
+    pub is_worker: bool,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -878,6 +880,11 @@ impl Fetch {
             url: h.current.as_str(),
             destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
+            is_workers: self
+                .r
+                .client
+                .as_ref()
+                .is_some_and(|client| client.is_worker),
             navigation: self.navigation,
             page_headers: &h.pairs,
             body_length: h.body_length,
@@ -2136,6 +2143,8 @@ impl ZoneFetch {
         let top_level_navigation = r.destination == Destination::Document;
         let same_site = match (&r.client, &f.top_level) {
             (None, _) => true,
+            // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
+            (Some(c), _) if c.is_worker && matches!(c.origin, Origin::Opaque(_)) => false,
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
@@ -2677,6 +2686,7 @@ pub(crate) mod tests {
             origin: origin_of_url(&Url::parse(seen, None).expect("a URL")),
             referrer_policy: ReferrerPolicy::default(),
             record: p.f.doc,
+            is_worker: false,
         });
         p.f = Fetch::new(
             r,
@@ -2707,6 +2717,7 @@ pub(crate) mod tests {
                 origin: origin_of_url(&seen),
                 referrer_policy: ReferrerPolicy::default(),
                 record: f.doc,
+                is_worker: false,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -2735,6 +2746,7 @@ pub(crate) mod tests {
             origin: origin_of_url(&seen),
             referrer_policy: ReferrerPolicy::default(),
             record: f.doc,
+            is_worker: false,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -2877,6 +2889,7 @@ pub(crate) mod tests {
                     driven: false,
                     pinned: false,
                 },
+                is_worker: false,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

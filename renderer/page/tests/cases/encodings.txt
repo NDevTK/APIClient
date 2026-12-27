@@ -87,6 +87,9 @@ decoder utf-16be - 430 fffd
 TypeError: Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
 decoder utf-8 - 430 fffd
 TypeError: Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.
+fatal utf-8 TypeError 43
+fatal iso-2022-jp TypeError 203e
+fatal shift_jis TypeError 41
 RangeError: Failed to construct 'TextDecoder': The encoding label provided ('replacement') is invalid.
 RangeError: Failed to construct 'TextDecoder': The encoding label provided ('hz-gb-2312') is invalid.
 RangeError: Failed to construct 'TextDecoder': The encoding label provided ('') is invalid.

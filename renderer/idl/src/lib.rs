@@ -16,6 +16,10 @@ pub struct Interface {
     pub is_callback: bool,
     /// [LegacyNoInterfaceObject]: a page finds no property of its name.
     pub is_nameless: bool,
+    /// Web IDL §3.3.7 [Exposed]: the kinds of global object that have it, as the bits of [`global`].
+    pub exposed: u8,
+    /// Web IDL §3.3.8 [Global].
+    pub is_global: bool,
     pub constructors: &'static [Arguments],
     /// Web IDL §3.4.12 [LegacyFactoryFunction]: another constructor, by a name of its own.
     pub factory: Option<(&'static str, Arguments)>,
@@ -30,6 +34,21 @@ pub struct Member {
     pub what: What,
 }
 
+/// The kinds of global object.
+pub mod global {
+    pub const WINDOW: u8 = 1;
+    pub const DEDICATED_WORKER: u8 = 2;
+    pub const SHARED_WORKER: u8 = 4;
+    pub const SERVICE_WORKER: u8 = 8;
+}
+
+impl Member {
+    /// The kinds of global object that have it, of which `home` has its interface.
+    pub fn exposed(&self, home: &Interface) -> u8 {
+        home.exposed & !((self.flags >> 8) as u8)
+    }
+}
+
 /// What a member's extended attributes say (Web IDL §3.3 Extended attributes, and HTML's [CEReactions]).
 pub mod flag {
     pub const STATIC: u16 = 1;
@@ -40,6 +59,11 @@ pub mod flag {
     pub const NEW_OBJECT: u16 = 32;
     pub const SECURE: u16 = 64;
     pub const REACTIONS: u16 = 128;
+
+    /// Of a member that is not in all kinds of global object that its interface is in: the others.
+    pub const fn hidden(from: u8) -> u16 {
+        (from as u16) << 8
+    }
 }
 
 pub enum What {

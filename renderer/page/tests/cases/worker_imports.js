@@ -1,0 +1,16 @@
+const says = f => { try { return String(f()); } catch (e) { return `${e.constructor.name} ${e.name}: ${e.message}`; } };
+var kept = 1;
+postMessage(says(() => importScripts()));
+postMessage(says(() => importScripts("worker_imported.js", "worker_imported.js?20")));
+postMessage(String(kept) + typeof lexical);
+postMessage(says(() => importScripts("no such file.js")));
+postMessage(says(() => importScripts("http://[")));
+postMessage(says(() => importScripts("worker_throws.js")));
+postMessage(says(() => importScripts(URL.createObjectURL(new Blob(["this.blob = location.pathname"])))) + self.blob);
+postMessage(says(() => importScripts("data.json")));
+const x = new XMLHttpRequest();
+x.open("GET", "worker_imported.js?20", false);
+x.responseType = "arraybuffer";
+x.send();
+postMessage(`${x.status} ${x.readyState} ${x.response.byteLength > 10}`);
+setTimeout(() => { importScripts("worker_imported.js?20"); postMessage(String(kept)); postMessage("end"); });

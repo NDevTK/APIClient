@@ -1,0 +1,23 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+const own = location.href, shows = r => [r.referrer.replace(own, "OWN").replace(location.origin, "ORIGIN"), r.referrerPolicy].join(" | ") + ";";
+const says = (name, f) => { try { print(name, shows(f())); } catch (e) { print(name, e.name, e.message); } };
+says("none", () => new Request("/a"));
+says("empty", () => new Request("/a", { referrer: "" }));
+says("own", () => new Request("/a", { referrer: own }));
+says("relative", () => new Request("/a", { referrer: "/b?c#d" }));
+says("another's", () => new Request("/a", { referrer: "https://b.test/" }));
+says("client", () => new Request("/a", { referrer: "about:client" }));
+says("another about", () => new Request("/a", { referrer: "about:blank" }));
+says("bad", () => new Request("/a", { referrer: "http://:" }));
+for (const policy of ["", "origin", "unsafe-url"]) says("policy " + policy, () => new Request("/a", { referrerPolicy: policy }));
+says("wrong policy", () => new Request("/a", { referrerPolicy: "never" }));
+const one = () => new Request("/a", { referrer: "/b", referrerPolicy: "origin" });
+says("both", one);
+says("clone", () => one().clone());
+says("of another", () => new Request(one()));
+says("of another, with nothing", () => new Request(one(), {}));
+says("of another, anew", () => new Request(one(), { cache: "no-store" }));
+says("of another, with undefined", () => new Request(one(), { cache: undefined }));
+</script>

@@ -315,8 +315,12 @@ pub fn go_on(mem: &mut Mem, state: List<Value>, new: &[u8], more: bool) -> Optio
         decoder = Decoder::new(decoder.encoding());
         state.set(mem, SAW_MARK, Value::FALSE);
     }
-    let mut units = Vec::with_capacity(new.len());
+    let (before, mut units) = (decoder, Vec::with_capacity(new.len()));
     let is_whole = decoder.decode(new, !more, &mut units);
+    if !is_whole && is(mem, FATAL) {
+        // Chrome 159 reads no further than the error.
+        decoder = before.at_error(new);
+    }
     keep(mem, state, &decoder);
     state.set(mem, GOES_ON, Value::boolean(more));
     if !is_whole && is(mem, FATAL) {
