@@ -89,6 +89,8 @@ cases! {
     shadows,
     svg,
     svg_dashes within 5,
+    // The corner of the line around a letter, and letters that are turned.
+    svg_text within 64,
     tables,
     text,
     triangles,

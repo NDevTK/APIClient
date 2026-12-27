@@ -215,6 +215,13 @@ impl Style {
         &self.rows[usize::from(row)][usize::from(place)]
     }
 
+    /// Whether a longhand has this keyword among its values.
+    pub fn has(&self, name: &str, word: &str) -> bool {
+        let names = &Grammar::get().keywords;
+        let mut items = self.named(name).items().iter();
+        items.any(|item| matches!(item, Item::Keyword(own) if names.name(*own) == word))
+    }
+
     pub fn named(&self, name: &str) -> &Computed {
         self.get(longhand(name))
     }

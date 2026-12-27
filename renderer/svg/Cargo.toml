@@ -1,0 +1,18 @@
+# The figures, the texts and the places of the elements of SVG, for who paints them and for who asks them.
+[package]
+name = "renderer-svg"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+math.workspace = true
+raster.workspace = true
+renderer-css.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-js.workspace = true
+renderer-layout.workspace = true

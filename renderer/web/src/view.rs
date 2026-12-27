@@ -10,7 +10,7 @@ use crate::member::thread;
 use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
-use crate::{document, geometry, node, platform, range, rendering, window};
+use crate::{document, geometry, node, platform, range, rendering, svg_geometry, window};
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
@@ -18,7 +18,7 @@ use renderer_dom::node as dom;
 use renderer_dom::raised;
 use renderer_dom::ranges::{Point, index};
 use renderer_dom::shadow;
-use renderer_dom::{Kind, QName, Tree};
+use renderer_dom::{Kind, QName, Space, Tree};
 use renderer_heap::List;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
@@ -28,7 +28,7 @@ use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::lines::Units;
+use renderer_layout::lines::{Faces, Units};
 use renderer_layout::place::Advances;
 use renderer_layout::stacking::stacks;
 use renderer_layout::style::{Inner, Overflow, TextStyle, length, word, words};
@@ -51,6 +51,19 @@ pub fn asked<R>(
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
 }
 
+/// cssom-view-1 §6 getClientRects() of an element, which in a drawing has one.
+fn rects(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Vec<Rect>>> {
+    let name = s.mem.get(r).name();
+    let is_outer = name == QName::svg(Name::SVG) && dom::is_outer_svg(s.mem, r);
+    match name.space() == Space::Svg && !is_outer {
+        true => asked_with(s, r, |view, faces| {
+            let rect = svg_geometry::client_rect(view, r, faces);
+            rect.into_iter().collect()
+        }),
+        false => asked(s, r, |view| view.rects(r)),
+    }
+}
+
 /// The rectangle around the boxes of an element, or none for one that has none.
 pub fn rect_of(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Rect>> {
     asked(s, r, |view| view.rect(r))
@@ -63,6 +76,22 @@ pub fn is_within(s: &mut Step<'_, '_>, r: Ref<Node>, point: [f64; 2]) -> Early<b
         let mut sides = sides.iter().zip(point);
         sides.all(|((from, size), at)| (*from..=from + size).contains(&at))
     }))
+}
+
+/// The same with what texts are measured by.
+pub fn asked_with<R>(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    ask: impl FnOnce(&View<'_>, &mut dyn Faces) -> R,
+) -> Early<Option<R>> {
+    // The layout takes the faces too.
+    asked(s, r, |_| ())?;
+    let Some(mut faces) = thread(s.interpreter).faces.take() else {
+        return Ok(None);
+    };
+    let found = asked(s, r, |view| ask(view, &mut *faces));
+    thread(s.interpreter).faces = Some(faces);
+    found
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
@@ -838,13 +867,13 @@ fn check_visibility(s: &mut Step<'_, '_>) -> Next {
 pub const ELEMENT: &[Built] = &[
     steps("getClientRects", 0, |s| {
         let r = s.this_node();
-        let all = need!(asked(s, r, |view| view.rects(r)));
+        let all = need!(rects(s, r));
         let all = all.unwrap_or_default();
         Next::Return(geometry::list(s.interpreter, s.mem, &all))
     }),
     steps("getBoundingClientRect", 0, |s| {
         let r = s.this_node();
-        let rect = need!(asked(s, r, |view| view.rect(r)));
+        let rect = need!(rects(s, r)).map(|all| boxes::around(&all));
         let (home, rect) = (renderer_idl::Home::DOMRect, rect.unwrap_or_default());
         Next::Return(geometry::make(s.interpreter, s.mem, home, rect))
     }),
