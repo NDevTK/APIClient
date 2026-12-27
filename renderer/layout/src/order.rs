@@ -33,7 +33,7 @@ pub struct Unit {
     pub at: Point,
     /// The clip that it is painted in, by its number among those of the picture.
     pub clip: Option<u32>,
-    /// The innermost decoration of its text, by its number likewise.
+    /// The innermost thing around that is drawn along its text or by it, by its number likewise.
     pub decoration: Option<u32>,
     pub space: Space,
     /// What it is in, for a box that sticks.
@@ -63,12 +63,25 @@ pub struct Transform {
     pub map: Flat,
 }
 
-/// css-text-decor-3 §2.1: a box whose `text-decoration` is drawn along the texts in it, and the decoration around it.
+/// What of a box goes along the texts in it, and what is around that.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoration {
     pub parent: Option<u32>,
     /// That of the box.
     pub shown: ShownId,
+    pub kind: Along,
+    /// Whether it is a ground, or one around it is.
+    pub has_ground: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Along {
+    /// css-text-decor-3 §2.1: its `text-decoration` is drawn along them.
+    Lines,
+    /// css-backgrounds-4 §2.1 `background-clip: text`: its background is seen through them.
+    Ground,
+    /// The lines around it end at the box.
+    Ends,
 }
 
 /// What the walks over a page's contexts find that stands apart from the boxes.
@@ -437,9 +450,12 @@ impl Walk {
                         let kid = found.kid(laid, &around, of, by)?;
                         let style = kid.style(laid);
                         // Not to what floats or is out of the flow.
-                        let is_in_flow =
-                            !style.is_floating() && !style.is_out_of_flow() && !style.is_marker;
-                        let decoration = decoration.filter(|_| is_in_flow);
+                        let is_aside = style.is_floating() || style.is_marker;
+                        let decoration = match style.is_out_of_flow() {
+                            true => None,
+                            false if is_aside => found.ended(decoration, kid.shown),
+                            false => decoration,
+                        };
                         Some((Unit { decoration, ..kid }, Of::Child(group)))
                     }));
                 self.open[start..].reverse();
@@ -618,12 +634,17 @@ impl Walk {
             let Some(mut kid) = found.kid(laid, unit, of, piece.at) else {
                 continue;
             };
-            // css-text-decor-3 §2.1: it ends at an inline block, and not at an image that is missing, which is none in its style.
             let style = kid.shown(laid).style.as_deref();
-            if style.is_some_and(|style| is(style.named("display"), "inline")) {
-                let around = decorations.get(piece.item as usize);
-                kid.decoration = around.copied().unwrap_or(unit.decoration);
-            }
+            let is_inline = style.is_some_and(|style| is(style.named("display"), "inline"));
+            let around = decorations.get(piece.item as usize).copied();
+            let around = around.unwrap_or(unit.decoration);
+            // css-text-decor-3 §2.1: lines end at an inline block, and not at an image that is missing, which is none in its style.
+            kid.decoration = match item {
+                Item::Aside(_) if kid.style(laid).is_out_of_flow() => None,
+                Item::Block(_) => around,
+                _ if is_inline => around,
+                _ => found.ended(around, kid.shown),
+            };
             self.open.push((kid, Of::Item(group, own, piece.item)));
         }
         self.open[start..].reverse();
@@ -907,15 +928,37 @@ impl Found {
 
     /// The decoration of the texts in a box: one of its own, or that around it.
     fn decorate(&mut self, laid: Laid<'_>, around: Option<u32>, shown: ShownId) -> Option<u32> {
-        let style = &laid.boxes.shown(shown).style;
-        if !style.as_deref().is_some_and(is_decorated) {
+        let Some(style) = laid.boxes.shown(shown).style.as_deref() else {
             return around;
+        };
+        let mut around = around;
+        if is_decorated(style) {
+            around = Some(self.goes_along(around, shown, Along::Lines));
         }
+        if style.has("background-clip", "text") {
+            around = Some(self.goes_along(around, shown, Along::Ground));
+        }
+        around
+    }
+
+    fn goes_along(&mut self, parent: Option<u32>, shown: ShownId, kind: Along) -> u32 {
         self.decorations.push(Decoration {
-            parent: around,
+            parent,
             shown,
+            kind,
+            has_ground: kind == Along::Ground || self.has_ground(parent),
         });
-        Some(self.decorations.len() as u32 - 1)
+        self.decorations.len() as u32 - 1
+    }
+
+    fn has_ground(&self, of: Option<u32>) -> bool {
+        of.is_some_and(|of| self.decorations[of as usize].has_ground)
+    }
+
+    /// That of a box at which lines end, and grounds do not.
+    fn ended(&mut self, around: Option<u32>, shown: ShownId) -> Option<u32> {
+        let has_ground = self.has_ground(around);
+        has_ground.then(|| self.goes_along(around, shown, Along::Ends))
     }
 
     fn decorate_items(
