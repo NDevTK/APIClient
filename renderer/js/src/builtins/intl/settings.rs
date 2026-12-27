@@ -8,7 +8,6 @@ use crate::machine::native::{A, B, C, OWN};
 use crate::machine::{Next, Step};
 use crate::need;
 use crate::object::{Class, ObjectValue};
-use crate::operate;
 use crate::property::Key;
 use crate::realm::key_of;
 use crate::store::Name;
@@ -623,7 +622,7 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
                 }
                 Want::Truth | Want::Grouping => {
                     let v = need!(s.assume(v, Assumed::Looked));
-                    let is_true = operate::truthy(s.interpreter.store, s.mem, v);
+                    let is_true = need!(s.truth(v));
                     if matches!(read.want, Want::Grouping) && is_true && v != Value::TRUE {
                         return s.convert(Unary::Text, NOW, 4);
                     }

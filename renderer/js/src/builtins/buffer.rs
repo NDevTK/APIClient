@@ -6,8 +6,8 @@ use crate::convert::{Unary, integer};
 use crate::interpret::Interpreter;
 use crate::machine::native::{A, B, C, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::object::{Class, Object, ObjectValue, tag as tags};
-use crate::operate;
 use crate::realm::Intrinsic::*;
 use crate::store::Name;
 use renderer_heap::{Mem, Ref, Value};
@@ -461,7 +461,7 @@ fn turned(bits: u64, size: u32) -> u64 {
 
 fn read(s: &mut Step<'_, '_>, element: Element) -> Next {
     let view = crate::need!(begin(s, element, "get"));
-    let little = operate::truthy(s.interpreter.store, s.mem, s.at(B));
+    let little = need!(s.truth(s.at(B)));
     let at = crate::need!(place(s, view, element));
     let size = element.size();
     let bytes = Bytes::at(s.mem, view.buffer);
@@ -481,7 +481,7 @@ fn write(s: &mut Step<'_, '_>, element: Element) -> Next {
         };
         return s.convert(how, B, 2);
     }
-    let little = operate::truthy(s.interpreter.store, s.mem, s.at(C));
+    let little = need!(s.truth(s.at(C)));
     let at = crate::need!(place(s, view, element));
     let size = element.size();
     let bits = element.bits(s.mem, s.frame[B]);

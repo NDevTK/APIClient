@@ -109,7 +109,10 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -
     match of {
         Type::Any => Now::Is(v),
         Type::Undefined => Now::Is(Value::UNDEFINED),
-        Type::Boolean => Now::Is(Value::boolean(operate::truthy(store, mem, v))),
+        Type::Boolean => {
+            let is = operate::truthy(store, mem, v);
+            Now::Is(Value::boolean(is.expect("no unknown, as was seen above")))
+        }
         Type::Integer(bits, signed, how) => match at_once(store, mem, Unary::Number, v) {
             Ok(v) => integer(v.as_number().expect("a number"), bits, signed, how),
             other => other.into(),
@@ -582,7 +585,8 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
         of,
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_)
     );
-    if stage == 1 && as_unknown(s.at(A)).is_some() && !iterates {
+    // The cell itself is looked at: once the path was asked `at` gives what it settled.
+    if stage == 1 && as_unknown(s.frame[A]).is_some() && !iterates {
         need!(s.take_sort(A, false, Assumed::Object));
         debug_assert!(
             as_unknown(s.at(A)).is_none(),

@@ -782,7 +782,8 @@ impl Interpreter<'_> {
                     Value::name(self.store.name(&text).0)
                 }
             },
-            None => operate::to_text(mem, key),
+            // The text of an unknown key is another unknown, or itself.
+            None => self.unary(mem, Unary::Text, key).unwrap_or(key),
         };
         let prefix = match prefix {
             Prefix::None => None,
@@ -791,7 +792,7 @@ impl Interpreter<'_> {
         };
         if let Some(prefix) = prefix {
             let prefix = Value::name(self.store.name(prefix).0);
-            name = text::join(self.store, mem, prefix, name).unwrap_or(name);
+            name = self.math(mem, Math::Add, prefix, name).unwrap_or(name);
         }
         self.define_own(mem, r, Key::Name(Name::NAME), name, CONFIGURABLE);
     }
