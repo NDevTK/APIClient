@@ -9,4 +9,5 @@ pub mod place;
 pub mod stroke;
 pub mod text;
 pub mod tree;
+pub mod uses;
 pub mod view;

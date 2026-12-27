@@ -10,7 +10,7 @@ use crate::focus;
 use crate::fonts;
 use crate::frames;
 use crate::gauges;
-use crate::hits::Hits;
+use crate::hits::{Drawings, Hits};
 use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
@@ -124,7 +124,7 @@ pub struct Making {
 /// Where the boxes of the documents stand that were asked for a point last: a list of all of them for each, which paths do not share, and which
 /// is made again in one walk. So those that wait for long have none.
 #[derive(Clone, Default)]
-struct Recent(Arc<Mutex<Vec<Listed>>>);
+struct Recent(Arc<Mutex<Vec<Listed>>>, Drawings);
 
 type Listed = (Weak<()>, Arc<Hits>);
 
@@ -1152,7 +1152,8 @@ impl<'a> View<'a> {
             last.of_others();
         }
         let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
-        let hits = Arc::new(last.unwrap_or_else(|| Hits::new(self.laid)));
+        let hits =
+            Arc::new(last.unwrap_or_else(|| Hits::new(self.laid, self.making.places.1.clone())));
         kept.truncate(RECENT - 1);
         kept.insert(0, (Arc::downgrade(this), hits.clone()));
         work.charge(hits.places.work());

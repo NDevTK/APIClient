@@ -51,7 +51,7 @@ use renderer_layout::tree::{Content, Item as OfText, Natural, Pictured, Shown, S
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::figure::shape_of;
 use renderer_svg::tree::Tree;
-use std::cell::RefCell;
+use renderer_svg::uses::Uses;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::task::Poll;
@@ -678,20 +678,16 @@ impl Painter {
             if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
                 let letters = (&mut *faces, page.pictures);
-                let uses = RefCell::new(Vec::new());
-                let laid = page.laid;
-                let named = |from: Ref<Node>, id: &str| {
-                    let found = (laid.named)(from, id);
-                    let with = found.map(|r| (r, laid.boxes.stamp(r)));
-                    uses.borrow_mut().push((from, id.to_string(), with));
-                    found
-                };
-                let laid = Laid {
-                    named: &named,
-                    ..laid
-                };
-                let has_more = walk.step(&Tree { laid }, drawing, letters);
-                drawing.part_goes_by(|beside| beside.uses.extend(uses.take()));
+                let mut uses = Uses::default();
+                if let Some(known) = drawing.part_uses() {
+                    uses = std::mem::take(known);
+                }
+                let has_more = uses.of(page.laid, |laid| {
+                    walk.step(&Tree { laid }, drawing, letters)
+                });
+                if let Some(known) = drawing.part_uses() {
+                    *known = uses;
+                }
                 if !has_more && walk.is_part {
                     drawing.ends_part();
                 }

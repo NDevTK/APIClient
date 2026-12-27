@@ -16,18 +16,64 @@ use renderer_layout::place::Laid;
 use renderer_layout::style::{BOTTOM, LEFT, RIGHT, TOP};
 use renderer_svg::hit::{self, Drawing};
 use renderer_svg::tree::Tree;
+use renderer_svg::uses::Uses;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// What a document has for a pointer. The drawings are looked through once a point is in one, each once.
+/// What a document has for a pointer.
 pub struct Hits {
     pub places: Places,
-    drawings: Kept<Drawing>,
+    drawings: Drawings,
     /// The boxes in each `foreignObject`.
-    foreign: Kept<Places>,
+    foreign: Mutex<HashMap<Ref<Node>, Arc<Places>, Seeded>>,
 }
 
-type Kept<T> = Mutex<HashMap<Ref<Node>, Arc<T>, Seeded>>;
+/// The drawings that a point was in, of any document of a thread, each looked through once as long as nothing in it changes.
+#[derive(Clone, Default)]
+pub struct Drawings(Kept<Looked>);
+
+struct Looked {
+    stamp: u64,
+    size: [f32; 2],
+    uses: Uses,
+    drawing: Arc<Drawing>,
+}
+
+impl Drawings {
+    /// Lets go of those that are another by now, or are of another document.
+    fn sweep(&self, laid: Laid<'_>) {
+        held(&self.0).retain(|r, looked| laid.boxes.stamp(*r) == looked.stamp);
+    }
+
+    fn get(
+        &self,
+        laid: Laid<'_>,
+        of: Ref<Node>,
+        size: [f32; 2],
+        make: impl FnOnce(Laid<'_>) -> Drawing,
+    ) -> Arc<Drawing> {
+        let stamp = laid.boxes.stamp(of);
+        let mut kept = held(&self.0);
+        if let Some(known) = kept.get(&of)
+            && (known.stamp, known.size) == (stamp, size)
+            && known.uses.stand(laid)
+        {
+            return known.drawing.clone();
+        }
+        let mut uses = Uses::default();
+        let drawing = Arc::new(uses.of(laid, make));
+        let looked = Looked {
+            stamp,
+            size,
+            uses,
+            drawing: drawing.clone(),
+        };
+        kept.insert(of, looked);
+        drawing
+    }
+}
+
+type Kept<T> = Arc<Mutex<HashMap<Ref<Node>, T, Seeded>>>;
 
 fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
@@ -41,17 +87,18 @@ enum Look {
 }
 
 impl Hits {
-    pub fn new(laid: Laid<'_>) -> Hits {
+    pub fn new(laid: Laid<'_>, drawings: Drawings) -> Hits {
+        drawings.sweep(laid);
         Hits {
             places: Places::new(laid),
-            drawings: Mutex::default(),
+            drawings,
             foreign: Mutex::default(),
         }
     }
 
     /// The same boxes with other styles: what is in a drawing may have moved by these.
     pub fn of_others(&mut self) {
-        (self.drawings, self.foreign) = (Mutex::default(), Mutex::default());
+        self.foreign = Mutex::default();
     }
 
     /// See `Places::follow`.
@@ -78,14 +125,13 @@ impl Hits {
         let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
         let inner = [0, 1].map(|axis: usize| (fragment.size[axis] - less[axis]).or_zero().float());
         let of = unit.shown(laid).of;
-        let mut kept = held(&self.drawings);
-        let drawing = kept.entry(of).or_insert_with(|| {
+        let drawing = self.drawings.get(laid, of, inner, |laid| {
             let drawing = Drawing::new(&Tree { laid }, of, inner, faces);
             work.charge(drawing.work);
-            Arc::new(drawing)
+            drawing
         });
         let own = [0, 1].map(|axis: usize| point[axis] - (unit.at[axis] + corner[axis]).pixels());
-        (drawing.clone(), own)
+        (drawing, own)
     }
 
     /// The boxes of a `foreignObject`.

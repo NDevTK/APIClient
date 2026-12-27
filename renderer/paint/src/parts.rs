@@ -12,14 +12,13 @@ use raster::filter::{Backdrop, Filters};
 use raster::list::{Clip, Group, Node, Place, Run, Transform};
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
-use renderer_dom::Node as Dom;
-use renderer_heap::Ref;
 use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Fragment, Point};
 use renderer_layout::order::{Found, Lines, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::store::BoxId;
 use renderer_layout::tree::ShownId;
+use renderer_svg::uses::Uses;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -136,9 +135,6 @@ impl Key {
     }
 }
 
-/// An element that a drawing named: from where, by what id, and what that was with its stamp.
-pub(crate) type Use = (Ref<Dom>, String, Option<(Ref<Dom>, u64)>);
-
 /// What a part has beside its key that it was painted from.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Beside {
@@ -147,23 +143,18 @@ pub(crate) struct Beside {
     /// Where its styles name images: see `Page::pictured`.
     pub pictured: Option<u32>,
     /// What a drawing uses that may be outside of it.
-    pub uses: Vec<Use>,
+    pub uses: Uses,
 }
 
 impl Beside {
     /// Whether all of it is so still.
     fn stands(&self, page: Page<'_>, unit: Unit) -> bool {
         let laid = page.laid;
-        // Each is named from the drawing or from what is before it here.
-        let is_same = |(from, id, was): &Use| {
-            let now = (laid.named)(*from, id).map(|r| (r, laid.boxes.stamp(r)));
-            now == *was
-        };
         self.pictured.is_none_or(|was| was == page.pictured)
             && (self
                 .look
                 .is_none_or(|was| was == (page.look)(unit.shown(laid).of)))
-            && self.uses.iter().all(is_same)
+            && self.uses.stand(laid)
     }
 }
 
@@ -357,6 +348,10 @@ impl Drawing {
         if let Some(own) = &mut self.recording {
             more(&mut own.beside);
         }
+    }
+
+    pub(crate) fn part_uses(&mut self) -> Option<&mut Uses> {
+        self.recording.as_mut().map(|own| &mut own.beside.uses)
     }
 
     /// It goes by something that no part says.
