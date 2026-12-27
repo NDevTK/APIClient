@@ -476,8 +476,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             of.path = path;
             s.set(SEEN, target);
             let of = s.object(B);
-            let is_active = activation::is_click(store, s.mem, object)
-                && activation::is_active(s.interpreter, s.mem, of, of);
+            let is_active = activation::is_active(s.interpreter, s.mem, object, (of, of));
             s.set(ACTIVE, if is_active { target } else { Value::HOLE });
             s.give(AT, target, WALK)
         }
@@ -517,8 +516,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                 let hears = is_root || s.mem.get(event).flags & event_flag::BUBBLES != 0;
                 if hears
                     && s.at(ACTIVE) == Value::HOLE
-                    && activation::is_click(store, s.mem, object)
-                    && activation::is_active(s.interpreter, s.mem, next, s.object(B))
+                    && activation::is_active(s.interpreter, s.mem, object, (next, s.object(B)))
                 {
                     s.set(ACTIVE, Value::object(next));
                 }

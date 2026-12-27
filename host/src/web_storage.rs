@@ -1,13 +1,13 @@
-//! HTML §12 Web storage as the zone keeps it: the local storage of each origin, and the session storage that each has in the
-//! person's one traversable (§12.2.3 The localStorage getter, §12.2.2 The sessionStorage getter). A page finds what stands here as
-//! it opens and says what it wrote; which origin's it is, the zone's record of the page says.
+//! HTML §12 Web storage as the zone keeps it: the local storage of each origin, and the session storage that each has in a tab (§12.2.3 The
+//! localStorage getter, §12.2.2 The sessionStorage getter). A page finds what stands here as it opens and says what it wrote; which
+//! origin's it is, the zone's record of the page says.
 //!
 //! Residual. Not covered: the profile, so what a page left is gone with the session, as persistent cookies are (profile.rs). The
 //! next diff keeps both there. Absence shows as a page that greets the person as a new one at each start, where Chrome's does not.
 
 use std::collections::BTreeMap;
 
-use apiclient_messages::visit::{Area, Item};
+use apiclient_messages::visit::Item;
 use apiclient_messages::{List, Str};
 
 /// Chrome's `kPerStorageAreaQuota`, in units (renderer/web/src/storage.rs). A page that writes more is told so by its renderer, so
@@ -21,28 +21,20 @@ struct Items {
     size: usize,
 }
 
+/// The items of each origin, by how it is serialized: those of all local storage, or those of the session storage of a tab.
 #[derive(Default)]
-pub struct WebStorage {
-    /// By the serialized origin.
-    local: BTreeMap<String, Items>,
-    session: BTreeMap<String, Items>,
+pub struct StorageAreas {
+    all: BTreeMap<String, Items>,
 }
 
 fn units(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-impl WebStorage {
-    fn area(&mut self, area: &Area) -> &mut BTreeMap<String, Items> {
-        match area {
-            Area::Local => &mut self.local,
-            Area::Session => &mut self.session,
-        }
-    }
-
-    /// The items of an origin's area, for a page that opens.
-    pub fn items(&mut self, area: &Area, origin: &str) -> List<Item, { 1 << 20 }> {
-        let items = self.area(area).get(origin);
+impl StorageAreas {
+    /// The items of an origin, for a page that opens.
+    pub fn items(&self, origin: &str) -> List<Item, { 1 << 20 }> {
+        let items = self.all.get(origin);
         let items = items.into_iter().flat_map(|items| &items.of);
         let all = items.filter_map(|(key, value)| {
             Some(Item {
@@ -54,8 +46,8 @@ impl WebStorage {
     }
 
     /// A page of the origin wrote an item, took it away where there is no value, or took all away where there is no key.
-    pub fn stored(&mut self, area: &Area, origin: &str, key: Option<&str>, value: Option<&str>) {
-        let all = self.area(area);
+    pub fn stored(&mut self, origin: &str, (key, value): (Option<&str>, Option<&str>)) {
+        let all = &mut self.all;
         let Some(key) = key else {
             all.remove(origin);
             return;
@@ -79,8 +71,8 @@ impl WebStorage {
 mod tests {
     use super::*;
 
-    fn all(storage: &mut WebStorage, area: &Area, origin: &str) -> Vec<(String, String)> {
-        let items = storage.items(area, origin);
+    fn all(storage: &StorageAreas, origin: &str) -> Vec<(String, String)> {
+        let items = storage.items(origin);
         let text = |of: &Str<_>| of.to_string();
         items
             .iter()
@@ -90,32 +82,28 @@ mod tests {
 
     #[test]
     fn an_origin_has_what_its_pages_left() {
-        let mut storage = WebStorage::default();
+        let mut storage = StorageAreas::default();
         let (a, b) = ("https://a.test", "https://b.test");
-        storage.stored(&Area::Local, a, Some("k"), Some("1"));
-        storage.stored(&Area::Local, a, Some("k"), Some("2"));
-        storage.stored(&Area::Session, a, Some("s"), Some("3"));
-        storage.stored(&Area::Local, a, Some("gone"), Some("4"));
-        storage.stored(&Area::Local, a, Some("gone"), None);
-        let item = |key: &str, value: &str| vec![(key.to_owned(), value.to_owned())];
-        assert_eq!(all(&mut storage, &Area::Local, a), item("k", "2"));
-        assert_eq!(all(&mut storage, &Area::Session, a), item("s", "3"));
-        assert_eq!(all(&mut storage, &Area::Local, b), []);
-        storage.stored(&Area::Local, a, None, None);
-        assert_eq!(all(&mut storage, &Area::Local, a), []);
-        assert_eq!(all(&mut storage, &Area::Session, a), item("s", "3"));
+        storage.stored(a, (Some("k"), Some("1")));
+        storage.stored(a, (Some("k"), Some("2")));
+        storage.stored(a, (Some("gone"), Some("4")));
+        storage.stored(a, (Some("gone"), None));
+        assert_eq!(all(&storage, a), [("k".to_owned(), "2".to_owned())]);
+        assert_eq!(all(&storage, b), []);
+        storage.stored(a, (None, None));
+        assert_eq!(all(&storage, a), []);
     }
 
     #[test]
     fn no_area_grows_beyond_its_quota() {
-        let mut storage = WebStorage::default();
+        let mut storage = StorageAreas::default();
         let half = "a".repeat(MOST / 2);
         for key in ["a", "b"] {
-            storage.stored(&Area::Local, "o", Some(key), Some(&half));
+            storage.stored("o", (Some(key), Some(&half)));
         }
-        assert_eq!(all(&mut storage, &Area::Local, "o").len(), 1);
-        storage.stored(&Area::Local, "o", Some("a"), None);
-        storage.stored(&Area::Local, "o", Some("b"), Some(&half));
-        assert_eq!(all(&mut storage, &Area::Local, "o")[0].0, "b");
+        assert_eq!(all(&storage, "o").len(), 1);
+        storage.stored("o", (Some("a"), None));
+        storage.stored("o", (Some("b"), Some(&half)));
+        assert_eq!(all(&storage, "o")[0].0, "b");
     }
 }

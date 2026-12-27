@@ -276,12 +276,19 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(3) {
+            match chance.below(4) {
                 0 => Did::Focuses {
                     window,
                     is_left: is,
                 },
                 1 => Did::Tabs { window, is_on: is },
+                2 => Did::Passes {
+                    act: chance.one(&[0, 1, 2, 9, u32::MAX]),
+                    window,
+                    at: Place(-1.0, chance.one(&[0.5, f64::MAX])),
+                    enters: is,
+                    leaves: !is,
+                },
                 _ => Did::Turns {
                     by: Place(0.0, chance.one(&[-50.0, 0.5, f64::MAX])),
                 },
@@ -299,6 +306,7 @@ fn did(chance: &mut Chance) -> Did {
                 window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
                 policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
                 is_download: chance.below(4) == 0,
+                is_behind: chance.below(2) == 0,
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])
                     .map(Navigable),
