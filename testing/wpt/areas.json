@@ -1,5 +1,5 @@
 {
-  "about": "What a run of .github/workflows/wpt.yml covers: one area by its name, or paths given by hand. The nightly run takes the next of these each night, so each comes round in nine. An area is what one machine gets through in about an hour. What is in none of them, no page in wide use needs yet.",
+  "about": "The areas of the web platform tests: a row each on the results page (testing/ci/results_site.mjs), and what a run for one change can be asked for by name (.github/workflows/wpt.yml). What is in none of them is the page's last row.",
   "areas": {
     "css": ["/css/", "/svg/"],
     "dom": ["/dom/", "/domparsing/", "/domxpath/", "/shadow-dom/", "/custom-elements/", "/html/dom/", "/html/infrastructure/", "/html/syntax/", "/selection/"],

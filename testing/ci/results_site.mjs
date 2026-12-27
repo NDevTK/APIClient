@@ -55,8 +55,10 @@ const T262 = [['test262-renderer', 'The new JavaScript engine']];
 const t262 = T262.map(([name]) => shas.map((sha) => test262(sha, name)).filter(Boolean).sort((a, b) => b.at.localeCompare(a.at)));
 /* Each area that testing/wpt/areas.json names, with its newest table. */
 const tables = shas.flatMap(webTests).sort((a, b) => b.at.localeCompare(a.at));
-const areas = Object.entries(JSON.parse(readFileSync(new URL('../wpt/areas.json', import.meta.url), 'utf8')).areas).map(([name, paths]) => {
-  const inside = (row) => paths.some((path) => `/${row.name}/`.startsWith(path));
+const named = Object.entries(JSON.parse(readFileSync(new URL('../wpt/areas.json', import.meta.url), 'utf8')).areas);
+const within = (row, paths) => paths.some((path) => `/${row.name}/`.startsWith(path));
+const areas = [...named, ['everything else', null]].map(([name, paths]) => {
+  const inside = (row) => (paths ? within(row, paths) : !named.some(([, of]) => within(row, of)));
   const table = tables.find((t) => t.rows.some(inside)), rows = table ? table.rows.filter(inside) : [];
   return { name, table, rows, sum: ['pages', 'have', 'want'].map((key) => rows.reduce((n, row) => n + row[key], 0)) };
 });
@@ -127,7 +129,7 @@ th,td{padding:6px 12px 6px 0;border-bottom:1px solid var(--line);vertical-align:
 </style></head><body>
 <h1>APIClient test results</h1><p class="soft">Read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
 <h2>Test262, the JavaScript standard's tests</h2>${t262Section}
-<h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. One area is run each night. Pages compared as pictures are not run yet.</p>
+<h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. All are run each night after a change. Pages compared as pictures are not run yet.</p>
 <div class="scroll"><div class="wpt"><table><thead><tr><th>Area</th><th>Share</th><th>We pass</th><th>Chrome passes</th><th>Pages</th></tr></thead></table>
 ${wptSection}</div></div>
 <h2>Every test, for what landed</h2><p class="soft">Format, lints and the workspace's tests.</p>${systems(['Linux', 'Windows'], tests)}
