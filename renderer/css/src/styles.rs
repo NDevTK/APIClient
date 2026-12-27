@@ -6,7 +6,7 @@
 //! its work where a rule sets ten thousand custom properties.
 
 use crate::cascade::{self, Cascade, Declared, Origin, Winner, is_logical, logical};
-use crate::compute::{Computing, Context, Environment, NORMAL_LINE};
+use crate::compute::{Computing, Context, Environment, FACE, Face, NORMAL_LINE, Shares};
 use crate::containers::Size;
 use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
@@ -44,6 +44,7 @@ struct Ids {
     line_height: u16,
     math_depth: u16,
     math_style: u16,
+    face: [u16; 5],
     boxes: Boxes,
 }
 
@@ -79,6 +80,7 @@ fn ids() -> &'static Ids {
         line_height: longhand("line-height"),
         math_depth: longhand("math-depth"),
         math_style: longhand("math-style"),
+        face: FACE.map(longhand),
         boxes: Boxes {
             display: longhand("display"),
             position: longhand("position"),
@@ -208,6 +210,8 @@ impl Styles {
             line: line(near.style),
             root_size: pixels(root, ids().font_size),
             root_line: line(root),
+            font: &|| self.environment.fonts.shares(face(near.style)),
+            root_font: &|| self.environment.fonts.shares(face(root)),
             containers: &|| near.sizes,
             vertical: word_of(near.style.get(ids().writing_mode)) != "horizontal-tb",
             ..Context::outside(&self.environment)
@@ -231,6 +235,7 @@ impl Styles {
         let context = Context {
             size: pixels(near.style, ids().font_size),
             line: line(near.style),
+            font: &|| self.environment.fonts.shares(face(near.style)),
             ..Context::outside(&self.environment)
         };
         let value = match of {
@@ -267,6 +272,7 @@ impl Styles {
         let mut fonts = Fonts {
             size: pixels(parent, ids.font_size),
             line: line(parent),
+            face: face(parent),
             is_known: [false; 2],
             in_cycle: HashSet::default(),
         };
@@ -300,6 +306,7 @@ impl Styles {
             let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
             making.fonts(&mut given);
             (fonts.size, fonts.line) = (making.context.size, making.context.line);
+            fonts.face = making.face();
             fonts.is_known = [true, is_line];
         };
         let mut given = self.given(
@@ -313,6 +320,7 @@ impl Styles {
         given.retain(|(own, _)| !invalid.contains(own) && applies(*own));
         let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
         making.fonts(&mut given);
+        making.has_font = true;
         if root.is_none() {
             (making.context.root_size, making.context.root_line) =
                 (making.context.size, making.context.line);
@@ -449,6 +457,7 @@ impl Styles {
         let context = Context {
             size: fonts.size,
             line: fonts.line,
+            font: &|| environment.fonts.shares(fonts.face.clone()),
             containers: on.containers,
             ..Context::outside(&environment)
         };
@@ -770,6 +779,10 @@ struct Making<'a> {
     blockifies: bool,
     was_inline: bool,
     context: Context<'a>,
+    /// None for that of the root itself.
+    root: Option<&'a Style>,
+    /// The font is the element's own.
+    has_font: bool,
 }
 
 /// What makes the size of a font beside `font-size`.
@@ -781,10 +794,16 @@ const FIRST: [fn(&Ids) -> u16; 5] = [
     |ids| ids.font_weight,
 ];
 
+/// The values by which the first font of a style is chosen.
+fn face(style: &Style) -> Face {
+    ids().face.each_ref().map(|at| style.get(*at).clone())
+}
+
 /// The font that values of custom properties go by, as far as it is known.
 struct Fonts {
     size: f64,
     line: f64,
+    face: Face,
     /// The two are the element's own.
     is_known: [bool; 2],
     /// These name something that waits for what is made of them: css-variables-1 §2.3 Resolving Dependency Cycles.
@@ -797,7 +816,7 @@ impl<'a> Making<'a> {
         environment: &'a Environment,
         all: &'a [Declared<'a>],
         parent: &'a Style,
-        (initial, root): (&'a Style, Option<&Style>),
+        (initial, root): (&'a Style, Option<&'a Style>),
         on: &On<'a>,
     ) -> Making<'a> {
         let ids = ids();
@@ -812,6 +831,8 @@ impl<'a> Making<'a> {
                     false => &initial.rows[row],
                 })
             }),
+            root,
+            has_font: false,
             size_keyword: parent.size_keyword,
             is_sized: parent.is_sized,
             blockifies: false,
@@ -822,6 +843,8 @@ impl<'a> Making<'a> {
                 line: line(parent),
                 root_size: pixels(root.unwrap_or(initial), ids.font_size),
                 root_line: line(root.unwrap_or(initial)),
+                font: &Shares::default,
+                root_font: &Shares::default,
                 dark: false,
                 place: on.place,
                 containers: on.containers,
@@ -858,6 +881,28 @@ impl Making<'_> {
             Some((value, _)) => value * self.context.size,
             None => self.context.size * NORMAL_LINE,
         };
+    }
+
+    fn face(&self) -> Face {
+        ids().face.each_ref().map(|at| self.get(*at).clone())
+    }
+
+    /// The element's own font once that is set, and that of its parent before.
+    fn shares(&self) -> Shares {
+        let own = match self.has_font {
+            true => self.face(),
+            false => face(self.parent),
+        };
+        self.environment.fonts.shares(own)
+    }
+
+    fn root_shares(&self) -> Shares {
+        let root = match self.root {
+            Some(root) => face(root),
+            None if self.has_font => self.face(),
+            None => face(self.initial),
+        };
+        self.environment.fonts.shares(root)
     }
 
     fn get(&self, longhand: u16) -> &Computed {
@@ -932,8 +977,13 @@ impl Making<'_> {
         items: &[Item],
         base: Option<&Base>,
     ) -> Computed {
+        let context = Context {
+            font: &|| self.shares(),
+            root_font: &|| self.root_shares(),
+            ..self.context
+        };
         let mut computing = Computing {
-            context: &self.context,
+            context: &context,
             from,
             to: Values::default(),
             // css-color-4 §9.2: in `color` it is the colour around.
@@ -1179,6 +1229,8 @@ impl Making<'_> {
                     whole: Some(around),
                     size: around,
                     line: line(self.parent),
+                    font: &|| self.environment.fonts.shares(face(self.parent)),
+                    root_font: &|| self.root_shares(),
                     ..self.context
                 };
                 let mut computing = Computing {
@@ -1233,6 +1285,8 @@ impl Making<'_> {
             let context = Context {
                 whole: Some(self.context.size),
                 line: line(self.parent),
+                font: &|| self.environment.fonts.shares(self.face()),
+                root_font: &|| self.root_shares(),
                 ..self.context
             };
             let mut computing = Computing {
