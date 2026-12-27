@@ -89,7 +89,6 @@ pub mod node;
 pub mod notification;
 pub mod observer;
 pub mod others;
-pub mod outside;
 pub mod own_page;
 mod page_focus;
 pub mod parent;
@@ -111,6 +110,7 @@ pub mod rendering;
 pub mod reopen;
 pub mod request;
 pub mod resize;
+pub mod root;
 pub mod scan;
 pub mod scheduler;
 pub mod scheme;
@@ -214,7 +214,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<event_source::Source>(),
     Kind::of::<coming::Coming>(),
     Kind::of::<worker::Worker>(),
-    Kind::of::<outside::Outside>(),
+    Kind::of::<root::Root>(),
+    Kind::of::<root::Partition>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
@@ -521,7 +522,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLSelectElement, &[forms::SELECT, validity::CONTROL]),
     (Home::HTMLSlotElement, &[shadow::SLOT]),
-    (Home::HTMLStyleElement, &[stylesheet::LINK_STYLE]),
+    (Home::HTMLStyleElement, &[stylesheet::LINK_STYLE, stylesheet::STYLE]),
         (Home::HTMLTableCellElement, &[tables::CELL]),
     (Home::HTMLTableElement, &[tables::TABLE]),
     (Home::HTMLTableRowElement, &[tables::ROW]),
@@ -639,6 +640,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGPreserveAspectRatio, &[svg::RATIO]),
     (Home::SVGRect, &[svg::RECT]),
     (Home::SVGStringList, &[svg::LIST]),
+    (Home::SVGStyleElement, &[stylesheet::LINK_STYLE, stylesheet::STYLE]),
     (Home::SVGSVGElement, &[svg::ROOT, parent::BY_ID, smil::members::ROOT]),
     (Home::SVGTransform, &[svg::TRANSFORM]),
     (Home::SVGTransformList, &[svg::LIST, svg::TRANSFORMS]),

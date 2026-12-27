@@ -4,6 +4,8 @@
 //! Residual. Not covered: the flags that are none of `Flags`, so a form, a dialog and a new window are not kept from a document. The next diff
 //! builds: each where it is asked for. Absence shows as: `alert()` in a sandboxed frame that returns as if somebody had seen it.
 
+use std::collections::BTreeSet;
+
 /// The flags that are set. None is of a document in no sandbox.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Flags(u32);
@@ -76,6 +78,20 @@ impl Flags {
     }
 }
 
+/// The words that both sandboxes allow, or none where neither is one.
+pub fn both(around: Option<&str>, own: Option<&str>) -> Option<String> {
+    let words = |of: &str| {
+        let all = of.split_ascii_whitespace();
+        all.map(str::to_ascii_lowercase).collect::<BTreeSet<_>>()
+    };
+    let allowed = match (around, own) {
+        (None, None) => return None,
+        (Some(one), None) | (None, Some(one)) => words(one),
+        (Some(a), Some(b)) => words(a).intersection(&words(b)).cloned().collect(),
+    };
+    Some(Vec::from_iter(allowed).join(" "))
+}
+
 /// Whether these words of `sandbox` have this one.
 pub fn allows(sandbox: &str, word: &str) -> bool {
     let mut words = sandbox.split_ascii_whitespace();
@@ -97,5 +113,19 @@ mod tests {
         assert!(person.may_go_top(true) && !person.may_go_top(false) && person.runs_scripts());
         assert!(of("allow-top-navigation").may_go_top(false));
         assert!(!of("allow-top-navigation").with(person).may_go_top(false));
+    }
+
+    #[test]
+    fn a_frame_may_do_what_every_sandbox_around_it_allows() {
+        let of = |around: Option<&str>, own: Option<&str>| both(around, own);
+        assert_eq!(of(None, None), None);
+        assert_eq!(of(None, Some("")).as_deref(), Some(""));
+        let words = "allow-scripts ALLOW-SAME-ORIGIN";
+        let both = of(Some(words), None).expect("it is in one");
+        assert_eq!(both, "allow-same-origin allow-scripts");
+        assert_eq!(
+            of(Some(words), Some("allow-scripts allow-forms")).as_deref(),
+            Some("allow-scripts")
+        );
     }
 }

@@ -129,6 +129,11 @@ pub fn joining(code_point: u32) -> Joining {
     ALL[usize::from(runs.class(code_point))]
 }
 
+/// The property Default_Ignorable_Code_Point: what shows nothing where a font has no glyph of it.
+pub fn is_ignorable(code_point: u32) -> bool {
+    code_point >= 0xAD && asked!("Default_Ignorable_Code_Point").has(code_point)
+}
+
 /// The property Extended_Pictographic of UTS #51.
 pub fn is_pictographic(code_point: u32) -> bool {
     code_point >= 0xA9 && asked!("Extended_Pictographic").has(code_point)

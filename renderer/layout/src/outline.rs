@@ -8,7 +8,7 @@
 use crate::fragment::{FragmentId, Parts, Point, Shows};
 use crate::order::Ringed;
 use crate::place::{Area, Laid, Within};
-use crate::stacking::{is, is_apart};
+use crate::stacking::{fact, is, is_apart};
 use crate::store::BoxId;
 use crate::style::{self, Holds, Overflow, Position};
 use crate::tree::{Content, Item, ShownId};
@@ -310,9 +310,9 @@ impl Around {
         {
             let shares = shares[(piece.item - range.start) as usize];
             match piece.shows {
-                Shows::Text(..) | Shows::Inline(_) if shares == Shares::No => {}
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_) if shares == Shares::No => {}
                 Shows::Inline(_) if has_block => {}
-                Shows::Text(..) | Shows::Inline(_) => {
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_) => {
                     if piece.size != Point::default() {
                         self.add([moved(spot.at, piece.at), piece.size], spot.map);
                     }
@@ -382,7 +382,10 @@ fn inner(
 /// Whether an outline is drawn around what is shown so.
 pub(crate) fn is_ringed(laid: Laid<'_>, shown: ShownId) -> bool {
     let style = laid.boxes.shown(shown).style.as_deref();
-    style.is_some_and(|style| !is(style.named("outline-style"), "none"))
+    style.is_some_and(|style| {
+        let is_so = || !is(style.named("outline-style"), "none");
+        style.facts.ask(fact::RINGED, is_so)
+    })
 }
 
 /// HTMLAnchorElement.

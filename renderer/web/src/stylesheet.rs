@@ -21,7 +21,7 @@ use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
 use renderer_css::sheet::{Place, RuleKind, Sheet};
 use renderer_dom::node::{Changes, Node};
-use renderer_dom::{Kind, Tree, flag};
+use renderer_dom::{Kind, Tree, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -1284,7 +1284,8 @@ pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Val
         return Value::object(kept);
     }
     let store: &Store = interpreter.store;
-    let title = sheets::said(store, mem, r, "title");
+    let is_shadow = shadow::tree_of(mem, r).is_some();
+    let title = sheets::said(store, mem, r, "title").filter(|_| !is_shadow);
     let title = title.filter(|v| text::len(store, mem, *v) > 0);
     let quirks = mem.get(mem.get(r).owner()).has(flag::QUIRKS);
     let with = [
@@ -1369,6 +1370,29 @@ pub const LINK_STYLE: &[Built] = &[does("sheet", |call| {
         false => Value::NULL,
     })
 })];
+
+/// HTML §4.2.6 The style element, `disabled`: that of its sheet, if it has one.
+pub const STYLE: &[Built] = &[attribute(
+    "disabled",
+    |call| {
+        let this = call.this_node();
+        let is_there = is_connected(call.mem, this);
+        let own = sheets::own(call.interpreter, call.mem, this).filter(|_| is_there);
+        let kept = own.and_then(|[text, ..]| kept(call.store(), call.mem, this, text));
+        let is_disabled = kept.is_some_and(|r| is_disabled(call.mem, r));
+        Ok(Value::boolean(is_disabled))
+    },
+    |call| {
+        let (this, to) = (call.this_node(), call.given(0));
+        if is_connected(call.mem, this)
+            && let Some(sheet) = of(call.interpreter, call.mem, this).as_object()
+        {
+            set(call.mem, sheet, sheet::IS_DISABLED, to);
+            changed(call.mem, sheet);
+        }
+        Ok(Value::UNDEFINED)
+    },
+)];
 
 /// The members of DocumentOrShadowRoot that cssom-1 §6.2.3 adds, with the document or the root as `this`.
 pub const SCOPE: &[Built] = &[

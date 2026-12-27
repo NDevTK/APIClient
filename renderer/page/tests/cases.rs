@@ -227,10 +227,13 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
                 let view = [width, height].map(|side| number(side) as u32);
-                return Changed::Window(Window {
-                    view,
-                    ..Window::default()
-                });
+                return Changed::Window(
+                    0,
+                    Window {
+                        view,
+                        ..Window::default()
+                    },
+                );
             }
             "move" => {
                 let at = [number(words[1]), number(words[2])];
@@ -348,7 +351,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
-                pages.feed(&mut world, part);
+                pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
@@ -979,6 +982,36 @@ fn cycles_and_cut_shorthands_are_those_of_chrome() {
 }
 
 #[test]
+fn sheets_are_disabled_and_titled_as_in_chrome() {
+    check("disabled-sheets");
+}
+
+#[test]
+fn the_sheet_of_a_link_holds_until_the_next_one_came() {
+    check("sheets-again");
+}
+
+#[test]
+fn a_button_stands_on_its_last_line_as_in_chrome() {
+    check("button-lines");
+}
+
+#[test]
+fn lines_are_justified_as_in_chrome() {
+    check("justified");
+}
+
+#[test]
+fn lines_have_hyphens_as_in_chrome() {
+    check("hyphens");
+}
+
+#[test]
+fn lines_have_tabs_as_in_chrome() {
+    check("tabs");
+}
+
+#[test]
 fn lines_are_cut_as_in_chrome() {
     check("cut-lines");
 }
@@ -1598,6 +1631,7 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("storage-frames");
 }
 
 #[test]

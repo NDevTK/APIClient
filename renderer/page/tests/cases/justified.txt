@@ -1,0 +1,93 @@
+# Google Chrome for Testing 159.0.8154.112
+plain => / a0 / 0:0 / 0:0 |  h30
+right to left => / a0 / 0:0 / 37:0 |  h30
+bidi => / a0 x64.672 x54.672 42.328:12.359 y32.344 74.688:12.344 / 0:0 / z9.984 z0 20:10 |  h30
+bidi rtl => / a0 x64.672 x54.672 42.328:12.359 y32.344 74.688:12.344 / 0:0 / z16.984 z7 27:10 |  h30
+last auto => / a0 / 0:0 / 0:0 |  h30
+last rtl auto => / a0 / 0:0 / 37:0 |  h30
+last start => / a0 / 0:0 / 0:0 |  h30
+last rtl start => / a0 / 0:0 / 37:0 |  h30
+last end => / a0 / 0:0 / 37:0 |  h30
+last rtl end => / a0 / 0:0 / 0:0 |  h30
+last left => / a0 / 0:0 / 0:0 |  h30
+last rtl left => / a0 / 0:0 / 0:0 |  h30
+last right => / a0 / 0:0 / 37:0 |  h30
+last rtl right => / a0 / 0:0 / 37:0 |  h30
+last center => / a0 / 0:0 / 18.5:0 |  h30
+last rtl center => / a0 / 0:0 / 18.5:0 |  h30
+last justify => / a0 / 0:0 / 0:0 |  h30
+last rtl justify => / a0 / 0:0 / 0:0 |  h30
+justified last of start => / a0 / 0:0 / 0:0 |  h30
+justified last of center => / a8.5 / 3.5:0 / 0:0 |  h30
+justified last of end => / a17 / 7:0 / 0:0 |  h30
+justified last of -webkit-right => / a17 / 7:0 / 0:0 |  h30
+inline boxes => / a0 / 0:0 / 0:0 | b38.5,58.5 u53.5,43.5 u0,30 h30
+padded => / a0 b38.5 / 0:0 e55.5 / 0:0 | b35.5,61.5 u55.5,41.5 u0,30 h30
+spaces in boxes => / a0 / 0:0 / 0:0 | b20,67 u53.5,33.5 h30
+inline blocks => / a0 i35.344 42.344:15.344 i83.016 i90.016 / 0:0 i90 / 0:0 |  h30
+only inline blocks => i0 / 7:11 i18 25:11 i36 43:11 i54 61:11 i72 79:11 i90 i0 / 7:10 i17 24:10 i34 |  h20
+forced => / a0 / c0 / 0:0 / g0 |  h40
+forced last => / a0 / c0 / 0:0 / g0 |  h40
+before a block => / a0 / 0:0 / f0 / 0:0 |  h40
+before a block in an inline => / a0 / 0:0 / f0 / 0:0 | b0,97 b0,97 b0,97 b0,20 h40
+block 1 => / a0 / f0 | b0,97 b0,97 b0,0 h20
+block 2 => / a0 / 0:0 / f0 | b0,97 b0,97 h30
+block 3 => / a0 / 0:0 / f0 | b0,97 b0,60 b0,97 b0,0 h30
+no space => / a0 / 0:0 / 0:0 / 0:0 / 0:0 |  h50
+indent => / a12 / 0:0 / 0:0 |  h30
+hanging indent => / a-12 / 0:0 / 0:0 |  h30
+spacing => / a0 / 0:0 / 0:0 |  h30
+pre => / a0 / g0 |  h20
+pre last => / a0 / g0 |  h20
+pre-wrap => / a0 / d0 / g0 / j0 |  h40
+pre-wrap last => / a0 / d0 / g0 / j0 |  h40
+pre-line => / a0 / 0:0 / g0 / 0:0 |  h40
+pre-line last => / a0 / 0:0 / g0 / 0:0 |  h40
+break-spaces => / a0 / c0 / e0 / g0 / i0 |  h50
+break-spaces last => / a0 / c0 / e0 / g0 / i0 / l0 |  h60
+nowrap => / a0 |  h10
+nowrap last => / a0 |  h10
+nbsp => / a0 / 0:0 / 0:0 |  h30
+tab => / a0 / d0 / g0 |  h30
+floats => / a13 / 0:0 / 0:0 |  h30
+floats right => / a0 / 0:0 / 0:0 |  h30
+by auto => / a0 / 0:0 / 0:0 |  h30
+symbols by auto => / a0 / 0:0 / 0:0 |  h30
+blocks by auto => / a0 i28.672 b35.672 i45.672 52.672:18.672 i90.016 / 0:0 |  h20
+by none => / a0 / 0:0 / 0:0 |  h30
+symbols by none => / a0 / 0:0 / 0:0 |  h30
+blocks by none => / a0 i20 b27 i37 44:10 i64 / 0:0 |  h20
+by inter-word => / a0 / 0:0 / 0:0 |  h30
+symbols by inter-word => / a0 / 0:0 / 0:0 |  h30
+blocks by inter-word => / a0 i33 b40 i50 57:23 i90 / 0:0 |  h20
+by inter-character => / a0 / 0:0 / 0:0 |  h30
+symbols by inter-character => / a0 / 0:0 / 0:0 |  h30
+blocks by inter-character => / a0 i27.438 b34.438 i51.875 58.875:17.438 i90.031 / 0:0 |  h20
+by distribute => / a0 / 0:0 / 0:0 |  h30
+symbols by distribute => / a0 / 0:0 / 0:0 |  h30
+blocks by distribute => / a0 i27.438 b34.438 i51.875 58.875:17.438 i90.031 / 0:0 |  h20
+symbols rtl => / a0 / 0:0 / 87:0 |  h30
+a method of a part => / a0 / 0:0 / 0:0 | b47,50 u53.5,43.5 u0,30 h30
+no break => / a0 / 0:0 / g0 |  h30
+clamped => / a0 / 0:0 / 0:0 / 0:0 / 0:0 / 0:0 |  h20
+cut => / a0 |  h10
+cut wide => / a0 |  h10
+fractions => / a0 / 0:0 / 0:0 |  h30
+one word => / a0 |  h10
+a space alone => / a0 | b30,0 h10
+soft hyphen => / a0 / d0 / 0:0 |  h30
+0,1,1,2,2,3,3,3,4,5,5,6,6,7,7,7,8
+/ a0 / 0:0 / 0:0
+/ a0 / 0:0 / 0:0
+text-justify auto true
+text-justify none true
+text-justify inter-character true
+text-justify distribute true
+text-align-last justify true
+text-align-last match-parent false
+text-align justify-all false
+hyphens auto true
+hyphenate-character 'x' true
+-webkit-hyphens none false
+hyphenate-limit-chars 5 2 2 true
+center auto

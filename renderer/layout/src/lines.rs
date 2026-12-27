@@ -1,14 +1,14 @@
 //! css-inline-3 §2 Inline Layout Model and css-text-3 §5 Line Breaking and Word Boundaries: the lines that an inline formatting context
 //! is cut into, and where on them each item stands.
 //!
-//! Residual. Not covered: `text-align: justify`; and hyphens. The next diffs build: the spaces that a line of its own width shares out; and
-//! a hyphen where a word may be broken. Absence shows as: a paragraph with a ragged edge.
 
 use crate::breaks::opportunities;
 use crate::ellipsis::Room;
 use crate::floats::{Floats, Mark};
 use crate::fragment::{Fragment, FragmentId, Line, Piece, Point, Shows};
+use crate::justify::{Justify, Spread, Widths};
 use crate::lists;
+use crate::stops::Stops;
 use crate::store::One;
 use crate::style::{
     BOTTOM, BoxStyle, Collapse, Family, LEFT, Length, LineHeight, RIGHT, Side, TOP, TextAlign,
@@ -83,18 +83,25 @@ pub trait Faces {
     /// The glyphs of a text that is one line, whose paragraph goes as the style says, and how wide it is.
     fn line(&mut self, style: &TextStyle, text: &[u16]) -> (Vec<Drawn>, f32) {
         let mut all = Vec::new();
-        let (mut pen, mut advances) = (0.0, Vec::new());
-        for units in visual::runs(text, style.is_rtl) {
-            advances.clear();
-            self.advances(style, text, units.clone(), &mut advances);
-            let glyphs = self.glyphs(style, text, units).into_iter();
-            all.extend(glyphs.map(|glyph| Drawn {
-                at: [glyph.at[0] + pen, glyph.at[1]],
-                ..glyph
-            }));
-            pen += advances.iter().sum::<f32>();
+        let mut pen = 0.0;
+        for (glyphs, width) in self.runs(style, text, style.is_rtl) {
+            all.extend(glyphs.into_iter().map(|glyph| glyph.moved(pen)));
+            pen += width;
         }
         (all, pen)
+    }
+
+    /// The parts of such a text that each go one way, from the left on, and how wide each is. `is_rtl`: the paragraph goes that way.
+    fn runs(&mut self, style: &TextStyle, text: &[u16], is_rtl: bool) -> Vec<(Vec<Drawn>, f32)> {
+        let mut advances = Vec::new();
+        let mut runs = Vec::new();
+        for units in visual::runs(text, is_rtl) {
+            advances.clear();
+            self.advances(style, text, units.clone(), &mut advances);
+            let glyphs = self.glyphs(style, text, units);
+            runs.push((glyphs, advances.iter().sum()));
+        }
+        runs
     }
 
     /// The first face that the style names, whose measures count for all of its text. None where there is no face at all.
@@ -125,7 +132,18 @@ pub trait Faces {
 pub struct Drawn {
     pub face: Arc<Face>,
     pub glyph: u16,
+    /// The first unit of the letter that it is of, in the text that was given.
+    pub unit: u32,
     pub at: [f32; 2],
+}
+
+impl Drawn {
+    pub fn moved(self, right: f32) -> Drawn {
+        Drawn {
+            at: [self.at[0] + right, self.at[1]],
+            ..self
+        }
+    }
 }
 
 /// Above and below a baseline.
@@ -169,6 +187,7 @@ pub struct Measured {
     pub(crate) levels: Levels,
     /// In the order of the text.
     others: Others,
+    pub(crate) stops: Stops,
 }
 
 /// How far the texts of a formatting context are measured. It rests between two items: a text of many lines has one for each that its author
@@ -199,7 +218,7 @@ impl Measuring {
 
     pub fn step(
         &mut self,
-        inline: &Inline,
+        (inline, style): (&Inline, &TextStyle),
         faces: &mut dyn Faces,
         work: &mut Work,
     ) -> Poll<Measured> {
@@ -249,6 +268,7 @@ impl Measuring {
             may_end: opportunities(inline),
             levels: std::mem::take(levels),
             others: std::mem::take(others),
+            stops: Stops::of(inline, style, faces),
         })
     }
 }
@@ -263,47 +283,30 @@ impl Measured {
             .map(|(_, metrics)| *metrics)
     }
 
-    /// How many of the units go into so much room, from their first one on or from their last one back.
-    pub(crate) fn fitting(&self, units: Range<u32>, room: LayoutUnit, is_first: bool) -> u32 {
-        let mut fits = 0;
-        while fits < units.end - units.start {
-            let rest = match is_first {
-                true => units.start + fits..units.end,
-                false => units.start..units.end - fits,
-            };
-            let more = fits + self.letter(rest, is_first);
-            let own = match is_first {
-                true => units.start..units.start + more,
-                false => units.end - more..units.end,
-            };
-            if self.width(own) > room {
-                break;
-            }
-            fits = more;
-        }
-        fits
+    /// Whether a letter begins there and is not of the one before it, of which it has its width.
+    pub(crate) fn has_width(&self, unit: u32) -> bool {
+        self.advances[unit as usize] > 0.0
     }
 
-    /// How many units the first letter of some has, or the last one: what has no width stands on the one before it.
-    pub(crate) fn letter(&self, units: Range<u32>, is_first: bool) -> u32 {
-        let has_width = |at: &u32| self.advances[*at as usize] > 0.0;
-        match is_first {
-            true => {
-                let next = (units.start + 1..units.end).find(has_width);
-                next.unwrap_or(units.end) - units.start
-            }
-            false => units.end - units.clone().rev().find(has_width).unwrap_or(units.start),
-        }
+    pub(crate) fn advance(&self, unit: u32) -> f32 {
+        self.advances[unit as usize]
     }
 
     /// Each part that goes one way takes a whole number of the least units.
     pub(crate) fn width(&self, units: Range<u32>) -> LayoutUnit {
+        self.width_with(units, None)
+    }
+
+    /// The same in a line that is justified.
+    pub(crate) fn width_with(&self, units: Range<u32>, spread: Option<&Spread>) -> LayoutUnit {
         let mut start = units.start;
         let ends = self.levels.ends((units.start, units.end));
         ends.fold(LayoutUnit::ZERO, |sum, end| {
             let all = &self.advances[start as usize..end as usize];
+            let own: f32 = all.iter().sum();
+            let more = spread.map_or(0.0, |spread| spread.sum(start..end));
             start = end;
-            sum + LayoutUnit::ceil_of(all.iter().sum())
+            sum + LayoutUnit::ceil_of(own + more)
         })
     }
 }
@@ -317,10 +320,15 @@ pub(crate) fn edge(style: &BoxStyle, side: usize, whole: LayoutUnit) -> LayoutUn
 }
 
 const SPACE: u16 = 0x20;
+
+/// Whether it takes nothing at the end of a line, or hangs behind it: of what is kept a tab does as well.
+pub(crate) fn is_space(unit: u16, style: &TextStyle) -> bool {
+    unit == SPACE || unit == 0x9 && hangs(style)
+}
 const LINE_FEED: u16 = 0x0A;
 
 /// Whether spaces of the text go away at both ends of a line.
-fn collapses(style: &TextStyle) -> bool {
+pub(crate) fn collapses(style: &TextStyle) -> bool {
     matches!(
         style.collapse,
         Collapse::Collapse | Collapse::PreserveBreaks
@@ -328,7 +336,7 @@ fn collapses(style: &TextStyle) -> bool {
 }
 
 /// css-text-3 §4.1.3 Phase II, item 4: whether spaces that are kept hang behind the end of a line that has no room for them.
-fn hangs(style: &TextStyle) -> bool {
+pub(crate) fn hangs(style: &TextStyle) -> bool {
     style.collapse == Collapse::Preserve && style.wraps
 }
 
@@ -344,6 +352,8 @@ struct Gathered {
     /// How much of the width it takes, and how much more hangs behind its end.
     used: LayoutUnit,
     hung: LayoutUnit,
+    /// It is the last of the block, or ends before a block or where the author ends it: css-text-3 §6.3.
+    is_last: bool,
 }
 
 /// A part of the line before it is known how high anything is.
@@ -353,6 +363,8 @@ pub(crate) struct Raw {
     pub units: (u32, u32),
     pub left: LayoutUnit,
     pub width: LayoutUnit,
+    /// How much of that the hyphen at the end of the line has.
+    pub hyphen: LayoutUnit,
     /// It is spaces behind the end of the line, which no box around it reaches out for.
     pub hangs: bool,
 }
@@ -373,6 +385,8 @@ fn sides(style: &TextStyle) -> [usize; 2] {
 /// Where a line may end: what it has then, and what comes next.
 #[derive(Clone, Copy)]
 struct Stop {
+    /// Whether what it has then is in the room with a hyphen, if it needs one.
+    fits: bool,
     item: usize,
     unit: u32,
     place: u32,
@@ -388,6 +402,8 @@ pub struct Boxed {
     pub style: One<BoxStyle>,
     pub id: FragmentId,
     pub fragment: Arc<Fragment>,
+    /// Its own `text-justify`.
+    pub justify: Justify,
 }
 
 /// How far the text of a box is cut into lines.
@@ -461,6 +477,8 @@ impl Breaking {
 
 /// The room of a line between floats, while the line is gathered.
 struct Beside<'a> {
+    /// What the tabs of the line add to their texts.
+    tabs: Spread,
     floats: &'a mut Floats,
     /// How far down the line begins, and how high it is thought to be.
     top: LayoutUnit,
@@ -519,7 +537,7 @@ pub struct Breaker<'a> {
 }
 
 impl Breaker<'_> {
-    fn boxed(&self, item: usize) -> &Boxed {
+    pub(crate) fn boxed(&self, item: usize) -> &Boxed {
         self.boxes[item].as_ref().expect("it is laid out first")
     }
 
@@ -587,6 +605,7 @@ impl Breaker<'_> {
             let top = self.corner[1] + from;
             let room = floats.room(top, top + breaking.high, self.within());
             let mut beside = Beside {
+                tabs: Spread::default(),
                 within: self.within(),
                 room,
                 first_room: room,
@@ -608,10 +627,16 @@ impl Breaker<'_> {
             let mut raw = Vec::new();
             let open = &mut breaking.open;
             let gathered = self.line(breaking.from, indent, &mut raw, open, &mut beside);
-            let Gathered { next, used, hung } = gathered;
+            let Gathered {
+                next,
+                used: full,
+                hung,
+                is_last,
+            } = gathered;
             debug_assert!(next != breaking.from, "a line takes something");
             work.charge(1 + u64::from(next.1.saturating_sub(unit)) / 16);
             let Beside {
+                tabs,
                 room,
                 before,
                 mut placed,
@@ -622,12 +647,26 @@ impl Breaker<'_> {
                 ..
             } = beside;
             let width = room[1] - room[0];
+            let is_rtl = self.measured.levels.is_rtl(unit);
+            let (mut align, mut used) = (self.style.aligns[usize::from(is_last)], full);
+            let mut spread = tabs;
+            if align == TextAlign::Justify {
+                align = TextAlign::Start;
+                let room = width - used;
+                let is_open = room > LayoutUnit::ZERO && place.is_none();
+                if is_open && self.justify(&mut raw, room, is_rtl, &mut spread) {
+                    used = width;
+                }
+            }
+            let spread = (!spread.is_empty()).then_some(spread);
+            let shift = aligned(align, is_rtl, width - used);
             let placing = Placing {
                 breaker: self,
                 faces,
                 top: from,
                 left: room[0] - self.corner[0],
-                width,
+                shift,
+                spread,
                 place,
             };
             let line = placing.line(&raw, &begun, (unit, indent), [used, hung]);
@@ -643,7 +682,7 @@ impl Breaker<'_> {
             let is_narrow = is_over && first_room != self.within();
             // §9.5: "if a shortened line box is too small to contain any content", it goes down, whatever floats came behind that content.
             let goes_down =
-                is_narrow && used > first_width + LayoutUnit::LEAST && !height.is_zero();
+                is_narrow && full > first_width + LayoutUnit::LEAST && !height.is_zero();
             let is_higher = place.is_none()
                 && height > breaking.high
                 && floats.room(top, top + height, self.within()) != room;
@@ -677,10 +716,9 @@ impl Breaker<'_> {
             let block = raw.first().filter(|_| place.is_some());
             let block = block.map(|raw| self.boxed(raw.item as usize));
             let is_last = breaking.clamp.is_some_and(|clamp| clamp.left == 1);
-            let is_cut = is_last || self.ellipsis.is_some() && used > width + LayoutUnit::LEAST;
+            let is_cut = is_last || self.ellipsis.is_some() && full > width + LayoutUnit::LEAST;
             if is_cut && block.is_none() {
-                let shift =
-                    room[0] - self.corner[0] + aligned(self.style, line.is_rtl, width - used);
+                let shift = room[0] - self.corner[0] + shift;
                 let start = match line.is_rtl {
                     true => shift + used - indent,
                     false => shift + indent,
@@ -746,7 +784,12 @@ impl Breaker<'_> {
             // Of the places between two boxes at one place of the text the first counts, behind all that ends there.
             let is_first = |stop: Stop| stop.place != place || stop.item >= emptied;
             let may_end = may_end && stop.is_none_or(is_first);
+            // Where a hyphen has no room the line ends before.
+            let hyphen = self.hyphen_behind(raw);
+            let fits = hyphen.is_zero() || x + hyphen <= beside.most();
+            let may_end = may_end && (fits || stop.is_none());
             let here = Stop {
+                fits,
                 item,
                 unit,
                 place,
@@ -764,6 +807,7 @@ impl Breaker<'_> {
                         units: (place, place),
                         left: x,
                         width: LayoutUnit::ZERO,
+                        hyphen: LayoutUnit::ZERO,
                         hangs: false,
                     });
                     let edge = edge(style, sides(text)[0], self.width);
@@ -799,6 +843,7 @@ impl Breaker<'_> {
                         units: (begun, begun),
                         left: x,
                         width: LayoutUnit::ZERO,
+                        hyphen: LayoutUnit::ZERO,
                         hangs: false,
                     });
                 }
@@ -808,6 +853,7 @@ impl Breaker<'_> {
                         units: (place, place),
                         left: x,
                         width: LayoutUnit::ZERO,
+                        hyphen: LayoutUnit::ZERO,
                         hangs: false,
                     });
                     let is_known = beside.placed.iter().any(|(own, _)| *own == item);
@@ -845,6 +891,7 @@ impl Breaker<'_> {
                         units: (place, place + 1),
                         left: gathered.used,
                         width: LayoutUnit::ZERO,
+                        hyphen: LayoutUnit::ZERO,
                         hangs: false,
                     });
                     return gathered;
@@ -858,12 +905,14 @@ impl Breaker<'_> {
                         units: (place, place + 1),
                         left: LayoutUnit::ZERO,
                         width: self.width,
+                        hyphen: LayoutUnit::ZERO,
                         hangs: false,
                     });
                     return Gathered {
                         next: (item + 1, place + 1),
                         used: self.width,
                         hung: LayoutUnit::ZERO,
+                        is_last: true,
                     };
                 }
                 Item::Atomic(_) | Item::Mark(..) => {
@@ -886,6 +935,7 @@ impl Breaker<'_> {
                         units: (place, place + 1),
                         left: x,
                         width,
+                        hyphen: LayoutUnit::ZERO,
                         hangs: false,
                     });
                     x += width;
@@ -894,7 +944,10 @@ impl Breaker<'_> {
                 }
                 Item::Text(start, end, style) => {
                     let mut at = unit.max(*start);
-                    let is_space = |at: u32| self.inline.units[at as usize] == SPACE;
+                    let of = (self.inline, self.style);
+                    self.measured
+                        .stop_at(of, (at, *end, style), x, &mut beside.tabs);
+                    let is_space = |at: u32| is_space(self.inline.units[at as usize], style);
                     if collapses(style) && !is_filled {
                         while at < *end && is_space(at) {
                             at += 1;
@@ -915,24 +968,21 @@ impl Breaker<'_> {
                         if at == begins && may_end {
                             stop = Some(here);
                         }
-                        let width = self.measured.width(begins..shown);
+                        let width = self.width(begins..shown, &beside.tabs);
                         let is_over =
                             x + width > beside.most() && !(hangs(style) && shown == begins);
+                        let breaks = style.overflow_wrap != "normal"
+                            || matches!(style.word_break, "break-all" | "break-word");
                         if is_over && style.wraps {
-                            if at > begins {
-                                raw.push(self.text(item, begins..at, x));
-                                return self.ended(raw, [x, beside.width()], (item, at), false);
-                            }
                             if let Some(stop) = stop {
                                 beside.undo(stop.item);
-                                return self.back(stop, raw, open, beside);
+                                let cut = self.cut_before(&stop, beside).filter(|_| breaks);
+                                return self.back(cut.unwrap_or(stop), raw, open, beside);
                             }
                             beside.is_over = true;
-                            let breaks = style.overflow_wrap != "normal"
-                                || matches!(style.word_break, "break-all" | "break-word");
                             if breaks {
-                                let cut = self.cut(at..ends, x, beside.most());
-                                raw.push(self.text(item, begins..cut, x));
+                                let cut = self.cut(at..ends, x, beside.most(), &beside.tabs);
+                                raw.push(self.text(item, begins..cut, x, &beside.tabs));
                                 if cut < ends {
                                     return self.ended(
                                         raw,
@@ -946,21 +996,35 @@ impl Breaker<'_> {
                         }
                         at = ends;
                         is_filled = true;
-                        if at < *end && self.measured.may_end[at as usize] {
-                            let text = self.text(item, begins..at, x);
-                            stop = Some(Stop {
-                                item,
-                                unit: at,
-                                place: at,
-                                count: raw.len(),
-                                x: x + text.width,
-                                text: Some(text),
-                            });
+                        let text = self.text(item, begins..at, x, &beside.tabs);
+                        let hyphen = self.measured.stops.hyphen(self.inline, item, at);
+                        let fits = hyphen.is_zero() || x + text.width + hyphen <= beside.most();
+                        let may_end = self.measured.may_end[at as usize];
+                        let new = Stop {
+                            fits,
+                            item,
+                            unit: at,
+                            place: at,
+                            count: raw.len(),
+                            x: x + text.width,
+                            text: Some(text),
+                        };
+                        if at < *end && may_end && (fits || stop.is_none()) {
+                            stop = Some(new);
+                        } else if may_end && !fits && style.wraps {
+                            // As in Chrome 159 a text that ends with a place for a hyphen has room with that, whatever comes behind it.
+                            let before = stop.filter(|stop| stop.fits);
+                            let cut = self.cut_before(&new, beside).filter(|_| breaks);
+                            if let Some(stop) = before.or(cut) {
+                                beside.undo(stop.item);
+                                return self.back(stop, raw, open, beside);
+                            }
                         }
                     }
                     if begins < *end {
-                        raw.push(self.text(item, begins..*end, x));
-                        x += self.measured.width(begins..*end);
+                        let text = self.text(item, begins..*end, x, &beside.tabs);
+                        x += text.width;
+                        raw.push(text);
                     }
                     place = *end;
                 }
@@ -1000,13 +1064,31 @@ impl Breaker<'_> {
         self.ended(raw, [stop.x, beside.width()], (stop.item, stop.unit), false)
     }
 
+    /// Where a text is cut that ends in a word there and has no room for the hyphen.
+    fn cut_before(&self, stop: &Stop, beside: &Beside<'_>) -> Option<Stop> {
+        let text = stop.text.filter(|_| !stop.fits)?;
+        let (start, end) = text.units;
+        let item = text.item as usize;
+        let most = beside.most() - self.measured.stops.hyphen(self.inline, item, end);
+        let cut = self.cut(start..end, text.left, most, &beside.tabs);
+        let own = self.text(item, start..cut, text.left, &beside.tabs);
+        (cut < end).then(|| Stop {
+            fits: true,
+            unit: cut,
+            place: cut,
+            x: text.left + own.width,
+            text: Some(own),
+            ..*stop
+        })
+    }
+
     /// The first unit that no longer fits into so much, one at least.
-    fn cut(&self, units: Range<u32>, x: LayoutUnit, most: LayoutUnit) -> u32 {
+    fn cut(&self, units: Range<u32>, x: LayoutUnit, most: LayoutUnit, tabs: &Spread) -> u32 {
         let mut cut = units.start + 1;
         while cut < units.end {
             let is_whole = self.measured.advances[cut as usize] > 0.0;
             let behind = cut + 1;
-            if is_whole && x + self.measured.width(units.start..behind) > most {
+            if is_whole && x + self.width(units.start..behind, tabs) > most {
                 break;
             }
             cut = behind;
@@ -1014,12 +1096,17 @@ impl Breaker<'_> {
         cut
     }
 
-    fn text(&self, item: usize, units: Range<u32>, x: LayoutUnit) -> Raw {
+    fn width(&self, units: Range<u32>, tabs: &Spread) -> LayoutUnit {
+        self.measured.width_with(units, Some(tabs))
+    }
+
+    fn text(&self, item: usize, units: Range<u32>, x: LayoutUnit, tabs: &Spread) -> Raw {
         Raw {
             item: item as u32,
             units: (units.start, units.end),
             left: x,
-            width: self.measured.width(units),
+            width: self.width(units, tabs),
+            hyphen: LayoutUnit::ZERO,
             hangs: false,
         }
     }
@@ -1031,7 +1118,7 @@ impl Breaker<'_> {
                 Item::Text(_, _, style) if trims(style) => {
                     let (start, end) = part.units;
                     let units = &self.inline.units[start as usize..end as usize];
-                    let shown = units.iter().rposition(|unit| *unit != SPACE);
+                    let shown = units.iter().rposition(|unit| !is_space(*unit, style));
                     let shown = shown.map_or(start, |last| start + last as u32 + 1);
                     return part.width - self.measured.width(start..shown);
                 }
@@ -1063,7 +1150,7 @@ impl Breaker<'_> {
                 _ => break,
             };
             let units = &self.inline.units[part.units.0 as usize..part.units.1 as usize];
-            let shown = units.iter().rposition(|unit| *unit != SPACE);
+            let shown = units.iter().rposition(|unit| !is_space(*unit, style));
             let shown = part.units.0 + shown.map_or(0, |last| last as u32 + 1);
             let width = self.measured.width(part.units.0..shown);
             whole = whole.max(part.left + part.width);
@@ -1087,6 +1174,9 @@ impl Breaker<'_> {
             part.left -= taken;
         }
         whole -= taken;
+        if !is_forced {
+            whole += self.hyphened(raw);
+        }
         self.split(raw, room);
         let used = match is_forced || hung.is_zero() {
             true => whole.min(room.max(whole - hung)),
@@ -1096,6 +1186,7 @@ impl Breaker<'_> {
             next,
             used,
             hung: whole - used,
+            is_last: is_forced,
         }
     }
 
@@ -1112,7 +1203,7 @@ impl Breaker<'_> {
             Item::Text(_, _, style) => Some((style, part.units.0..part.units.1)),
             _ => None,
         };
-        let is_space = |at: u32| self.inline.units[at as usize] == SPACE;
+        let is_blank = |at: u32, style: &TextStyle| is_space(self.inline.units[at as usize], style);
         let is_first = |unit: u32| {
             let before = unit.checked_sub(1);
             before.is_none_or(|before| self.inline.units[before as usize] == LINE_FEED)
@@ -1123,7 +1214,7 @@ impl Breaker<'_> {
             && is_first(start)
             && style.wraps
             && !collapses(style)
-            && let Some(shown) = (start..end).find(|at| !is_space(*at))
+            && let Some(shown) = (start..end).find(|at| !is_blank(*at, style))
             && shown > start
         {
             let spaces = cut(&raw[at], start..shown, LayoutUnit::ZERO);
@@ -1148,7 +1239,7 @@ impl Breaker<'_> {
             if !hangs(style) {
                 return;
             }
-            let shown = (start..end).rfind(|at| !is_space(*at));
+            let shown = (start..end).rfind(|at| !is_blank(*at, style));
             let shown = shown.map_or(start, |last| last + 1);
             if shown == start {
                 raw[at].hangs = true;
@@ -1231,6 +1322,10 @@ pub fn intrinsic(
                 place += 1;
             }
             Item::Text(start, end, own) => {
+                let mut tabs = Spread::default();
+                let x = line + spaces;
+                measured.stop_at((inline, style), (*start, *end, own), x, &mut tabs);
+                let width = |units: Range<u32>| measured.width_with(units, Some(&tabs));
                 let mut begins = *start;
                 while begins < *end {
                     if measured.may_end[begins as usize] {
@@ -1239,12 +1334,18 @@ pub fn intrinsic(
                     let ends = (begins + 1..*end).find(|at| measured.may_end[*at as usize]);
                     let ends = ends.unwrap_or(*end);
                     let mut shown = ends;
-                    while trims(own) && shown > begins && inline.units[shown as usize - 1] == SPACE
+                    while trims(own)
+                        && shown > begins
+                        && is_space(inline.units[shown as usize - 1], own)
                     {
                         shown -= 1;
                     }
-                    piece += measured.width(begins..shown);
-                    least = least.max(piece);
+                    piece += width(begins..shown);
+                    let hyphen = match measured.may_end[ends as usize] {
+                        true => measured.stops.hyphen(inline, at, ends),
+                        false => zero,
+                    };
+                    least = least.max(piece + hyphen);
                     begins = ends;
                 }
                 let mut shown = *end;
@@ -1253,10 +1354,10 @@ pub fn intrinsic(
                     shown -= 1;
                 }
                 if shown > *start {
-                    line += spaces + measured.width(*start..shown);
+                    line += spaces + width(*start..shown);
                     spaces = zero;
                 }
-                spaces += measured.width(shown..*end);
+                spaces += width(shown..*end);
                 place = *end as usize;
             }
             Item::Aside(_) => {
@@ -1277,8 +1378,8 @@ pub fn intrinsic(
 
 /// css-text-3 §6.1 Text Alignment: how far a line stands from the left that leaves so much of the width. One that is wider goes over the
 /// end that its text goes to. `is_rtl`: which that is of the line's paragraph.
-pub(crate) fn aligned(style: &TextStyle, is_rtl: bool, rest: LayoutUnit) -> LayoutUnit {
-    match style.align {
+pub(crate) fn aligned(align: TextAlign, is_rtl: bool, rest: LayoutUnit) -> LayoutUnit {
+    match align {
         _ if rest < LayoutUnit::ZERO => {
             if is_rtl {
                 rest
@@ -1299,9 +1400,10 @@ struct Placing<'a, 'b> {
     breaker: &'a Breaker<'b>,
     faces: &'a mut dyn Faces,
     top: LayoutUnit,
-    /// Where the room between the floats begins, and how wide it is.
+    /// Where the room between the floats begins, and how far in it the line does.
     left: LayoutUnit,
-    width: LayoutUnit,
+    shift: LayoutUnit,
+    spread: Option<Spread>,
     /// That of the block which the line is made of.
     place: Option<Point>,
 }
@@ -1349,7 +1451,7 @@ impl<'a> Placing<'a, '_> {
         if let [only] = raw
             && let Item::Block(_) = &items[only.item as usize]
         {
-            return Some(self.block(only.item, begun));
+            return Some(self.block(only.item, begun, unit));
         }
         let has_edge = |item: u32, side: usize| match &items[item as usize] {
             Item::Open(style, text) => {
@@ -1389,14 +1491,18 @@ impl<'a> Placing<'a, '_> {
         if levels[0].is_counted {
             groups[0].take(LayoutUnit::ZERO, with_leading(metrics, self.breaker.style));
         }
-        let rest = self.width - used;
         let measured = self.breaker.measured;
         let is_rtl = measured.levels.is_rtl(unit);
-        let shift = self.left + aligned(self.breaker.style, is_rtl, rest);
+        let shift = self.left + self.shift;
+        let spread = self.spread.take();
+        let widths = Widths {
+            measured,
+            spread: spread.as_ref(),
+        };
         let mut pieces: Vec<(Piece, usize)> = Vec::new();
         let begins = if is_rtl { -hung } else { indent };
         let place = (unit, begins, self.breaker.width);
-        for (left, part) in Order::of((inline, measured), place, begun, raw) {
+        for (left, part) in Order::of((inline, widths), place, begun, raw) {
             let left = left + shift;
             let (part, level) = match part {
                 Part::Begin(item, has_edge) => {
@@ -1439,16 +1545,33 @@ impl<'a> Placing<'a, '_> {
                         }
                     }
                     let top = around.baseline - around.metrics.ascent;
+                    let width = part.width - part.hyphen;
+                    let [left, beside] = match level & 1 == 1 {
+                        true => [left + part.hyphen, left],
+                        false => [left, left + width],
+                    };
                     let piece = Piece {
                         item: part.item,
                         at: [left, top],
-                        size: [part.width, around.metrics.ascent + around.metrics.descent],
+                        size: [width, around.metrics.ascent + around.metrics.descent],
                         shows: Shows::Text(part.units.0, part.units.1),
                         level,
                     };
-                    pieces.push((piece, around.group));
+                    let hyphen = Piece {
+                        at: [beside, top],
+                        size: [part.hyphen, piece.size[1]],
+                        shows: Shows::Hyphen(part.units.1),
+                        ..piece
+                    };
+                    let mut all = [Some(piece), (!part.hyphen.is_zero()).then_some(hyphen)];
+                    if level & 1 == 1 {
+                        all.reverse();
+                    }
+                    let group = around.group;
+                    pieces.extend(all.into_iter().flatten().map(|piece| (piece, group)));
                 }
                 Item::Atomic(_) => {
+                    let left = left + Spread::before_box(spread.as_ref(), part.units.0);
                     self.atomic(part.item, left, &levels, &mut groups, &mut pieces);
                     let own = &mut pieces.last_mut().expect("it has one").0;
                     own.level = level;
@@ -1507,12 +1630,14 @@ impl<'a> Placing<'a, '_> {
             ellipsis: None,
             shown: (!hung.is_zero()).then_some([shift, shift + used]),
             is_rtl,
+            unit,
+            spread: spread.map(Box::new),
             pieces,
         })
     }
 
     /// The line of a block, which goes through the inline boxes around it: each has a part there that is as wide as the line.
-    fn block(self, item: u32, begun: &[u32]) -> Line {
+    fn block(self, item: u32, begun: &[u32], unit: u32) -> Line {
         let Boxed { id, fragment, .. } = self.breaker.boxed(item as usize);
         let at = self.place.expect("a block has its place before its line");
         let size = fragment.size;
@@ -1544,6 +1669,8 @@ impl<'a> Placing<'a, '_> {
             ellipsis: None,
             shown: None,
             is_rtl: false,
+            unit,
+            spread: None,
             pieces,
         }
     }
@@ -1623,6 +1750,7 @@ impl<'a> Placing<'a, '_> {
             style,
             id,
             fragment,
+            ..
         } = self.breaker.boxed(item as usize);
         let margin = |side: usize| {
             let margin = style.margin[side].as_ref();

@@ -299,6 +299,8 @@ impl Layouter {
                     ellipsis: line.ellipsis.clone(),
                     shown: line.shown,
                     is_rtl: line.is_rtl,
+                    unit: line.unit,
+                    spread: line.spread.clone(),
                     pieces: line
                         .pieces
                         .iter()

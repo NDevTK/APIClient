@@ -591,6 +591,7 @@ impl Faces for FaceTable {
             drawn.push(Drawn {
                 face: face.clone(),
                 glyph: glyph.glyph,
+                unit: glyph.cluster,
                 at,
             });
             pen += advance;

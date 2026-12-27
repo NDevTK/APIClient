@@ -5,7 +5,7 @@ use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::Root;
-use renderer_page::picture::{Motion, Moves, Painting, Picture, Shows};
+use renderer_page::picture::{Further, Motion, Painting, Picture, Shows};
 use std::task::Poll;
 
 /// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
@@ -42,14 +42,14 @@ pub(crate) struct Pictures {
     moves: Option<f64>,
     /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
     motion: Option<Motion>,
-    moved: Option<(f64, Moves)>,
+    moved: Option<(f64, Further)>,
 }
 
 /// What the visit shows now.
 pub enum Shown {
     Page(Box<Picture>),
-    /// The picture before with these in it.
-    Moves(Moves),
+    /// The picture before with this in it.
+    Moves(Further),
 }
 
 /// The first frame that is no sooner than so many milliseconds after that moment, and behind it.
@@ -115,16 +115,18 @@ impl Explorer<'_> {
         let Some(mut motion) = motion else {
             return false;
         };
-        let Some((moves, next)) = self.pages.follows(&mut self.world, &mut motion) else {
+        let faces = &self.pictures.as_ref().expect("just seen").faces;
+        let followed = self.pages.follows(&mut self.world, &mut motion, faces);
+        let Some((further, next)) = followed else {
             return false;
         };
         let (shows, at) = (self.pages.shows(&self.world), self.since());
         let pictures = self.pictures.as_mut().expect("just seen");
         pictures.seen = shows;
         (pictures.motion, pictures.moves) = (Some(motion), next.map(|later| frame_at(at, later)));
-        if moves != Moves::default() {
+        if let Some(further) = further {
             let (_, mut all) = pictures.moved.take().unwrap_or_default();
-            all.follow(moves);
+            all.follow(further);
             pictures.moved = Some((at, all));
         }
         true
@@ -208,9 +210,9 @@ impl Explorer<'_> {
         pictures.spent += work.charged();
         match step {
             Poll::Ready(Some(picture)) => {
-                let (later, motion) = painting.moves().unzip();
+                let (later, motion) = painting.moves();
                 pictures.moves = later.map(|later| frame_at(at, later));
-                pictures.motion = motion.flatten();
+                pictures.motion = motion;
                 if let Some(next) = pictures.next.take() {
                     self.goes_on_with(next);
                 }

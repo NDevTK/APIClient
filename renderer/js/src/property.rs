@@ -1354,6 +1354,25 @@ pub fn kept(store: &Store, mem: &Mem, r: Ref<Object>, key: Name) -> Option<Value
     Some(Object::cell(mem, r, cell))
 }
 
+/// Has the object keep another value under a key that `kept` finds. False where there is none.
+pub fn keep_again(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Name, value: Value) -> bool {
+    let shape = mem.get(r).shape();
+    if shape == DICTIONARY {
+        let map = names_of(mem, r);
+        let Some(position) = Map::find(store, mem, map, Value::name(key.0)) else {
+            return false;
+        };
+        let old = Map::entry(mem, map, position).expect("it was found");
+        Map::set(mem, map, position, value, old.beside);
+        return true;
+    }
+    let Some((cell, _)) = store.find(shape, key) else {
+        return false;
+    };
+    Object::set_cell(mem, r, cell, value);
+    true
+}
+
 pub fn names_of(mem: &Mem, r: Ref<Object>) -> Ref<Map> {
     let more = mem.get(r).more().expect("a dictionary lies beside the row");
     mem.get(more).names

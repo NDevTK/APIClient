@@ -27,7 +27,7 @@ use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
-use csp::sandbox::Flags;
+use csp::sandbox::{Flags, both};
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
@@ -785,6 +785,10 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
             answer => Some(answer),
         },
         None if is_blocked => Some(Value::NULL),
+        None if is_at_once(interpreter, mem, r) => {
+            mem.edit(r).is_here = 1;
+            None
+        }
         None => here(interpreter, mem, r),
     };
     let purpose = mem.get(r).purpose();
@@ -812,6 +816,30 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let waits = u32::from(is_heard(mem, r) && !is_joined);
     let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether `at_once` gives the answer: the sheet of a link that is in its address is there for the script that made the link.
+fn is_at_once(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    let is_sheet = matches!(
+        of.purpose(),
+        Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle
+    );
+    is_sheet && {
+        let address = text::whole(interpreter.store, mem, of.address);
+        address.units().take(5).eq("data:".encode_utf16())
+    }
+}
+
+/// Gives the element of a request that was just sent the sheet that is in its address. False for any other.
+pub fn at_once(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    if mem.get(r).is_here != 1 || !is_at_once(interpreter, mem, r) {
+        return false;
+    }
+    let answer = here(interpreter, mem, r).expect("the browser answers it");
+    let id = mem.get(r).id;
+    self::answer(interpreter, mem, id, answer);
+    true
 }
 
 /// The owner of its worker asks for it, whose document has this number.
@@ -1401,8 +1429,10 @@ pub struct FrameOf {
     pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
-    /// The attributes `sandbox`, if it has one, and `allow`.
+    /// The words that its attribute `sandbox` and those of the containers around it allow, as far as these are of this renderer, or none where
+    /// none has one.
     pub sandbox: Option<String>,
+    /// The attribute `allow`.
     pub allow: String,
     pub replaces: bool,
     /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
@@ -1412,16 +1442,23 @@ pub struct FrameOf {
 impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
-        let attribute = |name| {
+        let of = |element, name| {
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
+        let attribute = |name| of(element, name);
         let aim = Aim::of(store, mem, r);
         let frame = frames::of_element(interpreter, mem, element);
+        let above = |frame: &Ref<frames::Frame>| frames::above(mem, *frame);
+        let way = std::iter::successors(frame.and_then(|frame| above(&frame)), above);
+        let around = way.filter_map(|frame| mem.get(frame).element.some());
+        let sandbox = around.fold(attribute("sandbox"), |own, element| {
+            both(of(element, "sandbox").as_deref(), own.as_deref())
+        });
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
-            sandbox: attribute("sandbox"),
+            sandbox,
             allow: attribute("allow").unwrap_or_default(),
             replaces: aim.replaces,
             goes: aim.other,

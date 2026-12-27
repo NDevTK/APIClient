@@ -7,7 +7,7 @@
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::outline::is_ringed;
-use crate::place::{Laid, Within};
+use crate::place::{Area, Laid, Within, scrolls_to};
 use crate::shape;
 use crate::stacking::{is, is_decorated, is_out, stacks};
 use crate::store::BoxId;
@@ -22,6 +22,7 @@ use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A box at its place on the page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,7 +33,7 @@ pub struct Unit {
     pub at: Point,
     /// The clip that it is painted in, by its number among those of the picture.
     pub clip: Option<u32>,
-    /// The innermost decoration of its text, by its number likewise.
+    /// The innermost thing around that is drawn along its text or by it, by its number likewise.
     pub decoration: Option<u32>,
     pub space: Space,
     /// What it is in, for a box that sticks.
@@ -62,12 +63,25 @@ pub struct Transform {
     pub map: Flat,
 }
 
-/// css-text-decor-3 §2.1: a box whose `text-decoration` is drawn along the texts in it, and the decoration around it.
+/// What of a box goes along the texts in it, and what is around that.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoration {
     pub parent: Option<u32>,
     /// That of the box.
     pub shown: ShownId,
+    pub kind: Along,
+    /// Whether it is a ground, or one around it is.
+    pub has_ground: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Along {
+    /// css-text-decor-3 §2.1: its `text-decoration` is drawn along them.
+    Lines,
+    /// css-backgrounds-4 §2.1 `background-clip: text`: its background is seen through them.
+    Ground,
+    /// The lines around it end at the box.
+    Ends,
 }
 
 /// What the walks over a page's contexts find that stands apart from the boxes.
@@ -78,6 +92,10 @@ pub struct Found {
     /// The one among them, from the window's corner to where it stands on the page, that all is in which stands still as the page goes by:
     /// css-position-3 §2.1.
     pub still: Option<u32>,
+    /// The boxes that can be scrolled, in which all is in a transform of its own, as Blink's "scroll translation" is: what is in them stands
+    /// as if they were not scrolled.
+    pub scrolled: Vec<Scrolled>,
+    pub stuck: Vec<Stuck>,
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
     /// Of each box with such lines what in them is painted by itself.
@@ -89,6 +107,42 @@ pub struct Found {
     top: Vec<(ShownId, BoxId)>,
 }
 
+/// A box, and the transform that moves what is in it as it is scrolled.
+#[derive(Clone, Copy, Debug)]
+pub struct Scrolled {
+    pub of: Unit,
+    pub transform: u32,
+    /// The clip that it is in.
+    pub clip: u32,
+}
+
+/// A box that sticks, and the transform that moves it and all that is in it from where it would stand: Blink's "sticky translation".
+#[derive(Clone, Debug)]
+pub struct Stuck {
+    pub transform: u32,
+    /// The place in `Found::scrolled` of the box whose scroll moves it, or none for the window.
+    pub by: Option<u32>,
+    /// It is in another that sticks to the same.
+    pub is_in_other: bool,
+    style: Arc<BoxStyle>,
+    at: Point,
+    size: Point,
+    within: Within,
+}
+
+impl Stuck {
+    /// How far it is moved once what moves it is scrolled so much further.
+    pub fn moved(&self, further: Point) -> Point {
+        let [corner, size] = self.within.port;
+        let within = Within {
+            port: [moved(corner, further), size],
+            ..self.within
+        };
+        let to = within.stuck(&self.style, self.size, self.at);
+        [0, 1].map(|axis: usize| (to[axis] - self.at[axis]).round())
+    }
+}
+
 /// As in its `Unit`.
 #[derive(Clone, Copy, Debug)]
 struct Placed {
@@ -96,7 +150,7 @@ struct Placed {
     at: Point,
     clip: Option<u32>,
     within: Within,
-    is_still: bool,
+    transform: Option<u32>,
 }
 
 /// The box that leaves a part of what is in it only, in the clip around it.
@@ -336,23 +390,30 @@ impl Walk {
         let decoration = found.decorate(laid, unit.decoration, unit.shown);
         let kids = &unit.shown(laid).kids;
         // cssom-view-1 §4 "scrolled": what is in it stands so much higher and more to the left.
-        let by = match style.scrolls() {
-            true => laid.gone(unit.shown(laid).of, style, fragment),
-            false => Point::default(),
+        let (by, transform) = match style.scrolls() {
+            true => {
+                let by = laid.gone(unit.shown(laid).of, style, fragment);
+                let clip = clip.expect("what is scrolled is cut off");
+                (by, found.scroll(laid, unit, by, clip))
+            }
+            false => (Point::default(), unit.space.transform),
         };
-        let origin = [0, 1].map(|axis: usize| unit.at[axis] - by[axis]);
-        let within = unit.within.child(style, fragment, origin, by);
+        let within = unit.within.child(style, fragment, unit.at, by);
+        let space = Space {
+            transform,
+            ..unit.space
+        };
         found.hold(
             laid,
             unit.shown,
             &fragment.away,
-            |_| (origin, false),
-            (clip, within),
+            |_| (unit.at, false),
+            (clip, within, transform),
         );
         // For what is in it.
         let around = Unit {
-            at: origin,
             clip,
+            space,
             decoration,
             within,
             ..unit
@@ -362,8 +423,9 @@ impl Walk {
             (_, Parts::Columns(parts)) => {
                 let columns = parts.iter().rev().map(|(by, fragment)| Unit {
                     fragment: *fragment,
-                    at: moved(origin, *by),
+                    at: moved(unit.at, *by),
                     decoration,
+                    space,
                     ..unit
                 });
                 self.open
@@ -388,9 +450,12 @@ impl Walk {
                         let kid = found.kid(laid, &around, of, by)?;
                         let style = kid.style(laid);
                         // Not to what floats or is out of the flow.
-                        let is_in_flow =
-                            !style.is_floating() && !style.is_out_of_flow() && !style.is_marker;
-                        let decoration = decoration.filter(|_| is_in_flow);
+                        let is_aside = style.is_floating() || style.is_marker;
+                        let decoration = match style.is_out_of_flow() {
+                            true => None,
+                            false if is_aside => found.ended(decoration, kid.shown),
+                            false => decoration,
+                        };
                         Some((Unit { decoration, ..kid }, Of::Child(group)))
                     }));
                 self.open[start..].reverse();
@@ -559,7 +624,7 @@ impl Walk {
             let fragment = match piece.shows {
                 Shows::Box(fragment) => Some(fragment),
                 Shows::Away => None,
-                Shows::Text(..) | Shows::Inline(_) => continue,
+                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_) => continue,
             };
             let item = &inline.items[piece.item as usize];
             let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
@@ -569,12 +634,17 @@ impl Walk {
             let Some(mut kid) = found.kid(laid, unit, of, piece.at) else {
                 continue;
             };
-            // css-text-decor-3 §2.1: it ends at an inline block, and not at an image that is missing, which is none in its style.
             let style = kid.shown(laid).style.as_deref();
-            if style.is_some_and(|style| is(style.named("display"), "inline")) {
-                let around = decorations.get(piece.item as usize);
-                kid.decoration = around.copied().unwrap_or(unit.decoration);
-            }
+            let is_inline = style.is_some_and(|style| is(style.named("display"), "inline"));
+            let around = decorations.get(piece.item as usize).copied();
+            let around = around.unwrap_or(unit.decoration);
+            // css-text-decor-3 §2.1: lines end at an inline block, and not at an image that is missing, which is none in its style.
+            kid.decoration = match item {
+                Item::Aside(_) if kid.style(laid).is_out_of_flow() => None,
+                Item::Block(_) => around,
+                _ if is_inline => around,
+                _ => found.ended(around, kid.shown),
+            };
             self.open.push((kid, Of::Item(group, own, piece.item)));
         }
         self.open[start..].reverse();
@@ -675,17 +745,22 @@ impl Found {
     ) -> Option<Unit> {
         let shown = around.shown(laid).kids[kid].expect("a box says what it shows");
         let placed = match fragment {
-            Some(fragment) => Placed {
-                fragment,
-                at: {
-                    let size = laid.layouter.get(fragment).size;
-                    let style = &laid.contents.get(of).style;
-                    around.within.stuck(style, size, moved(around.at, by))
-                },
-                clip: around.clip,
-                within: around.within,
-                is_still: false,
-            },
+            Some(fragment) => {
+                let at = moved(around.at, by);
+                let size = laid.layouter.get(fragment).size;
+                let style = &laid.contents.get(of).style;
+                let (transform, within) = match style.position {
+                    Position::Sticky => self.stick(around, style, [at, size]),
+                    _ => (around.space.transform, around.within),
+                };
+                Placed {
+                    fragment,
+                    at,
+                    clip: around.clip,
+                    within,
+                    transform,
+                }
+            }
             // It is met in each column that has a part of what is around it.
             None => {
                 let placed = self.away.remove(&shown)?;
@@ -701,10 +776,7 @@ impl Found {
             clip: placed.clip,
             decoration: None,
             space: Space {
-                transform: match placed.is_still {
-                    true => self.still,
-                    false => around.space.transform,
-                },
+                transform: placed.transform,
                 ..around.space
             },
             within: placed.within,
@@ -722,6 +794,63 @@ impl Found {
             });
             self.transforms.len() as u32 - 1
         })
+    }
+
+    /// The transform that what is in a box is in which was scrolled so far, or that around it where nothing in it can be scrolled.
+    fn scroll(&mut self, laid: Laid<'_>, unit: Unit, by: Point, clip: u32) -> Option<u32> {
+        let parent = unit.space.transform;
+        let (style, fragment) = (unit.style(laid), unit.fragment(laid));
+        let [start, size] = fragment.port(style);
+        if scrolls_to(fragment.area(style), start, size) == [Point::default(); 2] {
+            return parent;
+        }
+        let transform = self.transforms.len() as u32;
+        let map = Flat::shift(by.map(|side| (LayoutUnit::ZERO - side).pixels()));
+        self.transforms.push(Transform { parent, map });
+        self.scrolled.push(Scrolled {
+            of: unit,
+            transform,
+            clip,
+        });
+        Some(transform)
+    }
+
+    /// The transform that a box which sticks is in, and what boxes in it stick to.
+    fn stick(
+        &mut self,
+        around: &Unit,
+        style: &BoxStyle,
+        [at, size]: Area,
+    ) -> (Option<u32>, Within) {
+        let parent = around.space.transform;
+        let of = |at: u32| self.transforms[at as usize].parent;
+        let mut is_in_other = false;
+        let by = std::iter::successors(parent, |at| of(*at)).find_map(|at| {
+            is_in_other |= self.stuck.iter().any(|of| of.transform == at);
+            self.scrolled.iter().position(|of| of.transform == at)
+        });
+        let transform = self.transforms.len() as u32;
+        let stuck = Stuck {
+            transform,
+            by: by.map(|at| at as u32),
+            is_in_other,
+            style: Arc::new(style.clone()),
+            at,
+            size,
+            within: around.within,
+        };
+        let by = stuck.moved(Point::default());
+        let map = Flat::shift(by.map(LayoutUnit::pixels));
+        self.transforms.push(Transform { parent, map });
+        self.stuck.push(stuck);
+        // In its own space the window of what scrolls it is the other way.
+        let [corner, room] = around.within.port;
+        let port = [[0, 1].map(|axis: usize| corner[axis] - by[axis]), room];
+        let within = Within {
+            port,
+            ..around.within
+        };
+        (Some(transform), within)
     }
 
     /// A box with what its `clip` leaves of it.
@@ -769,7 +898,7 @@ impl Found {
         shown: ShownId,
         all: &[Away],
         origin: impl Fn(&Away) -> (Point, bool),
-        (clip, within): (Option<u32>, Within),
+        (clip, within, transform): (Option<u32>, Within, Option<u32>),
     ) {
         for away in all {
             let shown = laid.boxes.shown_at(shown, &away.way);
@@ -787,7 +916,7 @@ impl Found {
                 at: moved(corner, away.at),
                 clip,
                 within,
-                is_still,
+                transform: if is_still { self.still } else { transform },
             };
             let was = self.away.insert(shown, placed);
             // Each part of a box that columns cut has all that the box holds.
@@ -799,15 +928,37 @@ impl Found {
 
     /// The decoration of the texts in a box: one of its own, or that around it.
     fn decorate(&mut self, laid: Laid<'_>, around: Option<u32>, shown: ShownId) -> Option<u32> {
-        let style = &laid.boxes.shown(shown).style;
-        if !style.as_deref().is_some_and(is_decorated) {
+        let Some(style) = laid.boxes.shown(shown).style.as_deref() else {
             return around;
+        };
+        let mut around = around;
+        if is_decorated(style) {
+            around = Some(self.goes_along(around, shown, Along::Lines));
         }
+        if style.has("background-clip", "text") {
+            around = Some(self.goes_along(around, shown, Along::Ground));
+        }
+        around
+    }
+
+    fn goes_along(&mut self, parent: Option<u32>, shown: ShownId, kind: Along) -> u32 {
         self.decorations.push(Decoration {
-            parent: around,
+            parent,
             shown,
+            kind,
+            has_ground: kind == Along::Ground || self.has_ground(parent),
         });
-        Some(self.decorations.len() as u32 - 1)
+        self.decorations.len() as u32 - 1
+    }
+
+    fn has_ground(&self, of: Option<u32>) -> bool {
+        of.is_some_and(|of| self.decorations[of as usize].has_ground)
+    }
+
+    /// That of a box at which lines end, and grounds do not.
+    fn ended(&mut self, around: Option<u32>, shown: ShownId) -> Option<u32> {
+        let has_ground = self.has_ground(around);
+        has_ground.then(|| self.goes_along(around, shown, Along::Ends))
     }
 
     fn decorate_items(
@@ -974,7 +1125,7 @@ impl Order {
                 true => (start, true),
                 false => (laid.base, false),
             };
-            let around = (None, root.within);
+            let around = (None, root.within, None);
             found.hold(laid, root.shown, &laid.run.away, origin, around);
             // css-position-4 §3: each is a stacking context over all before it, in no clip and no space but that of the window. The box that
             // was made second is that of the backdrop.
@@ -992,7 +1143,7 @@ impl Order {
                         clip: placed.clip,
                         decoration: None,
                         space: Space {
-                            transform: found.still.filter(|_| placed.is_still),
+                            transform: placed.transform,
                             group: None,
                         },
                         within: placed.within,

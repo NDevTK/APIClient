@@ -10,10 +10,13 @@ fetch('/a').then(() => print('answer'));
 </script>";
 
 fn wide(width: u32) -> Input {
-    Input::Window(Window {
-        view: [width, 700],
-        ..Window::default()
-    })
+    Input::Window(
+        0,
+        Window {
+            view: [width, 700],
+            ..Window::default()
+        },
+    )
 }
 
 fn answer() -> Came {

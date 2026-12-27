@@ -305,7 +305,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
                 length = Some(v as u32);
                 List::default()
             } else if count > 4 {
-                s.mem.get(s.row(ARGUMENTS)).cells
+                std::mem::take(&mut s.mem.edit(s.row(ARGUMENTS)).cells)
             } else {
                 let given: Vec<_> = (0..count).map(|i| s.argument(i)).collect();
                 List::default().extend(s.mem, given)

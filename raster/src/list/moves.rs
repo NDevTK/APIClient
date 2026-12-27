@@ -39,8 +39,13 @@ impl Moves {
     }
 }
 
+/// The rectangle around each item in the picture, or none where all of that may be in it.
+pub fn all_bounds(list: &List) -> Vec<Option<Rect>> {
+    list.items.iter().map(|of| bounds(list, of)).collect()
+}
+
 /// The rectangle around an item in the picture.
-pub(super) fn bounds(list: &List, item: &Item) -> Option<Rect> {
+fn bounds(list: &List, item: &Item) -> Option<Rect> {
     let matrix = list.matrix(item.transform);
     Path::rect(item.shape.bounds()?).mapped(&matrix).bounds()
 }
@@ -78,6 +83,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         Picture {
             filters: Self::filters_of(&list),
             backdrops: Self::behind_all(&list, self.area),
+            extents: list.extents(&around),
             bounds: around,
             list,
             area: self.area,
