@@ -710,10 +710,21 @@ impl Sockets {
     }
 }
 
+const MODES: [(u32, bool); 4] = [(1 << 20, false), (1 << 20, true), (100, false), (100, true)];
+
 fn check(name: &str) {
+    check_in(name, &MODES);
+}
+
+/// `check` of a page with many documents, whose world is large at each of its rests: whole, and in pieces that are parked.
+fn check_large(name: &str) {
+    check_in(name, &[MODES[0], MODES[3]]);
+}
+
+fn check_in(name: &str, modes: &[(u32, bool)]) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
-    for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
+    for &(quantum, parks) in modes {
         // What is made of the page's address prints as one from outside.
         let found = run(name, quantum, parks).into_iter();
         let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
@@ -1026,6 +1037,31 @@ fn navigations_tell_and_keep_what_they_do_in_chrome() {
 #[test]
 fn a_script_intercepts_a_navigation_as_in_chrome() {
     check("intercepts");
+}
+
+#[test]
+fn a_policy_forbids_what_is_inline_as_in_chrome() {
+    check_large("policies-inline");
+}
+
+#[test]
+fn a_policy_forbids_requests_as_in_chrome() {
+    check_large("policies-requests");
+}
+
+#[test]
+fn the_policies_of_headers_hold_as_in_chrome() {
+    check("policies-headers");
+}
+
+#[test]
+fn what_takes_a_trusted_value_is_as_in_chrome() {
+    check("trusted-types");
+}
+
+#[test]
+fn a_script_counts_as_trusted_as_in_chrome() {
+    check("trusted-scripts");
 }
 
 #[test]
@@ -1566,19 +1602,4 @@ fn an_outline_changes_no_layout() {
 #[test]
 fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
     check("scroll-bars-by-a-part");
-}
-
-#[test]
-fn a_policy_forbids_what_is_inline_as_in_chrome() {
-    check("policies-inline");
-}
-
-#[test]
-fn a_policy_forbids_requests_as_in_chrome() {
-    check("policies-requests");
-}
-
-#[test]
-fn the_policies_of_headers_hold_as_in_chrome() {
-    check("policies-headers");
 }

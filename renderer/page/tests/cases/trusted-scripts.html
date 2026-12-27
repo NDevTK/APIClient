@@ -1,0 +1,85 @@
+<!-- header Content-Security-Policy: require-trusted-types-for 'script' -->
+<!-- lasts 3000 -->
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // Which scripts count as given by a trusted value, what a policy's functions are called with and may give, and the sinks that few pages use.
+  const told = [];
+  window.said = (...given) => told.push(given.join(" "));
+  window.ran = () => said("ran.js");
+  document.addEventListener("securitypolicyviolation", e => said(`${e.effectiveDirective} ${JSON.stringify(e.sample)}`));
+  const wait = milliseconds => new Promise(done => setTimeout(done, milliseconds));
+  const p = trustedTypes.createPolicy("p", { createHTML: s => s, createScript: s => s, createScriptURL: s => s });
+  const make = (name, space = "http://www.w3.org/1999/xhtml") => document.createElementNS(space, name), svg = "http://www.w3.org/2000/svg";
+  const script = (...texts) => { const s = make("script"); s.append(...texts); return s; };
+  const given = name => { const s = make("script"); s.text = p.createScript(`said("${name}")`); return s; };
+  const run = s => { document.body.append(s); return s.text; };
+  const attribute = (name, value) => { const a = document.createAttribute(name); a.value = value; return a; };
+  const q = functions => trustedTypes.createPolicy("q", functions);
+  const lines = {
+    "embed.src": () => { make("embed").src = "x"; },
+    "embed src": () => make("embed").setAttribute("src", "x"),
+    "object.data": () => { make("object").data = "x"; },
+    "object data": () => make("object").setAttribute("data", "x"),
+    "object.codeBase": () => { make("object").codeBase = "x"; },
+    "object codebase": () => make("object").setAttribute("codebase", "x"),
+    "a.href.baseVal": () => { make("a", svg).href.baseVal = "x"; },
+    "script.href.baseVal": () => { make("script", svg).href.baseVal = "x"; },
+    "script.href.baseVal of a trusted one": () => { const s = make("script", svg); s.href.baseVal = p.createScriptURL("x"); return s.outerHTML; },
+    setAttributeNodeNS: () => make("p").setAttributeNodeNS(attribute("onclick", "1")),
+    setNamedItem: () => make("p").attributes.setNamedItem(attribute("onclick", "1")),
+    "attribute.value": () => { const e = make("p"); e.setAttribute("onclick", p.createScript("1")); e.attributes[0].value = "2"; },
+    "attribute.nodeValue": () => { const e = make("p"); e.setAttribute("onclick", p.createScript("1")); e.attributes[0].nodeValue = "2"; },
+    "attribute.textContent": () => { const e = make("p"); e.setAttribute("onclick", p.createScript("1")); e.attributes[0].textContent = "2"; },
+    "a handler of the window on another element": () => make("p").setAttribute("onhashchange", "1"),
+    "no handler": () => { const e = make("p"); e.setAttribute("onfoo", "1"); return e.outerHTML; },
+    toggleAttribute: () => { const s = make("script"); s.toggleAttribute("src"); return s.outerHTML; },
+    "a document without a window": () => { document.implementation.createHTMLDocument("").body.innerHTML = "x"; },
+    "eval of trusted HTML": () => String(eval(p.createHTML("said(1)"))),
+    "Function of a trusted one": () => Function(p.createScript("return 1"))(),
+    "setTimeout of trusted HTML": () => setTimeout(p.createHTML("said(1)")),
+    "setTimeout of a function": () => setTimeout(() => {}) > 0,
+    "an SVG script": () => { const s = make("script", svg); s.textContent = "said('svg')"; document.body.append(s); },
+    "a script with a trusted text": () => run(given("text")),
+    "a clone": () => run(given("clone").cloneNode(true)),
+    "a clone of an untrusted one": () => run(script("said('clone')").cloneNode(true)),
+    "a text behind a trusted one": () => { const s = given("before"); s.append("; said('behind')"); return run(s); },
+    "a trusted text in parts": () => { const s = given("parts"); s.firstChild.splitText(4); return run(s); },
+    "the data of a text": () => { const s = given("data"); s.firstChild.data = "said('other')"; return run(s); },
+    "innerHTML of a script": () => { const s = make("script"); s.innerHTML = p.createHTML("said('markup')"); return run(s); },
+    "a fragment of markup": () => { document.body.append(document.createRange().createContextualFragment(p.createHTML("<script>said('fragment')<\/script>"))); },
+    "a script that is data": () => { const s = script("{}"); s.type = "application/json"; return run(s); },
+    "a module": () => { const s = script("said('module')"); s.type = "module"; return run(s); },
+    "an import map": () => { const s = script("{}"); s.type = "importmap"; return run(s); },
+    "an empty script": () => { const s = run(make("script")); return s; },
+    "a script with an address beside its text": () => { const s = script("said('text')"); s.src = p.createScriptURL("ran.js?address"); return run(s); },
+    names: () => ["text", "src", "textContent", "innerText"].map(name => HTMLScriptElement.prototype.hasOwnProperty(name)),
+    classes: () => [p, p.createHTML(""), trustedTypes].map(String),
+    "a function that gives nothing": () => String(q({ createHTML: () => undefined }).createHTML("x")),
+    "one that gives a number": () => String(q({ createHTML: () => 5 }).createHTML("x")),
+    "one that gives a symbol": () => { try { q({ createHTML: () => Symbol() }).createHTML("x"); } catch (e) { return e.name; } },
+    "its this": () => String(q({ createHTML() { return String(this); } }).createHTML("x")),
+    "no options": () => trustedTypes.createPolicy("z").createHTML("x"),
+    "a function that is null": () => q({ createHTML: null }),
+    "toString of another": () => Object.create(TrustedHTML.prototype) + "",
+    "a default policy": () => { trustedTypes.createPolicy("default", { createHTML: () => null, createScript: s => s + "; said('more')", createScriptURL() { throw new RangeError("mine"); } }); return trustedTypes.defaultPolicy.name; },
+    "a default policy again": () => trustedTypes.createPolicy("default", {}),
+    "eval of a text that it changes": () => eval("said(1)"),
+    "Function of a text that it changes": () => Function("said(1)")(),
+    "setTimeout of a text that it changes": () => setTimeout("said(1)") > 0,
+    "a script that it changes": () => run(script("said('script')")),
+    "innerHTML that it does not judge": () => { make("p").innerHTML = "x"; },
+    "an address that it throws for": () => { make("script").src = "x"; },
+    "a script with an address behind it": () => { const s = script("said('text')"); s.setAttribute("src", p.createScriptURL("ran.js?again")); return run(s); },
+  };
+  onload = async () => {
+    for (const [name, does] of Object.entries(lines)) {
+      told.length = 0;
+      let outcome;
+      try { outcome = JSON.stringify(does()); } catch (e) { outcome = `${e.name}: ${e.message}`; }
+      await wait(30);
+      print(name, outcome, told.join("; "));
+    }
+  };
+</script>

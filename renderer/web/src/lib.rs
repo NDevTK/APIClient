@@ -142,6 +142,7 @@ pub mod tokens;
 mod touch;
 pub mod traversal;
 pub mod tree;
+mod trusted_types;
 mod typing;
 pub mod uncalled;
 pub mod unload;
@@ -315,6 +316,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::TrustedHTML, &[trusted_types::VALUE]),
+    (Home::TrustedScript, &[trusted_types::VALUE]),
+    (Home::TrustedScriptURL, &[trusted_types::VALUE]),
+    (Home::TrustedTypePolicy, &[trusted_types::POLICY]),
+    (Home::TrustedTypePolicyFactory, &[trusted_types::FACTORY]),
     (Home::CryptoKey, &[subtle::KEY]),
     (Home::CSSConditionRule, &[stylesheet::CONDITION]),
     (Home::CSSContainerRule, &[stylesheet::CONTAINER]),
@@ -653,6 +659,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         tasks::TIMERS,
         canvas::CREATES,
         crypto::WINDOW,
+        trusted_types::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,
         cookie_store::WINDOW,

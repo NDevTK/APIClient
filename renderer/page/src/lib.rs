@@ -35,7 +35,7 @@ pub use renderer_web::request::{
     Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
-use renderer_web::script::{self, Prepared};
+use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
@@ -1273,7 +1273,12 @@ impl<'s> Pages<'s> {
             self.begin(world, Runs::Jobs, web(self.store).checkpoint, &operands([]));
             return Went::On;
         }
-        let prepared = script::prepare(&mut self.interpreter, &mut world.mem, node, true);
+        let prepared = script::prepare(
+            &mut self.interpreter,
+            &mut world.mem,
+            node,
+            Prepares::Parser,
+        );
         self.interpreter.place_of_step(&mut world.mem, &world.stack);
         match prepared {
             Prepared::Nothing => reads.script_ran(&mut world.mem),

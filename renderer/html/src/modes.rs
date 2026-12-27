@@ -533,8 +533,19 @@ impl Step<'_> {
     }
 
     /// The script element `node` is whole: the page's own parser stops for it.
+    ///
+    /// Residual. Not covered: the text of an SVG script that is more than one node, as one with a CDATA section. The next diff builds: the
+    /// text of them all, by what joins texts in `renderer_js`, moved below this crate. Absence shows as: a violation of
+    /// `require-trusted-types-for` by such a script of `createContextualFragment`.
     pub fn stop_for_script(&mut self, node: Ref<Node>) {
-        if self.has(flag::SCRIPTING) && self.context.is_none() {
+        if !self.context.is_none() {
+            // Trusted Types §4.1.2.3 "Setting slot values from parser". The page's own parser prepares it at once.
+            let text = self.mem.get(node).first();
+            if !text.is_none() {
+                let text = self.mem.get(text).data();
+                node::set_script_text(self.mem, node, text);
+            }
+        } else if self.has(flag::SCRIPTING) {
             self.stopped = Some(crate::Rest::Script(node));
         }
     }

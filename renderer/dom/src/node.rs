@@ -59,6 +59,8 @@ record! {
         /// Content Security Policy §4.2.3: by turns the name of an attribute and the value of it that a policy refused, or a hole for one of
         /// which no policy was asked yet. The empty name stands for what the element holds. See [`refuse`].
         refused: List<Value>,
+        /// See [`script_text`].
+        script_text: Value,
     }
 }
 
@@ -1018,6 +1020,16 @@ pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
         custom
     });
     mem.edit(custom)
+}
+
+/// Trusted Types §4.1.2.1 "Slots with trusted values": the script text of a script element, or a hole for the empty one. It is that of a
+/// script whose text a sink or a parser gave it and that did not run yet.
+pub fn script_text(mem: &Mem, r: Ref<Node>) -> Value {
+    extra(mem, r).map_or(Value::HOLE, |extra| extra.script_text)
+}
+
+pub fn set_script_text(mem: &mut Mem, r: Ref<Node>, text: Value) {
+    extra_mut(mem, r).script_text = text;
 }
 
 /// What a policy says of an attribute of the element, or under the empty name of what it holds, as long as that is this value: a hole for
