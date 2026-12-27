@@ -6,7 +6,9 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
-use renderer_page::{Aim, Area, Around, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit};
+use renderer_page::{
+    Aim, Area, Around, Became, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit,
+};
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
 
@@ -240,7 +242,11 @@ fn an_entry_keeps_its_names_through_its_bytes() {
 fn a_state_goes_through_its_bytes() {
     let sources = [("location.href", ADDRESS)];
     let script = "<script>var o = { a: [1, , 'x\\ud800', -0, NaN], m: new Map([[1, { k: null }], ['s', new Set([true, undefined])]]), d: new Date(5), r: /a+/gi, big: -(2n ** 70n), t: new Object('t'), e: new RangeError('why'), x: new DOMException('m', 'AbortError') };
-        o.self = o; o.a.more = o.m; o.a.length = 9; history.replaceState(o, '');</script>";
+        o.self = o; o.a.more = o.m; o.a.length = 9;
+        o.e.cause = o; o.w = new Uint16Array([1, 2, 513]).subarray(1); o.same = new DataView(o.w.buffer, 1, 3); o.left = new Uint8Array(new ArrayBuffer(2, { maxByteLength: 9 }));
+        o.i = new ImageData(new Uint8ClampedArray([1, 2, 3, 4, 5, 6, 7, 8]), 2); o.b = new Blob(['a\\u00e9'], { type: 'text/x' }); o.f = new File(['b'], 'n\\u0100', { lastModified: 7 });
+        o.bytes = o.i.data; o.none = new ArrayBuffer(0);
+        history.replaceState(o, '');</script>";
     let came = run(&plain(&sources), script, &[]);
     let Some(Happened::Entry { state, .. }) = came.happened.first() else {
         panic!("{:?}", came.happened);
@@ -253,14 +259,21 @@ fn a_state_goes_through_its_bytes() {
         ..plain(&sources)
     };
     let script = "<script>var o = history.state; print(o === history.state, o.self === o, o.a.more === o.m, o.a.length, 1 in o.a, o.a[2].charCodeAt(1), Object.is(o.a[3], -0), o.a[4]);
-        print(o.m.get(1).k, Array.from(o.m.get('s')).join(), +o.d, o.r, o.r.exec('baa')[0], o.big, typeof o.t, o.t + '', o.e instanceof RangeError, o.e.message, o.x.name, o.x.code, Object.keys(o).join());</script>";
+        print(o.m.get(1).k, Array.from(o.m.get('s')).join(), +o.d, o.r, o.r.exec('baa')[0], o.big, typeof o.t, o.t + '', o.e instanceof RangeError, o.e.message, o.x.name, o.x.code, Object.keys(o).join());
+        print(o.e.cause === o, o.w.join(), o.w.byteOffset, o.same.buffer === o.w.buffer, o.same.getUint8(1), o.same.byteLength, o.left.length, o.left.buffer.maxByteLength, o.none.byteLength);
+        print(o.i.width, o.i.height, o.i.data.join(), o.bytes.length, o.b.size, o.b.type, o.b instanceof File, o.f.name === 'n\\u0100', o.f.lastModified);
+        o.left.buffer.resize(5); print(o.left.length); o.f.text().then(print);</script>";
     let found = run(&visit, script, &[]).printed;
     let expected = [
         "true true true 9 false 55296 true NaN",
-        "null true, 5 /a+/gi aa -1180591620717411303424 object t true why AbortError 20 a,m,d,r,big,t,e,x,self",
+        "null true, 5 /a+/gi aa -1180591620717411303424 object t true why AbortError 20 a,m,d,r,big,t,e,x,self,w,same,left,i,b,f,bytes,none",
+        "true 2,513 2 true 2 3 2 9 0",
+        "2 1 1,2,3,4,5,6,7,8 8 3 text/x false true 7",
+        "5",
+        "b",
     ];
     assert_eq!(found, expected);
-    for end in (0..state.len()).step_by(17) {
+    for end in (0..state.len()).step_by(23) {
         let state = &state[..end];
         let visit = Visit {
             entry: Entry {
@@ -550,15 +563,21 @@ fn a_page_goes_where_its_markup_and_open_say() {
     assert_eq!(printed, ["null null null true true false", "SyntaxError"]);
 }
 
+/// The first number that who shows the page gives a window.
+const OTHERS: u32 = 1 << 31;
+
 /// What a page knows of the documents around it is what who shows it says. The texts are Chrome 159's, of testing/wire_frames_native.mjs.
 #[test]
 fn a_framed_page_finds_what_is_around_it() {
     let around = Around {
         origins: &["https://b.test", "https://top.test"],
+        windows: &[OTHERS, OTHERS + 1],
+        others: &[],
         sandbox: None,
         base: "",
         own: "",
         is_cross_site: true,
+        site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
     let visit = |sandbox| Visit {
@@ -626,4 +645,78 @@ fn a_page_has_a_thousand_frames_and_no_more() {
         all[5].remove(); document.body.append(all[1001]); print(frames.length, !!all[1001].contentWindow);</script>";
     let expected = ["1000 true null null", "null", "1000 true"];
     assert_eq!(run(&plain(&sources), script, &[]).printed, expected);
+}
+
+/// Windows of other renderers come and go, and messages with them. As Chrome 159 has it by testing/wire_frames_native.mjs.
+#[test]
+fn windows_of_other_renderers_are_seen_and_told_of() {
+    let enters = |window, around, place, name: &str| Became::Enters {
+        window,
+        around,
+        place,
+        name: name.to_owned(),
+    };
+    let around = Around {
+        origins: &["https://b.test"],
+        windows: &[OTHERS],
+        others: &[
+            enters(OTHERS + 1, OTHERS, 0, "first"),
+            enters(OTHERS + 2, OTHERS, 2, "last"),
+            enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
+            enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
+        ],
+        sandbox: None,
+        base: "",
+        own: "",
+        is_cross_site: true,
+        site: "https://top.test",
+    };
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        within: Some(around),
+        ..plain(&sources)
+    };
+    let script = "<iframe name=mine></iframe><script>
+        print(parent.length, parent[1] === self, parent.first === parent[0], parent[2].deep === parent[2][0], parent[0].parent === parent, '3' in parent[2] ? 1 : 0);</script>";
+    let refused = "SecurityError";
+    let script = script.replace("'3' in parent[2] ? 1 : 0", "(() => { try { return '3' in parent[2] } catch (e) { return e.name } })()")
+        + "<script>const own = document.createElement('iframe'); document.body.prepend(own); name = 'me'; own.contentWindow.name = 'its'; own.remove();
+        parent.postMessage([1, 'a'], '*'); mine.eval(\"top.postMessage(2, '/')\"); parent.postMessage.call(parent[0], 3, 'https://c.test:443/x'); postMessage('here');
+        try { parent.postMessage(() => 1, '*') } catch (e) { print(e.message) }</script>";
+    let came = run(&visit, &script, &[]);
+    let expected = [
+        &format!("3 true true true true {refused}")[..],
+        "Failed to execute 'postMessage' on 'Window': () => 1 could not be cloned.",
+    ];
+    assert_eq!(came.printed, expected);
+    let mut posts = Vec::new();
+    let mut windows = Vec::new();
+    for what in came.happened {
+        match what {
+            Happened::Posts(post) => posts.push((post.from, post.to, post.target)),
+            Happened::Windows(of) => windows.push(of),
+            _ => {}
+        }
+    }
+    let named = |window, name: &str| Became::Named {
+        window,
+        name: name.to_owned(),
+    };
+    let expected = [
+        enters(1, 0, 0, "mine"),
+        enters(2, 0, 0, ""),
+        named(0, "me"),
+        named(2, "its"),
+        Became::Leaves { window: 2 },
+    ];
+    assert_eq!(windows, expected);
+    let expected = [
+        (0, OTHERS, "*"),
+        (1, OTHERS, "https://a.test"),
+        (0, OTHERS + 1, "https://c.test"),
+    ];
+    assert_eq!(
+        posts,
+        expected.map(|(from, to, target)| (from, to, target.to_owned()))
+    );
 }

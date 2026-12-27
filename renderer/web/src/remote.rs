@@ -2,23 +2,25 @@
 //! origin see them (§7.2.1.3 "cross-origin objects"). Each is a proxy whose traps are functions of this file, so what asks for a property
 //! in any way finds what is here or a SecurityError.
 //!
-//! Residual. Not covered: a message that a script posts to such a window goes nowhere, and `length` is 0 whatever the document there has.
-//! The next diff builds: the message by which the host brings both from one renderer to another. Absence shows as: a page that waits for
-//! the answer of an embedded widget.
+//! Residual. Not covered: `focus`, `blur` and `close` do nothing. The next diff builds: the focus of a page that several renderers show, and
+//! windows that open. Absence shows as: a page that moves the focus into an embedded document, whose field does not have it.
 
 use crate::address::{self, Resolved};
 use crate::exception;
 use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::history;
+use crate::others;
 use crate::request::Aim;
 use crate::window;
 use renderer_base::Text;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Native, Role, Run, Stop, Tables};
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::{Class, Object, ObjectValue, Row};
+use renderer_js::machine::{Machine, operands};
+use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, PLAIN, ShapeId};
 use renderer_js::text;
 
@@ -56,9 +58,10 @@ const TRAPS: &[(&str, &str, Trap)] = &[
     }),
     ("set", "cross-origin set", set),
     ("has", "cross-origin has", |call| {
-        match name_of(call, call.given(1)) {
-            Some(_) => Ok(Value::TRUE),
-            None => Err(refused(call, "", "")),
+        let key = call.given(1);
+        match name_of(call, key).is_some() || child(call, key).is_some() {
+            true => Ok(Value::TRUE),
+            false => Err(refused(call, "", "")),
         }
     }),
     ("deleteProperty", "cross-origin deleteProperty", |call| {
@@ -92,7 +95,14 @@ const TRAPS: &[(&str, &str, Trap)] = &[
         let store = call.interpreter.store;
         let names = names.iter().chain(&["then"]);
         let names = names.map(|name| Value::name(store.name(name).0));
-        let all: Vec<Value> = names
+        let count = if part(call, IS_LOCATION) == Value::TRUE {
+            0
+        } else {
+            below(call).len()
+        };
+        let all: Vec<Value> = (0..count)
+            .map(|i| Value::name(store.name(&i.to_string()).0))
+            .chain(names)
             .chain(SYMBOLS.map(|name| Value::name(name.0)))
             .collect();
         let all = List::default().extend(call.mem, all);
@@ -100,13 +110,14 @@ const TRAPS: &[(&str, &str, Trap)] = &[
     }),
 ];
 
-/// What a trap is made with, a `Row`: the frame, whether it is of the location, the proxy itself, that of the other, and the function that
-/// stands for each method.
+/// What a trap is made with, a `Row`: the frame, whether it is of the location, the proxy itself, that of the other, and from `METHODS` on the
+/// function that stands for each method, or a hole.
 const FRAME: u32 = 0;
 const IS_LOCATION: u32 = 1;
 const OWN: u32 = 2;
 const OTHER: u32 = 3;
-const METHOD: u32 = 4;
+const METHODS: u32 = 4;
+const METHOD: [&str; 5] = ["blur", "close", "focus", "postMessage", "replace"];
 
 /// Adds the functions to the tables.
 pub fn functions(tables: &mut Tables) {
@@ -145,9 +156,9 @@ pub fn window(
             Value::boolean(is_location),
             Value::object(me),
             Value::object(other),
-            Value::HOLE,
         ];
-        let state = List::default().extend(mem, state);
+        let state =
+            List::default().extend(mem, state.into_iter().chain(METHOD.map(|_| Value::HOLE)));
         let state = Row::value(Row::of(mem, state));
         let handler = mem.get(r).own_cell(1).as_object().expect("made just now");
         for (name, trap, _) in TRAPS {
@@ -182,6 +193,56 @@ fn part(call: &Call<'_, '_>, part: u32) -> Value {
     cells.get(call.mem, part).expect("each part of the state")
 }
 
+/// The frame whose window this is, if it is one of this file.
+pub fn frame_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+) -> Option<Ref<Frame>> {
+    if !mem.get(r).is(Class::Proxy) {
+        return None;
+    }
+    // Its handler's functions are known by their numbers, and no page has one of them.
+    let handler = mem.get(r).own_cell(1).as_object()?;
+    let (name, trap, _) = &TRAPS[0];
+    let found = interpreter.own_name(mem, handler, interpreter.store.name(name))?;
+    let trap = interpreter.store.tables.number_of(trap);
+    let found = found
+        .value
+        .as_object()
+        .filter(|r| mem.get(*r).is(Class::Native))?;
+    if mem.get(found).own_cell(function::CODE).as_int() != Some(trap as i32) {
+        return None;
+    }
+    let cells = mem
+        .get(Row::at(mem.get(found).own_cell(function::ENVIRONMENT)))
+        .cells;
+    let is_window = cells.get(mem, IS_LOCATION) == Some(Value::FALSE);
+    cells.get(mem, FRAME).filter(|_| is_window).map(frames::at)
+}
+
+/// The windows in the document that the window shows.
+fn below(call: &Call<'_, '_>) -> Vec<Ref<Frame>> {
+    others::below(call.interpreter, call.mem, frames::at(part(call, FRAME)))
+}
+
+/// §7.2.2.3 "Named access on the Window object" and its indices, as far as another renderer's window has them: the child by its place, or the
+/// first of the name, and whether by its place.
+fn child(call: &mut Call<'_, '_>, key: Value) -> Option<(Ref<Frame>, bool)> {
+    if part(call, IS_LOCATION) == Value::TRUE || key.as_symbol().is_some() {
+        return None;
+    }
+    let all = below(call);
+    if let Key::Index(index) = call.interpreter.key(call.mem, key) {
+        return Some((*all.get(index as usize)?, true));
+    }
+    let key = text::whole(call.interpreter.store, call.mem, key).to_string();
+    let mut all = all.into_iter();
+    let is_one = |of: &Ref<Frame>| others::name(call.interpreter, call.mem, *of) == key;
+    let found = all.find(is_one).filter(|_| !key.is_empty());
+    Some((found?, false))
+}
+
 /// The key's text if it is one that a script may ask for, empty for one that is always undefined.
 fn name_of(call: &Call<'_, '_>, key: Value) -> Option<&'static str> {
     if let Some(symbol) = key.as_symbol() {
@@ -211,6 +272,10 @@ fn refused(call: &mut Call<'_, '_>, did: &str, preposition: &str) -> Stop {
     } else {
         call.given(1)
     };
+    let index = match call.interpreter.key(call.mem, key) {
+        Key::Index(index) if !did.is_empty() => Some(index),
+        _ => None,
+    };
     let key = match key
         .as_symbol()
         .map(|symbol| store.symbol(Name(symbol)).description)
@@ -224,6 +289,10 @@ fn refused(call: &mut Call<'_, '_>, did: &str, preposition: &str) -> Stop {
     };
     let before = match did {
         "" => String::new(),
+        did if index.is_some() => {
+            let index = index.unwrap_or_default();
+            format!("Failed to {did} an indexed property [{index}] {preposition} '{of}': ")
+        }
         did => format!("Failed to {did} a named property {key}{preposition} '{of}': "),
     };
     let why = format!(
@@ -236,7 +305,10 @@ fn refused(call: &mut Call<'_, '_>, did: &str, preposition: &str) -> Stop {
 /// §7.2.1.3.5 CrossOriginGet ( O, P, Receiver ).
 fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
     let Some(name) = name_of(call, key) else {
-        return Err(refused(call, "read", "from"));
+        return match child(call, key) {
+            Some((child, _)) => Ok(frames::global(call.interpreter, call.mem, child)),
+            None => Err(refused(call, "read", "from")),
+        };
     };
     let frame = frames::at(part(call, FRAME));
     let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
@@ -244,7 +316,7 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
         "window" | "self" | "frames" => part(call, OWN),
         "location" => part(call, OTHER),
         "closed" => Value::boolean(!frames::is_alive(mem, frame)),
-        "length" => Value::int(0),
+        "length" => Value::int(others::below(interpreter, mem, frame).len() as i32),
         "top" | "parent" if !frames::is_alive(mem, frame) => Value::NULL,
         "top" => {
             let top = frames::outermost(interpreter, mem);
@@ -256,15 +328,19 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
         }
         "opener" => Value::NULL,
         "blur" | "close" | "focus" | "postMessage" | "replace" => {
-            let kept = part(call, METHOD);
+            let at = METHOD.iter().position(|of| *of == name);
+            let at = METHODS + at.expect("it is a method") as u32;
+            let kept = part(call, at);
             if kept != Value::HOLE {
                 return Ok(kept);
             }
+            let state = List::default().extend(call.mem, [call.with, key]);
+            let state = Row::value(Row::of(call.mem, state));
             let made = call
                 .interpreter
-                .loose(call.mem, "cross-origin method", call.with);
+                .loose(call.mem, "cross-origin method", state);
             let cells = call.mem.get(Row::at(call.with)).cells;
-            cells.set(call.mem, METHOD, made);
+            cells.set(call.mem, at, made);
             made
         }
         "href" => return Err(refused(call, "read", "from")),
@@ -272,11 +348,27 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
     })
 }
 
-/// The methods, of which that of a location alone does something.
+/// The methods: `replace` of a location and `postMessage` of a window. That is the function of the window that asks, called on what this is.
 fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    if part(call, IS_LOCATION) == Value::TRUE {
-        let to = call.given(0);
-        goes(call, to)?;
+    let cells = call.mem.get(Row::at(call.with)).cells;
+    let [state, key] = [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"));
+    call.with = state;
+    match name_of(call, key) {
+        Some("replace") => {
+            let to = call.given(0);
+            goes(call, to, "execute 'replace' on 'Location'")?;
+        }
+        Some("postMessage") => {
+            let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+            let posts = interpreter.intrinsic(mem, Intrinsic::Global);
+            let posts = interpreter.own_name(mem, posts, interpreter.store.name("postMessage"));
+            let given = List::default().extend(mem, call.arguments.iter().copied());
+            let given = interpreter.array(mem, given);
+            let posts = posts.map_or(Value::UNDEFINED, |posts| posts.value);
+            let given = operands([posts, call.this, given]);
+            return Err(Stop::Run(Machine::CallWith, given));
+        }
+        _ => {}
     }
     Ok(Value::UNDEFINED)
 }
@@ -287,15 +379,15 @@ fn set(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     match (name_of(call, call.given(1)), is_location) {
         (Some("location"), false) | (Some("href"), true) => {
             let to = call.given(2);
-            goes(call, to)?;
+            goes(call, to, "set a named property 'href' on 'Location'")?;
             Ok(Value::TRUE)
         }
         _ => Err(refused(call, "set", "on")),
     }
 }
 
-/// The frame navigates to the address, against the base of the document that asks.
-fn goes(call: &mut Call<'_, '_>, to: Value) -> Result<(), Stop> {
+/// The frame navigates to the address, against the base of the document that asks. `did`: what a script did for that, for the message.
+fn goes(call: &mut Call<'_, '_>, to: Value, did: &str) -> Result<(), Stop> {
     let frame = frames::at(part(call, FRAME));
     let to = match text::is_text(to) {
         true => to,
@@ -311,6 +403,15 @@ fn goes(call: &mut Call<'_, '_>, to: Value) -> Result<(), Stop> {
         return Err(Stop::Throw(Value::object(error)));
     };
     if frames::is_alive(call.mem, frame) {
+        if !frames::may_go(call.interpreter, call.mem, frame, to) {
+            let store = call.interpreter.store;
+            let to = text::whole(store, call.mem, to);
+            let why = format!(
+                "Failed to {did}: The current window does not have permission to navigate the target frame to '{to}'."
+            );
+            let error = exception::object(call.interpreter, call.mem, "SecurityError", &why);
+            return Err(Stop::Throw(Value::object(error)));
+        }
         let r = history::request(call.interpreter, call.mem, to, &Aim::default());
         frames::navigate(call.interpreter, call.mem, frame, r);
     }
@@ -320,15 +421,18 @@ fn goes(call: &mut Call<'_, '_>, to: Value) -> Result<(), Stop> {
 /// §7.2.1.3.4 CrossOriginGetOwnPropertyHelper ( O, P ).
 fn described(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let key = call.given(1);
-    let Some(name) = name_of(call, key) else {
-        return Err(refused(call, "read", "from"));
+    let name = name_of(call, key);
+    let child = match name {
+        Some(_) => None,
+        None => child(call, key),
     };
-    let is_method = matches!(
-        name,
-        "" | "blur" | "close" | "focus" | "postMessage" | "replace"
-    );
-    let mut parts = vec![("enumerable", Value::FALSE), ("configurable", Value::TRUE)];
-    if is_method {
+    if name.is_none() && child.is_none() {
+        return Err(refused(call, "read", "from"));
+    }
+    let is_value = name.is_none_or(|name| name.is_empty() || METHOD.contains(&name));
+    let is_enumerable = Value::boolean(child.is_some_and(|(_, is_index)| is_index));
+    let mut parts = vec![("enumerable", is_enumerable), ("configurable", Value::TRUE)];
+    if is_value {
         parts.extend([("value", read(call, key)?), ("writable", Value::FALSE)]);
     } else {
         let state = List::default().extend(call.mem, [call.with, key]);

@@ -1,0 +1,83 @@
+//! HTML §7.3.1 "Navigables": the windows of a page that several renderers show, as each of them is told of the others', and §9.3 "Cross-document
+//! messaging" between them. The zone has the tree and names each window on each channel, so a renderer knows no name of another one.
+
+use crate::field::{choice, record};
+use crate::visit::LONGEST;
+use crate::{Bytes, Field, Piece, Str, Wrong};
+
+/// A window by its number on one channel: `OWN` for that of the renderer's page, another below `OTHERS` for one whose container is in the
+/// renderer, which gave it that number, and one from `OTHERS` on for any other, whose number the zone gave.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Navigable(pub u32);
+
+impl Navigable {
+    pub const OWN: Navigable = Navigable(0);
+    pub const OTHERS: u32 = 1 << 31;
+}
+
+impl Field for Navigable {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Navigable, Wrong> {
+        u32::read(from).map(Navigable)
+    }
+}
+
+/// §7.3.1.7 "target name", of which no more is told.
+pub type Name = Str<4096>;
+
+choice! {
+    /// What became of a window. A renderer says it of those whose containers it has, and of the name of its own; and hears it of the others, with
+    /// the origin of what each shows.
+    pub enum Change {
+        /// It is there, in the document that `around` shows, with so many windows before it.
+        Enters { window: Navigable, around: Navigable, place: u32, name: Name, } = 1,
+        Named { window: Navigable, name: Name, } = 2,
+        /// It is gone, with all that is in it.
+        Leaves { window: Navigable, } = 3,
+        /// It shows a document of this origin, as a page sees it. The zone alone says it.
+        Shows { window: Navigable, origin: Str<1024>, } = 4,
+    }
+}
+
+record! {
+    /// §9.3.3 "window post message steps", from the document of one window to that of another.
+    pub struct Post {
+        pub from: Navigable,
+        pub to: Navigable,
+        /// The origin that alone is to have it, as its serialization, or `*`.
+        pub target: Str<1024>,
+        /// What a renderer reads and writes: the zone does not look at it.
+        pub value: Bytes<LONGEST>,
+    }
+}
+
+record! {
+    /// A `Post` as it comes to who has it: the origin is the sender's by the zone's record.
+    pub struct Posted {
+        pub from: Navigable,
+        pub to: Navigable,
+        pub origin: Str<1024>,
+        pub value: Bytes<LONGEST>,
+    }
+}
+
+impl Posted {
+    /// The bytes that the parts of the message carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Posted, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+/// How many bytes of messages a renderer may have said that were not `Input::PostsTaken`, beside a first one of any length.
+pub const ROOM: usize = 1 << 20;

@@ -27,8 +27,23 @@ says("cookie", cookies);
 says("sets a cookie", () => { document.cookie = "own_" + own + "=1"; document.cookie = "wide_" + own + "=1; SameSite=None; Secure"; return cookies(); });
 says("storage", () => { localStorage.setItem(own, 1); sessionStorage.setItem("s", 1); return [localStorage.getItem(own), sessionStorage.length]; });
 says("secure", () => isSecureContext);
+says("other windows", () => [parent.length, top.length, top[0] === top.plain, top.frames.length, 1 in top, "plain" in top, "nothing" in parent, Object.keys(top).length]);
+// One of the page's own origin has it at hand in Chrome, however deep it is, and no such window here yet: docs/renderer-design.md section 12, piece 4.
+if (own !== "within") {
+  says("no such window", () => top.nothing);
+  says("no such place", () => top[99]);
+  says("keys", () => Reflect.ownKeys(top).slice(-19).map(String));
+}
+says("a wrong target", () => parent.postMessage(1, "nothing"));
+const heard = [];
+addEventListener("message", (e) => heard.push([JSON.stringify(e.data), e.origin.replaceAll(port, "P"), e.source === parent, e.source === top, e.ports.length].join()));
+parent.postMessage({ who: own, when: new Date(5), bytes: new Uint8Array([1, 2]), map: new Map([[1, { own }]]), blob: new Blob(["xy"]) }, "*");
+for (const n of [1, 2, 3]) top.postMessage({ who: own + " to top", n }, top_);
+top.postMessage({ who: own + " to nobody" }, "http://wrong.test");
+top.postMessage({ who: own + " to its own" });
 addEventListener("load", () => setTimeout(() => { says("loaded", () => [document.readyState, innerWidth, innerHeight, matchMedia("(max-width: 320px)").matches, document.documentElement.clientWidth]);
-  new Image().src = top_ + "/said?" + encodeURIComponent(JSON.stringify([own, said])); }, 250));`;
+  said.push(["hears", ...heard.sort()]);
+  new Image().src = top_ + "/said?" + encodeURIComponent(JSON.stringify([own, said])); }, 1000));`;
 const tells = (name) => `<script data-name="${name}" src="http://127.0.0.1:PORT/tells.js"></script>`;
 
 const FRAMES = `<iframe name=plain src="http://127.0.0.1:PORT/frame?plain"></iframe>
@@ -54,15 +69,25 @@ const PAGE = `<!doctype html><title>frames</title><body style="width: 700px">
 <style>iframe { width: 310px; height: 120px; border: 3px solid } .hidden { display: none } .wide { width: 50%; height: 90px }</style>
 <div></div>
 <script>
-const first = new Image(), heard = [];
+const first = new Image(), heard = [], told = [];
+const inner = (f) => { try { return f.contentWindow[0]; } catch { return undefined; } };
+const place = (of) => of === null ? null : [...document.querySelectorAll("iframe")].findIndex((f) => f.contentWindow === of || inner(f) === of);
+addEventListener("message", (e) => {
+  const { who, n, when, bytes, map, blob } = e.data;
+  told.push([who, n, place(e.source), e.origin.replaceAll("PORT", "P"), e.isTrusted, when?.getTime(), bytes?.join(), map && [...map].join(), blob?.size].join());
+  if (n) return;
+  e.source.postMessage({ back: who }, e.origin === "null" ? "*" : e.origin);
+  e.source.postMessage("for nobody", "http://wrong.test");
+});
 first.onerror = () => {
   document.querySelector("div").innerHTML = FRAMES;
   const all = [...document.querySelectorAll("iframe")];
   all.forEach((f, i) => f.addEventListener("load", () => heard.push(i)));
+  setTimeout(() => all[4].contentWindow[0].postMessage("from above", "*"), 2700);
   setTimeout(() => {
-  const seen = all.map((f) => { try { return [f.contentDocument === null, f.contentWindow.closed].join(); } catch (e) { return e.name; } });
-  fetch("/said?" + encodeURIComponent(JSON.stringify(["the page", [["heard load", heard.sort((a, b) => a - b)], ["sees", seen], ["ancestors", location.ancestorOrigins.length]]])));
-  }, 3000);
+  const seen = all.map((f) => { try { return [f.contentDocument === null, f.contentWindow.closed, f.contentWindow.length].join(); } catch (e) { return e.name; } });
+  fetch("/said?" + encodeURIComponent(JSON.stringify(["the page", [["heard load", heard.sort((a, b) => a - b)], ["hears", ...told.filter((of) => !of.includes("to top")).sort()], ["hears in order", ...told.filter((of) => of.includes("to top")).sort((a, b) => a.split(",")[0] < b.split(",")[0] ? -1 : a.split(",")[0] > b.split(",")[0] ? 1 : 0)], ["sees", seen], ["ancestors", location.ancestorOrigins.length]]])));
+  }, 3500);
 };
 first.src = "http://127.0.0.1:PORT/image?first";
 </script>`;

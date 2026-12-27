@@ -804,6 +804,15 @@ fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
 /// The request of a navigation goes to who runs the page, or to the frame that it is for.
 pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
     let aim = Aim::of(s.interpreter.store, s.mem, r);
+    let to = s.mem.get(r).address;
+    let frame = match aim.download {
+        None => frames::chosen(s.interpreter, s.mem, &aim.window),
+        Some(_) => None,
+    };
+    if frame.is_some_and(|frame| !frames::may_go(s.interpreter, s.mem, frame, to)) {
+        // Chrome 159 says so on the console, and to no script.
+        return;
+    }
     let Some(frame) = elsewhere(s, &aim) else {
         let own = Aim {
             window: String::new(),

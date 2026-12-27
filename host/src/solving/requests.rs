@@ -14,6 +14,7 @@ use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 
 use url::Url;
@@ -182,6 +183,10 @@ pub fn request(
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
             Cache::Default if is_conditional => CacheMode::NoCache,
+            // As for a page: see `visit::request`.
+            Cache::Default if asked.mode == Mode::Navigate && asked.method == "POST" => {
+                CacheMode::NoCache
+            }
             Cache::Default => CacheMode::Default,
             Cache::NoStore => CacheMode::NoStore,
             Cache::Reload => CacheMode::Reload,
@@ -243,10 +248,7 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
     let Some(frame) = &asked.frame else {
         return false;
     };
-    let is_alone = frame.sandbox.as_ref().is_some_and(|words| {
-        let mut words = words.split_ascii_whitespace();
-        !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
-    });
+    let is_alone = Flags::of(frame.sandbox.as_deref()).is_alone();
     let is_near = |url: Url| origin_of_url(&url) == page.origin;
     is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
 }
@@ -744,11 +746,12 @@ pub mod tests {
                 destination: Destination::Frame,
                 mode: Mode::Navigate,
                 frame: Some(FrameOf {
+                    window: apiclient_messages::windows::Navigable(1),
                     name: Str::new("").expect("it is short"),
                     sandbox,
                     allow: Str::new("").expect("it is short"),
-                    policy: Str::new("").expect("it is short"),
                     replaces: true,
+                    goes: 0,
                 }),
                 ..asked()
             };

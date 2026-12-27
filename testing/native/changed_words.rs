@@ -18,6 +18,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Size, Target};
+use apiclient_messages::windows::{self, Navigable, Post};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::Channel;
@@ -283,8 +284,24 @@ fn did(chance: &mut Chance) -> Did {
                 window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
                 policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
                 is_download: chance.below(4) == 0,
+                other: chance
+                    .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])
+                    .map(Navigable),
             },
         },
+    }
+}
+
+fn long(document: Document, did: Did) -> ToHost {
+    long_at(document, 0, did)
+}
+
+fn long_at(document: Document, at: u32, did: Did) -> ToHost {
+    let bytes = Long::Did { at, did }.bytes().expect("it is short");
+    ToHost::Part {
+        document,
+        bytes: Bytes::new(bytes).expect("it is short"),
+        last: true,
     }
 }
 
@@ -325,7 +342,36 @@ fn made(last: u32, how: u64) -> ToHost {
         Waits::Time { at: u32::MAX },
         Waits::Memory,
     ];
-    match chance.below(15) {
+    match chance.below(17) {
+        15 => {
+            let window = Navigable(chance.one(&[0, 1, 2, 9, Navigable::OTHERS, u32::MAX]));
+            let around = Navigable(chance.one(&[0, 1, 2, Navigable::OTHERS]));
+            let name = Str::new("a").expect("short");
+            let place = chance.one(&[0, 1, u32::MAX]);
+            let change = match chance.below(3) {
+                0 => windows::Change::Enters {
+                    window,
+                    around,
+                    place,
+                    name,
+                },
+                1 => windows::Change::Named { window, name },
+                _ => windows::Change::Leaves { window },
+            };
+            long(document, Did::Windows { change })
+        }
+        16 => {
+            let window = |chance: &mut Chance| {
+                Navigable(chance.one(&[0, 1, 2, Navigable::OTHERS, Navigable::OTHERS + 1]))
+            };
+            let post = Post {
+                from: window(&mut chance),
+                to: window(&mut chance),
+                target: Str::new(chance.one(&["*", "null", "", "http://far.test"])).expect("short"),
+                value: Bytes::new(*b"abc").expect("short"),
+            };
+            long(document, Did::Posts { post })
+        }
         14 => ToHost::FrameSized {
             document,
             request,
@@ -337,12 +383,7 @@ fn made(last: u32, how: u64) -> ToHost {
         10.. => {
             let at = chance.one(&[0, 0, 100, u32::MAX]);
             let did = did(&mut chance);
-            let bytes = Long::Did { at, did }.bytes().expect("it is short");
-            ToHost::Part {
-                document,
-                bytes: Bytes::new(bytes).expect("it is short"),
-                last: true,
-            }
+            long_at(document, at, did)
         }
         0..=2 => ToHost::Cancel { request },
         3 => ToHost::FrameGone { document, request },
@@ -460,6 +501,10 @@ for (const type of ["classic", "module"]) does("worker", () => new Promise((done
   const of = new Worker("/worker.js", { type }); of.onmessage = () => { of.terminate(); done(); }; of.onerror = done;
 }));
 does("frame", async () => { const of = document.createElement("iframe"); of.src = "http://far.test:PORT/slow"; document.body.append(of); of.remove(); });
+does("frames speak", async () => { addEventListener("message", (e) => { if (e.source && e.data === 1) e.source.postMessage(2, "*"); });
+  const of = document.createElement("iframe"); of.sandbox = "allow-scripts"; of.name = "speaks";
+  of.srcdoc = "<iframe></iframe><script>name = 'a'; parent.postMessage(1, '*'); onmessage = (e) => parent.postMessage(new Uint8Array(3), e.origin); document.querySelector('iframe').remove()</scr" + "ipt>";
+  document.body.append(of); });
 does("frame moves", async () => { const of = document.querySelector("iframe"); of.src = "http://far.test:PORT/frame"; of.src = "/frame"; });
 Promise.all(all).then(() => { NEXT });
 </script>"#;

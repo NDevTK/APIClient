@@ -4,6 +4,7 @@ use crate::images::Files;
 use crate::sockets::Socket;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::Size;
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
@@ -457,14 +458,15 @@ fn asking(
     } = &*ask.sent;
     let frame = match frame {
         Some(of) => Some(FrameOf {
+            window: Navigable(of.window),
             name: Str::new(&of.name[..])?,
             sandbox: match &of.sandbox {
                 Some(words) => Some(Str::new(&words[..])?),
                 None => None,
             },
             allow: Str::new(&of.allow[..])?,
-            policy: Str::new(&of.policy[..])?,
             replaces: of.replaces,
+            goes: of.goes,
         }),
         None => None,
     };
