@@ -239,8 +239,10 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **Cookies and storage are read without waiting.** A document has its cookie text and its areas at `Commit` and by `Changed`. A write
   takes effect in the renderer at once and is sent; the zone's jar has the last word, and a write it refuses or changes comes back as
   `Changed`.
-- **The renderer rasters.** A thread reads a finished display list and draws it into tiles of shared memory. `Drawn` names the tiles, by
-  layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
+- **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
+  tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
+  page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
+  tiles, by layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
   transform, clip and opacity. The host composes them, with
   a filter of what is below a layer where the frame names one (filter-effects-2 §2.1) and within a limit that it counts itself, and nothing more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
@@ -461,6 +463,13 @@ inside the trusted zone.
   the same, as after a scroll.
 - Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is
   charged.
+
+**Residual: a process that composes.** Not covered: the window's own thread lays a page's layers on each other and filters what is below
+them, so it does what a page asks of it, within `TILES` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
+process that has the tiles and the frames of the renderers and takes over from the host where each layer is as the person scrolls, the
+filters and the laying, and hands the window one finished picture, beside which the host draws its own controls. Absence shows as: a
+toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew for each
+picture of the page.
 
 **Fonts** are read by one crate of ours, `fonts/` beside it, which runs in a sandbox only: names and coverage for the choice of a
 face, metrics, outlines (`glyf`, `CFF`, `CFF2`) with their variations, colour glyphs, and shaping with `GSUB`, `GPOS` and `kern`.

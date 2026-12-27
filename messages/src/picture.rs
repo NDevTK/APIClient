@@ -130,6 +130,16 @@ record! {
 }
 
 record! {
+    /// What of a page is to be drawn, in whole tiles.
+    pub struct Wanted {
+        /// What the window shows, which is drawn first.
+        pub seen: Area,
+        /// That with what lies around it.
+        pub all: Area,
+    }
+}
+
+record! {
     /// A part of the page, in its pixels.
     pub struct Area {
         pub left: u32,

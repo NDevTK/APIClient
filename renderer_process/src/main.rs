@@ -1,8 +1,9 @@
 //! The renderer process (docs/renderer-design.md §12): it seals itself, and then solves the documents that the zone sends. One
-//! thread reads the channel; this one runs the documents and says what comes of them. It ends where the channel does.
+//! thread reads the channel; this one runs the documents and says what comes of them, and where one is seen others draw it. It ends where the channel does.
 
 mod document;
 mod faces;
+mod hands;
 mod images;
 mod layers;
 mod raster;
@@ -15,6 +16,7 @@ mod visit;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
+use hands::Hands;
 use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
@@ -22,6 +24,7 @@ use renderer_solver::{Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+use std::num::NonZero;
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -308,7 +311,13 @@ fn main() {
         let (tell, drawn) = channel();
         draw = Some(tell);
         let files = files.clone();
-        threads.push(Box::new(move || raster::run(&drawn, &memory, files, &say)));
+        let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let (hands, others) = Hands::new(hands::count(processors) - 1);
+        let draws = move || raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
+        threads.push(Box::new(draws));
+        for other in others {
+            threads.push(Box::new(other));
+        }
     }
     let listens = draw.clone();
     threads.push(Box::new(move || listen(&to, listens.as_ref())));
