@@ -31,7 +31,7 @@ pub const NO_FIELD: i32 = -2;
 
 record! {
     /// What the person does with the fields of a control for dates or times.
-    pub struct Edit = 161 {
+    pub struct Edit = 165 {
         /// 1 where `fields` are what stands in it. The value says that otherwise.
         pub is_own: u16,
         /// The part that has the focus, 0 for the first field.
