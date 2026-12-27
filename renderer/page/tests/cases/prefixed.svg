@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml" width="50" height="40">
+  <s:style>rect { fill: rgb(4, 5, 6) }</s:style>
+  <s:rect width="10" height="50%"/>
+  <h:script>parent.print('of HTML', document.currentScript.nodeName);</h:script>
+  <s:script><![CDATA[
+    const rect = document.querySelector('rect');
+    parent.print('of SVG', document.currentScript.nodeName, String(rect), getComputedStyle(rect).fill, rect.height.baseVal.value, String(document.rootElement));
+  ]]></s:script>
+</s:svg>

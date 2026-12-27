@@ -208,7 +208,7 @@ pub fn names(store: &Store, mem: &Mem, r: Ref<Object>) -> Vec<Name> {
             continue;
         }
         let of = node::attributes(mem, at);
-        let has_name = mem.get(at).name().is_in_html(store) && (!is_all || is_all_named(mem, at));
+        let has_name = mem.get(at).name().is_html() && (!is_all || is_all_named(mem, at));
         for (attribute, counts) in [(store.name("id"), true), (Name::NAME, has_name)] {
             let value = Attributes::find(mem, of, QName::plain(attribute)).filter(|_| counts);
             let name = value.map(|value| store.intern(text::whole(store, mem, value)));
@@ -407,8 +407,11 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
         }
         Filter::Qualified => {
             // The second is the first in lower case, for HTML's elements of an HTML document.
-            let lowers = name.is_in_html(store) && node::is_html_document(mem, node.owner());
-            is(of.names[usize::from(lowers)], name.qualified(store))
+            let lowers = name.is_html() && node::is_html_document(mem, node.owner());
+            is(
+                of.names[usize::from(lowers)],
+                node::written(store, mem, r).qualified(store),
+            )
         }
         Filter::Named => {
             is(of.names[1], name.local_name(store))
@@ -587,7 +590,7 @@ fn named(store: &Store, mem: &mut Mem, r: Ref<Object>, name: Name) -> Ref<Node> 
                 operate::strictly_equal(store, mem, value, Value::name(name.0))
             })
         };
-        if is(store.name("id")) || mem.get(at).name().is_in_html(store) && is(Name::NAME) {
+        if is(store.name("id")) || mem.get(at).name().is_html() && is(Name::NAME) {
             return at;
         }
         index += 1;
