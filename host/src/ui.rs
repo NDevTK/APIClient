@@ -12,6 +12,7 @@ use apiclient_sandbox::pump::Waker;
 use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Part, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
+use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
@@ -19,6 +20,7 @@ use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, panel_width};
 use crate::solving::PageId;
+use crate::solving::Root;
 
 /// What the person did in the window.
 pub enum PersonAct {
@@ -46,6 +48,8 @@ pub struct Link {
     pub show_page: Box<dyn Fn(Option<Picture>) + Send>,
     pub show_panel: Box<dyn Fn(Option<Picture>) + Send>,
     pub show_title: Box<dyn Fn(Option<Picture>) + Send>,
+    /// This document, which a frame of the page showed, is there no more.
+    pub lets_go: Box<dyn Fn(Root) + Send>,
     /// Says why nothing else is shown yet.
     pub say: Box<dyn Fn(&'static str) + Send>,
     /// Has the pointer look so over the page or the panel.
@@ -65,6 +69,7 @@ enum Told {
     Page(Option<Picture>),
     Panel(Option<Picture>),
     Title(Option<Picture>),
+    Gone(Root),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
     Cursor(Area, Cursor),
@@ -79,7 +84,7 @@ pub struct Ui {
     zone: Option<Waker>,
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
-    page: PageView,
+    page: TabView,
     panel: PageView,
     title: PageView,
     /// Where the three are.
@@ -128,7 +133,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         wakers,
         zone: None,
         shown: None,
-        page: PageView::default(),
+        page: TabView::default(),
         panel: PageView::default(),
         title: PageView::default(),
         places: [Place::default(); 3],
@@ -157,12 +162,13 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
-    let raises = window.clone();
+    let (goes, raises) = (teller(), window.clone());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
         show_panel: Box::new(move |picture| panels(Told::Panel(picture))),
         show_title: Box::new(move |picture| titles(Told::Title(picture))),
+        lets_go: Box::new(move |root| goes(Told::Gone(root))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
@@ -276,15 +282,17 @@ impl Ui {
 
     /// Tells the zone what of them is seen, where that is another part or another picture.
     fn sees(&mut self) {
-        let seen = [self.page.sees(), self.panel.sees(), self.title.sees()];
-        for sees in seen.into_iter().flatten() {
+        let mut seen = self.page.sees();
+        seen.extend(self.panel.sees());
+        seen.extend(self.title.sees());
+        for sees in seen {
             self.act(PersonAct::Sees(sees));
         }
     }
 
     /// The document at this place of the window.
     fn over(&self, at: (f64, f64)) -> Area {
-        if self.shows_page() && self.page.holds(at) {
+        if self.shows_page() && self.page.page.holds(at) {
             return Area::Page;
         }
         let is_shown = self.is_panel_open() && !self.panel.is_empty();
@@ -296,7 +304,7 @@ impl Ui {
 
     fn view(&mut self, of: Area) -> Option<&mut PageView> {
         match of {
-            Area::Page => Some(&mut self.page),
+            Area::Page => Some(&mut self.page.page),
             Area::Panel => Some(&mut self.panel),
             Area::Browser => None,
         }
@@ -305,7 +313,7 @@ impl Ui {
     /// Whether the page's area shows the page and no words.
     fn shows_page(&self) -> bool {
         let shown = self.shown.as_ref();
-        shown.is_some_and(|(shown, _)| shown.page == Page::Runs) && !self.page.is_empty()
+        shown.is_some_and(|(shown, _)| shown.page == Page::Runs) && !self.page.page.is_empty()
     }
 }
 
@@ -358,11 +366,15 @@ impl Ui {
                 let over = self.over(self.pointer);
                 let (at, scale) = (self.pointer, self.scale);
                 let pixels = (delta.0 * scale, delta.1 * scale);
-                let moved = self.view(over).map(|view| view.turn(at, pixels));
+                let moved = match over {
+                    Area::Page => self.page.turn(at, pixels),
+                    Area::Panel => self.panel.turn(at, pixels),
+                    Area::Browser => false,
+                };
                 let act = self.hand.wheel(at, delta, modifiers, scale);
                 self.tell(over, &act);
                 self.sees();
-                return moved == Some(true);
+                return moved;
             }
             Input::Key(key) => self.act(PersonAct::Key(key)),
             _ => {}
@@ -431,7 +443,10 @@ impl Shell for Ui {
     fn woken(&mut self) -> bool {
         let mut repaint = false;
         while let Ok(told) = self.told.try_recv() {
-            let is_picture = matches!(told, Told::Page(_) | Told::Panel(_) | Told::Title(_));
+            let is_picture = matches!(
+                told,
+                Told::Page(_) | Told::Panel(_) | Told::Title(_) | Told::Gone(_)
+            );
             self.is_other |= !is_picture && !matches!(told, Told::Cursor(..));
             repaint |= !matches!(told, Told::Cursor(..));
             match told {
@@ -441,9 +456,9 @@ impl Shell for Ui {
                     self.place_pages();
                 }
                 Told::Page(picture) => {
-                    let was = self.page.page();
+                    let was = self.page.page.page();
                     self.page.show(picture);
-                    if self.page.page() != was {
+                    if self.page.page.page() != was {
                         self.is_other = true;
                         // Another page says its own once the pointer moves over it.
                         self.cursors[0] = PLAIN;
@@ -460,6 +475,7 @@ impl Shell for Ui {
                     self.title.show(picture);
                     self.sees();
                 }
+                Told::Gone(root) => self.page.gone(root),
                 Told::Says(text) => self.said = text,
                 Told::Cursor(over, cursor) => {
                     self.cursors[usize::from(over == Area::Panel)] = cursor;

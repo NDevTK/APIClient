@@ -320,6 +320,7 @@ pub fn begins(
             player::inserted(interpreter, mem, mem.get(r).parent(), r);
         }
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
+        name if name == QName::html(Name::BODY) => frames::has_body(interpreter, mem, r),
         _ if sheets::is_style(mem, r) => imports::update(interpreter, mem, r, true),
         // One that a script took away meanwhile loads where it goes in again.
         _ if links::may_load(mem, r) && tree::is_connected(mem, r) => {

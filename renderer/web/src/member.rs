@@ -1045,7 +1045,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
-    let points = machine(&mut tables, "points", 4, crate::pointer::points);
+    let points = machine(&mut tables, "points", 6, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);

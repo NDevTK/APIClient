@@ -95,6 +95,7 @@ fn a_worker_that_never_ends_stops_nothing_of_the_visit() {
         };
         let (at_button, buttons) = ([50.0; 2], u32::from(at == 200.0));
         let pointer = Pointer {
+            number: 0,
             act,
             at: at_button,
             screen: at_button,
@@ -102,7 +103,7 @@ fn a_worker_that_never_ends_stops_nothing_of_the_visit() {
             buttons,
             keys: Keys::default(),
         };
-        page.does(at, Input::Pointer(pointer));
+        page.does(at, Input::Pointer(0, pointer));
     }
     let names: Vec<_> = asked.iter().map(|(name, _)| &name[..]).collect();
     assert_eq!(names, ["w.js", "click", "timer"]);

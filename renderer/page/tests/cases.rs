@@ -211,6 +211,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
         name => panic!("no button is {name:?}"),
     };
     let mut pointer = Pointer {
+        number: 0,
         act: Act::Move,
         at: [0.0; 2],
         screen: [0.0; 2],
@@ -239,6 +240,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
                 let at = [number(words[1]), number(words[2])];
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
                 (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                pointer.screen = at;
                 Act::Move
             }
             "press" => {
@@ -255,7 +257,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
         };
-        Changed::Pointer(pointer)
+        Changed::Pointer(0, pointer)
     };
     named.map_or(Vec::new(), |(all, _)| {
         all.split(';').map(&mut act).collect()
@@ -1631,6 +1633,7 @@ fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
     check("frame-replaced");
+    check("frame-margins");
     check("storage-frames");
 }
 
