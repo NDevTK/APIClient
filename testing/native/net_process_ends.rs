@@ -5,7 +5,8 @@
 //! handed a socket the zone connected to the send's peer, writes to it, and exits when its channel closes (the
 //! control); a stand-in asking a connection for a send that is not out is no longer trusted (armed); one that serves a send over
 //! another connection while its own is being made, and ends the job of that, is handed none for it, and goes on with the next. A body of
-//! hundreds of UploadChunk messages crosses to a stand-in that joins them and echoes it, whole. The stand-ins
+//! hundreds of UploadChunk messages crosses to a stand-in that joins them and echoes it, whole. One that ends has another in its place
+//! at the next send. The stand-ins
 //! are this binary, started in the network role.
 //!
 //!   cargo test -p apiclient-net --test net_process_ends
@@ -156,6 +157,28 @@ fn stand_in(mode: &str) -> ! {
                         say(FromProcess::Error { id, error }.encode());
                     }
                     m => panic!("the stand-in served meanwhile takes no {m:?}"),
+                }
+            }
+            std::process::exit(0);
+        }
+        "ends-at-delete" => {
+            let mut frames = MessageReader::new(&chan);
+            let mut count = 0;
+            while let Some(p) = frames.read_message().expect("the zone's channel reads") {
+                match ToProcess::decode(&p.expect("well formed")).expect("a message decodes") {
+                    ToProcess::Configure { .. } => count = 1,
+                    ToProcess::Send { request, .. } if request.method == "DELETE" => {
+                        std::process::exit(7);
+                    }
+                    ToProcess::Send { id, request, .. } if request.method == "GET" => {
+                        assert_eq!(count, 1, "each is told its settings first");
+                        let error = SendError::Network("alive".to_owned());
+                        (&chan)
+                            .write_all(&FromProcess::Error { id, error }.encode())
+                            .expect("the zone's channel writes");
+                    }
+                    ToProcess::Send { .. } => {}
+                    m => panic!("the stand-in that ends takes no {m:?}"),
                 }
             }
             std::process::exit(0);
@@ -430,6 +453,36 @@ fn main() {
         );
     }
     assert_eq!(echo.finish(), Exit::Code(0));
+
+    // A process that ends fails what was out, and the next send is another process's.
+    let mut ends = spawn(&pump, "ends-at-delete");
+    let send = |net: &mut NetProcess, method: &str| {
+        let request = Request {
+            method: method.into(),
+            ..request.clone()
+        };
+        let credentials = apiclient_net::CredentialState::Credentialed;
+        let id = net.issue("p", PrivacyMode::Disabled, &request, credentials);
+        id.expect("there is a process each time")
+    };
+    for _ in 0..2 {
+        let first = ends.peer_id();
+        let out = [send(&mut ends, "PUT"), send(&mut ends, "DELETE")];
+        let failed = ends.next_answers();
+        assert_eq!([failed[0].0, failed[1].0], out);
+        for (_, answer) in failed {
+            match answer {
+                Err(SendError::Network(why)) => assert!(why.contains("Code(7)"), "{why}"),
+                answer => panic!("a process that ended answered {answer:?}"),
+            }
+        }
+        assert_eq!(ends.peer_id(), None);
+        let next = send(&mut ends, "GET");
+        assert_ne!(ends.peer_id(), first);
+        let alive = Err(SendError::Network("alive".into()));
+        assert_eq!(ends.next_answers(), [(next, alive)]);
+    }
+    assert_eq!(ends.finish(), Exit::Code(0));
 
     // A process that never answers holds no other network process.
     let silent = spawn(&pump, "silent");
