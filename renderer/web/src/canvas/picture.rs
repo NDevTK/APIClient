@@ -24,7 +24,7 @@ use raster::mode::Mode;
 use raster::path::{Path, Point, Rect, Rule};
 use raster::tiled::Tiled;
 use renderer_base::Work;
-use renderer_canvas::text::Set as Drawn;
+use renderer_canvas::text::{Glyph, Set as Drawn};
 use renderer_canvas::{Cast, Drawing, Ink, Look};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::bytes::Bytes;
@@ -595,6 +595,26 @@ impl Maker {
         let shapes: Vec<Shape> = shapes.collect();
         let is_mask = set.is_masked;
         self.drawing.shapes(self.size, &look, shapes, ink, is_mask);
+        let Some(images) = image::reads(interpreter) else {
+            return Ok(());
+        };
+        for glyph in &glyphs {
+            let drawn = set.glyph(&glyph.face, glyph.glyph, glyph.at);
+            let Some(Glyph::Picture(picture, onto)) = drawn else {
+                continue;
+            };
+            let named = images.glyph(&picture);
+            let pixels = named.and_then(|(name, size)| Some((images.pixels(name)?, size)));
+            let Some((pixels, size)) = pixels else {
+                continue;
+            };
+            let [left, top, right, bottom] = picture.sides(size);
+            let to = Rect::new(left, top, right, bottom);
+            let from = Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32);
+            look.matrix = onto;
+            self.drawing
+                .image(self.size, &look, Arc::new(pixels), [from, to], true);
+        }
         Ok(())
     }
 

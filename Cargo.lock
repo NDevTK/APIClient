@@ -92,7 +92,6 @@ name = "apiclient-images"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
- "unicode",
 ]
 
 [[package]]
@@ -154,6 +153,7 @@ dependencies = [
  "apiclient-messages",
  "apiclient-renderer",
  "apiclient-sandbox",
+ "fonts",
  "media",
  "raster",
  "renderer-base",
@@ -484,6 +484,7 @@ name = "fonts"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
+ "unicode",
 ]
 
 [[package]]
@@ -1337,6 +1338,7 @@ name = "renderer-layout"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "math",
  "renderer-base",
  "renderer-content",
  "renderer-css",

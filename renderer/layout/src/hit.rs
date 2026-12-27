@@ -3,12 +3,14 @@
 //! One walk over a page's boxes lists where each stands. The list serves for every point until a box around others is scrolled, and the
 //! window's own scroll moves only what is fixed in it.
 //!
-//! Residual. Not covered: the round corner of a box, `clip-path`, and the areas of an image's map. The next diff builds: the shape of a box
-//! in this crate, which the painter has of its own. Absence shows as: an element found at the point beside its round corner.
+//! Residual. Not covered: the round corners by which a box cuts what is in it, a `clip-path` that names an element of SVG, and the areas of an
+//! image's map. The next diff builds: the shape of the first by shape.rs, as that of a box is. Absence shows as: what is in a round box found
+//! at the point beside its corner.
 
 use crate::fragment::{Line, Point, Shows};
 use crate::order::{Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
+use crate::shape::{self, Cut, Edges, Shape};
 use crate::style::{LEFT, Position, TOP};
 use crate::tree::ShownId;
 use renderer_base::Work;
@@ -30,6 +32,8 @@ struct Area {
 /// What a point may lie in.
 struct Place {
     area: Area,
+    /// What of the area it is, where its corners are round, by its number in `Places::rounds`.
+    round: Option<u32>,
     clip: Option<u32>,
     element: Ref<Node>,
     shown: ShownId,
@@ -57,9 +61,12 @@ struct Space {
 pub struct Places {
     all: Vec<Place>,
     units: Vec<Unit>,
+    rounds: Vec<Shape>,
     spaces: Vec<Space>,
     /// The area that each leaves of what is in it, and the one around it.
     clips: Vec<(Area, Option<u32>)>,
+    /// The same of each `clip-path`, whose number has the bit `SHAPE`, with the space that it is in.
+    shapes: Vec<(Cut, Option<u32>, Option<u32>)>,
     /// How far the window was scrolled, and what in it scrolls.
     window: Point,
     scrolled: Vec<(Ref<Node>, Point)>,
@@ -69,6 +76,9 @@ pub struct Places {
     /// What the walk cost, which each path pays that asks for it.
     work: u64,
 }
+
+/// See `Places::shapes`.
+const SHAPE: u32 = 1 << 31;
 
 /// What a point lies in.
 pub struct At<'a> {
@@ -89,10 +99,11 @@ impl Area {
         }
     }
 
-    /// Where the point is in its space, if it is in it.
+    /// Where the point is in its space, if it is in it. As in Chrome 159 a point is a square of a pixel with its corner there.
     fn holds(&self, points: &[Option<[f64; 2]>]) -> Option<[f64; 2]> {
         let point = points[self.space.map_or(0, |of| of as usize + 1)]?;
-        let is_in = |axis: usize| (self.from[axis]..self.to[axis]).contains(&point[axis]);
+        let is_in =
+            |axis: usize| point[axis] + 1.0 > self.from[axis] && point[axis] < self.to[axis];
         (is_in(0) && is_in(1)).then_some(point)
     }
 }
@@ -183,15 +194,37 @@ impl Places {
         }
         self.all.iter().rev().filter_map(move |place| {
             let point = place.area.holds(&points)?;
+            if let Some(round) = place.round
+                && !self.rounds[round as usize].is_met(point.map(|side| side as f32))
+            {
+                return None;
+            }
             // What an element says takes a look at all that is around it, and few boxes are at the point.
             let style = laid.boxes.shown(place.shown).style.as_deref()?;
             if !takes(place.element, style) {
                 return None;
             }
-            let clip = |of: &u32| self.clips[*of as usize].1;
+            let shape = |of: u32| self.shapes.get((of ^ SHAPE) as usize);
+            let clip = |of: &u32| match shape(*of) {
+                Some((_, _, around)) => *around,
+                None => self.clips[*of as usize].1,
+            };
             let mut around = std::iter::successors(place.clip, clip);
             around
-                .all(|of| self.clips[of as usize].0.holds(&points).is_some())
+                .all(|of| match shape(of) {
+                    Some((shape, space, _)) => {
+                        let point = points[space.map_or(0, |of| of as usize + 1)];
+                        point.is_some_and(|point| {
+                            let point = point.map(|side| side as f32);
+                            match shape {
+                                Cut::Shape(of) => of.holds(point),
+                                Cut::Box(of) => of.is_met(point),
+                                Cut::Named(_) => true,
+                            }
+                        })
+                    }
+                    None => self.clips[of as usize].0.holds(&points).is_some(),
+                })
                 .then(|| At {
                     element: place.element,
                     is_text: place.of == Of::Text,
@@ -205,15 +238,33 @@ impl Places {
 }
 
 impl Eye for Places {
-    fn enter(&mut self, _: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+        let style = unit.own_shown(laid).style.as_deref();
+        let edges = || Edges::of(laid, unit);
+        let cut = style.filter(|_| unit.part.is_none());
+        let cut = cut.and_then(|style| shape::cut(style, edges));
+        let clip = match cut {
+            Some(of @ (Cut::Shape(_) | Cut::Box(_))) => {
+                self.shapes.push((of, unit.space.transform, unit.clip));
+                Some(SHAPE | (self.shapes.len() as u32 - 1))
+            }
+            _ => unit.clip,
+        };
         // One that is not seen for its opacity is there for a pointer.
-        Some(unit)
+        Some(Unit { clip, ..unit })
     }
 
     fn block(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) {
         self.sticks |= unit.style(laid).position == Position::Sticky;
+        let style = unit.shown(laid).style.as_deref();
+        let is_round = |style: &&Style| shape::is_round(style);
+        let round = style.filter(is_round).map(|_| {
+            self.rounds.push(Edges::of(laid, unit).rounded());
+            self.rounds.len() as u32 - 1
+        });
         self.all.push(Place {
             area: Area::of(unit, Point::default(), unit.fragment(laid).size),
+            round,
             clip: unit.clip,
             element: unit.shown(laid).of,
             shown: unit.shown,
@@ -227,6 +278,7 @@ impl Eye for Places {
         let [start, end] = line.span;
         self.all.push(Place {
             area: Area::of(unit, [start, line.top], [end - start, line.height]),
+            round: None,
             clip: unit.clip,
             element: own.of,
             // An anonymous box is of the element around it.
@@ -249,6 +301,7 @@ impl Eye for Places {
         let of_text = laid.mem.get(r).is_a(Kind::Text);
         self.all.push(Place {
             area: Area::of(unit, piece.at, piece.size),
+            round: None,
             clip: unit.clip,
             element: if of_text { laid.mem.get(r).parent() } else { r },
             shown,

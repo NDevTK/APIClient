@@ -470,6 +470,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
@@ -702,10 +703,10 @@ impl Session {
         for said in heard.said {
             self.keep(document.clone(), said);
         }
-        if let Some(slices) = heard.done {
+        if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "slices": slices)
+                json_object!("url": &document.url, "units": units)
             );
         }
     }
@@ -1126,8 +1127,13 @@ impl Session {
         let is_title_apart = !lettering::draws(title) && {
             let letters = toolbar::letters(view.display.map_or(1.0, |of| of.scale_factor));
             let own = (&self.pump, &mut self.solving);
-            view.title_page.show(own, title, letters, view.areas[2])
+            let of = (self.solved, title);
+            view.title_page.show(own, of, letters, view.areas[2])
         };
+        let is_idle = !is_title_apart && !loading;
+        if is_idle && view.title_page.is_idle(&mut self.solving, self.solved) {
+            (view.link.show_title)(None);
+        }
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
             title: view.title.clone(),

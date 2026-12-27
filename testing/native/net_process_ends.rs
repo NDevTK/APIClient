@@ -276,9 +276,12 @@ fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
         c.set_nonblocking(false).expect("a blocking connection");
         c.set_read_timeout(Some(Duration::from_secs(5)))
             .expect("a read timeout");
-        c.take(4)
-            .read_to_end(&mut read)
-            .expect("the stand-in's bytes");
+        // One that the zone made for nobody may still stand, and says nothing.
+        match c.take(4).read_to_end(&mut read) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            r => drop(r.expect("the stand-in's bytes")),
+        }
     }
     (done.into_iter().next().expect("one answer").1, read)
 }

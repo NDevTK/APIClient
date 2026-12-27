@@ -618,6 +618,7 @@ mod tests {
             at: 0,
             inputs: 0,
             memory: 0,
+            done: 0,
         }
     }
 
@@ -722,6 +723,7 @@ mod tests {
                     at: 0,
                     inputs: 1,
                     memory: 0,
+                    done: 0,
                 }],
                 Broken::Order(Document(1)),
             ),

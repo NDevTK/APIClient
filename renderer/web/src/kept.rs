@@ -450,12 +450,7 @@ fn begun(
         }
         Mark::Wrapped => {
             let v = from.value(mem)?;
-            let above = interpreter.prototype_of_primitive(mem, v)?;
-            let class = match text::is_text(v) {
-                true => Class::Text,
-                false => Class::Primitive,
-            };
-            return Some(interpreter.object_of(mem, class, above, &[v]));
+            return interpreter.wrap(mem, v);
         }
         Mark::Pattern => {
             let source = from.text(interpreter, mem)?;

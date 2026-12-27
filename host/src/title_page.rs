@@ -5,7 +5,7 @@ use apiclient_sandbox::pump::Pump;
 use unicode::bidi::strong;
 
 use crate::own_page::{OwnPage, Plain, Written};
-use crate::solving::Solving;
+use crate::solving::{PageId, Solving};
 
 const DOCUMENT: &str = include_str!("title_page/title.html");
 
@@ -14,6 +14,8 @@ pub struct TitlePage {
     /// The line as it was given last, and one that waits until that was drawn.
     given: String,
     late: Option<String>,
+    /// The page that had such a title last.
+    of: Option<PageId>,
 }
 
 impl Default for TitlePage {
@@ -26,6 +28,7 @@ impl Default for TitlePage {
             }),
             given: String::new(),
             late: None,
+            of: None,
         }
     }
 }
@@ -37,17 +40,29 @@ impl TitlePage {
         self.given.clear();
     }
 
-    /// Has it show a title in letters of this size, in an area of so many pixels. Whether it can.
+    /// A title of this page needs none of it. Its process stays for the next one of the page that it was started for, and else it ends.
+    /// Whether it did.
+    pub fn is_idle(&mut self, solving: &mut Solving, page: Option<PageId>) -> bool {
+        if page == self.of {
+            return false;
+        }
+        (self.of, self.late) = (None, None);
+        self.given.clear();
+        self.own.leaves(solving)
+    }
+
+    /// Has it show a title of this page in letters of this size, in an area of so many pixels. Whether it can.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
-        title: &str,
+        (page, title): (Option<PageId>, &str),
         letters: f32,
         size: [u32; 2],
     ) -> bool {
         if !self.own.stands((pump, solving), size) {
             return false;
         }
+        self.of = page;
         let line = line(title, letters, size[1]);
         self.late = (line != self.given).then_some(line);
         self.goes_on(solving);

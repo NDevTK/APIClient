@@ -22,6 +22,7 @@ fn style(families: &[&str]) -> TextStyle {
             is_italic: true,
             is_optical: true,
             axes: Vec::new(),
+            features: Vec::new(),
         },
         line_height: LineHeight::Normal,
         letter_spacing: Float::of(1.0),

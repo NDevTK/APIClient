@@ -1,8 +1,8 @@
 // Writes src/tables.bin and src/names.rs from the Unicode Character Database: the properties ECMA-262 §22.2.2.9.7
 // UnicodeMatchProperty names, the two case mappings of §22.2.2.7.3 Canonicalize, the full ones of The Unicode Standard §3.13
 // Default Case Algorithms, the data of UAX #15 Unicode Normalization Forms, and that of UTS #46 Unicode IDNA Compatibility
-// Processing, the line breaking classes of UAX #14 Unicode Line Breaking Algorithm, and the classes of UAX #29 Unicode Text
-// Segmentation.
+// Processing, the line breaking classes of UAX #14 Unicode Line Breaking Algorithm, the classes of UAX #29 Unicode Text
+// Segmentation, and what the shaping of a text and UAX #9 Unicode Bidirectional Algorithm ask of a character.
 //
 // Every set of code points is Chrome 159.0.8154.112's own, compared by asking it `\p{…}` of every code point.
 //
@@ -29,6 +29,9 @@ const INPUTS = {
   'ucd/SpecialCasing.txt': 'efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588',
   'ucd/extracted/DerivedBidiClass.txt': '4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4',
   'ucd/extracted/DerivedJoiningType.txt': 'f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d',
+  'ucd/ArabicShaping.txt': '39afa01e680e27d0fd10b67a9b27be13fbaa3d0efecfb5be45991de9a0d267d0',
+  'ucd/BidiMirroring.txt': 'a2f16fb873ab4fcdf3221cb1a8a85a134ddd6ed03603181823ff5206af3741ce',
+  'ucd/BidiBrackets.txt': 'dadbaf38a0d0246e5b805bf8725cb81b7c621f93d030595635f5ba2c2f179428',
   'ucd/LineBreak.txt': 'e6a18fa91f8f6a6f8e534b1d3f128c21ada45bfe152eb6b1bcc5e15fd8ac92e6',
   'ucd/EastAsianWidth.txt': 'ea7ce50f3444a050333448dffef1cadd9325af55cbb764b4a2280faf52170a33',
   'ucd/auxiliary/GraphemeBreakProperty.txt': 'd6b51d1d2ae5c33b451b7ed994b48f1f4dc62b2272a5831e7fd418514a6bae89',
@@ -139,6 +142,8 @@ for (const f of files.UnicodeData) {
 const whole = (c, all) => (apart.has(c) && (all || !compatible.has(c)) ? apart.get(c).flatMap((d) => whole(d, all)) : [c]);
 const canonical = [...apart.keys()].filter((c) => !compatible.has(c)).map((c) => [c, whole(c, false)]);
 const compatibility = [...apart.keys()].map((c) => [c, whole(c, true)]).filter(([c, to]) => String(to) !== String(whole(c, false)));
+// The same one step at a time.
+const steps = [...apart].filter(([c]) => !compatible.has(c));
 const excluded = new Uint8Array(END);
 for (const [codes, property] of files.DerivedNormalizationProps) {
   if (property === 'Full_Composition_Exclusion') excluded.fill(1, range(codes)[0], range(codes)[1] + 1);
@@ -237,6 +242,26 @@ const SENTENCES = ['Other', 'CR', 'LF', 'Sep', 'Extend', 'Format', 'Sp', 'Lower'
   'Close'];
 const sentences = runs(SENTENCES, (c) => sentence[c]);
 
+// What a text's shaping asks: the category of a character, its script, and how it joins with those beside it. A letter of the groups that
+// ArabicShaping.txt has for Syriac's own forms is of a class for itself.
+const CATEGORIES = aliases.gc.map(([short]) => short).filter((short) => !GROUPS[short]).sort();
+const categories = runs(CATEGORIES, (c) => category[c]);
+const SCRIPTS = aliases.sc.map(([short]) => short).sort();
+const shortOf = new Map(aliases.sc.map(([short, long]) => [long ?? short, short]));
+const scripts = runs(SCRIPTS, (c) => shortOf.get(script[c]));
+const alsoOf = [...extensions].map(([c, names]) => [c, [...names].map((name) => SCRIPTS.indexOf(name)).sort((a, b) => a - b)]);
+const JOINS = ['U', 'T', 'L', 'R', 'D', 'C', 'ALAPH', 'DALATH RISH'];
+const joining = new Array(END).fill('U');
+for (const [codes, type] of files.DerivedJoiningType) joining.fill(type, range(codes)[0], range(codes)[1] + 1);
+for (const [code, , , group] of files.ArabicShaping) if (JOINS.includes(group)) joining[hex(code)] = group;
+const joins = runs(JOINS, (c) => joining[c]);
+const mirrors = files.BidiMirroring.map(([c, to]) => [hex(c), hex(to)]);
+const BIDI = ['L', 'R', 'AL', 'EN', 'ES', 'ET', 'AN', 'CS', 'NSM', 'BN', 'B', 'S', 'WS', 'ON', 'LRE', 'LRO', 'RLE', 'RLO', 'PDF', 'LRI', 'RLI',
+  'FSI', 'PDI'];
+const bidis = runs(BIDI, (c) => bidi[c]);
+// Twice its other half, one more for one that opens.
+const brackets = files.BidiBrackets.map(([c, to, kind]) => [hex(c), [hex(to) * 2 + (kind === 'o' ? 1 : 0)]]);
+
 const sequences = new Map(STRINGS.map((n) => [n, []]));
 for (const [codes, kind] of [...files['emoji-sequences'], ...files['emoji-zwj-sequences']]) {
   if (codes.includes('..')) { const [a, b] = range(codes); for (let c = a; c <= b; c++) sequences.get(kind).push([c]); }
@@ -280,6 +305,13 @@ place('BREAKS', () => { number(lines.length); for (const run of lines) run.forEa
 for (const [name, all] of Object.entries({ GRAPHEMES: graphemes, WORDS: words, SENTENCES: sentences })) {
   place(name, () => { number(all.length); for (const run of all) run.forEach(number); });
 }
+for (const [name, all] of Object.entries({ CATEGORY: categories, SCRIPT: scripts, JOINS: joins, BIDI: bidis })) {
+  place(name, () => { number(all.length); for (const run of all) run.forEach(number); });
+}
+place('ALSO', () => texts(alsoOf));
+place('STEPS', () => texts(steps));
+place('BRACKETS', () => texts(brackets));
+place('MIRRORS', () => mapping(mirrors));
 place('PAIRS', () => { number(pairs.length); for (const pair of pairs) pair.forEach(number); });
 for (const [name, list] of sequences) place(name, () => { number(list.length); for (const s of list) { number(s.length); s.forEach(number); } });
 
@@ -312,6 +344,21 @@ pub(crate) const BREAKS: u32 = ${places.get('BREAKS')};
 pub(crate) const GRAPHEMES: u32 = ${places.get('GRAPHEMES')};
 pub(crate) const WORDS: u32 = ${places.get('WORDS')};
 pub(crate) const SENTENCES: u32 = ${places.get('SENTENCES')};
+/// Runs of what character.rs and bidi.rs have, and how many code points each has.
+pub(crate) const CATEGORY: u32 = ${places.get('CATEGORY')};
+pub(crate) const SCRIPT: u32 = ${places.get('SCRIPT')};
+pub(crate) const JOINS: u32 = ${places.get('JOINS')};
+pub(crate) const BIDI: u32 = ${places.get('BIDI')};
+/// The scripts of a character that has several, by their numbers.
+pub(crate) const ALSO: u32 = ${places.get('ALSO')};
+/// The other half of a bracket: twice the code point, one more where this one opens.
+pub(crate) const BRACKETS: u32 = ${places.get('BRACKETS')};
+/// What a code point is apart in one canonical step: one, or two.
+pub(crate) const STEPS: u32 = ${places.get('STEPS')};
+pub(crate) const MIRRORS: u32 = ${places.get('MIRRORS')};
+/// ISO 15924's codes of the scripts, by their numbers.
+pub(crate) static SCRIPT_CODES: &[[u8; 4]] = &[
+${SCRIPTS.map((code) => `    *b"${code}",\n`).join('')}];
 /// Sets.
 pub(crate) const DISALLOWED: u32 = ${places.get('idna:disallowed')};
 ${Object.keys(directions).map((n) => `pub(crate) const BIDI_${n}: u32 = ${places.get(`bidi:${n}`)};\n`).join('')}${
