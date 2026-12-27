@@ -43,8 +43,9 @@ requests. `connections_native` compares over how many connections they go. `wire
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
 replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
-those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, and `frame_acts_native`
-where the focus and the keys go among them. `testing/ci/wire_beside_chrome.sh` runs these twelve, as each night does in
+those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
+where the focus and the keys go among them, and `frame_pictures_native`, on Linux, the pixels of the window that shows them and what each hears of
+the pointer. `testing/ci/wire_beside_chrome.sh` runs these thirteen, as each night does in
 `.github/workflows/wpt.yml`.
 
 ## The host against who it cannot trust

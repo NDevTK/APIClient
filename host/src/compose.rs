@@ -4,7 +4,9 @@
 //! A frame's numbers are the renderer's word, so each is met with the window's own, and what the layers cost is counted here: see
 //! `COVERED`.
 
-use apiclient_messages::picture::{COVERED, Cut, Frame, Ground, TILE, TILE_BYTES, Tile, covers};
+use apiclient_messages::picture::{
+    Cut, Embed, Frame, Ground, Layer, TILE, TILE_BYTES, Tile, covers,
+};
 use apiclient_sandbox::region::Region;
 use raster::path::Area;
 
@@ -107,8 +109,19 @@ impl Stand {
         (at, area.meet(self.clip))
     }
 
+    /// Where the picture of a frame is in the window, and what of that is seen.
+    pub fn embed(&self, of: &Embed) -> (Area, Area) {
+        let place = crate::embeds::placed(of, self.origin);
+        let cut = placed(&of.cut, self.origin);
+        (place, place.meet(cut).meet(self.clip))
+    }
+
+    pub fn has_rounds(&self) -> bool {
+        !self.rounds.is_empty()
+    }
+
     /// How much of a pixel the round corners leave, of 255.
-    fn left(&self, x: i32, y: i32) -> u32 {
+    pub fn left(&self, x: i32, y: i32) -> u32 {
         let of = self.rounds.iter().map(|of| of.left(x, y));
         of.fold(255, |all, own| (all * own + 127) / 255)
     }
@@ -164,19 +177,24 @@ fn over(own: [u8; 4], part: u32, below: u32) -> u32 {
     u32::from_be_bytes([0, mixed(r, x), mixed(g, y), mixed(b, z)])
 }
 
+fn opacity(of: &Layer) -> u32 {
+    (of.opacity.0.clamp(0.0, 1.0) * 255.0).round() as u32
+}
+
 /// What is drawn of a frame: from which memory, onto which pixels of the window, so many to a row, and which parts of it.
 pub struct Drawing<'a> {
     pub frame: &'a Frame,
     pub memory: &'a Region,
     pub stands: &'a Stands,
     pub parts: &'a [Area],
+    /// It is of a document in a frame, below which other pixels are seen.
+    pub is_within: bool,
 }
 
 impl Drawing<'_> {
-    /// The layers that are put together in a part of the window, from below: see `COVERED`.
-    pub fn layers(frame: &Frame, room: Area) -> Vec<bool> {
+    /// The layers that are put together in a part of the window, from below, where so many pixels may be covered yet: see `COVERED`.
+    pub fn layers(frame: &Frame, room: Area, left: &mut u64) -> Vec<bool> {
         let window = [room.width(), room.height()].map(|side| u32::try_from(side).unwrap_or(0));
-        let mut left = u64::from(window[0]) * u64::from(window[1]) * COVERED;
         let counts = (0..).zip(&*frame.layers).map(|(at, layer)| {
             let own = frame.tiles.iter().filter(|tile| tile.layer == at);
             let cut = match layer.on {
@@ -186,11 +204,40 @@ impl Drawing<'_> {
             covers(own.count(), cut, window)
         });
         let fits = |cost: u64| {
-            let has_room = cost <= left;
-            left = left.saturating_sub(cost);
+            let has_room = cost <= *left;
+            *left = left.saturating_sub(cost);
             has_room
         };
         counts.map(fits).collect()
+    }
+
+    /// How much of a layer is seen, of 255, and where it stands.
+    pub fn of_layer(&self, layer: u32) -> (u32, &Stand) {
+        let layer = &self.frame.layers[layer as usize];
+        (opacity(layer), self.stands.of(&layer.on))
+    }
+
+    /// Takes over the alpha of a tile in a part of the window, whose pixels these are of.
+    pub fn alpha_of(&self, tile: &Tile, part: Area, to: &mut [u8]) {
+        let stand = self.of_layer(tile.layer).1;
+        let ([across, down], seen) = stand.tile([tile.column, tile.row]);
+        let own = seen.meet(part);
+        if own.is_empty() {
+            return;
+        }
+        let (wide, count) = (part.width() as usize, own.width() as usize);
+        let mut line = [[0; 4]; TILE as usize];
+        for y in own.top..own.bottom {
+            let at = (i64::from(y) - down) as usize * TILE as usize
+                + (i64::from(own.left) - across) as usize;
+            let place = tile.place as usize * TILE_BYTES;
+            self.memory
+                .read(place + at * size_of::<[u8; 4]>(), &mut line[..count]);
+            let start = (y - part.top) as usize * wide + (own.left - part.left) as usize;
+            for (to, [.., alpha]) in to[start..].iter_mut().zip(&line[..count]) {
+                *to = *alpha;
+            }
+        }
     }
 
     /// Lays a tile onto what is there. `made`: what the filters of its layer made of what is below, which it lets be seen by its alpha.
@@ -206,8 +253,8 @@ impl Drawing<'_> {
         if seen.is_empty() {
             return;
         }
-        let opacity = (layer.opacity.0.clamp(0.0, 1.0) * 255.0).round() as u32;
-        let is_opaque = tile.layer == 0 && opacity == 255;
+        let opacity = opacity(layer);
+        let is_opaque = tile.layer == 0 && opacity == 255 && !self.is_within;
         let mut line = [[0; 4]; TILE as usize];
         let place = tile.place as usize * TILE_BYTES;
         for part in self.parts {

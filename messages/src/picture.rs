@@ -1,6 +1,7 @@
 //! The page's picture: what of it a renderer drew into the memory that it shares with the zone, and what of it the window shows.
 
 use crate::field::{choice, record};
+use crate::windows::Navigable;
 use crate::{Field, List, Piece, Wrong};
 
 /// How many pixels a tile has to each side, each four bytes: red, green, blue and alpha.
@@ -77,6 +78,8 @@ record! {
         pub tiles: List<Tile, TILES>,
         /// The layers that are no picture, but a filter of what is below them.
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
+        /// The layers that show documents of other renderers, each in one of its own.
+        pub embeds: List<Embed, { LAYERS as usize }>,
     }
 }
 
@@ -135,6 +138,23 @@ record! {
         /// The two axes of the filters' space and its origin, in pixels.
         pub map: [Number; 6],
         pub steps: List<Step, STEPS>,
+    }
+}
+
+record! {
+    /// A layer that shows the picture of a document whose container is in this one, where another renderer has it.
+    pub struct Embed {
+        pub layer: u32,
+        /// The container's window.
+        pub window: Navigable,
+        /// Where the picture begins on the layer's ground, which may be before that, in whole pixels, and how large it is.
+        pub at: [Number; 2],
+        pub width: u32,
+        pub height: u32,
+        /// What of the ground it is seen in.
+        pub cut: Area,
+        /// Whether so much of it is seen as the alpha of the layer's tiles says. It has none where all of it is.
+        pub is_masked: bool,
     }
 }
 

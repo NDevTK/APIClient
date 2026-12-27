@@ -1,0 +1,24 @@
+<!-- lasts 1500 -->
+<body><script>/*print*/
+// What the margins of a container give the body of what it shows, and which of them has scroll bars.
+const seen = f => { const w = f.contentWindow, b = w.document.body, s = w.getComputedStyle(b); return [b.getAttribute("marginwidth"), b.getAttribute("marginheight"), s.marginLeft, s.marginTop, s.marginRight, s.marginBottom, w.document.documentElement.clientWidth, w.document.documentElement.clientHeight, b.attributes.length].join(); };
+const DOC = "<div style='width:500px;height:500px'></div>";
+const shows = (attributes, text) => new Promise(done => { const f = document.createElement("iframe"); for (const [k, v] of Object.entries(attributes)) f.setAttribute(k, v); f.srcdoc = text ?? DOC; f.onload = () => done(f); document.body.append(f); });
+(async () => {
+  for (const of of [{}, { marginwidth: 0, marginheight: 0 }, { marginwidth: 3 }, { marginheight: "20px" }, { marginwidth: "x" }, { marginwidth: "-4", marginheight: "+7" }, { marginheight: "" },
+                    { scrolling: "no" }, { scrolling: "NO" }, { scrolling: "off" }, { scrolling: "noscroll" }, { scrolling: "auto" }, { scrolling: "yes" }, { scrolling: " no" }])
+    print(JSON.stringify(of), seen(await shows(of)));
+  print("own", seen(await shows({ marginwidth: 3, marginheight: 4 }, `<body marginwidth=9 topmargin=5>${DOC}`)));
+  print("own top", seen(await shows({ marginwidth: 3 }, `<body leftmargin=9 topmargin=5>${DOC}`)));
+  print("styled", seen(await shows({ marginwidth: 3, marginheight: 4 }, `<style>body { margin: 1px }</style>${DOC}`)));
+  const f = await shows({ marginwidth: 3 });
+  f.setAttribute("marginwidth", 12); f.setAttribute("scrolling", "no");
+  print("later", seen(f));
+  const b = f.contentDocument.createElement("body"); f.contentDocument.body.replaceWith(b);
+  print("another", seen(f));
+  f.contentDocument.body.remove(); f.contentDocument.documentElement.append(f.contentDocument.createElement("body"));
+  print("a third", seen(f));
+  const none = document.createElement("iframe"); none.marginWidth = 5; document.body.append(none);
+  print("blank", seen(none));
+})();
+</script>
