@@ -335,7 +335,7 @@ pub const IMPLEMENTATION: &[Built] = &[
         if let Some(name) = name {
             let element = node::element(store, call.mem, document, name, Ref::NONE, 0);
             node::append(call.mem, document, element);
-            let kind = match name.space() {
+            let kind = match call.mem.get(element).name().space() {
                 Space::Svg => Some("image/svg+xml"),
                 Space::Html => Some("application/xhtml+xml"),
                 _ => None,

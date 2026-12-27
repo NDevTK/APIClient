@@ -1199,7 +1199,10 @@ impl<'a> Run<'a> {
                 let r = node::of_value(first);
                 let node = self.mem.get(r);
                 let name = match (node.kind(), function) {
-                    (Kind::Element | Kind::Attribute, F::Name) => node.name().qualified(self.store),
+                    (Kind::Element, F::Name) => {
+                        node::written(self.store, self.mem, r).qualified(self.store)
+                    }
+                    (Kind::Attribute, F::Name) => node.name().qualified(self.store),
                     (Kind::Element | Kind::Attribute, F::LocalName) => node.name().local(),
                     (Kind::Element | Kind::Attribute, _) => {
                         let uri = node.name().uri(self.store);

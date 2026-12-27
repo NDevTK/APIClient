@@ -89,7 +89,7 @@ fn in_scope(store: &Store, mem: &Mem, context: Ref<Node>) -> Vec<Value> {
         .collect();
     let mut found = Vec::new();
     for r in elements.into_iter().rev() {
-        let (name, all) = (mem.get(r).name(), node::attributes(mem, r));
+        let (name, all) = (node::written(store, mem, r), node::attributes(mem, r));
         for at in 0..Attributes::len(mem, all) {
             let (of, value) = Attributes::get(mem, all, at).expect("inside the list");
             found.extend(declared(store, mem, of, value));
@@ -284,7 +284,8 @@ impl Names<'_, '_, '_, '_> {
     /// DOM Parsing §5.2.1.1 "XML serializing an Element node": the tag up to its attributes.
     fn opens(&mut self, at: Ref<Node>) {
         let store = self.s.interpreter.store;
-        let (name, all) = (self.s.mem.get(at).name(), node::attributes(self.s.mem, at));
+        let name = node::written(store, self.s.mem, at);
+        let all = node::attributes(self.s.mem, at);
         let inherited = self.s.at(INHERITED);
         let around = Value::number(self.list(SPACES).len().into());
         // "Recording the namespace information".

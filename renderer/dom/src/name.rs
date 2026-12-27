@@ -15,7 +15,8 @@ pub enum Space {
     XLink = 4,
     Xml = 5,
     Xmlns = 6,
-    /// Any other, or one of these with a prefix that it does not give: see [`QName::written`].
+    /// Any other, or one of these with a prefix that it does not give: see [`QName::written`]. An element of HTML, SVG or MathML has its
+    /// own namespace whatever its prefix: see [`QName::apart`].
     Other = 7,
 }
 
@@ -99,6 +100,10 @@ impl QName {
     }
 
     /// The name of any namespace, prefix and local name: `None` for no namespace and for no prefix.
+    ///
+    /// Residual. Not covered: an attribute of XLink's or XML's namespace with another prefix, whose number is not that of its namespace and
+    /// local name. The next diff builds: the prefix of an attribute beside its name, as an element has it. Absence shows as: a `use` with
+    /// `xl:href` that draws nothing.
     pub fn written(
         store: &Store,
         uri: Option<&Text>,
@@ -195,12 +200,16 @@ impl QName {
         store.intern(Text::from_units(&units))
     }
 
-    /// Whether the namespace is HTML's, whatever the prefix.
-    pub fn is_in_html(self, store: &Store) -> bool {
-        self.is_html()
-            || self.space() == Space::Other
-                && self
-                    .uri(store)
-                    .is_some_and(|uri| uri.to_string() == URIS[Space::Html as usize])
+    /// The name by which an element of HTML, SVG or MathML is what it is, and beside it the prefix it was written with, or the empty name.
+    /// Another name stays whole.
+    pub fn apart(self, store: &Store) -> (QName, Name) {
+        if self.space() == Space::Other {
+            let [local, prefix, uri] = self.parts(store).map(|units| Text::from_units(&units));
+            let bare = QName::written(store, Some(&uri), None, &local);
+            if matches!(bare.space(), Space::Html | Space::Svg | Space::MathMl) {
+                return (bare, store.intern(prefix));
+            }
+        }
+        (self, Name::EMPTY)
     }
 }
