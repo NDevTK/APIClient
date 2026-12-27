@@ -284,21 +284,31 @@ impl Source for Styled<'_> {
         let none = Selectors::default();
         let of = self.page.matching(&none, self.plain);
         let name = (Pseudo::FirstLetter, 0);
-        self.resolver
-            .pseudo_in(&mut self.maker, self.rules, of, (element, around), name)
+        self.resolver.pseudo_in(
+            &mut self.maker,
+            self.rules,
+            of,
+            (element, around),
+            (name, 0),
+        )
     }
 
     fn part(
         &mut self,
         element: Ref<Node>,
-        (pseudo, name): PartName,
+        ((pseudo, name), _): (PartName, u32),
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let none = Selectors::default();
         let of = self.page.matching(&none, self.plain);
         let name = pseudo.with(self.page.store.name(name).0);
-        self.resolver
-            .pseudo_in(&mut self.maker, self.rules, of, (element, around), name)
+        self.resolver.pseudo_in(
+            &mut self.maker,
+            self.rules,
+            of,
+            (element, around),
+            (name, 0),
+        )
     }
 
     fn faces(&self) -> &Arc<PageFaces> {

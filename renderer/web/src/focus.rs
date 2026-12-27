@@ -20,6 +20,7 @@ use crate::select::Answers;
 use crate::sheets;
 use crate::state::States;
 use crate::tasks;
+use crate::temporal;
 use crate::tree::is_connected;
 use crate::typing;
 use crate::{boxes, document, window};
@@ -588,7 +589,8 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             kept::set(s.mem, page, Ref::NONE, false);
             // §6.6.4 "focus update steps", step 2: what the person typed is committed.
             let store: &Store = s.interpreter.store;
-            let is_changed = typing::is_changed(store, s.mem, page, old);
+            let is_changed =
+                temporal::leaves(store, s.mem, old) || typing::is_changed(store, s.mem, page, old);
             kept::note_before(s.mem, page, None);
             if !is_changed {
                 return s.to(CHANGED);
