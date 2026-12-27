@@ -86,7 +86,7 @@ fn boxes_follow_changes() {
                 .collect();
             let changed = Changes::since(&page.world.mem, page.document, seen);
             seen = Changes::count(&page.world.mem, page.document);
-            resolver.changed(changed.expect("few enough"));
+            resolver.changed(changed);
             let plain = page.plain();
             let mut source = Styled {
                 faces: Default::default(),

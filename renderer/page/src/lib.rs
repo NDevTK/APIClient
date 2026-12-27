@@ -477,7 +477,7 @@ impl<'s> Pages<'s> {
             is_top || std::iter::successors(Some(r), above).any(|r| r == head)
         };
         let changed = Changes::since(mem, document, seen);
-        changed.is_none_or(|changed| changed.into_iter().any(is_its))
+        changed.into_iter().any(is_its)
     }
 
     /// The types of the events that the page listens for since this was asked last, on whatever path.
