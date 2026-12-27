@@ -92,6 +92,14 @@ impl Maker<'_> {
 
     /// One around these.
     fn wrap(&mut self, inner: Inner, kids: Vec<Kid>) -> Kid {
+        let outer = match self.is_inline && inner == Inner::Table {
+            true => Outer::Inline,
+            false => Outer::Block,
+        };
+        self.wrap_in(BoxStyle::of_table(inner, outer, self.around), kids)
+    }
+
+    fn wrap_in(&mut self, style: BoxStyle, kids: Vec<Kid>) -> Kid {
         let shown = self.builder.show(None, self.element);
         self.builder
             .set_kids(shown, kids.iter().map(|kid| kid.shown).collect());
@@ -103,13 +111,8 @@ impl Maker<'_> {
                 olds.push((*old, way));
             }
         }
-        let outer = match self.is_inline && inner == Inner::Table {
-            true => Outer::Inline,
-            false => Outer::Block,
-        };
-        let style = BoxStyle::of_table(inner, outer, self.around);
         let ids: Vec<BoxId> = kids.iter().map(|kid| kid.id).collect();
-        let (style, content) = match inner {
+        let (style, content) = match style.inner {
             Inner::Table => {
                 let table = Table::new(self.contents, &style, ids);
                 let style = BoxStyle {
@@ -118,7 +121,7 @@ impl Maker<'_> {
                 };
                 (style, Content::Table(Arc::new(table)))
             }
-            Inner::Part(Part::Cell) => (style, Content::Blocks(ids)),
+            Inner::Part(Part::Cell) | Inner::FlowRoot => (style, Content::Blocks(ids)),
             _ => (style, Content::Part(ids)),
         };
         let style = self.contents.styles.own(style);
@@ -195,6 +198,27 @@ impl Maker<'_> {
         })
     }
 
+    /// css-multicol-1 §6: the content of a multi-column container, in a strip between any two boxes that span its columns.
+    fn strips(&mut self, kids: Vec<Kid>) -> Vec<Kid> {
+        let (mut all, mut open) = (Vec::new(), Vec::new());
+        for kid in kids {
+            let style = &self.contents.get(kid.id).style;
+            let spans = style.breaks.spans && !style.is_floating() && !style.is_out_of_flow();
+            if !spans {
+                open.push(kid);
+                continue;
+            }
+            if !open.is_empty() {
+                all.push(self.wrap_in(BoxStyle::strip(), std::mem::take(&mut open)));
+            }
+            all.push(kid);
+        }
+        if !open.is_empty() {
+            all.push(self.wrap_in(BoxStyle::strip(), open));
+        }
+        all
+    }
+
     /// What is in any other box.
     fn tables(&mut self, kids: Vec<Kid>) -> Vec<Kid> {
         self.group(
@@ -242,7 +266,7 @@ impl Builder {
         (table.id, table.shown, Path::Through(way.into()))
     }
 
-    /// Puts the boxes around that are missing between an element's box and its children.
+    /// Puts the boxes around that are missing between an element's box and its children: parts of a table, and the strips of columns.
     pub(super) fn fix_up(
         &mut self,
         contents: &mut Contents,
@@ -260,7 +284,8 @@ impl Builder {
             _ => part.is_none(),
         };
         let mut parts = filled.kids.iter().map(|id| contents.get(*id).style.part());
-        if parts.all(is_fine) {
+        let is_of_columns = filled.styled.own.columns.is_some();
+        if parts.all(is_fine) && !is_of_columns {
             return;
         }
         let kids = std::mem::take(&mut filled.kids);
@@ -291,6 +316,10 @@ impl Builder {
             Inner::Part(Part::Row) => maker.cells(kids),
             Inner::Part(Part::Columns | Part::Column) => kids,
             _ => maker.tables(kids),
+        };
+        let kids = match is_of_columns {
+            true => maker.strips(kids),
+            false => kids,
         };
         let mut ways = Vec::new();
         for (at, kid) in kids.into_iter().enumerate() {

@@ -65,11 +65,22 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
             point: [0, 1].map(|axis: usize| at.point[axis] - by[axis].pixels()),
         };
         match (laid.content(at.of, fragment), &fragment.parts) {
-            (content, Parts::Blocks(parts)) if content.kids().is_some() => {
+            (_, Parts::Columns(columns)) => {
+                let is_before = |(by, _): &&(Point, FragmentId)| by[0].pixels() <= at.point[0];
+                let column = columns.iter().rfind(is_before);
+                let (by, id) = column.or(columns.first())?;
+                at = At {
+                    fragment: *id,
+                    point: [0, 1].map(|axis: usize| at.point[axis] - by[axis].pixels()),
+                    ..at
+                };
+            }
+            (content, Parts::Blocks(_) | Parts::Some(_)) if content.kids().is_some() => {
                 let boxes = content.kids().expect("it was asked");
-                let kids = boxes.iter().zip(parts).enumerate();
-                let kids = kids.filter_map(|(kid, (of, (by, fragment)))| {
-                    let (fragment, style) = ((*fragment)?, &laid.contents.get(*of).style);
+                let kids = fragment.numbered().filter_map(|(kid, by, fragment)| {
+                    let (kid, fragment) = (kid as usize, fragment?);
+                    let (of, by) = (&boxes[kid], &by);
+                    let style = &laid.contents.get(*of).style;
                     let is_one = !style.is_floating()
                         && !style.is_out_of_flow()
                         && !style.is_marker
