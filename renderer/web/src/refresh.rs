@@ -6,6 +6,7 @@ use crate::history;
 use crate::member::web;
 use crate::referrer;
 use crate::request::Aim;
+use crate::security_policy;
 use crate::tasks;
 use crate::window;
 use renderer_dom::node::Node;
@@ -25,6 +26,7 @@ pub fn meta(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         return;
     }
     referrer::meta(interpreter, mem, r);
+    security_policy::meta(interpreter, mem, r);
     let store = interpreter.store;
     let get = |name| {
         let v = attributes::get(mem, r, QName::plain(store.name(name)))?;

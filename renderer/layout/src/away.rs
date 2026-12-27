@@ -290,7 +290,10 @@ impl Layouter {
             of.min(most).max(height(&style.least[1]).unwrap_or(sums[1]))
         };
         let is_wide = style.size[0] == Size::Auto;
-        let is_open = |axis: usize| style.size[axis] == Size::Auto && stands.is_between[axis];
+        // A table is as large as what is in it, as in Chrome 159.
+        let is_table = matches!(node.content, Content::Table(_));
+        let is_open =
+            |axis: usize| style.size[axis] == Size::Auto && stands.is_between[axis] && !is_table;
         // With a ratio the height goes by a width that is known: §4.1, "ratio-dependent axis".
         let is_by_width = style.ratio.is_some() && (!is_wide || stands.is_between[0]);
         let fills = [is_open(0), is_open(1) && !is_by_width];

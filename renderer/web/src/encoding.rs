@@ -70,9 +70,7 @@ pub const ENCODER: &[Built] = &[
 
 fn write(mem: &mut Mem, into: Window, given: &[u8]) {
     let bytes = Bytes::at(mem, into.buffer);
-    for (i, byte) in given.iter().enumerate() {
-        Bytes::write(mem, bytes, into.offset + i as u32, 1, u64::from(*byte));
-    }
+    Bytes::set_row(mem, bytes, into.offset, given);
 }
 
 /// What a buffer or a view of one holds.
@@ -85,10 +83,7 @@ pub fn bytes_of(mem: &Mem, given: Value) -> Vec<u8> {
             (window.buffer, window.offset, count)
         }
     };
-    let bytes = Bytes::at(mem, buffer);
-    (start..start + count)
-        .map(|at| Bytes::read(mem, bytes, at, 1) as u8)
-        .collect()
+    Bytes::row(mem, Bytes::at(mem, buffer), start, count)
 }
 
 /// §6 "decode" with this encoding where no mark names another.

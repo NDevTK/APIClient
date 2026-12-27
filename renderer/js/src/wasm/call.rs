@@ -1,0 +1,440 @@
+//! Calls between JavaScript and WebAssembly, and between instances: WebAssembly JavaScript Interface §5.6 "Exported Functions".
+
+use super::{Activation, Function, Global, Rest, run};
+use crate::builtins::{Native, Role, steps};
+use crate::bytes::Element;
+use crate::call::Args;
+use crate::convert::Unary;
+use crate::interpret::Interpreter;
+use crate::machine::{self, A, B, C, D, Machine, Next, Step, native};
+use crate::object::{Class, ObjectValue, tag};
+use crate::property::Key;
+use crate::realm::Intrinsic;
+use crate::store::{CONFIGURABLE, Name};
+use renderer_heap::{List, Mem, Record, Ref, Value};
+use renderer_wasm::{Heap, Type};
+
+/// The function that a script has for one of an instance.
+pub const NATIVE: Native =
+    steps(Intrinsic::Global, "wasm function", 0, 7, called).role(Role::Loose);
+
+/// The function that is behind one that a script has, if it is of WebAssembly.
+pub fn exported(mem: &Mem, v: Value) -> Option<Ref<Function>> {
+    let of = mem.get(v.as_object()?);
+    let of = Some(of).filter(|of| of.is(Class::Native))?;
+    let with = of.own_cell(1).as_handle::<{ tag::STATE }, Function>()?;
+    (mem.kind_of(with) == Function::KIND).then_some(with)
+}
+
+impl Interpreter<'_> {
+    /// WebAssembly JavaScript Interface §5.6 "a new Exported Function", or the one that it is already.
+    pub fn function_for(&mut self, mem: &mut Mem, r: Ref<Function>) -> Value {
+        let of = mem.get(r);
+        if of.object != Value::HOLE {
+            return of.object;
+        }
+        let (index, instance) = (of.index, of.instance);
+        let home = (self.realm, self.is_inner);
+        if let Some(instance) = instance.some() {
+            self.realm = mem.get(instance).realm;
+            self.is_inner = mem.get(self.realm).is_inner != 0;
+        }
+        let new = self.loose(mem, "wasm function", Function::value(r));
+        (self.realm, self.is_inner) = home;
+        let object = new.as_object().expect("just made");
+        let count = Function::signature(mem, self.store, r).params.len() as i32;
+        let name = self.store.name(&index.to_string());
+        for (key, v) in [
+            (Name::LENGTH, Value::int(count)),
+            (Name::NAME, Value::name(name.0)),
+        ] {
+            self.define_own(mem, object, Key::Name(key), v, CONFIGURABLE);
+        }
+        mem.edit(r).object = new;
+        new
+    }
+}
+
+/// How a script has the values of a type that is a number.
+fn element(of: Type) -> Element {
+    match of {
+        Type::I32 => Element::Int32,
+        Type::I64 => Element::BigInt64,
+        Type::F32 => Element::Float32,
+        Type::F64 => Element::Float64,
+        Type::Ref(..) => unreachable!("a reference is no number"),
+    }
+}
+
+/// How a value lies that is of the type's own kind.
+pub fn bits(mem: &Mem, of: Type, v: Value) -> u64 {
+    element(of).bits(mem, v)
+}
+
+/// WebAssembly JavaScript Interface §5.6 ToJSValue, of a number or a reference.
+pub fn shown(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: Type,
+    number: u64,
+    reference: Value,
+) -> Value {
+    match of {
+        Type::Ref(Heap::Func, _) if reference != Value::NULL => {
+            interpreter.function_for(mem, Function::at(reference))
+        }
+        Type::Ref(..) => reference,
+        _ => element(of).value(mem, number),
+    }
+}
+
+/// Where a value of WebAssembly goes that a script gives.
+#[derive(Clone, Copy)]
+pub enum Into {
+    /// A register of the activation, by its number in its row.
+    Register(Ref<Activation>, u32),
+    Global(Ref<Global>),
+}
+
+impl Into {
+    fn number(self, mem: &mut Mem, bits: u64) {
+        match self {
+            Into::Register(r, at) => mem.get(r).numbers.set(mem, at, bits),
+            Into::Global(r) => mem.edit(r).number = bits,
+        }
+    }
+
+    fn reference(self, mem: &mut Mem, v: Value) {
+        match self {
+            Into::Register(r, at) => mem.get(r).references.set(mem, at, v),
+            Into::Global(r) => mem.edit(r).reference = v,
+        }
+    }
+}
+
+/// §5.6 ToWebAssemblyValue ( v, type ) for a type that is a reference, or V8's words for why the value is none.
+pub fn reference(mem: &Mem, of: Type, v: Value) -> Result<Value, &'static str> {
+    let Type::Ref(heap, may_be_null) = of else {
+        unreachable!("a number is no reference");
+    };
+    if v == Value::NULL && may_be_null {
+        return Ok(v);
+    }
+    // §2.3.4 "Heap Types", i31: an integer of 31 bits, and here the number that a script has for it.
+    let small = v
+        .as_number()
+        .filter(|n| *n == n.trunc() && n.to_bits() != (-0.0_f64).to_bits());
+    let small = small.filter(|n| (-1_073_741_824.0..1_073_741_824.0).contains(n));
+    let small = small.map(|n| Value::int(n as i32));
+    match heap {
+        Heap::Extern | Heap::Any if v == Value::NULL => Err("null is not allowed for a non-nullable type"),
+        Heap::Extern => Ok(v),
+        Heap::Any => Ok(small.unwrap_or(v)),
+        Heap::Eq => small.ok_or(
+            "eqref object must be null (if nullable), or a wasm i31 object, or a Number that fits in i31ref range",
+        ),
+        Heap::I31 => small.ok_or(
+            "i31ref object must be null (if nullable) or a wasm i31 object or a Number that fits in i31ref range",
+        ),
+        Heap::Func => exported(mem, v)
+            .map(Function::value)
+            .ok_or("function-typed object must be null (if nullable) or a Wasm function object"),
+        Heap::Struct => Err("structref object must be null (if nullable) or a wasm struct"),
+        Heap::Array => Err("arrayref object must be null (if nullable) or a wasm array"),
+        Heap::NoFunc | Heap::NoExtern | Heap::None => Err("only null allowed for null types"),
+    }
+}
+
+/// §5.6 ToWebAssemblyValue where that needs no code of the page. Whether it does not.
+fn gives(mem: &mut Mem, into: Into, of: Type, v: Value) -> bool {
+    match of {
+        Type::I32 | Type::F32 | Type::F64 if v.as_number().is_some() => {
+            let bits = element(of).bits(mem, v);
+            into.number(mem, bits);
+        }
+        Type::Ref(..) => match reference(mem, of, v) {
+            Ok(v) => into.reference(mem, v),
+            Err(_) => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// The machine that does the rest of it: the value, the number of the type, and what it goes into with the register.
+pub fn give(s: &mut Step<'_, '_>) -> Next {
+    let of = Type::of_number(s.at(B).as_int().expect("a type's number") as u16);
+    let into = match s.at(D).as_int() {
+        Some(at) => Into::Register(Activation::at(s.at(C)), at as u32),
+        None => Into::Global(Global::at(s.at(C))),
+    };
+    if s.stage() == 0 {
+        match of {
+            Type::I32 | Type::F32 | Type::F64 => return s.convert(Unary::Number, A, 1),
+            Type::I64 => return s.convert(Unary::BigInt, A, 1),
+            Type::Ref(..) => {
+                return s.type_error("type incompatibility when transforming from/to JS");
+            }
+        }
+    }
+    let v = s.at(A);
+    if of == Type::I64 {
+        let bits = element(of).bits(s.mem, v);
+        into.number(s.mem, bits);
+    } else {
+        let is_done = gives(s.mem, into, of, v);
+        debug_assert!(is_done, "a value of the type");
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
+/// Puts a value there, and goes on at the stage.
+pub fn give_to(s: &mut Step<'_, '_>, v: Value, of: Type, into: Into, then: i32) -> Next {
+    if gives(s.mem, into, of, v) {
+        return s.to(then);
+    }
+    let of = Value::int(of.number().into());
+    let (holder, at) = match into {
+        Into::Register(r, at) => (Activation::value(r), Value::int(at as i32)),
+        Into::Global(r) => (Global::value(r), Value::HOLE),
+    };
+    s.run(
+        Machine::GiveWasm,
+        [v, of, holder, at],
+        machine::cell::INTO.into(),
+        then,
+    )
+}
+
+/// The register behind this one, by the row that the type is of, beside the row's number.
+fn places(of: &[Type], at: [u32; 2]) -> impl Iterator<Item = (Type, u32)> {
+    let mut next = at;
+    of.iter().map(move |of| {
+        let next = &mut next[usize::from(of.is_reference())];
+        *next += 1;
+        (*of, *next - 1)
+    })
+}
+
+/// The cells and the stages of a machine that runs an activation.
+struct Runs {
+    /// The activation, behind it that of a function that was called or what JavaScript returned, then the register of each row that
+    /// arguments and results stand from, the function called, and how many results are converted.
+    own: usize,
+}
+const CHILD: usize = 1;
+const NUMBERS: usize = 2;
+const REFERENCES: usize = 3;
+const CALLED: usize = 4;
+const INDEX: usize = 5;
+pub const RUNS: i32 = -1;
+const CAME_BACK: i32 = -2;
+const GAVE: i32 = -3;
+const LISTED: i32 = -4;
+
+/// Goes on with the activation in the cell `own`, at its own stages. None once it has returned.
+pub fn execute(s: &mut Step<'_, '_>, own: usize) -> Option<Next> {
+    let of = Runs { own };
+    match s.stage() {
+        RUNS => of.run(s),
+        CAME_BACK => Some(of.came_back(s)),
+        GAVE => of.gave(s),
+        LISTED => of.listed(s),
+        stage => unreachable!("no stage of a call: {stage}"),
+    }
+}
+
+impl Runs {
+    fn activation(&self, s: &Step<'_, '_>) -> Ref<Activation> {
+        Activation::at(s.frame[self.own])
+    }
+
+    fn at(&self, s: &Step<'_, '_>) -> [u32; 2] {
+        [NUMBERS, REFERENCES].map(|cell| s.number(self.own + cell) as u32)
+    }
+
+    fn run(&self, s: &mut Step<'_, '_>) -> Option<Next> {
+        let r = self.activation(s);
+        let store = s.interpreter.store;
+        if s.mem.get(r).instance.is_none() {
+            // It is a call of what the function in the cell stands for.
+            let function = Function::at(s.frame[self.own + CALLED]);
+            return Some(self.call(s, function, [0, 0]));
+        }
+        let window = &mut s.interpreter.registers;
+        Some(match run(s.mem, store, window, r, s.work) {
+            Rest::Work => Next::More,
+            Rest::Returned => return None,
+            Rest::Trap(trap) => s.error(Intrinsic::WasmRuntimeErrorPrototype, trap.words()),
+            Rest::Deep => s.range_error("Maximum call stack size exceeded"),
+            Rest::Calls { function, at } => self.call(s, function, at),
+        })
+    }
+
+    fn call(&self, s: &mut Step<'_, '_>, function: Ref<Function>, at: [u32; 2]) -> Next {
+        let store = s.interpreter.store;
+        let r = self.activation(s);
+        s.set_number(self.own + NUMBERS, at[0].into());
+        s.set_number(self.own + REFERENCES, at[1].into());
+        s.set(self.own + CALLED, Function::value(function));
+        let signature = Function::signature(s.mem, store, function);
+        s.work.charge(1 + signature.params.len() as u64);
+        if !s.mem.get(function).instance.is_none() {
+            let child = Activation::new(s.mem, store, function);
+            copy(s.mem, &signature.params, (r, at), (child, [0, 0]));
+            s.set(self.own + CHILD, Activation::value(child));
+            let given = [Activation::value(child)];
+            return s.run(
+                Machine::RunWasm,
+                given,
+                machine::cell::INTO.into(),
+                CAME_BACK,
+            );
+        }
+        let values = values(s, &signature.params, r, at);
+        let (callee, arguments) = (s.mem.get(function).callee, Args::of_slice(s.mem, &values));
+        s.set_number(self.own + INDEX, 0.0);
+        s.call_with(callee, Value::UNDEFINED, arguments, self.own + CHILD, GAVE)
+    }
+
+    fn came_back(&self, s: &mut Step<'_, '_>) -> Next {
+        let function = Function::at(s.frame[self.own + CALLED]);
+        let signature = Function::signature(s.mem, s.interpreter.store, function);
+        let child = Activation::at(s.frame[self.own + CHILD]);
+        let into = (self.activation(s), self.at(s));
+        copy(s.mem, &signature.results, (child, [0, 0]), into);
+        s.set(self.own + CHILD, Value::HOLE);
+        s.to(RUNS)
+    }
+
+    /// Where it goes on once the results are there.
+    fn is_back(&self, s: &mut Step<'_, '_>) -> Option<Next> {
+        if s.mem.get(self.activation(s)).instance.is_none() {
+            return None;
+        }
+        Some(s.to(RUNS))
+    }
+
+    /// WebAssembly JavaScript Interface §5.6 "run a host function": what the function of JavaScript returned.
+    fn gave(&self, s: &mut Step<'_, '_>) -> Option<Next> {
+        let function = Function::at(s.frame[self.own + CALLED]);
+        let signature = Function::signature(s.mem, s.interpreter.store, function);
+        let v = s.at(self.own + CHILD);
+        match signature.results.len() {
+            0 => self.is_back(s),
+            1 if s.number(self.own + INDEX) == 1.0 => self.is_back(s),
+            1 => {
+                s.set_number(self.own + INDEX, 1.0);
+                let of = signature.results[0];
+                let at = self.at(s)[usize::from(of.is_reference())];
+                let into = Into::Register(self.activation(s), at);
+                Some(give_to(s, v, of, into, GAVE))
+            }
+            _ => {
+                if v.as_object().is_none() {
+                    return Some(s.type_error("multi-return value must be iterable"));
+                }
+                let list = s.array(List::default());
+                s.set(self.own + CHILD, list);
+                let into = machine::cell::INTO.into();
+                Some(s.run(Machine::AppendAll, [list, v], into, LISTED))
+            }
+        }
+    }
+
+    fn listed(&self, s: &mut Step<'_, '_>) -> Option<Next> {
+        let function = Function::at(s.frame[self.own + CALLED]);
+        let signature = Function::signature(s.mem, s.interpreter.store, function);
+        let list = s.interpreter.list_of(s.mem, s.object(self.own + CHILD));
+        let count = signature.results.len();
+        if list.len() as usize != count {
+            return Some(s.type_error("multi-return length mismatch"));
+        }
+        let index = s.number(self.own + INDEX) as usize;
+        if index == count {
+            return self.is_back(s);
+        }
+        s.set_number(self.own + INDEX, index as f64 + 1.0);
+        let v = list.get(s.mem, index as u32).expect("as many as asked");
+        let mut all = places(&signature.results, self.at(s));
+        let (of, at) = all.nth(index).expect("as many");
+        let into = Into::Register(self.activation(s), at);
+        Some(give_to(s, v, of, into, LISTED))
+    }
+}
+
+/// The values of these types that stand in the registers from there on.
+fn values(s: &mut Step<'_, '_>, of: &[Type], r: Ref<Activation>, at: [u32; 2]) -> Vec<Value> {
+    let (numbers, references) = (s.mem.get(r).numbers, s.mem.get(r).references);
+    let all = places(of, at).map(|(of, at)| {
+        let number = numbers.get(s.mem, at).filter(|_| !of.is_reference());
+        let reference = references.get(s.mem, at).filter(|_| of.is_reference());
+        let (number, reference) = (number.unwrap_or(0), reference.unwrap_or(Value::NULL));
+        shown(s.interpreter, s.mem, of, number, reference)
+    });
+    all.collect()
+}
+
+type Registers = (Ref<Activation>, [u32; 2]);
+
+fn copy(mem: &mut Mem, of: &[Type], (from, at): Registers, (into, to): Registers) {
+    for ((of, at), (_, to)) in places(of, at).zip(places(of, to)) {
+        if of.is_reference() {
+            let v = mem.get(from).references.get(mem, at);
+            let row = mem.get(into).references;
+            row.set(mem, to, v.expect("a register of the frame"));
+        } else {
+            let v = mem.get(from).numbers.get(mem, at);
+            let row = mem.get(into).numbers;
+            row.set(mem, to, v.expect("a register of the frame"));
+        }
+    }
+}
+
+/// `Machine::RunWasm`: the activation in the first cell, to its end.
+pub fn runs(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 0 {
+        s.set(machine::OWN, s.frame[A]);
+        s.enter(RUNS);
+    }
+    execute(s, machine::OWN).unwrap_or(Next::Return(Value::UNDEFINED))
+}
+
+/// WebAssembly JavaScript Interface §5.6 "call an Exported Function".
+fn called(s: &mut Step<'_, '_>) -> Next {
+    const OWN: usize = native::OWN;
+    let store = s.interpreter.store;
+    let callee = s.mem.get(s.object(native::CALLEE)).own_cell(1);
+    let function = Function::at(callee);
+    let signature = Function::signature(s.mem, store, function);
+    if s.stage() >= 0 {
+        if s.stage() == 0 {
+            let r = Activation::new(s.mem, store, function);
+            s.set(OWN, Activation::value(r));
+            s.set(OWN + CALLED, callee);
+            s.work.charge(1);
+        }
+        let from = s.stage() as usize;
+        let params = places(&signature.params, [0, 0]).enumerate().skip(from);
+        for (i, (of, at)) in params {
+            let into = Into::Register(Activation::at(s.frame[OWN]), at);
+            let v = s.argument(i);
+            if !gives(s.mem, into, of, v) {
+                return give_to(s, v, of, into, i as i32 + 1);
+            }
+        }
+        s.enter(RUNS);
+    }
+    if let Some(next) = execute(s, OWN) {
+        return next;
+    }
+    let results = values(s, &signature.results, Activation::at(s.frame[OWN]), [0, 0]);
+    Next::Return(match results[..] {
+        [] => Value::UNDEFINED,
+        [one] => one,
+        _ => {
+            let list = List::default().extend(s.mem, results);
+            s.array(list)
+        }
+    })
+}

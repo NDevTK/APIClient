@@ -87,7 +87,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-77 drafts of the CSS Working Group and other W3C groups, each
+80 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -168,6 +168,9 @@ Copyright © 2026 World Wide Web Consortium.
 - Web Animations Module Level 1, <https://drafts.csswg.org/web-animations-1/> (fetched 2026-09-28)
 - Web Animations Module Level 2, <https://drafts.csswg.org/web-animations-2/> (fetched 2026-12-24)
 - Web Cryptography API Level 2, <https://w3c.github.io/webcrypto/> (fetched 2026-09-06)
+- WebAssembly Core Specification, <https://webassembly.github.io/spec/core/bikeshed/> (fetched 2026-12-27)
+- WebAssembly JavaScript Interface, <https://webassembly.github.io/spec/js-api/> (fetched 2026-12-27)
+- WebAssembly Web API, <https://webassembly.github.io/spec/web-api/> (fetched 2026-12-27)
 
 The license's notice:
 

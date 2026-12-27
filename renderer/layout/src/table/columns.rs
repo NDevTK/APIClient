@@ -14,6 +14,8 @@ pub struct Want {
     pub least: LayoutUnit,
     pub most: LayoutUnit,
     pub percent: Option<f32>,
+    /// What the borders and paddings of a cell add to that in fixed mode, where it is of the content box: §3.9.3.1.
+    pub beside: LayoutUnit,
     /// §3.8.3 "constrainedness": a length says how wide it is.
     pub is_fixed: bool,
 }
@@ -30,6 +32,7 @@ impl Want {
         if let Some(percent) = cell.percent {
             self.percent = Some(self.percent.map_or(percent, |own| own.max(percent)));
         }
+        self.beside = self.beside.max(cell.beside);
         self.is_fixed |= cell.is_fixed;
         self.most = self.most.max(self.least);
     }
@@ -131,6 +134,8 @@ pub fn distributed(wants: &[Want], whole: LayoutUnit) -> Vec<LayoutUnit> {
 /// §3.9.3.1 Changes to width distribution in fixed mode.
 pub fn fixed(wants: &[Want], whole: LayoutUnit) -> Vec<LayoutUnit> {
     let percent: f32 = wants.iter().filter_map(|want| want.percent).sum();
+    // As in Chrome 159 shares of more than the whole are cut to it, each by as much.
+    let by = 100.0 / percent.max(100.0);
     let said: LayoutUnit = wants
         .iter()
         .filter(|want| kind(want) == Kind::Fixed)
@@ -140,26 +145,27 @@ pub fn fixed(wants: &[Want], whole: LayoutUnit) -> Vec<LayoutUnit> {
     let mut own: Vec<LayoutUnit> = wants
         .iter()
         .map(|want| match kind(want) {
-            Kind::Percent => whole.percent(want.percent.unwrap_or(0.0)),
+            Kind::Percent => whole.percent(want.percent.unwrap_or(0.0) * by) + want.beside,
             Kind::Fixed => want.most,
             Kind::Auto => ZERO,
         })
         .collect();
     let shares: LayoutUnit = own.iter().copied().sum::<LayoutUnit>() - said;
-    if shares + said > whole && percent > 0.0 {
+    if shares + said > whole && !shares.is_zero() {
         // The shares have what the lengths leave.
         let all: Vec<usize> = (0..wants.len())
             .filter(|at| kind(&wants[*at]) == Kind::Percent)
             .collect();
-        let weights: Vec<LayoutUnit> = all
-            .iter()
-            .map(|at| LayoutUnit::of(wants[*at].percent.unwrap_or(0.0)))
-            .collect();
-        for (at, share) in all
-            .into_iter()
-            .zip(shared((whole - said).or_zero(), &weights))
-        {
-            own[at] = share;
+        let weights: Vec<LayoutUnit> = all.iter().map(|at| own[*at]).collect();
+        let room = (whole - said).or_zero();
+        let mut parts = shared(room, &weights);
+        if let (Some(last), true) = (parts.last_mut(), has_auto) {
+            // What cutting leaves is a rest, which the auto columns have.
+            let sum: LayoutUnit = weights.iter().copied().sum();
+            *last = room.scaled(weights[weights.len() - 1], sum);
+        }
+        for (at, part) in all.into_iter().zip(parts) {
+            own[at] = part;
         }
     }
     let rest = whole - own.iter().copied().sum();

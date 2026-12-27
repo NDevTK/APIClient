@@ -17,7 +17,9 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 
 use crypto::digest::EvpMd;
-use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    DuplicateHandle, HANDLE, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
     SE_KERNEL_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, SetSecurityInfo,
@@ -29,7 +31,9 @@ use windows_sys::Win32::Security::{
     SecurityImpersonation, TOKEN_ALL_ACCESS, TokenImpersonation,
 };
 use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SECURITY_CAPABILITY_BASE_RID};
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, ReleaseMutex, WaitForSingleObject,
+};
 
 use super::token::trustee;
 use super::{SystemModule, last_error, wide};
@@ -87,13 +91,48 @@ fn named_capability(name: &str) -> Vec<u8> {
     sid
 }
 
+/// This process's turn at what no two of the person's do at once, by a name that they share: a mutex of the session, held until this is dropped.
+struct Turn(OwnedHandle);
+
+impl Turn {
+    /// How long another may hold it: whoever does has a call of the system to make, and one that ended gives it up.
+    const MOST: u32 = 10_000;
+
+    fn take(name: &str) -> Turn {
+        let name = wide(std::ffi::OsStr::new(&format!(
+            "Local\\apiclient.net.{name}"
+        )));
+        // SAFETY: a NUL-terminated name and the default security.
+        let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let mutex = owned(mutex, "CreateMutexW");
+        // SAFETY: a mutex that this process owns the handle of.
+        let got = unsafe { WaitForSingleObject(mutex.as_raw_handle(), Turn::MOST) };
+        assert!(
+            matches!(got, WAIT_OBJECT_0 | WAIT_ABANDONED),
+            "another process makes the AppContainer profile since {} ms: {got:#x}",
+            Turn::MOST
+        );
+        Turn(mutex)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // SAFETY: this thread holds it since `take`.
+        let is_given = unsafe { ReleaseMutex(self.0.as_raw_handle()) };
+        assert!(is_given != 0, "ReleaseMutex failed: {}", last_error());
+    }
+}
+
 /// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), CreateAppContainerProfile's answer for a registered profile.
 const PROFILE_EXISTS: i32 = 0x8007_00B7_u32 as i32;
 
 /// The package SID of `program`'s profile, `apiclient.net.` and 16 bytes of the SHA-256 of its path, as
 /// sandbox_win.cc's GetAppContainerProfileName names one by its program's hash so that a grant on a file holds
 /// for later runs. CreateProfile registers it once (userenv's
-/// CreateAppContainerProfile) and later runs derive from its name (DeriveAppContainerSidFromAppContainerName).
+/// CreateAppContainerProfile) and later runs derive from its name (DeriveAppContainerSidFromAppContainerName). It stands for good, as
+/// Chromium's does. One that another process is making meanwhile is neither made nor there (ERROR_BAD_ENVIRONMENT, and a program that is not
+/// found), so two browsers that begin at once take turns.
 fn package_sid(program: &Path) -> Vec<u8> {
     let path: Vec<u8> = program
         .as_os_str()
@@ -123,6 +162,7 @@ fn package_sid(program: &Path) -> Vec<u8> {
             userenv.export(b"DeriveAppContainerSidFromAppContainerName\0"),
         )
     };
+    let _turn = Turn::take(&hex);
     let mut sid: PSID = std::ptr::null_mut();
     // SAFETY: NUL-terminated names, no capabilities, and a writable SID slot.
     let mut hr = unsafe {

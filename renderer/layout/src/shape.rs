@@ -3,7 +3,7 @@
 //! Residual. Not covered: the round corners of a `polygon()`, and a margin in percent, which a `margin-box` leaves out. The next diffs build:
 //! its corners as arcs, and the margins that a fragment had. Absence shows as: such a polygon with sharp corners.
 
-use crate::fragment::Fragment;
+use crate::fragment::{Fragment, Point};
 use crate::order::Unit;
 use crate::place::Laid;
 use crate::style::Sides;
@@ -737,4 +737,27 @@ pub fn cut(style: &Style, edges: impl FnOnce() -> Edges) -> Option<Cut> {
         _ => unreachable!("a shape is computed as one of these"),
     };
     Some(Cut::Shape(shape.moved([rect[0], rect[1]])))
+}
+
+/// css-masking-1 §6.2 `clip`: what it leaves of a box of this size that is out of the flow, from the left on, from the corner of its border
+/// box. None where it leaves all of it. What ends before it begins is nothing.
+pub fn clipped(style: &Style, size: Point) -> Option<[LayoutUnit; 4]> {
+    let value = style.named("clip");
+    let [Item::Function(..), sides @ ..] = value.items() else {
+        return None;
+    };
+    let sides = sides.iter().filter(|item| **item != Item::Comma);
+    let side = |item: &Item| Some(LayoutUnit::nearest(value.values().number(*item)?.0));
+    let sides: Vec<Option<LayoutUnit>> = sides.map(side).collect();
+    let [top, right, bottom, left] = sides[..] else {
+        unreachable!("the grammar has four sides");
+    };
+    let [left, top] = [left, top].map(Option::unwrap_or_default);
+    let end = |end: Option<LayoutUnit>, size, start: LayoutUnit| end.unwrap_or(size).max(start);
+    Some([
+        left,
+        top,
+        end(right, size[0], left),
+        end(bottom, size[1], top),
+    ])
 }

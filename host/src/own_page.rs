@@ -135,6 +135,7 @@ impl OwnPage {
                 is_worker: false,
             },
             opens,
+            from: None,
             body: self.of.document.as_bytes().to_vec(),
         }
     }

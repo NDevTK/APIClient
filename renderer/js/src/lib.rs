@@ -36,6 +36,7 @@ pub mod store;
 pub mod text;
 pub mod trace;
 pub mod unknown;
+pub mod wasm;
 
 use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
@@ -74,6 +75,12 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<bigint::BigInt>(),
     Kind::of::<bytes::Bytes>(),
     Kind::of::<modules::Module>(),
+    Kind::of::<wasm::Instance>(),
+    Kind::of::<wasm::Function>(),
+    Kind::of::<wasm::Memory>(),
+    Kind::of::<wasm::Table>(),
+    Kind::of::<wasm::Global>(),
+    Kind::of::<wasm::Activation>(),
 ];
 
 /// A heap of the records of this crate, of so many bytes at most.

@@ -46,6 +46,13 @@ pub fn uppercase(code_point: u32) -> Option<&'static [u32]> {
         .get(code_point)
 }
 
+/// toTitlecase ( X ), likewise.
+pub fn titlecase(code_point: u32) -> Option<&'static [u32]> {
+    static TITLE: OnceLock<Texts> = OnceLock::new();
+    let own = TITLE.get_or_init(|| Texts::new(names::TITLE));
+    own.get(code_point).or_else(|| uppercase(code_point))
+}
+
 /// toLowercase ( X ), but for a capital sigma, whose small form is `FINAL_SIGMA` at the end of a word.
 pub fn lowercase(code_point: u32) -> Option<&'static [u32]> {
     static LOWER: OnceLock<Texts> = OnceLock::new();

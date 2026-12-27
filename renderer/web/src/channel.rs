@@ -299,6 +299,11 @@ pub fn send(s: &mut Step<'_, '_>) -> Next {
                     format!("{what} is a duplicate of an earlier ArrayBuffer.")
                 } else if s.mem.get(Bytes::at(s.mem, r)).is_detached() {
                     format!("{what} is already detached.")
+                } else if s.mem.get(Bytes::at(s.mem, r)).is_memory() {
+                    // Chrome throws no DataCloneError here.
+                    let why = format!("{what} is not detachable and could not be transferred.");
+                    let why = web(store).refusal(context, &why);
+                    return s.type_error(&why);
                 } else {
                     let new = s.interpreter.new_buffer(s.mem, 0);
                     pairs.push((r, new));

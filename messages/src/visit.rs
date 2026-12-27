@@ -36,6 +36,7 @@ record! {
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
+        pub policies: List<Policy, 1024>,
         /// The parameter `charset` of its Content-Type, or empty.
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
@@ -44,6 +45,15 @@ record! {
         /// of the former tells.
         pub seed: u64,
         pub secret: [u64; 4],
+    }
+}
+
+record! {
+    /// A header of the document's response that states policies of Content Security Policy, in their order there.
+    pub struct Policy {
+        /// `Content-Security-Policy`, and not `Content-Security-Policy-Report-Only`.
+        pub is_enforced: bool,
+        pub header: Text,
     }
 }
 
@@ -355,6 +365,7 @@ impl Opens {
             },
             window: Window::COMMON,
             refresh: none(),
+            policies: List::new(Vec::new())?,
             charset: Str::new("")?,
             apart: false,
             seed: 0,
@@ -399,11 +410,16 @@ mod tests {
             key: text("k"),
             value: text("\u{e9}"),
         };
+        let policy = Policy {
+            is_enforced: true,
+            header: text("img-src *"),
+        };
         let opens = Opens {
             cookies: List::new(vec![text("a=1; Path=/")]).expect("it is short"),
             session: List::new(vec![item]).expect("it is short"),
             state: Bytes::new([1, 2]).expect("it is short"),
             before: 3,
+            policies: List::new(vec![policy]).expect("it is short"),
             secret: [1, 2, 3, u64::MAX],
             ..Opens::at("https://a.test/").expect("it is short")
         };

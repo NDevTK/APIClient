@@ -1,0 +1,736 @@
+//! WebAssembly §5.5 Modules: the sections of the binary format, each read and validated as it comes.
+
+use crate::body::{Around, Body, heap_type, value_type};
+use crate::module::{Constant, Data, Element, Init, Items, Kind, Mode, Module};
+use crate::reader::{Invalid, Reader, wrong};
+use crate::types::{External, GlobalType, Heap, Limits, Signature, TableType, Type};
+use renderer_base::Work;
+use std::collections::HashSet;
+use std::mem::take;
+use std::sync::Arc;
+
+/// What a step of a compiler comes to.
+#[derive(Debug)]
+pub enum Step {
+    More,
+    Done(Box<Module>),
+    Wrong(Invalid),
+}
+
+/// The bytes of a module on the way to it: a machine that rests between two entries of a section and two instructions of a function.
+pub struct Compiler {
+    bytes: Arc<[u8]>,
+    at: usize,
+    stage: Stage,
+    module: Module,
+    /// The place of the last section among those that have an order, and what the data count section said.
+    last: usize,
+    data: Option<u32>,
+    /// The functions of the module's own that have code already.
+    compiled: usize,
+    referred: Vec<bool>,
+    exported: HashSet<String>,
+    body: Option<Box<Body>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Stage {
+    Head,
+    /// The next section begins.
+    Section,
+    /// Inside the section of this number, which ends there, with so many entries left.
+    Entries {
+        id: u8,
+        end: usize,
+        left: u32,
+    },
+    Ended,
+}
+
+/// WebAssembly JavaScript Interface §8 "Implementation-defined Limits".
+mod most {
+    pub const MODULE: usize = 1 << 30;
+    pub const TYPES: u32 = 1_000_000;
+    pub const FUNCTIONS: u32 = 1_000_000;
+    pub const IMPORTS: u32 = 1_000_000;
+    pub const EXPORTS: u32 = 1_000_000;
+    pub const GLOBALS: u32 = 1_000_000;
+    pub const DATA: u32 = 100_000;
+    pub const ELEMENTS: u32 = 10_000_000;
+    pub const TABLES: u32 = 100_000;
+    pub const MEMORIES: u32 = 100_000;
+    pub const TABLE: u32 = 10_000_000;
+    pub const PAGES: u32 = 65_536;
+    pub const BODY: usize = 7_654_321;
+    pub const PARAMS: u32 = 1000;
+    pub const RESULTS: u32 = 1000;
+}
+
+/// The sections that have an order, by their numbers.
+const ORDER: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 10, 11];
+const NAMES: [&str; 13] = [
+    "Custom",
+    "Type",
+    "Import",
+    "Function",
+    "Table",
+    "Memory",
+    "Global",
+    "Export",
+    "Start",
+    "Element",
+    "Code",
+    "Data",
+    "DataCount",
+];
+
+impl Compiler {
+    pub fn new(bytes: Arc<[u8]>) -> Compiler {
+        Compiler {
+            bytes,
+            at: 0,
+            stage: Stage::Head,
+            module: Module::default(),
+            last: 0,
+            data: None,
+            compiled: 0,
+            referred: Vec::new(),
+            exported: HashSet::new(),
+            body: None,
+        }
+    }
+
+    pub fn step(&mut self, work: &mut Work) -> Step {
+        while !work.is_done() {
+            let at = self.at;
+            if let Err(why) = self.next(work) {
+                self.stage = Stage::Ended;
+                return Step::Wrong(why);
+            }
+            if matches!(self.stage, Stage::Ended) {
+                return Step::Done(Box::new(take(&mut self.module)));
+            }
+            work.charge((self.at - at) as u64 / 4 + 1);
+        }
+        Step::More
+    }
+
+    fn next(&mut self, work: &mut Work) -> Result<(), Invalid> {
+        let bytes = self.bytes.clone();
+        match self.stage {
+            Stage::Ended => unreachable!("a compiler that ended is asked no more"),
+            Stage::Head => self.head(&bytes),
+            Stage::Section if self.at == bytes.len() => self.whole(),
+            Stage::Section => self.section(&bytes),
+            Stage::Entries { id, end, left } => {
+                let imported = self.module.functions.len() - self.own_functions();
+                if let Some(body) = &mut self.body {
+                    let around = Around {
+                        module: &self.module,
+                        referred: &self.referred,
+                        data: self.data,
+                    };
+                    let is_read = body.step(&bytes, &around, work);
+                    if !is_read.map_err(|why| in_function(why, imported + self.compiled))? {
+                        return Ok(());
+                    }
+                    let body = self.body.take().expect("just stepped");
+                    self.module.code.push(body.finish()?);
+                    self.compiled += 1;
+                    return Ok(());
+                }
+                if left == 0 {
+                    return self.ends(id, end);
+                }
+                self.stage = Stage::Entries {
+                    id,
+                    end,
+                    left: left - 1,
+                };
+                let mut reader = Reader::new(&bytes, self.at, end);
+                self.entry(id, &mut reader)?;
+                self.at = reader.at;
+                Ok(())
+            }
+        }
+    }
+
+    fn own_functions(&self) -> usize {
+        self.module.functions.len() - self.module.imported(Kind::Func)
+    }
+
+    fn head(&mut self, bytes: &[u8]) -> Result<(), Invalid> {
+        if bytes.is_empty() {
+            return wrong(0, "BufferSource argument is empty");
+        }
+        if bytes.len() > most::MODULE {
+            return wrong(
+                0,
+                format!("buffer source exceeds maximum size of {}", most::MODULE),
+            );
+        }
+        let spelled = |bytes: &[u8]| {
+            let digits: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            digits.join(" ")
+        };
+        for (at, name, expected) in [(0, "magic word", *b"\0asm"), (4, "version", [1, 0, 0, 0])] {
+            let Some(found) = bytes.get(at..at + 4) else {
+                return wrong(at, "expected 4 bytes, fell off end");
+            };
+            if found != expected {
+                let (expected, found) = (spelled(&expected), spelled(found));
+                return wrong(at, format!("expected {name} {expected}, found {found}"));
+            }
+        }
+        (self.at, self.stage) = (8, Stage::Section);
+        Ok(())
+    }
+
+    /// §5.5.2 "Sections": the next one's number, its size and how many entries it has.
+    fn section(&mut self, bytes: &[u8]) -> Result<(), Invalid> {
+        let at = self.at;
+        let mut reader = Reader::new(bytes, at, bytes.len());
+        let id = reader.byte("section kind")?;
+        let size = reader.number("section length")? as usize;
+        if bytes.len() - reader.at < size {
+            let left = bytes.len() - reader.at;
+            let name = NAMES.get(usize::from(id)).unwrap_or(&"Unknown");
+            return wrong(
+                at,
+                format!(
+                    "section (code {id}, \"{name}\") extends past end of the module (length {size}, remaining bytes {left})"
+                ),
+            );
+        }
+        let end = reader.at + size;
+        reader.end = end;
+        if id == 0 {
+            let name = reader.name("section name")?;
+            self.module.custom.push((name, reader.at..end));
+            self.at = end;
+            return Ok(());
+        }
+        let Some(place) = ORDER.iter().position(|of| *of == id) else {
+            return wrong(at, format!("unknown section code #0x{id:02x}"));
+        };
+        if place < self.last {
+            let name = NAMES[id as usize];
+            return wrong(reader.at, format!("unexpected section <{name}>"));
+        }
+        self.last = place + 1;
+        let left = match id {
+            1 => reader.count("types count", most::TYPES)?,
+            2 => reader.count("imports count", most::IMPORTS)?,
+            3 => reader.count("functions count", most::FUNCTIONS)?,
+            4 => reader.count("table count", most::TABLES)?,
+            5 => reader.count("memory count", most::MEMORIES)?,
+            6 => reader.count("globals count", most::GLOBALS)?,
+            7 => reader.count("exports count", most::EXPORTS)?,
+            8 => 1,
+            9 => reader.count("segment count", most::ELEMENTS)?,
+            10 => {
+                let count = reader.number("functions count")? as usize;
+                let expected = self.own_functions();
+                if count != expected {
+                    return wrong(
+                        reader.at,
+                        format!("function body count {count} mismatch ({expected} expected)"),
+                    );
+                }
+                count as u32
+            }
+            11 => {
+                let count = reader.count("data segments count", most::DATA)?;
+                if self.data.is_some_and(|said| said != count) {
+                    let said = self.data.expect("just seen");
+                    return wrong(
+                        reader.at,
+                        format!(
+                            "number of data segments ({count}) does not match declared ({said})"
+                        ),
+                    );
+                }
+                count
+            }
+            _ => {
+                self.data = Some(reader.count("data segments count", most::DATA)?);
+                0
+            }
+        };
+        if id == 10 || id == 9 {
+            self.referred.resize(self.module.functions.len(), false);
+        }
+        self.at = reader.at;
+        self.stage = Stage::Entries { id, end, left };
+        Ok(())
+    }
+
+    fn ends(&mut self, id: u8, end: usize) -> Result<(), Invalid> {
+        if self.at != end {
+            let name = NAMES[id as usize];
+            return wrong(
+                self.at,
+                format!("section was shorter than expected size ({name})"),
+            );
+        }
+        self.stage = Stage::Section;
+        Ok(())
+    }
+
+    /// The module's bytes are all read.
+    fn whole(&mut self) -> Result<(), Invalid> {
+        let expected = self.own_functions();
+        if self.compiled != expected {
+            return wrong(
+                self.at,
+                format!("function count is {expected}, but code section is absent"),
+            );
+        }
+        if self
+            .data
+            .is_some_and(|said| said as usize != self.module.data.len())
+        {
+            return wrong(
+                self.at,
+                "data segments count does not match the data section",
+            );
+        }
+        self.stage = Stage::Ended;
+        Ok(())
+    }
+
+    fn entry(&mut self, id: u8, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        let at = reader.at;
+        match id {
+            1 => {
+                let form = reader.byte("type kind")?;
+                if form != 0x60 {
+                    return wrong(at, format!("unknown type form: {form}, expected 0x60"));
+                }
+                let mut row = |what, most| -> Result<Arc<[Type]>, Invalid> {
+                    let count = reader.count(what, most)?;
+                    (0..count).map(|_| value_type(reader)).collect()
+                };
+                let params = row("param count", most::PARAMS)?;
+                let results = row("return count", most::RESULTS)?;
+                self.module.types.push(Signature { params, results });
+            }
+            2 => self.import(reader)?,
+            3 => {
+                let index = self.signature(reader)?;
+                self.module.functions.push(index);
+            }
+            4 => {
+                let (mut of, mut has_init) = (reader.at, false);
+                if reader.bytes.get(of..of + 2) == Some(&[0x40, 0x00]) && of + 2 <= reader.end {
+                    (reader.at, has_init) = (of + 2, true);
+                    of = reader.at;
+                }
+                debug_assert!(of == reader.at, "the type stands there");
+                let kind = table_type(reader)?;
+                let init = has_init.then(|| self.init(reader, kind.of)).transpose()?;
+                if init.is_none() && !kind.of.has_default() {
+                    let name = kind.of.name();
+                    return wrong(
+                        at,
+                        format!("table of non-defaultable type {name} needs initial value"),
+                    );
+                }
+                self.module.tables.push((kind, init));
+            }
+            5 => {
+                let limits = memory_type(reader)?;
+                self.module.memories.push(limits);
+                self.has_one_memory(at)?;
+            }
+            6 => {
+                let kind = global_type(reader)?;
+                let init = self.init(reader, kind.of)?;
+                self.module.globals.push(kind);
+                self.module.inits.push(init);
+            }
+            7 => self.export(reader)?,
+            8 => {
+                let index = reader.number("start index")?;
+                let Some(_) = self.module.functions.get(index as usize) else {
+                    return wrong(at, format!("function index {index} out of bounds"));
+                };
+                let kind = self.module.signature(index);
+                if !kind.params.is_empty() || !kind.results.is_empty() {
+                    return wrong(
+                        at,
+                        "invalid start function: non-zero parameter or return count",
+                    );
+                }
+                self.module.start = Some(index);
+            }
+            9 => self.element(reader)?,
+            10 => {
+                let size = reader.number("body size")? as usize;
+                if size > most::BODY {
+                    return wrong(
+                        at,
+                        format!("size {size} > maximum function size {}", most::BODY),
+                    );
+                }
+                let begins = reader.at;
+                reader.take(size)?;
+                let index = self.module.imported(Kind::Func) + self.compiled;
+                let kind = self.module.signature(index as u32);
+                let body = Body::new(reader.bytes, (begins, reader.at), kind);
+                self.body = Some(Box::new(body.map_err(|why| in_function(why, index))?));
+            }
+            11 => self.datum(reader)?,
+            _ => unreachable!("the data count section has no entries"),
+        }
+        Ok(())
+    }
+
+    /// Residual. Not covered: more memories than one. The next diff builds: the index of an access. Absence shows as: a CompileError of these
+    /// words for a module that Chrome compiles.
+    fn has_one_memory(&self, at: usize) -> Result<(), Invalid> {
+        if self.module.memories.len() > 1 {
+            return wrong(at, "multiple memories are not built");
+        }
+        Ok(())
+    }
+
+    fn signature(&self, reader: &mut Reader<'_>) -> Result<u32, Invalid> {
+        let at = reader.at;
+        let index = reader.number("signature index")?;
+        if index as usize >= self.module.types.len() {
+            let count = self.module.types.len();
+            return wrong(at, format!("no signature at index {index} ({count} types)"));
+        }
+        Ok(index)
+    }
+
+    fn import(&mut self, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        let from = reader.name("module name")?;
+        let name = reader.name("field name")?;
+        let at = reader.at;
+        let module = &mut self.module;
+        let of = match reader.byte("kind")? {
+            0 => {
+                let index = self.signature(reader)?;
+                self.module.functions.push(index);
+                External::Func(index)
+            }
+            1 => {
+                let kind = table_type(reader)?;
+                module.tables.push((kind, None));
+                External::Table(kind)
+            }
+            2 => {
+                let limits = memory_type(reader)?;
+                module.memories.push(limits);
+                self.has_one_memory(at)?;
+                External::Memory(limits)
+            }
+            3 => {
+                let kind = global_type(reader)?;
+                module.globals.push(kind);
+                External::Global(kind)
+            }
+            code => return wrong(at, format!("unknown import desc code 0x{code:02x}")),
+        };
+        self.module.imports.push((from, name, of));
+        Ok(())
+    }
+
+    fn export(&mut self, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        let begins = reader.at;
+        let name = reader.name("field name")?;
+        let at = reader.at;
+        let code = reader.byte("kind")?;
+        let index = reader.number("item index")?;
+        let module = &self.module;
+        let (kind, count) = match code {
+            0 => (Kind::Func, module.functions.len()),
+            1 => (Kind::Table, module.tables.len()),
+            2 => (Kind::Memory, module.memories.len()),
+            3 => (Kind::Global, module.globals.len()),
+            _ => return wrong(at, format!("invalid export kind 0x{code:02x}")),
+        };
+        if index as usize >= count {
+            return wrong(
+                at + 1,
+                format!(
+                    "{} index {index} out of bounds ({count} entries)",
+                    kind.name()
+                ),
+            );
+        }
+        if kind == Kind::Func {
+            self.refers(index);
+        }
+        if !self.exported.insert(name.clone()) {
+            return wrong(
+                begins,
+                format!("Duplicate export name '{name}' for {} {index}", kind.name()),
+            );
+        }
+        self.module.exports.push((name, kind, index));
+        Ok(())
+    }
+
+    fn refers(&mut self, function: u32) {
+        let place = function as usize;
+        if self.referred.len() <= place {
+            self.referred.resize(place + 1, false);
+        }
+        self.referred[place] = true;
+    }
+
+    fn function(&mut self, reader: &mut Reader<'_>) -> Result<u32, Invalid> {
+        let at = reader.at;
+        let index = reader.number("function index")?;
+        if index as usize >= self.module.functions.len() {
+            return wrong(at, format!("function index {index} out of bounds"));
+        }
+        self.refers(index);
+        Ok(index)
+    }
+
+    /// §5.5.12 "Element Section", whose first number has a bit for passive or declarative, one for a table that is named and one for
+    /// expressions.
+    fn element(&mut self, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        let at = reader.at;
+        let form = reader.number("flag")?;
+        if form > 7 {
+            return wrong(at, format!("illegal flag value {form}"));
+        }
+        let [is_passive, names, has_inits] = [1, 2, 4].map(|bit| form & bit != 0);
+        let mut into = None;
+        let mode = match (is_passive, names) {
+            (true, false) => Mode::Passive,
+            (true, true) => Mode::Declarative,
+            (false, _) => {
+                let at = reader.at;
+                let table = if names {
+                    reader.number("table index")?
+                } else {
+                    0
+                };
+                let Some((kind, _)) = self.module.tables.get(table as usize) else {
+                    return wrong(at, format!("out of bounds table index {table}"));
+                };
+                into = Some(kind.of);
+                Mode::Active(table, self.init(reader, Type::I32)?)
+            }
+        };
+        let says = is_passive || names;
+        let of = match (says, has_inits) {
+            (false, false) => Type::Ref(Heap::Func, false),
+            (false, true) => Type::FUNC,
+            (true, true) => value_type(reader)?,
+            (true, false) => {
+                let at = reader.at;
+                match reader.byte("element kind")? {
+                    0 => Type::Ref(Heap::Func, false),
+                    code => {
+                        return wrong(at, format!("illegal element kind 0x{code:x}. Must be 0x00"));
+                    }
+                }
+            }
+        };
+        if !of.is_reference() || into.is_some_and(|into| !of.is(into)) {
+            return wrong(at, "Element segment of a type that its table does not have");
+        }
+        let count = reader.count("number of elements", most::TABLE)?;
+        let items = if has_inits {
+            let inits = (0..count).map(|_| self.init(reader, of));
+            Items::Inits(inits.collect::<Result<_, _>>()?)
+        } else {
+            let functions = (0..count).map(|_| self.function(reader));
+            Items::Functions(functions.collect::<Result<_, _>>()?)
+        };
+        self.module.elements.push(Element { of, mode, items });
+        Ok(())
+    }
+
+    /// §5.5.14 "Data Section".
+    fn datum(&mut self, reader: &mut Reader<'_>) -> Result<(), Invalid> {
+        let at = reader.at;
+        let form = reader.number("flag")?;
+        let mode = match form {
+            1 => Mode::Passive,
+            0 | 2 => {
+                let memory = if form == 2 {
+                    reader.number("memory index")?
+                } else {
+                    0
+                };
+                if memory as usize >= self.module.memories.len() {
+                    let count = self.module.memories.len();
+                    return wrong(
+                        at,
+                        format!("invalid memory index: {memory} (having {count} memories)"),
+                    );
+                }
+                Mode::Active(memory, self.init(reader, Type::I32)?)
+            }
+            _ => return wrong(at, format!("illegal flag value {form}")),
+        };
+        let size = reader.number("source size")? as usize;
+        let begins = reader.at;
+        reader.take(size)?;
+        self.module.data.push(Data {
+            mode,
+            bytes: begins..reader.at,
+        });
+        Ok(())
+    }
+
+    /// §3.4.13 "Expressions", a constant one that gives a value of the type.
+    fn init(&mut self, reader: &mut Reader<'_>, expected: Type) -> Result<Init, Invalid> {
+        let (mut all, mut stack) = (Vec::new(), Vec::new());
+        let begins = reader.at;
+        loop {
+            let at = reader.at;
+            let byte = reader.byte("opcode")?;
+            let (of, constant) = match byte {
+                0x0B => break,
+                0x41 => (Type::I32, Constant::Number((reader.i32()? as u32).into())),
+                0x42 => (Type::I64, Constant::Number(reader.i64()? as u64)),
+                0x43 => (Type::F32, Constant::Number(reader.f32()?.into())),
+                0x44 => (Type::F64, Constant::Number(reader.f64()?)),
+                0x23 => {
+                    let index = reader.number("global index")?;
+                    let Some(global) = self.module.globals.get(index as usize) else {
+                        return wrong(at, format!("Invalid global index: {index}"));
+                    };
+                    if global.is_mutable {
+                        return wrong(at, "mutable globals cannot be used in constant expressions");
+                    }
+                    (global.of, Constant::Global(index))
+                }
+                0xD0 => (Type::Ref(heap_type(reader)?, true), Constant::Null),
+                0xD2 => {
+                    let of = Type::Ref(Heap::Func, false);
+                    (of, Constant::Function(self.function(reader)?))
+                }
+                0x6A | 0x6B | 0x6C | 0x7C | 0x7D | 0x7E => {
+                    let of = if byte < 0x70 { Type::I32 } else { Type::I64 };
+                    let operands = [stack.pop(), stack.pop()];
+                    if operands != [Some(of); 2] {
+                        return wrong(at, "type error in constant expression");
+                    }
+                    let constant = match byte {
+                        0x6A => Constant::Add32,
+                        0x6B => Constant::Sub32,
+                        0x6C => Constant::Mul32,
+                        0x7C => Constant::Add64,
+                        0x7D => Constant::Sub64,
+                        _ => Constant::Mul64,
+                    };
+                    (of, constant)
+                }
+                _ => {
+                    return wrong(
+                        at,
+                        format!("opcode 0x{byte:x} is not allowed in constant expressions"),
+                    );
+                }
+            };
+            stack.push(of);
+            all.push(constant);
+        }
+        match stack[..] {
+            [found] if found.is(expected) => Ok(all.into()),
+            [found] => wrong(
+                begins,
+                format!(
+                    "type error in constant expression[0] (expected {}, got {})",
+                    expected.name(),
+                    found.name()
+                ),
+            ),
+            _ => {
+                let count = stack.len();
+                wrong(
+                    begins,
+                    format!(
+                        "expected 1 elements on the stack for constant expression, found {count}"
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/// What is wrong in the body of a function, as V8 says it.
+fn in_function(why: Invalid, index: usize) -> Invalid {
+    Invalid {
+        at: why.at,
+        why: format!("Compiling function #{index} failed: {}", why.why),
+    }
+}
+
+/// §5.3.9 Limits. `most`: the greatest that may be stated.
+fn limits(reader: &mut Reader<'_>, what: &str, most: u32) -> Result<Limits, Invalid> {
+    let at = reader.at;
+    let form = reader.byte("limits flags")?;
+    if form > 1 {
+        return wrong(at, format!("invalid {what} limits flags 0x{form:x}"));
+    }
+    let at = reader.at;
+    let least = reader.number("initial size")?;
+    if least > most {
+        return wrong(
+            at,
+            format!("initial {what} size ({least}) is larger than implementation limit ({most})"),
+        );
+    }
+    let at = reader.at;
+    let stated = (form == 1)
+        .then(|| reader.number("maximum size"))
+        .transpose()?;
+    if stated.is_some_and(|stated| stated < least) {
+        return wrong(
+            at,
+            format!("maximum {what} size is lower than the initial ({least})"),
+        );
+    }
+    Ok(Limits {
+        least,
+        most: stated,
+    })
+}
+
+fn table_type(reader: &mut Reader<'_>) -> Result<TableType, Invalid> {
+    let at = reader.at;
+    let of = value_type(reader)?;
+    if !of.is_reference() {
+        return wrong(at, "Only reference types can be used as table types");
+    }
+    let limits = limits(reader, "table", most::TABLE)?;
+    Ok(TableType { of, limits })
+}
+
+fn memory_type(reader: &mut Reader<'_>) -> Result<Limits, Invalid> {
+    let at = reader.at;
+    let limits = limits(reader, "memory", most::PAGES)?;
+    if let Some(stated) = limits.most.filter(|stated| *stated > most::PAGES) {
+        return wrong(
+            at,
+            format!(
+                "maximum memory size ({stated} pages) is larger than implementation limit ({} pages)",
+                most::PAGES
+            ),
+        );
+    }
+    Ok(limits)
+}
+
+fn global_type(reader: &mut Reader<'_>) -> Result<GlobalType, Invalid> {
+    let of = value_type(reader)?;
+    let at = reader.at;
+    match reader.byte("mutability")? {
+        form @ (0 | 1) => Ok(GlobalType {
+            of,
+            is_mutable: form == 1,
+        }),
+        form => wrong(at, format!("invalid mutability bit bitmap: {form}")),
+    }
+}

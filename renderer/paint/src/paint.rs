@@ -4,7 +4,7 @@
 //! beginning. The next diffs build: shadows and pictures behind a box. Absence shows as: a gap beside the picture, and an area that is
 //! empty.
 
-use crate::background::{self, Ground, Kind, Layer, has_mask};
+use crate::background::{self, Attached, Ground, Kind, Layer, has_mask};
 use crate::bars::{self, Seen};
 use crate::border;
 use crate::columns;
@@ -36,7 +36,7 @@ use renderer_layout::fields::Look;
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
-use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
+use renderer_layout::order::{Clip, ClipTo, Eye, Found, Order, PieceOf, Space, Unit};
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
@@ -365,9 +365,43 @@ fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Opt
     found.clips.push(Clip {
         parent: of.clip,
         of,
-        is_of_content: true,
+        to: ClipTo::Content,
     });
     Some(found.clips.len() as u32 - 1)
+}
+
+/// What the background of a box goes by where it is attached to something else.
+fn attached(laid: Laid<'_>, found: &Found, unit: Unit, style: &Style) -> Attached {
+    if is(style.named("background-attachment"), "scroll") {
+        return Attached::default();
+    }
+    let parent = |of: &u32| found.transforms[*of as usize].parent;
+    let mut around = std::iter::successors(unit.space.transform, parent);
+    let is_mapped = around.any(|of| Some(of) != found.still);
+    let [corner, window] = laid.outside(laid.document()).port;
+    let corner = match unit.space.transform.is_some() {
+        true => Point::default(),
+        false => corner,
+    };
+    let (own, fragment) = (unit.style(laid), unit.fragment(laid));
+    let scrolled = own.scrolls().then(|| {
+        let ([start, _], area) = (fragment.port(own), fragment.area(own));
+        let by = laid.gone(unit.shown(laid).of, own, fragment);
+        let [right, bottom] = [own.border[RIGHT], own.border[BOTTOM]];
+        let ends = [start[0] + right, start[1] + bottom];
+        let at = |axis: usize| unit.at[axis] + area.from[axis] - start[axis] - by[axis];
+        let size = |axis: usize| area.to[axis] - area.from[axis] + ends[axis];
+        Ground {
+            area: Rounded::square(pixels([at(0), at(1)], [size(0), size(1)])),
+            border: own.border.map(LayoutUnit::float),
+            padding: fragment.padding.map(LayoutUnit::float),
+        }
+    });
+    Attached {
+        canvas: None,
+        window: (!is_mapped).then(|| pixels(corner, window)),
+        scrolled,
+    }
 }
 
 /// Where the window's corner is on the page for what is in this transform and stands still in the window.
@@ -428,22 +462,32 @@ impl Painter {
                 Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
                 None => Rounded::square(area),
             };
-            let edges = [0, 1, 2, 3].map(|side| match clip.is_of_content {
-                true => own.border[side] + fragment.padding[side],
-                false => {
-                    let [[left, top], [wide, high]] = fragment.port(own);
-                    [top, size[0] - left - wide, size[1] - top - high, left][side]
+            let inside = |edges: [LayoutUnit; 4]| outer.inside(edges.map(LayoutUnit::float));
+            let shape = match clip.to {
+                ClipTo::Content => {
+                    let edge = |side: usize| own.border[side] + fragment.padding[side];
+                    inside([0, 1, 2, 3].map(edge)).shape()
                 }
-            });
+                ClipTo::Port => {
+                    let [[left, top], [wide, high]] = fragment.port(own);
+                    inside([top, size[0] - left - wide, size[1] - top - high, left]).shape()
+                }
+                ClipTo::Sides([left, top, right, bottom]) => {
+                    let [x, y] = clip.of.at;
+                    let sides = pixels([x + left, y + top], [right - left, bottom - top]);
+                    Shape::Rect(sides)
+                }
+            };
             list::Clip {
                 parent: settled(clip.parent, order.found.clips.len()),
                 transform: clip.of.space.transform,
-                shape: outer.inside(edges.map(LayoutUnit::float)).shape(),
+                shape,
             }
         };
         drawing.fold();
         let painted = &mut drawing.painted;
-        let cuts = order.found.clips.iter().filter(|clip| !clip.is_of_content);
+        let cuts = order.found.clips.iter();
+        let cuts = cuts.filter(|clip| clip.to == ClipTo::Port);
         painted.cuts = cuts
             .map(|clip| {
                 let (of, size) = (
@@ -508,11 +552,15 @@ impl Painter {
 }
 
 impl Eye for Hand<'_> {
-    fn enter(&mut self, _: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+    fn enter(&mut self, laid: Laid<'_>, found: &mut Found, unit: Unit) -> Option<Unit> {
         let unit = self.drawing.enter(self.page, unit);
         // The first is the root, and what is done to that is done to the canvas behind it, but for its transform.
         if self.drawing.canvas.is_none() {
-            let paint = |unit: Unit| self.drawing.paint_canvas(self.page, unit.space.group);
+            let paint = |unit: Unit| {
+                let still = || found.still(laid);
+                self.drawing
+                    .paint_canvas(self.page, (unit.space.group, still))
+            };
             self.drawing.canvas = Some(unit.and_then(paint));
         }
         unit
@@ -726,7 +774,7 @@ impl Drawing {
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let of = (style, page.image, Kind::Mask);
-        let layers = background::layers(of, ground, None, current, gaps);
+        let layers = background::layers(of, ground, Attached::default(), current, gaps);
         self.lay((space, None), layers);
         if let Some(of) = background::element(style, ground) {
             debug_assert!(self.walk.is_none(), "one drawing is painted at a time");
@@ -914,9 +962,14 @@ impl Drawing {
 
     /// css-backgrounds-3 §2.11 The Canvas Background and the Root Element: the root's own, or the body's. Whose it was is answered, since
     /// that one has none any more.
-    fn paint_canvas(&mut self, page: Page<'_>, group: list::Node) -> Option<Ref<Node>> {
+    /// `still`: has the transform be there of what stands still in the window.
+    fn paint_canvas(
+        &mut self,
+        page: Page<'_>,
+        (group, still): (list::Node, impl FnOnce() -> u32),
+    ) -> Option<Ref<Node>> {
         let boxes = page.laid.boxes;
-        boxes.root?;
+        let own = &page.laid.contents.get(boxes.root?).style;
         let root = boxes.shown(boxes.first_shown);
         let body = root.kids.iter().flatten().map(|kid| boxes.shown(*kid));
         let body = body
@@ -941,16 +994,29 @@ impl Drawing {
         let fragment = laid.layouter.get(laid.run.fragment());
         let corner = laid.run.corner(laid.contents, fragment);
         let corner = [0, 1].map(|axis: usize| laid.base[axis] + corner[axis]);
+        // The box is the root's, whosever background it is.
+
         let ground = Ground {
             area: Rounded::square(pixels(corner, fragment.size)),
-            border: border::widths(style),
+            border: own.border.map(LayoutUnit::float),
             padding: fragment.padding.map(LayoutUnit::float),
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let said = (style, page.image, Kind::Background);
-        let layers = background::layers(said, ground, Some(page.canvas), current, gaps);
-        self.lay(place_in, layers);
+        let [_, window] = laid.outside(laid.document()).port;
+        let attached = Attached {
+            canvas: Some(page.canvas),
+            window: Some(pixels(Point::default(), window)),
+            scrolled: None,
+        };
+        let layers = background::layers(said, ground, attached, current, gaps);
+        let is_still = layers.iter().any(|layer| layer.is_fixed);
+        let still = is_still.then(still);
+        for layer in layers {
+            let transform = still.filter(|_| layer.is_fixed);
+            self.lay((Space { transform, ..space }, None), vec![layer]);
+        }
         Some(of)
     }
 
@@ -968,7 +1034,8 @@ impl Drawing {
         let place_in = (unit.space, unit.clip);
         let own = unit.style(laid);
         if own.part().is_some_and(table::is_track) {
-            return self.paint_track((style, page.image), unit, fragment);
+            let attached = attached(laid, found, unit, style);
+            return self.paint_track((style, page.image), unit, fragment, attached);
         }
         let is_collapsed = own.table.as_ref().is_some_and(|table| table.is_collapsed);
         let has_rules = is_collapsed && own.part() != Some(Part::Caption);
@@ -1016,7 +1083,9 @@ impl Drawing {
             let border = has_rules.then(|| own.border.map(LayoutUnit::float));
             let sizes = (area, padding, border);
             let of = (style, page.image);
-            self.paint_box(of, sizes, place_in, Slice::default(), is_canvas);
+            let attached = attached(laid, found, unit, style);
+            let told = (Slice::default(), is_canvas);
+            self.paint_box(of, sizes, place_in, told, attached);
         }
         for (shape, color) in shapes {
             self.put(place_in, shape, color);
@@ -1061,7 +1130,7 @@ impl Drawing {
                 found.clips.push(Clip {
                     parent: clip,
                     of: unit,
-                    is_of_content: true,
+                    to: ClipTo::Content,
                 });
                 Some(found.clips.len() as u32 - 1)
             }
@@ -1080,6 +1149,7 @@ impl Drawing {
         (style, image): (&Style, Images<'_>),
         unit: Unit,
         fragment: &Fragment,
+        attached: Attached,
     ) {
         let place_in = (unit.space, unit.clip);
         if let Some(color) = background(style) {
@@ -1100,7 +1170,7 @@ impl Drawing {
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
         let of = (style, image, Kind::Background);
-        let layers = background::layers(of, whole, None, current, gaps);
+        let layers = background::layers(of, whole, attached, current, gaps);
         self.lay(place_in, layers);
     }
 
@@ -1152,8 +1222,8 @@ impl Drawing {
         (style, image): (&Style, Images<'_>),
         ([at, size], padding, border): ([Point; 2], [f32; 4], Option<[f32; 4]>),
         clip: In,
-        slice: Slice,
-        is_canvas: bool,
+        (slice, is_canvas): (Slice, bool),
+        attached: Attached,
     ) {
         let ends = slice.ends;
         unpainted(style, &mut self.painted.gaps);
@@ -1195,7 +1265,7 @@ impl Drawing {
             };
             let (whole, clip) = (Ground { area: all, ..whole }, (clip.0, within));
             let gaps = &mut self.painted.gaps;
-            let layers = background::layers(of, whole, None, current, gaps);
+            let layers = background::layers(of, whole, attached, current, gaps);
             self.lay(clip, layers);
         }
         for (shape, paint) in
@@ -1374,12 +1444,16 @@ impl Drawing {
                     false => beside,
                 };
                 let slice = Slice { ends, beside };
+                let attached = Attached {
+                    scrolled: None,
+                    ..attached(laid, found, unit, style)
+                };
                 self.paint_box(
                     of,
                     ([at, piece.size], padding, None),
                     place_in,
-                    slice,
-                    false,
+                    (slice, false),
+                    attached,
                 );
             }
             _ => unreachable!("a text is of an item that is one"),
