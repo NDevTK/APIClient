@@ -119,6 +119,8 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
         ),
     };
     RowView {
+        fields: Vec::new(),
+        attacks: Vec::new(),
         key: RowRef::Section(h.clone()),
         lead: n.to_string(),
         main: name,
@@ -426,8 +428,13 @@ impl RecordList {
                     Some(Row::Observed(o)) => ("the page's", record_row::observed(o)),
                     _ => unreachable!("an endpoint's requests are records and what the page sent"),
                 };
-                let mut what = vec![row.view.main];
+                let address = match feed.get(m) {
+                    Some(Row::Observed(o)) => record_detail::observed_address(o),
+                    _ => row.view.main,
+                };
+                let mut what = vec![address];
                 what.extend(row.view.mark.as_ref().map(record_row::marked));
+                what.extend(row.view.attacks.into_iter().map(|of| of.said));
                 what.extend(row.said);
                 l.link(by, &what.join(" \u{B7} "), Act::Member(k));
             }
@@ -728,6 +735,7 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel_state::Field;
     use apiclient_view::endpoint::{
         Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
     };
@@ -859,6 +867,14 @@ mod tests {
     }
 
     /// The rows, a heading with its sign and its count.
+    fn parts(row: &RowView) -> Vec<String> {
+        let said = |field: &Field| {
+            let value = field.example.as_deref().unwrap_or("?");
+            format!("{} {} = {value}", field.part, field.name)
+        };
+        row.fields.iter().map(said).collect()
+    }
+
     fn mains(s: &PanelState) -> Vec<String> {
         let main = |r: &RowView| match r.tone {
             RowTone::Heading { folded } => {
@@ -933,7 +949,7 @@ mod tests {
             body: vec![],
             victim_act: false,
         });
-        a.part.part = PartKind::Shaped;
+        (a.part.part, a.class) = (PartKind::Shaped, RecordClass::SecurityApi);
         put(&mut feed, Row::Api(a));
         let Row::Api(mut a) = api(3, "/sent") else {
             unreachable!()
@@ -942,13 +958,13 @@ mod tests {
             part: PartKind::Triggered,
             victim_act: None,
         };
-        a.safe_method = false;
+        (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
         let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
         for line in [
-            " an attacker can make the page send this",
+            " An attacker can trigger this",
             "method GET may change something on the server",
         ] {
             assert!(said.iter().any(|s| s == line), "{line} in {said:?}");
@@ -961,11 +977,18 @@ mod tests {
         let v = l.view(&feed, &[]);
         assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
         assert!(v.rows[1].main.contains("/chosen"));
-        assert!(
-            v.rows[2]
-                .sub
-                .starts_with("an attacker can make the page send this")
-        );
+        let said = |k: usize| {
+            let all = v.rows[k].attacks.iter();
+            all.map(|of| (of.said.clone(), of.is_relevant))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(2), [("An attacker can trigger this".to_owned(), true)]);
+        let through = "through the text after # in the page's address";
+        let shapes = format!("An attacker can shape its address, {through}");
+        assert_eq!(said(1), [(shapes, true)]);
+        l.filter(&Words::of("after shape"));
+        assert_eq!(l.view(&feed, &[]).rows.len(), 2);
+        l.filter(&Words::default());
         l.act(PanelIntent::Attacker, &v).unwrap();
         assert_eq!(l.view(&feed, &[]).rows.len(), 4);
     }
@@ -1041,12 +1064,13 @@ mod tests {
             mains(&shown)[1..],
             [
                 "/orders",
-                "/orders?q=b%20c",
+                "/orders",
                 "\u{25b8} Pages (1)",
                 "\u{25b8} Files (1)"
             ]
         );
-        assert_eq!(shown.rows[2].sub, "3 times");
+        assert_eq!(shown.rows[1].sub, "3 times");
+        assert_eq!(parts(&shown.rows[1]), ["query q = b%20c"]);
         assert_eq!(l.count(Section::Requests), (2, 2));
         let Row::Observed(mut users) = sent(RequestKind::Call, "users/7") else {
             unreachable!()
@@ -1069,7 +1093,7 @@ mod tests {
         users.requests[0].params[0].examples.truncate(1);
         let one = record_detail::observed_address(&users);
         assert_eq!(one, "/users/b%20c?q=b%20c", "and here one");
-        l.act(PanelIntent::Row(2), &shown).unwrap();
+        l.act(PanelIntent::Row(1), &shown).unwrap();
         let d = l.view(&feed, &[]).detail.expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.send),
@@ -1127,7 +1151,8 @@ mod tests {
         }
         l.fold(&feed);
         let shown = l.view(&feed, &[]);
-        assert_eq!(mains(&shown)[1..], ["/orders?q"], "a row over them all");
+        assert_eq!(mains(&shown)[1..], ["/orders"], "a row over them all");
+        assert_eq!(parts(&shown.rows[1]), ["query q = b%20c"]);
         assert_eq!(l.count(Section::Requests), (1, 1));
         assert_eq!(
             shown.rows[1].sub, "3 times \u{B7} with cookies \u{B7} 3 requests",
@@ -1158,11 +1183,8 @@ mod tests {
         );
         l.act(PanelIntent::List, &shown).unwrap();
         let shown = l.view(&feed, &[]);
-        assert_eq!(
-            mains(&shown)[1..],
-            ["/orders", "/orders/", "/orders?q=b%20c"]
-        );
-        assert_eq!(shown.selected, Some(2), "the row that holds the request");
+        assert_eq!(mains(&shown)[1..], ["/orders", "/orders", "/orders/"]);
+        assert_eq!(shown.selected, Some(3), "the row that holds the request");
         assert_eq!(l.count(Section::Requests), (3, 3));
     }
 

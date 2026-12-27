@@ -195,6 +195,8 @@ impl EgressList {
             .map(|(g, reqs)| {
                 let last = reqs.values().next_back().expect("a group holds a request");
                 RowView {
+                    fields: Vec::new(),
+                    attacks: Vec::new(),
                     key: RowRef::Refusal {
                         origin: g.0.clone(),
                         signal: g.1.clone(),
