@@ -3,6 +3,7 @@
 
 use crate::assumed::Assumed;
 use crate::builtins::{Call, Home, Role, Run, Stop};
+use crate::codes;
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{self, A, B, C, D, Machine, Next, Step, native, operands};
@@ -18,7 +19,7 @@ use crate::text;
 use crate::trace;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::Work;
-use renderer_content::code::{Code, Compare, Op, cell};
+use renderer_content::code::{Code, Compare, Math, Op, cell};
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 
 /// The arguments of a call, as many as the page gives.
@@ -465,6 +466,11 @@ impl<'s> Interpreter<'s> {
                 return read.map(Some);
             }
         }
+        if given.iter().any(|v| is_unknown(mem, v))
+            && let Some(text) = self.text_of_codes(mem, callee, given)
+        {
+            return Ok(Some(text));
+        }
         // A machine of a text's own runs no code of the page where nothing it is given is an object.
         let is_plain =
             |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
@@ -586,6 +592,35 @@ impl<'s> Interpreter<'s> {
         let number = mem.get(native).own_cell(function::CODE).as_int();
         let number = number.expect("a built-in has its number") as u32;
         self.store.tables.native(number)
+    }
+
+    /// ECMAScript §22.1.2.1 String.fromCharCode ( ...codeUnits ) and §22.1.2.2 String.fromCodePoint ( ...codePoints ) of numbers that are
+    /// known or codes of units: those units.
+    fn text_of_codes(
+        &mut self,
+        mem: &mut Mem,
+        native: Ref<Object>,
+        given: &[Value],
+    ) -> Option<Value> {
+        let number = mem.get(native).own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        let name = self.store.natives()[number as usize];
+        let is_one = [Name::FROM_CHAR_CODE, Name::FROM_CODE_POINT].contains(&name);
+        if !is_one || self.store.tables.native(number).home != Intrinsic::TextConstructor as Home {
+            return None;
+        }
+        let mut text = Value::name(Name::EMPTY.0);
+        for v in given {
+            let unit = match unknown::known(mem, *v) {
+                Some(v) => {
+                    let code = v.as_int().and_then(|code| u16::try_from(code).ok())?;
+                    text::of_units(mem, &[code])
+                }
+                None => codes::unit_of(mem, *v)?,
+            };
+            text = self.math(mem, Math::Add, text, unit).ok()?;
+        }
+        Some(text)
     }
 
     /// What a function of a text gives for an unknown one, `this` the first of what is given, where that says more than that

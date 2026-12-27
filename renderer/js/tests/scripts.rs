@@ -312,14 +312,29 @@ fn texts_are_joined_cut_and_compared() {
     );
 }
 
+/// What a page wrote itself is known, whatever text it is joined with: no path is asked for it.
+#[test]
+fn a_unit_that_the_page_wrote_is_known() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var h = unknown('location.hash', 'ab'), s = '/x' + h + '-z';
+        print(s[0] === '/', s.charCodeAt(1), s.at(-1), s.charAt(0), s.slice(0, 2), s.slice(-2), s.startsWith('/x'));",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    assert_eq!(interpreter.printed, ["true 120 z / /x -z true"]);
+}
+
 #[test]
 fn a_text_says_which_units_came_from_an_unknown() {
     let store = Store::new();
     let (mut world, _) = begin(
         &store,
         "var h = unknown('location.hash', '#name=world&x=1'), known = 'a long text that nobody else gave, ';
-        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known; s.charCodeAt(80);
-        out.charCodeAt(3); whole.charCodeAt(75);",
+        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known;
+        s.lastIndexOf('~~'); out.lastIndexOf('~~'); whole.lastIndexOf('~~');",
     );
     let mut interpreter = Interpreter::new(&store);
     let end = finish(&mut interpreter, &mut world, 1);
