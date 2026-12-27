@@ -142,6 +142,7 @@ pub fn request(
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,
             Mode::Cors => fetch_metadata::Mode::Cors,
+            Mode::Navigate if own => fetch_metadata::Mode::Navigate,
             // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
             Mode::Navigate => fetch_metadata::Mode::SameOrigin,
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
@@ -251,7 +252,7 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
 }
 
 /// The referrer policy that the page states for the request itself.
-fn stated(asked: &Asked) -> Option<ReferrerPolicy> {
+pub fn stated(asked: &Asked) -> Option<ReferrerPolicy> {
     Some(match asked.policy {
         Policy::Unstated => return None,
         Policy::NoReferrer => ReferrerPolicy::NoReferrer,
@@ -404,6 +405,16 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     })
 }
 
+/// The answer for a frame that keeps the document that it has, whatever led there.
+pub fn stays(asked: &Asked) -> Answer {
+    Answer::Reply(Reply {
+        address: asked.address.clone(),
+        filter: Filter::Basic,
+        status: 204,
+        ..nothing()
+    })
+}
+
 fn nothing() -> Reply {
     Reply {
         address: String::new(),
@@ -499,6 +510,7 @@ pub mod tests {
                 pinned: false,
             },
             is_worker: false,
+            is_cross_site: false,
         }
     }
 

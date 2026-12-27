@@ -1,8 +1,10 @@
 //! Content Security Policy Level 3 §2 Framework: a policy as it is stated, and the questions of §4 Integrations, each of one policy. Who asks
 //! keeps the list, reports what is violated, and blocks where the policy is enforced.
 
+mod framing;
 mod source;
 
+pub use framing::{Framing, Stated, Violated};
 pub use source::{Algorithm, Keyword, Source};
 use source::{matches, sources};
 use url::Url;
@@ -280,6 +282,11 @@ impl Policy {
                 .iter()
                 .all(|url| url.as_ref().is_some_and(is_allowed))
         })
+    }
+
+    /// §6.3.3 `sandbox`: the words that it allows.
+    pub fn sandbox(&self) -> Option<String> {
+        self.directive("sandbox").map(|of| of.value.join(" "))
     }
 
     /// Whether a violation of this effective directive says what stood there: 'report-sample'.

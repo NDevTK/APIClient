@@ -10,7 +10,7 @@ use crate::requests::{
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
-use crate::visit::Input;
+use crate::visit::{Input, Size};
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
@@ -220,13 +220,14 @@ choice! {
         } = 5,
         /// Content Security Policy Level 3 §4.1.2: what a policy of who asks still has to say of the addresses that redirects lead to. The
         /// zone follows none that a guard which is enforced does not match, and tells of one that does not by its place among these. It can
-        /// only narrow what the zone lets through.
+        /// only narrow what the zone lets through. Of the document of a frame whose address no server is asked for, a whole policy of who
+        /// navigates, which that document has too: HTML §7.1.7 "determine navigation params policy container".
         AskGuard {
             request: Request,
             is_enforced: bool,
             /// The "self-origin" of the policy, serialized.
             own: Str<{ ToRenderer::HEADER_NAME }>,
-            /// The value of its directive.
+            /// The value of its directive, or the policy.
             words: Str<{ ToRenderer::BODY }>,
         } = 16,
         AskHeader {
@@ -262,6 +263,9 @@ choice! {
         } = 11,
         /// No frame of the visit shows any more what this request led to in another renderer.
         FrameGone { document: Document, request: Request, } = 12,
+        /// The frame of the visit that shows what this request led to in another renderer has a content box of this size from now on. The first
+        /// comes behind the word that it is there, and before that the document does not begin.
+        FrameSized { document: Document, request: Request, size: Size, } = 17,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
         /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it

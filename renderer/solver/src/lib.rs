@@ -34,8 +34,8 @@ pub use person::{Input, Typed};
 pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::Picture;
 pub use renderer_page::{
-    Act, Aim, Answer, Area, Browser, Client, Comes, Destination, Ends, Entry, Filter, Happened,
-    Heard, Hints, How, Images, Keys, Noted, Pointer, Reply, Says, Sent, Visit, Wants, Window,
-    fragment_of,
+    Act, Aim, Answer, Area, Around, Browser, Client, Comes, Destination, Ends, Entry, Filter,
+    Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Reply, Says, Sent, Visit, Wants,
+    Window, fragment_of,
 };
 pub use step::{Key, Step};

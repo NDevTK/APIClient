@@ -17,7 +17,7 @@ mod hosts;
 use apiclient_messages::fonts::File;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
-use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Target};
+use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Size, Target};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::Channel;
@@ -161,6 +161,7 @@ fn with_number(mut message: ToHost, how: u64) -> ToHost {
         | ToHost::AskHeader { request, .. }
         | ToHost::AskBytes { request, .. }
         | ToHost::FrameGone { request, .. }
+        | ToHost::FrameSized { request, .. }
         | ToHost::Socket { request, .. }
         | ToHost::Cancel { request }
         | ToHost::Taken { request, .. } => request.0 = other(request.0, how),
@@ -180,7 +181,8 @@ fn with_document(mut message: ToHost, how: u64) -> ToHost {
         | ToHost::Ask { document, .. }
         | ToHost::Part { document, .. }
         | ToHost::Drawn { document, .. }
-        | ToHost::FrameGone { document, .. } => {
+        | ToHost::FrameGone { document, .. }
+        | ToHost::FrameSized { document, .. } => {
             *document = Document([0, 1, 2, 3, u32::MAX][how as usize % 5]);
         }
         _ => {}
@@ -323,7 +325,15 @@ fn made(last: u32, how: u64) -> ToHost {
         Waits::Time { at: u32::MAX },
         Waits::Memory,
     ];
-    match chance.below(14) {
+    match chance.below(15) {
+        14 => ToHost::FrameSized {
+            document,
+            request,
+            size: Size {
+                width: chance.one(&[0, 300, u32::MAX]),
+                height: 150,
+            },
+        },
         10.. => {
             let at = chance.one(&[0, 0, 100, u32::MAX]);
             let did = did(&mut chance);
@@ -425,6 +435,7 @@ const PAGE: &str = r#"<!doctype html><title>a</title>
 <style>@font-face { font-family: a; src: url(/font) } p { font-family: a, serif }</style>
 <p>text<img src="/image"><img src="http://far.test:PORT/image">
 <iframe src="/frame"></iframe><iframe src="http://far.test:PORT/frame"></iframe><iframe srcdoc="<script src=/script.js></script>"></iframe>
+<iframe sandbox="allow-scripts" srcdoc="<script src=/script.js></script><iframe src=/frame></iframe>"></iframe><iframe src="data:text/html,<p>a"></iframe>
 <script src="/script.js"></script><script type=module src="/module.js"></script><audio src="/audio"></audio>
 <script>
 document.cookie = "a=b"; localStorage.a = "b"; sessionStorage.a = "b"; history.pushState(1, "", "/?pushed");
