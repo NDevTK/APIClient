@@ -614,11 +614,20 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
 /// then the page goes on as with any value of that sort. The value and the key.
 pub(crate) fn of_spot(step: &mut Step<'_, '_>) -> Next {
     let (from, key) = (step.at(A), step.key(B));
-    let sort = step.interpreter.expected(step.mem, key);
+    let mut sort = step.interpreter.expected(step.mem, key);
     let is_it = Question::Is(from, sort);
-    let Some(is_it) = unknown::fixed(step.interpreter.store, step.mem, is_it) else {
+    let Some(mut is_it) = unknown::fixed(step.interpreter.store, step.mem, is_it) else {
         return Next::Ask(is_it);
     };
+    // Where no list stands, an object may have a member of its own that is called as one of a list is: `sort`, `filter`.
+    if !is_it && sort == Sort::List && matches!(key, Key::Name(name) if name != Name::LENGTH) {
+        sort = Sort::Members;
+        let has_own = Question::Is(from, sort);
+        let Some(has_own) = unknown::fixed(step.interpreter.store, step.mem, has_own) else {
+            return Next::Ask(has_own);
+        };
+        is_it = has_own;
+    }
     let example = example(step.mem, from);
     let nothing = example.filter(|v| *v == Value::UNDEFINED || *v == Value::NULL);
     if let Some(nothing) = nothing.filter(|_| !is_it) {
@@ -692,7 +701,7 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
 /// The text that an unknown spells, which has units at hand where the path's own text spells one.
 fn decoded_of(store: &Store, mem: &mut Mem, of: Value, decoded: Option<Value>) -> Value {
     let v = match decoded {
-        Some(decoded) => unknown::derived(mem, &[of], decoded),
+        Some(decoded) => unknown::derived_text(mem, &[of], decoded),
         None => unknown::without_example(store, mem, &[of], Sort::Text),
     };
     unknown::made(store, mem, v, Made::Decoded(of));
@@ -710,7 +719,7 @@ pub(crate) fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32)
     if unknown::known(mem, of).is_some() {
         return v;
     }
-    unknown::derived(mem, &[of], v)
+    unknown::derived_text(mem, &[of], v)
 }
 
 /// URL §5.1 application/x-www-form-urlencoded parsing of a name or a value, which every text has. An unknown's says that it was

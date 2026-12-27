@@ -13,6 +13,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, Step};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use std::ops::Range;
 use url::Url;
 
 /// DOM §4.5 "URL" of a document, as text.
@@ -250,10 +251,46 @@ fn parsed(
     if let Some(before) = url.as_str().strip_suffix(text) {
         return joined(mem, known(before), given);
     }
-    let (mut whole, mut at) = (known(""), 0);
+    let len = text::len(store, mem, given);
+    let runs = text::runs(store, mem, given, 0, len).into_iter();
+    let empty: Vec<u32> = runs.filter(|run| run.len == 0).map(|run| run.at).collect();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    // What stands between two places, with the parts without units that lie there: these are where the units beside them are the same.
+    let between = |mem: &mut Mem, mut whole: Value, at: Range<usize>, from: Range<u32>, is_last| {
+        let own = &url.as_str()[at];
+        let is_same = |(i, unit): (usize, u8)| units.get(i) == Some(&u16::from(unit));
+        let mut done = 0;
+        for part in empty.iter().copied() {
+            if part <= from.start && from.start > 0 || part >= from.end && !is_last {
+                continue;
+            }
+            let place = match is_last {
+                true => (part - from.start) as usize,
+                false => match own.len().checked_sub((from.end - part) as usize) {
+                    Some(place) => place,
+                    None => continue,
+                },
+            };
+            let beside = match is_last {
+                true => (from.start as usize..)
+                    .zip(own.bytes().take(place))
+                    .all(is_same),
+                false => (part as usize..).zip(own.bytes().skip(place)).all(is_same),
+            };
+            if place < done || place > own.len() || !beside {
+                continue;
+            }
+            whole = joined(mem, whole, known(&own[done..place]));
+            let part = text::cut(store, mem, given, part, 0);
+            (whole, done) = (joined(mem, whole, part), place);
+        }
+        joined(mem, whole, known(&own[done..]))
+    };
+    let (mut whole, mut at, mut behind) = (known(""), 0, 0);
     for of in url::places(text, url, encoding) {
         let (from, to) = (of.at.start as usize, of.at.end as usize);
-        whole = joined(mem, whole, known(&url.as_str()[at..from]));
+        whole = between(mem, whole, at..from, behind..of.from.start, false);
+        behind = of.from.end;
         let piece = text::cut(
             store,
             mem,
@@ -269,7 +306,7 @@ fn parsed(
         };
         (whole, at) = (joined(mem, whole, piece), to);
     }
-    joined(mem, whole, known(&url.as_str()[at..]))
+    between(mem, whole, at..url.as_str().len(), behind..len, true)
 }
 
 /// What the page wrote in the first base element of the document, if a relative address is resolved with that.

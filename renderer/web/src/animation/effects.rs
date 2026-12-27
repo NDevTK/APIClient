@@ -4,7 +4,7 @@ use super::argument::easing_of;
 use super::keyframes::{EACH, attribute_of, frame, short};
 use super::members::part;
 use super::playback::{effect_changed, set_target};
-use super::{cell, effect, item, items, row, set, timing, word};
+use super::{cell, effect, item, items, of, row, set, timing, word};
 use crate::computed::{self, Subject};
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, steps, web};
@@ -345,7 +345,9 @@ fn says_computed(mem: &Mem, of: Value) -> Option<Ref<Node>> {
     let is_ruled = ruled(mem, of).is_some_and(|given| given & KEYFRAMES == 0);
     // Such an effect is of an animation.
     let animation = is_ruled.then(|| cell(mem, of, effect::ANIMATION))?;
-    super::target(mem, animation)
+    // Those of a transition are written as computed ones.
+    let is_transition = cell(mem, animation, of::IS_TRANSITION) == Value::TRUE;
+    super::target(mem, animation).filter(|_| !is_transition)
 }
 
 /// The bit of the keyframes behind those of `TIMINGS`.
@@ -370,7 +372,7 @@ pub fn follows(mem: &Mem, of: Value, place: u32) -> bool {
     ruled(mem, of).is_some_and(|given| given & bit == 0)
 }
 
-/// css-animations-2 §3.2 Processing Keyframes: those of a rule with the computed values of all.
+/// css-animations-2 §3.2 Processing Keyframes: those of a rule with the computed values of all, without the custom ones as in Chrome 159.
 pub(super) fn computed(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,

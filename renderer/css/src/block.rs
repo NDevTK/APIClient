@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use std::task::Poll;
 
 /// What a declaration is of: a longhand by its place in `LONGHANDS`, `all`, which is kept as one, or a custom property.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Of {
     Property(Property),
     Custom(Name),
@@ -35,9 +35,20 @@ pub struct Block {
     pub declarations: Vec<Declaration>,
 }
 
+/// A shorthand with a `var()` that not all of its longhands wait for.
+struct Parted {
+    shorthand: Property,
+    text: u32,
+    important: bool,
+    longhands: Vec<u16>,
+}
+
 impl Of {
     /// The property of this name, in whatever case where it is not a custom one.
     pub fn named(store: &Store, name: &[u16]) -> Option<Of> {
+        if name == [0x2D, 0x2D] {
+            return None;
+        }
         if name.starts_with(&[0x2D, 0x2D]) {
             return Some(Of::Custom(
                 store.intern(renderer_base::Text::from_units(name)),
@@ -223,20 +234,69 @@ impl Block {
 
     /// The text of the block for a sheet, which it is read from again.
     pub fn kept_text(&self, store: &Store) -> Vec<u16> {
-        self.whole(store, self.has_long_numbers())
+        self.whole(store, self.says_more(store))
     }
 
-    /// Whether a number has more digits than its text.
-    pub fn has_long_numbers(&self) -> bool {
+    /// Whether the block is more than its text: a number has more digits, or a longhand waits for a shorthand that others are not of any
+    /// longer.
+    pub fn says_more(&self, store: &Store) -> bool {
         let is_long = |item: &Item| match *item {
             Item::Numeric(_, _, digits) => digits.unsigned_abs() > 999_999,
             Item::Wide(..) => true,
             _ => false,
         };
-        self.values.items.iter().any(is_long)
+        self.values.items.iter().any(is_long) || !self.parted(store).is_empty()
     }
 
-    /// The same with numbers that say all that they are, for a block that is to be read again.
+    /// The shorthands with a `var()` that some of their longhands were taken from, each behind those that it was set after: one that has a
+    /// longhand of another's was.
+    fn parted(&self, store: &Store) -> Vec<Parted> {
+        let mut all: Vec<Parted> = Vec::new();
+        for declaration in &self.declarations {
+            let ([Item::Shorthand(shorthand, text)], Of::Property(property)) =
+                (self.values.get(declaration.value), declaration.of)
+            else {
+                continue;
+            };
+            let important = declaration.important;
+            let is_it = |one: &&mut Parted| {
+                let texts = &self.values.texts;
+                let is_same = texts[one.text as usize] == texts[*text as usize];
+                one.shorthand.0 == *shorthand && is_same && one.important == important
+            };
+            match all.iter_mut().find(is_it) {
+                Some(one) => one.longhands.push(property.0),
+                None => all.push(Parted {
+                    shorthand: Property(*shorthand),
+                    text: *text,
+                    important,
+                    longhands: vec![property.0],
+                }),
+            }
+        }
+        all.retain(|one| self.shorthand(store, one.shorthand).is_none());
+        let mut ordered = Vec::new();
+        while !all.is_empty() {
+            let is_next = |one: &Parted| {
+                let mut others = all.iter().filter(|other| other.shorthand != one.shorthand);
+                !others.any(|other| {
+                    let range = other.shorthand.longhands();
+                    one.longhands.iter().any(|own| range.contains(own))
+                })
+            };
+            let at = all.iter().position(is_next).unwrap_or_default();
+            ordered.push(all.remove(at));
+        }
+        ordered
+    }
+
+    /// The same with numbers that say all that they are, for a block that is to be read again. A shorthand that some longhands were taken
+    /// from stands before all else, so those that it still has are the last ones in `cssText`.
+    ///
+    /// Residual. Not covered: a value that ends within an open block or string, which takes what is written behind it with it; and of a shorthand
+    /// with a `var()` a longhand that was removed, or is important where the others are not. The next diff builds: the ends of what is
+    /// open, and a form of the longhands by themselves. Absence shows as: a custom property set by a script to `(a` reads as `(a;`, and
+    /// `margin: var(--m)` keeps its `margin-left` once a script removes that alone.
     pub fn exact_text(&self, store: &Store) -> Vec<u16> {
         self.whole(store, true)
     }
@@ -244,19 +304,25 @@ impl Block {
     fn whole(&self, store: &Store, is_exact: bool) -> Vec<u16> {
         let mut to: Vec<u16> = Vec::new();
         let mut done: Vec<Of> = Vec::new();
+        let mut put = |name: &str, text: &[u16], important: bool| {
+            if !to.is_empty() {
+                to.push(0x20);
+            }
+            to.extend(name.encode_utf16());
+            to.extend([0x3A, 0x20]);
+            to.extend(text);
+            to.extend(if important { " !important;" } else { ";" }.encode_utf16());
+        };
+        for one in is_exact.then(|| self.parted(store)).into_iter().flatten() {
+            let text: Vec<u16> = self.values.texts[one.text as usize].units().collect();
+            put(one.shorthand.name(), &text, one.important);
+            let longhands = one.longhands.into_iter();
+            done.extend(longhands.map(|own| Of::Property(Property(own))));
+        }
         for declaration in &self.declarations {
             if done.contains(&declaration.of) {
                 continue;
             }
-            let mut put = |name: &str, text: &[u16], important: bool| {
-                if !to.is_empty() {
-                    to.push(0x20);
-                }
-                to.extend(name.encode_utf16());
-                to.extend([0x3A, 0x20]);
-                to.extend(text);
-                to.extend(if important { " !important;" } else { ";" }.encode_utf16());
-            };
             let shorthands = match declaration.of {
                 Of::Property(property) if property.longhand().is_some() => {
                     shorthands_of(property.0)

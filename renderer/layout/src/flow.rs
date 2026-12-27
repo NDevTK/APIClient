@@ -4,13 +4,14 @@
 //! Residual. Not covered: tables, whose children are blocks; vertical writing; form controls; and a root that is out of the flow. The next
 //! diffs build: each of them. Absence shows as: a page whose rows and cells stand one below the other.
 
-use crate::away::{Placed, Placing, Waits};
+use crate::away::{Placed, Placing, Waits, ends};
 use crate::columns::page::{Broke, Broken, Page, Turn};
 use crate::fields::Field;
 use crate::floats::{Beside, BesideId, Floats};
 use crate::form;
 use crate::fragment::{
-    Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Strut,
+    Away, Extent, Fragment, FragmentId, Grown, Line, Loose, Parts, Piece, Point, Shows, Stand,
+    Strut,
 };
 use crate::grid::{self, Drawn};
 use crate::lines::{
@@ -21,7 +22,7 @@ use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     Align, Aligned, BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT,
-    Side, Sides, Size, TOP, TextAlign, TextStyle,
+    Side, Sides, Size, Standing, TOP, TextAlign, TextStyle,
 };
 use crate::tree::{BoxNode, Content, Inline, InnerSize, Item, Natural};
 use crate::unit::LayoutUnit;
@@ -291,6 +292,11 @@ pub(crate) struct State {
     asked: Space,
     /// `justify-items`, and what its text has for the blocks in it.
     justify: Option<Aligned>,
+    /// Of a box whose children are blocks, lines or columns: see `BoxStyle::standing`.
+    ///
+    /// Residual. Not covered: one that columns cut. The next diff builds: the first part with its height, whose content is what goes down
+    /// in it. Absence shows as: in columns a box with `align-content: center` has what is in it at its top.
+    standing: Option<(Standing, bool)>,
     divides: bool,
     align: TextAlign,
 }
@@ -385,6 +391,7 @@ fn is_context(style: &BoxStyle) -> bool {
         || style.is_out_of_flow()
         || style.is_alone
         || style.container[0]
+        || style.standing.is_some()
         || style.outer == crate::style::Outer::Inline
 }
 
@@ -604,6 +611,7 @@ impl Layouter {
         let around = run.port();
         let is_rtl = contents.get(run.root).text.is_rtl;
         let waits = root.loose.iter().map(|loose| Waits {
+            scrolls: !loose.is_fixed,
             loose: loose.moved(corner).in_window(around[1], is_rtl),
             around,
             is_rtl,
@@ -1207,6 +1215,7 @@ impl Layouter {
                         [loose.stand.at, loose.stand.size] = own;
                     }
                     waits.push(Waits {
+                        scrolls: style.scrolls() && !loose.is_fixed,
                         loose,
                         around: own,
                         is_rtl,
@@ -1406,6 +1415,14 @@ impl Layouter {
             broken: Broken::new(space.page),
             asked: space,
             justify: node.style.justify_items,
+            standing: node.style.standing.filter(|_| {
+                let is_block = matches!(
+                    node.content,
+                    Content::Blocks(_) | Content::Lines(_) | Content::Columns(_)
+                );
+                let is_cell = style.part() == Some(Part::Cell);
+                is_block && !is_cell && node.field.is_none() && space.page.is_none()
+            }),
             divides: node.text.divides,
             align: node.text.align,
             tried: None,
@@ -2214,6 +2231,46 @@ impl State {
         }
     }
 
+    /// css-align-3 §5.1.1: what is in the box goes down in it as one, by how much of its height that leaves free. How far that is.
+    fn stand(
+        &mut self,
+        (standing, is_unsafe): (Standing, bool),
+        free: LayoutUnit,
+        lines: &mut [Line],
+    ) -> LayoutUnit {
+        let free = if is_unsafe { free } else { free.or_zero() };
+        let by = match standing {
+            Standing::Top | Standing::Baseline => LayoutUnit::ZERO,
+            Standing::Middle => free.half(),
+            Standing::Bottom => free,
+        };
+        if by.is_zero() {
+            return by;
+        }
+        let down = |at: &mut Point| at[1] += by;
+        self.kids.iter_mut().for_each(|(at, _)| down(at));
+        for line in lines {
+            line.top += by;
+            line.baseline += by;
+            line.pieces.iter_mut().for_each(|piece| down(&mut piece.at));
+        }
+        for waits in &mut self.held {
+            waits.loose = waits.loose.moved([LayoutUnit::ZERO, by]);
+            down(&mut waits.around[0]);
+        }
+        for loose in &mut self.loose {
+            *loose = loose.moved([LayoutUnit::ZERO, by]);
+        }
+        self.baselines = self.baselines.map(|of| of.map(|of| of + by));
+        self.end = self.end.map(|of| of + by);
+        if self.first[1] != LayoutUnit::MAX {
+            self.first[1] += by;
+        }
+        self.reach.from[1] = self.first[1].min(LayoutUnit::ZERO);
+        self.reach.to[1] = (self.reach.to[1] + by).or_zero();
+        by
+    }
+
     /// The left of a box that is so wide and begins so far from where the border box does, whose text goes from there.
     fn left_from(&self, start: LayoutUnit, width: LayoutUnit) -> LayoutUnit {
         match self.is_rtl {
@@ -2240,8 +2297,16 @@ impl State {
         };
         let at = [left, top];
         let step = self.kids.len() as u32;
-        self.loose
-            .push(Loose::new(step, id, style, text.is_rtl, at));
+        // One that was inline is not aligned among blocks, as in Chrome 159.
+        let stand = match style.was_inline {
+            true => Stand::point(at, text.is_rtl),
+            false => Stand {
+                at: [self.edges[LEFT], top],
+                size: [self.inner.width, LayoutUnit::ZERO],
+                ends: ends(&style.item, self.justify, text.is_rtl, false),
+            },
+        };
+        self.loose.push(Loose::new(step, id, style, stand));
         self.kids.push((at, None));
     }
 
@@ -2268,33 +2333,42 @@ impl State {
         // The first and the last part of each inline box that holds something.
         let mut parts: HashMap<u32, [&Piece; 2], Seeded> = HashMap::default();
         for line in lines {
-            let mut is_filled = false;
+            // The first in the order of the text that is something, which is not the first from the left.
+            let is_there = |piece: &&Piece| match piece.shows {
+                Shows::Box(_) => true,
+                Shows::Text(..) => !piece.size[0].is_zero(),
+                _ => false,
+            };
+            let first = line.pieces.iter().filter(is_there).map(|piece| piece.item);
+            let first = first.min();
             for piece in &line.pieces {
                 match (&inline.items[piece.item as usize], piece.shows) {
                     (Item::Aside(id), Shows::Away) => {
                         let style = &contents.get(*id).style;
-                        let below = if is_filled {
-                            line.height
-                        } else {
-                            LayoutUnit::ZERO
+                        let below = match first.is_some_and(|first| first < piece.item) {
+                            true => line.height,
+                            false => LayoutUnit::ZERO,
                         };
                         let (at, is_rtl) = match style.was_inline {
                             true => ([piece.at[0], line.top], piece.is_rtl()),
                             false => ([self.start(style, text), line.top + below], text.is_rtl),
                         };
-                        found.push(Loose::new(piece.item, *id, style, is_rtl, at));
+                        let stand = Stand {
+                            size: [LayoutUnit::ZERO, line.height],
+                            ends: ends(&style.item, self.justify, is_rtl, true),
+                            ..Stand::point(at, is_rtl)
+                        };
+                        found.push(Loose::new(piece.item, *id, style, stand));
                     }
                     (_, Shows::Box(_)) => {
                         let kid = self.boxes[piece.item as usize].as_ref();
                         let loose = &kid.expect("it is laid out").fragment.loose;
                         found.extend(loose.iter().map(|of| of.within(piece.item, piece.at)));
-                        is_filled = true;
                     }
                     (Item::Open(style, _), _) if style.holds != Holds::None => {
                         let parts = parts.entry(piece.item).or_insert([piece; 2]);
                         parts[1] = piece;
                     }
-                    (_, Shows::Text(..)) => is_filled |= !piece.size[0].is_zero(),
                     _ => {}
                 }
             }
@@ -2326,6 +2400,7 @@ impl State {
                         loose,
                         around: *around,
                         is_rtl: *is_rtl,
+                        scrolls: false,
                     }),
                     None => self.loose.push(loose),
                 }
@@ -2343,6 +2418,7 @@ impl State {
             loose,
             around,
             is_rtl,
+            scrolls: false,
         });
     }
 
@@ -2414,11 +2490,16 @@ impl State {
         &mut self,
         space: Space,
         content: LayoutUnit,
-        lines: Option<Vec<crate::fragment::Line>>,
+        mut lines: Option<Vec<Line>>,
     ) -> Fragment {
         let own = self.style.clone();
         let style: &BoxStyle = &own;
         let own = Strut::of(margin(style, BOTTOM, space.width));
+        let filled = match lines {
+            Some(_) => self.edges[TOP] + content,
+            None => content + self.open.sum(),
+        };
+        let filled = self.floats.end().map_or(filled, |end| end.max(filled));
         let mut end = match (style.contained[1], &lines) {
             (Some(height), _) => {
                 self.open = Strut::default();
@@ -2443,6 +2524,11 @@ impl State {
         let height = self
             .settled
             .unwrap_or_else(|| self.outer_height(space, content));
+        if let Some(standing) = self.standing {
+            let free = height - (filled + self.edges[BOTTOM] + self.bars[1]);
+            let by = self.stand(standing, free, lines.as_deref_mut().unwrap_or_default());
+            end += by;
+        }
         let said = height_of(style, space, &self.edges);
         // The margins of the last child go out below only where the box ends with it.
         if height != content || said.is_some() {

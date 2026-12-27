@@ -298,10 +298,22 @@ pub fn as_text(store: &Store, mem: &mut Mem, v: Value, units: Value) -> Value {
     text
 }
 
-/// Says that the value of an unknown, of which nothing is known yet, is of a primitive sort whatever comes from outside.
+/// Says that the value of an unknown, of which nothing is known yet, is of a primitive sort whatever comes from outside. An example of another
+/// sort, as the null of an item that is not there, is none then.
 pub fn always(mem: &mut Mem, v: Value, sort: Sort) {
     if let Some(r) = as_unknown(v) {
+        let example = mem.get(r).example;
+        if example != Value::HOLE && !sort.is_of(mem, example) {
+            mem.edit(r).example = Value::HOLE;
+        }
         mem.edit(r).always = sort as u16 + 1;
+    }
+}
+
+/// Says that an unknown text has units, whatever comes from outside.
+pub fn is_never_empty(mem: &mut Mem, v: Value) {
+    if let Some(r) = as_unknown(v) {
+        mem.edit(r).truth = 2;
     }
 }
 
@@ -383,6 +395,13 @@ pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
     unknown.first = first;
     unknown.second = second;
     Value::handle::<{ tag::UNKNOWN }, _>(r)
+}
+
+/// The same of what is a text whatever comes from outside, so that no path settles it to be anything else.
+pub fn derived_text(mem: &mut Mem, of: &[Value], example: Value) -> Value {
+    let v = derived(mem, of, example);
+    always(mem, v, Sort::Text);
+    v
 }
 
 /// What a question about a value says of the texts from outside.
@@ -661,9 +680,33 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     let (question, negated) = behind(store, mem, question);
     let answer = match question.map(|v| known(mem, v)) {
         Some(known) => known.of_known(store, mem).unwrap_or(false),
-        None => codes::fixed(store, mem, question).or_else(|| settled(mem, question))?,
+        None => codes::fixed(store, mem, question)
+            .or_else(|| differs(store, mem, question))
+            .or_else(|| settled(mem, question))?,
     };
     Some(answer != negated)
+}
+
+/// The answer where an unknown is compared with a value that it cannot be, by what the path settled of its truth or that something is there.
+fn differs(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
+    if !matches!(question, Question::Compare(..) | Question::Nullish(_)) {
+        return None;
+    }
+    let (unknown, compare, other, negated) = normal(mem, question);
+    let v = Value::handle::<{ tag::UNKNOWN }, _>(unknown);
+    let other = known(mem, other)?;
+    let is_none = matches!(other, Value::UNDEFINED | Value::NULL);
+    let is_other = match (compare, mem.get(unknown).truth) {
+        (Compare::StrictEqual, truth) if truth != 0 => {
+            operate::truthy(store, mem, other)? != (truth == 2)
+        }
+        (Compare::Equal, 2) => is_none,
+        _ => false,
+    };
+    let is_there = || settled(mem, Question::Is(v, Sort::Nothing)) == Some(false);
+    let is_other =
+        is_other || compare == Compare::StrictEqual && other == Value::UNDEFINED && is_there();
+    is_other.then_some(negated)
 }
 
 /// The answer to `question` as a value, or with `negated` the other one: true or false where the path knows it, or else an
@@ -930,7 +973,8 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
 /// Gives an unknown whose example an answer contradicts that the path was given the least value that has all which was settled of it.
 fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
     let is = |sort: &Sort| settled(mem, Question::Is(v, *sort)) == Some(true);
-    let sort = SORTS.into_iter().find(is);
+    // One with members is an object, and not null.
+    let sort = SORTS.into_iter().rev().find(is);
     let truth = mem.get(r).truth;
     let least = match (sort, truth) {
         (Some(Sort::Text), 2) => Value::name(store.name("a").0),
@@ -938,7 +982,7 @@ fn stands_in(store: &Store, mem: &mut Mem, v: Value, r: Ref<Unknown>) {
         (Some(Sort::Boolean), 1) => Value::FALSE,
         (Some(sort), _) => sort.least().unwrap_or(Value::HOLE),
         (None, 1) => Value::NULL,
-        (None, _) => Value::TRUE,
+        (None, _) => Value::HOLE,
     };
     let least = match sort {
         Some(Sort::Text) => text::part(store, mem, r, least),
@@ -977,6 +1021,9 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
             mem.edit(r).settled = Value::UNDEFINED;
         } else if yes && example(mem, v).is_some_and(|v| !sort.is_of(mem, v)) {
             stands_in(store, mem, v, r);
+        } else if sort == Sort::Nothing && mem.get(r).example == Value::UNDEFINED {
+            // Something is there of which nothing is at hand.
+            mem.edit(r).example = Value::HOLE;
         }
         return;
     }
@@ -1015,6 +1062,13 @@ pub(crate) fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool
         return;
     }
     keep(mem, unknown, compare as u32 + 1, other, yes);
+    let example = mem.get(unknown).example;
+    let is_loose = compare == Compare::Equal;
+    let is_none = |v| matches!(v, Value::UNDEFINED | Value::NULL);
+    let is_same = other == example || is_loose && is_none(other);
+    if !yes && is_none(example) && is_same {
+        mem.edit(unknown).example = Value::HOLE;
+    }
 }
 
 impl Path {

@@ -156,26 +156,26 @@ pub(crate) fn is_substitution<U: CodeUnit>(text: Text<'_, U>, token: Token) -> b
 
 /// css-syntax-3 §8.2 Defining Arbitrary Contents: the `<declaration-value>` production.
 pub(crate) fn is_any_value<U: CodeUnit>(text: Text<'_, U>, span: Span) -> bool {
-    let bad = |token: &Token| matches!(token.kind, Kind::BadString | Kind::BadUrl);
-    if text.tokens[span.start as usize..span.end as usize]
-        .iter()
-        .any(bad)
-    {
-        return false;
-    }
-    let mut at = span.start;
-    while at < span.end {
+    is_value(text, span, false)
+}
+
+/// The same, or several with a semicolon between them.
+fn is_value<U: CodeUnit>(text: Text<'_, U>, span: Span, are_many: bool) -> bool {
+    // Where the open blocks end.
+    let mut open: Vec<u32> = Vec::new();
+    span.into_iter().all(|at| {
         let token = text.tokens[at as usize];
-        let ends = matches!(
-            token.kind,
-            Kind::Semicolon | Kind::CloseRound | Kind::CloseSquare | Kind::CloseCurly
-        );
-        if ends || text.source.is_delim(token, b'!') {
-            return false;
+        match token.kind {
+            Kind::BadString | Kind::BadUrl => return false,
+            Kind::CloseRound | Kind::CloseSquare | Kind::CloseCurly => {
+                return open.pop() == Some(at);
+            }
+            Kind::Semicolon if open.is_empty() => return are_many,
+            _ if token.opens() => open.push(token.link),
+            _ => {}
         }
-        at = text.behind(at);
-    }
-    true
+        !open.is_empty() || !text.source.is_delim(token, b'!')
+    })
 }
 
 /// Whether each substitution in the span has the arguments that its function takes. What they come to is known later.
@@ -186,6 +186,9 @@ pub(crate) fn is_substitutable<U: CodeUnit>(text: Text<'_, U>, span: Span) -> bo
             return !matches!(token.kind, Kind::BadString | Kind::BadUrl);
         }
         let end = token.link.min(span.end);
+        if !is_value(text, at + 1..end, text.source.is(token, "if")) {
+            return false;
+        }
         let at = text.skip_spaces(at + 1);
         let is = |at: u32, kind: Kind| at < end && text.tokens[at as usize].kind == kind;
         let behind = |at: u32| {

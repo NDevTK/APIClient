@@ -15,15 +15,18 @@ use renderer_js::store::Store;
 use renderer_js::text;
 use std::fmt::Write;
 
-/// SVG 2 §6.6: the attributes that are properties on every SVG element.
-const SVG: [&str; 58] = [
+/// SVG 2 §6.6: the attributes that are properties on every SVG element, which are not all of its table in Chrome 159.
+const SVG: [&str; 59] = [
     "alignment-baseline",
     "baseline-shift",
+    "buffered-rendering",
+    "clip",
     "clip-path",
     "clip-rule",
     "color",
     "color-interpolation",
     "color-interpolation-filters",
+    "color-rendering",
     "cursor",
     "direction",
     "display",
@@ -36,7 +39,6 @@ const SVG: [&str; 58] = [
     "flood-opacity",
     "font-family",
     "font-size",
-    "font-size-adjust",
     "font-stretch",
     "font-style",
     "font-variant",
@@ -72,7 +74,6 @@ const SVG: [&str; 58] = [
     "unicode-bidi",
     "vector-effect",
     "visibility",
-    "white-space",
     "word-spacing",
     "writing-mode",
 ];

@@ -14,7 +14,7 @@ use crate::fragment::{Extent, Fragment, FragmentId, Loose, Point};
 use crate::place::Area;
 use crate::store::{BoxId, Contents};
 use crate::style::{
-    BOTTOM, BoxStyle, LEFT, Length, Part, RIGHT, Size, TOP, TableStyle, VerticalAlign,
+    BOTTOM, BoxStyle, LEFT, Length, Part, RIGHT, Size, Standing, TOP, TableStyle, VerticalAlign,
 };
 use crate::tree::Content;
 use crate::unit::LayoutUnit;
@@ -112,21 +112,15 @@ fn is_fixed(style: &BoxStyle) -> bool {
     says(style).is_fixed && style.size[0] != Size::Auto
 }
 
-/// Where a cell has its content in its height. Any other word is `baseline`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stands {
-    Top,
-    Middle,
-    Bottom,
-    Baseline,
-}
-
-fn stands(style: &BoxStyle) -> Stands {
-    match style.align {
-        VerticalAlign::Top => Stands::Top,
-        VerticalAlign::Middle => Stands::Middle,
-        VerticalAlign::Bottom => Stands::Bottom,
-        _ => Stands::Baseline,
+/// Where a cell has its content in its height: css-align-3 §5.1.1, where `normal` is what `vertical-align` says and any other word of
+/// that is `baseline`.
+fn stands(style: &BoxStyle) -> Standing {
+    match (&style.standing, &style.align) {
+        (Some((standing, _)), _) => *standing,
+        (None, VerticalAlign::Top) => Standing::Top,
+        (None, VerticalAlign::Middle) => Standing::Middle,
+        (None, VerticalAlign::Bottom) => Standing::Bottom,
+        _ => Standing::Baseline,
     }
 }
 
@@ -659,10 +653,10 @@ impl Layouter {
             let height = fragment.ends[1] + below(&node.style, fragment);
             let rest = (to - from - height).or_zero();
             let above = match stands(&node.style) {
-                Stands::Top => ZERO,
-                Stands::Middle => rest.half(),
-                Stands::Bottom => rest,
-                Stands::Baseline => match baseline(self.get(*first)) {
+                Standing::Top => ZERO,
+                Standing::Middle => rest.half(),
+                Standing::Bottom => rest,
+                Standing::Baseline => match baseline(self.get(*first)) {
                     Some(own) => (down.rows[cell.rows[0] as usize].baseline - own).or_zero(),
                     None => ZERO,
                 },
@@ -761,7 +755,7 @@ impl Layouter {
             let (above, under, least) = &mut lines[from];
             let height = fragment.size[1];
             match baseline(fragment) {
-                Some(own) if stands(style) == Stands::Baseline => {
+                Some(own) if stands(style) == Standing::Baseline => {
                     *above = Some(above.map_or(own, |above| above.max(own)));
                     // A box that is no higher than its first line has nothing there, and less than that.
                     let own = if is_one { height - own } else { ZERO };

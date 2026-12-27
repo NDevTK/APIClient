@@ -57,7 +57,54 @@ struct Mixing<'a> {
     share: Option<f64>,
     /// What does nothing where numbers are put together: css-values-4 §3.3 "accumulation for one-based values".
     base: f64,
+    /// It is of a custom property, whose whole numbers Chrome 159 rounds away from 0 at a half.
+    is_custom: bool,
     out: Values,
+}
+
+/// How two values are put together: Web Animations §5.4.4 Effect composition.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Way {
+    /// So far from the one to the other.
+    Share(f64),
+    /// The second is put to the first.
+    Add,
+    Accumulate,
+}
+
+/// Between two values of a type that a syntax string names, or none where they have no such way.
+pub(crate) fn typed(
+    name: &str,
+    [from, to]: [&Computed; 2],
+    way: Way,
+    current: &Computed,
+) -> Option<Computed> {
+    let is_list = name.starts_with("transform-");
+    if matches!(name, "custom-ident" | "image" | "string" | "url") {
+        return None;
+    }
+    if is_list && matches!(way, Way::Add) {
+        return Some(joined(from, to, false));
+    }
+    let known = [from, to].map(|of| known(of, current));
+    let [from, to] = known.each_ref().map(|of| of.as_ref());
+    let mut mixing = Mixing {
+        from: from.values(),
+        to: to.values(),
+        share: match way {
+            Way::Share(share) => Some(share),
+            _ => None,
+        },
+        base: 0.0,
+        is_custom: true,
+        out: Values::default(),
+    };
+    let items = match is_list {
+        true => mixing.transforms(from, to),
+        false => mixing.alike(from.items(), to.items()),
+    }?;
+    mixing.out.items = items;
+    Some(Computed::of(mixing.out))
 }
 
 /// What numbers and calculations come to, by the unit: a length and percentages of one may stand beside each other.
@@ -175,7 +222,11 @@ impl Mixing<'_> {
             let (to, other) = self.to.number(*to)?;
             let mixed = self.number(from, to);
             if unit == Unit::Integer && other == Unit::Integer {
-                return Some(vec![self.out.numeric((mixed + 0.5).floor(), unit)]);
+                let whole = match self.is_custom {
+                    true => mixed.round(),
+                    false => (mixed + 0.5).floor(),
+                };
+                return Some(vec![self.out.numeric(whole, unit)]);
             }
             let is_number = |unit: Unit| unit.measure() == Measure::Number;
             if unit == other || is_number(unit) && is_number(other) {
@@ -664,20 +715,7 @@ impl Mixing<'_> {
     fn matrices(&self, from: &Matrix, to: &Matrix) -> Option<Matrix> {
         match self.share {
             Some(share) => matrix_mix::between(from, to, share),
-            // css-transforms-2 §15: each number of the two, of which those of the identity count once.
-            None => {
-                // One that is flat is no sum of parts.
-                if [from, to].iter().any(|of| matrix_mix::is_flat(of)) {
-                    return None;
-                }
-                let mut own = *from;
-                for (at, column) in own.0.iter_mut().enumerate() {
-                    for (row, number) in column.iter_mut().enumerate() {
-                        *number += to.0[at][row] - Matrix::IDENTITY.0[at][row];
-                    }
-                }
-                Some(own)
-            }
+            None => matrix_mix::accumulated(from, to),
         }
     }
 
@@ -874,6 +912,7 @@ fn mixed(
         to: to.values(),
         share,
         base: 0.0,
+        is_custom: false,
         out: Values::default(),
     };
     let (own, its) = (from.items(), to.items());
@@ -1080,9 +1119,15 @@ pub fn combined(
     if beneath.items() == none {
         return own.clone();
     }
+    let is_layers = LONGHANDS[usize::from(property)].name.ends_with("-shadow");
+    joined(beneath, own, is_layers)
+}
+
+/// The parts of the one behind those of the other.
+fn joined(beneath: &Computed, own: &Computed, is_layers: bool) -> Computed {
     let mut values = Values::default();
     let mut items = values.copy(beneath.values(), beneath.items());
-    if LONGHANDS[usize::from(property)].name.ends_with("-shadow") {
+    if is_layers {
         items.push(Item::Comma);
     }
     let own = values.copy(own.values(), own.items());

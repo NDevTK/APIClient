@@ -958,6 +958,31 @@ fn a_digest_is_that_of_chrome() {
 }
 
 #[test]
+fn what_is_in_a_block_goes_down_in_it_as_in_chrome() {
+    check("align-blocks");
+}
+
+#[test]
+fn a_box_out_of_the_flow_is_aligned_as_in_chrome() {
+    check("align-away");
+}
+
+#[test]
+fn cycles_and_cut_shorthands_are_those_of_chrome() {
+    check("cut-shorthands");
+}
+
+#[test]
+fn any_value_is_told_from_none_as_in_chrome() {
+    check("any-values");
+}
+
+#[test]
+fn custom_properties_move_as_in_chrome() {
+    check("moving-variables");
+}
+
+#[test]
 fn a_value_moves_through_those_of_chrome() {
     check("animated-values");
 }

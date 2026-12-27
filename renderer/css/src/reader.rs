@@ -7,7 +7,7 @@
 
 use crate::calc::{Allowed, Calculation, Read, is_channel, is_function, keyword_of, unit_of};
 use crate::grammar::{Basic, Grammar, Numeric, Rule, Step};
-use crate::keywords::{Keyword, kw};
+use crate::keywords::{self, Keyword, kw};
 use crate::numeric::{Measure, Unit};
 use crate::parser::{Span, Text};
 use crate::svg_path;
@@ -516,7 +516,7 @@ impl Reader {
             (Basic::Truncated, Kind::Number) => {
                 Some(values.numeric(number().trunc(), Unit::Number))
             }
-            (Basic::DashedIdent, Kind::Ident) => (text.is_custom(token))
+            (Basic::DashedIdent, Kind::Ident) => (text.is_dashed(token))
                 .then(|| Item::Ident(reading.store.intern(text.source.name_text(token)))),
             (Basic::String, Kind::String) => Some(Item::String(
                 values.text(renderer_base::Text::from_units(&text.source.text(token))),
@@ -524,20 +524,8 @@ impl Reader {
             (Basic::StringName, Kind::String) => {
                 let name = renderer_base::Text::from_units(&text.source.text(token));
                 // One that would be a keyword stays a string.
-                let known = [
-                    "none",
-                    "initial",
-                    "inherit",
-                    "unset",
-                    "revert",
-                    "revert-layer",
-                    "revert-rule",
-                    "default",
-                ];
-                if known
-                    .iter()
-                    .any(|known| name.to_string().eq_ignore_ascii_case(known))
-                {
+                let given = name.to_string();
+                if given.eq_ignore_ascii_case("none") || keywords::is_reserved(&given) {
                     Some(Item::String(values.text(name)))
                 } else {
                     (!name.is_empty()).then(|| Item::Ident(reading.store.intern(name)))
