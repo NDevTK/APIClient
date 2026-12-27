@@ -104,6 +104,8 @@ pub struct Layouter {
     numbers: HashMap<(BoxId, Space), FragmentId, Seeded>,
     /// css-sizing-3 §4: how wide the content is with every line cut where it may be, and with none.
     widths: HashMap<BoxId, Point, Seeded>,
+    /// The texts of boxes that have lines, which have the same widths in any space.
+    measured: HashMap<BoxId, Arc<Measured>, Seeded>,
     /// What spaces name.
     beside: Vec<Arc<Beside>>,
     beside_numbers: HashMap<Arc<Beside>, BesideId, Seeded>,
@@ -235,7 +237,6 @@ pub(crate) struct State {
     /// Where the child that is being laid out would stand.
     tried: Option<Tried>,
     lines: Breaking,
-    measured: Option<Measured>,
     /// What is in them and out of the flow, and which of those an inline box in the lines holds.
     pub(crate) loose: Vec<Loose>,
     held: Vec<Waits>,
@@ -625,6 +626,23 @@ impl Layouter {
         any.or_else(|| self.numbers.get(&(id, space)).copied())
     }
 
+    /// Whether the texts of a box were, so that their faces are there.
+    pub(crate) fn has_measured(&self, id: BoxId) -> bool {
+        self.measured.contains_key(&id)
+    }
+
+    fn measured(
+        &mut self,
+        id: BoxId,
+        inline: &Inline,
+        style: &TextStyle,
+        faces: &mut dyn Faces,
+    ) -> Arc<Measured> {
+        let measured = self.measured.entry(id);
+        let measured = measured.or_insert_with(|| Arc::new(Measured::new(inline, style, faces)));
+        measured.clone()
+    }
+
     /// The widths of what is in the box, or none and a frame that finds them.
     pub(crate) fn wanted_widths(&self, waits: &mut Vec<Frame>, id: BoxId) -> Option<Point> {
         let known = self.widths.get(&id).copied();
@@ -867,8 +885,7 @@ impl Layouter {
                     self.lay(run, *kid, space);
                     return;
                 }
-                let measured = state.measured.take();
-                let measured = measured.unwrap_or_else(|| Measured::new(inline, faces));
+                let measured = self.measured(layout.id, inline, &node.text, faces);
                 let corner = [state.edges[LEFT], state.edges[TOP]];
                 loop {
                     let breaker = Breaker {
@@ -898,7 +915,7 @@ impl Layouter {
                                 unreachable!("only a block asks for its place");
                             };
                             let space = self.space_at(state, &style, &fragment, tried);
-                            (state.tried, state.measured) = (Some(tried), Some(measured));
+                            state.tried = Some(tried);
                             run.stack.push(Frame::Layout(layout));
                             self.lay(run, *kid, space);
                             return;
@@ -916,6 +933,7 @@ impl Layouter {
                 for line in &mut broken.lines {
                     line.top += corner[1];
                     line.baseline += corner[1];
+                    line.shown = line.shown.map(|ends| ends.map(|end| end + corner[0]));
                     for piece in &mut line.pieces {
                         piece.at[0] += corner[0];
                         piece.at[1] += corner[1];
@@ -943,7 +961,13 @@ impl Layouter {
                             [RIGHT, BOTTOM].map(|side| margin(&kid.style, side, state.inner.width))
                         });
                         let size = [0, 1].map(|axis: usize| piece.size[axis] + margins[axis]);
-                        state.across = state.across.max(piece.at[0] + size[0]);
+                        // Where it is without what hangs behind the end of the line.
+                        let ends = [piece.at[0], piece.at[0] + size[0]];
+                        let shown = line.shown.filter(|_| kid.is_none());
+                        let shown = shown.map_or(ends, |[start, end]| {
+                            ends.map(|side| side.min(end).max(start))
+                        });
+                        state.across = state.across.max(shown[1]);
                         if !kid.is_some_and(|kid| kid.style.is_floating() || kid.style.is_marker) {
                             let before = in_line.map_or(LayoutUnit::ZERO, |kid| {
                                 margin(&kid.style, LEFT, state.inner.width)
@@ -956,8 +980,11 @@ impl Layouter {
                         if let Some(by) = shifts.get(piece.item as usize) {
                             piece.at = [piece.at[0] + by[0], piece.at[1] + by[1]];
                         }
-                        let is_there = !size.contains(&LayoutUnit::ZERO);
-                        let whole = is_there.then(|| Extent::of(size));
+                        let is_there = shown[0] < shown[1] && !size[1].is_zero();
+                        let whole = is_there.then(|| Extent {
+                            from: [shown[0] - ends[0], LayoutUnit::ZERO],
+                            to: [shown[1] - ends[0], size[1]],
+                        });
                         let own = kid.and_then(|kid| kid.fragment.extent());
                         let is_moved = kid.is_some_and(|kid| kid.fragment.moved.is_some());
                         for extent in [own, whole.filter(|_| !is_moved)] {
@@ -1209,7 +1236,6 @@ impl Layouter {
             asked: space,
             tried: None,
             lines: Breaking::default(),
-            measured: None,
             loose: Vec::new(),
             held: Vec::new(),
             reach: Extent::default(),
@@ -1345,7 +1371,7 @@ impl Layouter {
                     measure.boxes.push(widths);
                     measure.at += 1;
                 }
-                let measured = Measured::new(inline, faces);
+                let measured = self.measured(measure.id, inline, &node.text, faces);
                 let clear = |item: usize| match &inline.items[item] {
                     Item::Aside(kid) => contents.get(*kid).style.clear,
                     _ => [false; 2],
@@ -1930,13 +1956,14 @@ impl State {
             true => {
                 let within = [self.edges[LEFT], self.edges[LEFT] + self.inner.width];
                 let [left, right] = self.floats.room(top, top, within);
-                left + aligned(text, (right - left).or_zero())
+                left + aligned(text, text.is_rtl, (right - left).or_zero())
             }
             false => self.start(style, text),
         };
         let at = [left, top];
         let step = self.kids.len() as u32;
-        self.loose.push(Loose::new(step, id, style, text, at));
+        self.loose
+            .push(Loose::new(step, id, style, text.is_rtl, at));
         self.kids.push((at, None));
     }
 
@@ -1944,7 +1971,7 @@ impl State {
         let whole = self.inner.width;
         self.edges[LEFT]
             + match style.was_inline {
-                true => aligned(text, whole),
+                true => aligned(text, text.is_rtl, whole),
                 false if text.is_rtl => whole,
                 false => LayoutUnit::ZERO,
             }
@@ -1964,13 +1991,6 @@ impl State {
         let mut parts: HashMap<u32, [&Piece; 2], Seeded> = HashMap::default();
         for line in lines {
             let mut is_filled = false;
-            // As far from the right as it is from the left, of a line that goes from there: see the residual of `lines` about both.
-            let ends = line
-                .pieces
-                .iter()
-                .map(|piece| (piece.at[0], piece.at[0] + piece.size[0]));
-            let ends = ends.reduce(|was, new| (was.0.min(new.0), was.1.max(new.1)));
-            let (left, right) = ends.unwrap_or_default();
             for piece in &line.pieces {
                 match (&inline.items[piece.item as usize], piece.shows) {
                     (Item::Aside(id), Shows::Away) => {
@@ -1980,12 +2000,11 @@ impl State {
                         } else {
                             LayoutUnit::ZERO
                         };
-                        let at = match style.was_inline {
-                            true if text.is_rtl => [left + right - piece.at[0], line.top],
-                            true => [piece.at[0], line.top],
-                            false => [self.start(style, text), line.top + below],
+                        let (at, is_rtl) = match style.was_inline {
+                            true => ([piece.at[0], line.top], piece.is_rtl()),
+                            false => ([self.start(style, text), line.top + below], text.is_rtl),
                         };
-                        found.push(Loose::new(piece.item, *id, style, text, at));
+                        found.push(Loose::new(piece.item, *id, style, is_rtl, at));
                     }
                     (_, Shows::Box(_)) => {
                         let kid = self.boxes[piece.item as usize].as_ref();
@@ -2003,6 +2022,7 @@ impl State {
             }
         }
         // The inline boxes around each that hold something, the innermost last.
+        found.sort_by_key(|loose| loose.way.steps().next());
         let mut found = found.into_iter().peekable();
         let mut open: Vec<Option<(Holds, Area, bool)>> = Vec::new();
         for (at, item) in inline.items.iter().enumerate() {

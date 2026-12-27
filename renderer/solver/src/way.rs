@@ -76,6 +76,8 @@ pub(crate) struct Way {
     pub rounds: u32,
     pub offered: u64,
     pub printed: Vec<String>,
+    /// `Explorer::heard` as it was when it last came to need something from outside.
+    pub heard: u32,
     /// What the page did on it.
     pub work: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.

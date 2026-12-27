@@ -1088,6 +1088,16 @@ fn a_point_finds_what_a_clip_path_leaves_as_in_chrome() {
 }
 
 #[test]
+fn spaces_hang_behind_lines_as_in_chrome() {
+    check("hanging");
+}
+
+#[test]
+fn texts_that_go_both_ways_stand_as_in_chrome() {
+    check("bidi");
+}
+
+#[test]
 fn columns_break_where_they_do_in_chrome() {
     check("columns");
 }
