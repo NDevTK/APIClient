@@ -279,6 +279,8 @@ pub struct Picture<L> {
     drawn: Drawn,
     /// The rectangle around each item, or none where all of the picture may be in it.
     bounds: Vec<Option<Rect>>,
+    /// That around what each group shows at most, by which it is none of a tile beside that.
+    extents: Vec<Option<Rect>>,
     /// What each group's picture goes through on the screen, if any does so.
     filters: Vec<Option<filter::Made>>,
     /// What each group's picture begins as, likewise.
@@ -321,10 +323,12 @@ impl<L: Deref<Target = List>> Picture<L> {
 
     /// One whose patterns were drawn before.
     pub(crate) fn of_swatch(list: L, area: Area, album: Arc<Album>, drawn: Drawn) -> Picture<L> {
+        let bounds = moves::all_bounds(&list);
         Picture {
             filters: Self::filters_of(&list),
             backdrops: Self::behind_all(&list, area),
-            bounds: moves::all_bounds(&list),
+            extents: list.extents(&bounds),
+            bounds,
             list,
             area,
             album,
@@ -444,6 +448,12 @@ impl<L: Deref<Target = List>> Picture<L> {
         items.into_iter().any(is_in)
     }
 
+    /// Whether a group, or one that it is in, shows nothing in an area and changes nothing there.
+    fn is_beside(&self, group: Node, area: Area) -> bool {
+        let is_far = |at: u32| self.extents[at as usize].is_some_and(|own| !is_near(own, area));
+        self.list.chain(group).any(is_far)
+    }
+
     /// Of which area the items of a group are needed for this area of the picture.
     fn needed(&self, group: Node, area: Area) -> Area {
         if self.filters.is_empty() {
@@ -494,8 +504,15 @@ impl<L: Deref<Target = List>> Picture<L> {
             region: &region,
             origin,
         };
+        let mut beside = (None, false);
         for number in numbers {
             let (item, bounds) = (&self.list.items[number], self.bounds[number]);
+            if beside.0 != item.group {
+                beside = (item.group, self.is_beside(item.group, tile_area));
+            }
+            if beside.1 {
+                continue;
+            }
             if self.list.reaches_outside(item.group) || self.fills(item.group, tile_area) {
                 layers.of(item.group);
             }
@@ -693,6 +710,44 @@ impl List {
             }
         }
         first
+    }
+
+    /// The rectangle around what each group shows, by those around its items. None where it is not known, or changes what is beside it. A
+    /// group in it that is a mask only takes from it.
+    fn extents(&self, bounds: &[Option<Rect>]) -> Vec<Option<Rect>> {
+        let is_known = |of: &Group| {
+            !of.mode.reaches_outside() && of.filters.is_none() && of.backdrop.is_none()
+        };
+        let mut all: Vec<Option<Rect>> = Vec::with_capacity(self.groups.len());
+        let mut has: Vec<bool> = vec![false; self.groups.len()];
+        for of in &self.groups {
+            all.push(is_known(of).then(Rect::default));
+        }
+        for (item, bounds) in self.items.iter().zip(bounds) {
+            for at in self.chain(item.group) {
+                let at = at as usize;
+                if self.groups[at].mode.reaches_outside() {
+                    break;
+                }
+                all[at] = match (all[at], bounds) {
+                    (Some(_), Some(bounds)) if !has[at] => Some(*bounds),
+                    (Some(own), Some(bounds)) => Some(own.with(*bounds)),
+                    _ => None,
+                };
+                has[at] = true;
+            }
+        }
+        // What has one that is not known is not known.
+        for at in (0..self.groups.len()).rev() {
+            let own = &self.groups[at];
+            if !own.mode.reaches_outside()
+                && all[at].is_none()
+                && let Some(parent) = own.parent
+            {
+                all[parent as usize] = None;
+            }
+        }
+        all
     }
 
     /// Whether what a group is laid on changes where nothing of the group is.

@@ -1,19 +1,15 @@
-//! What of a picture moves in the window together, from its own tiles, which the window puts together (docs/renderer-design.md §15
-//! "Layers"). Three things have a layer of their own: what stands still in the window as the page goes by (css-position-3 §2.1, "fixed"),
-//! what is in a box that scrolls, and an element whose transform or opacity an animation changes. So the first two need no other picture as
-//! the person scrolls, and the third is drawn without what is below it.
+//! What of a picture moves in the window together, from its own tiles, which the window puts together (docs/renderer-design.md §12). What is
+//! fixed in the window (css-position-3 §2.1), what is in a box that scrolls, and an element whose transform or opacity an animation changes
+//! have a layer of their own. What is painted behind something of another layer goes with its own below that, unless the two may lie over
+//! each other, as in Blink's PaintArtifactCompositor.
 //!
-//! What is painted behind something of another layer goes with what is of its own layer already, unless the two may lie over each other, as
-//! in Blink's PaintArtifactCompositor.
+//! What takes more of the window than a frame may is drawn with fewer: without the animations, then without the boxes that scroll, and then as
+//! one picture with all that is below it, which stands still and is drawn again as the page is scrolled.
 //!
-//! What takes more layers than a frame may have, or more filtering than the window does for one, is drawn with fewer: without those for
-//! scrolls and animations, and then as one picture with all that is below it, which stands still and is drawn again as the page is
-//! scrolled.
-//!
-//! Residual. Not covered: a group with an opacity that has some of two layers, all of which goes with what is first in it; a box that
-//! sticks, which the window does not move; and a box that scrolls in a transform, in such a group, or in a round box that cuts it off. The
-//! next diff builds: the constraint of a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is
-//! scrolled whose scripts keep it from drawing.
+//! Residual. Not covered: a group with an opacity that has some of two layers, which goes with what is first in it; a box that sticks, which the
+//! window does not move; and a box that scrolls in a transform, in such a group, or in a round box that cuts it off. The next diff builds:
+//! a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is scrolled whose scripts keep it from
+//! drawing.
 
 use apiclient_messages::picture::{
     Area, COVERED, FILTERED, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,

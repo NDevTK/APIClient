@@ -1,4 +1,4 @@
-//! Puts the layers of a page's frame together in the window (docs/renderer-design.md §15 "Layers"): where each stands, what cuts it off, and
+//! Puts the layers of a page's frame together in the window (docs/renderer-design.md §12): where each stands, what cuts it off, and
 //! which part of the window is another than it was.
 //!
 //! A frame's numbers are the renderer's word, so each is met with the window's own, and what the layers cost is counted here: see
