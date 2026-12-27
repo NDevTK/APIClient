@@ -267,7 +267,7 @@ impl Layouter {
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
-            more: LayoutUnit::ZERO,
+            more: [LayoutUnit::ZERO; 2],
             page: None,
             is_item: false,
             sets: [Set::Own; 2],

@@ -1609,6 +1609,12 @@ fn colours_are_those_of_the_scheme_as_in_chrome() {
     check("color-schemes");
 }
 
+/// The boxes of fieldsets with and without a legend, and how they scroll.
+#[test]
+fn a_fieldset_has_its_legend_in_its_border_as_in_chrome() {
+    check("fieldsets");
+}
+
 #[test]
 fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
     check("scroll-bars-by-a-part");

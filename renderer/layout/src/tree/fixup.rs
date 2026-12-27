@@ -1,7 +1,9 @@
 //! css-tables-3 §2.2 Fixup: the anonymous parts of a table around boxes that stand where such a part is missing. What is between two parts
 //! and only white space is gone before, since it makes no line.
 
-use super::{BoxNode, BoxStyle, Builder, Content, Filled, Inner, Outer, Path, ShownId, Styled};
+use super::{
+    BoxNode, BoxStyle, Builder, Content, Filled, Inner, LEGEND, Outer, Path, ShownId, Styled,
+};
 use crate::fields::attribute;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{Part, TextStyle};
@@ -121,7 +123,10 @@ impl Maker<'_> {
                 };
                 (style, Content::Table(Arc::new(table)))
             }
+            _ if style.columns.is_some() => (style, Content::Columns(ids)),
             Inner::Part(Part::Cell) | Inner::FlowRoot => (style, Content::Blocks(ids)),
+            Inner::Flex => (style, Content::Flex(ids)),
+            Inner::Grid => (style, Content::Grid(ids)),
             _ => (style, Content::Part(ids)),
         };
         let style = self.contents.styles.own(style);
@@ -219,6 +224,22 @@ impl Maker<'_> {
         all
     }
 
+    /// HTML §15.3.12: the rendered legend, if there is one, and the anonymous fieldset content box around all else.
+    fn fieldset(
+        &mut self,
+        legend: Option<(BoxId, ShownId)>,
+        content: BoxStyle,
+        kids: Vec<Kid>,
+    ) -> Vec<Kid> {
+        let legend = legend.map(|(id, shown)| Kid {
+            id,
+            shown: Some(shown),
+            olds: vec![(LEGEND, Vec::new())],
+        });
+        let content = self.wrap_in(content, kids);
+        legend.into_iter().chain([content]).collect()
+    }
+
     /// What is in any other box.
     fn tables(&mut self, kids: Vec<Kid>) -> Vec<Kid> {
         self.group(
@@ -266,14 +287,15 @@ impl Builder {
         (table.id, table.shown, Path::Through(way.into()))
     }
 
-    /// Puts the boxes around that are missing between an element's box and its children: parts of a table, and the strips of columns.
+    /// Puts the boxes around that are missing between an element's box and its children: parts of a table, the strips of columns, and the
+    /// content box of a fieldset.
     pub(super) fn fix_up(
         &mut self,
         contents: &mut Contents,
         (element, style, placed): (Ref<Node>, &Style, Ref<Node>),
         filled: &mut Filled,
     ) {
-        let own = filled.styled.own.inner;
+        let own = filled.inside.inner;
         let is_fine = |part: Option<Part>| match own {
             Inner::Table => !matches!(part, None | Some(Part::Row | Part::Cell)),
             Inner::Part(Part::Head | Part::Body | Part::Foot) => part == Some(Part::Row),
@@ -283,8 +305,9 @@ impl Builder {
             _ => part.is_none(),
         };
         let mut parts = filled.kids.iter().map(|id| contents.get(*id).style.part());
-        let is_of_columns = filled.styled.own.columns.is_some();
-        if parts.all(is_fine) && !is_of_columns {
+        let is_of_columns = filled.inside.columns.is_some();
+        let content = filled.styled.own.inside.clone();
+        if parts.all(is_fine) && !is_of_columns && content.is_none() {
             return;
         }
         let kids = std::mem::take(&mut filled.kids);
@@ -319,6 +342,10 @@ impl Builder {
         let kids = match is_of_columns {
             true => maker.strips(kids),
             false => kids,
+        };
+        let kids = match content {
+            Some(content) => maker.fieldset(filled.legend, BoxStyle::clone(&content), kids),
+            None => kids,
         };
         let mut ways = Vec::new();
         for (at, kid) in kids.into_iter().enumerate() {

@@ -326,6 +326,10 @@ pub struct BoxStyle {
     pub columns: Option<Arc<ColumnStyle>>,
     pub breaks: Breaks,
     pub item: ItemStyle,
+    /// Of a `fieldset`: that of its anonymous content box, which has the values that are not the fieldset's own.
+    pub inside: Option<One<BoxStyle>>,
+    /// It is of a `legend`: see `fieldset`.
+    pub is_legend: bool,
 }
 
 /// css-align-3 §4 to §6: where items or lines go in what is left of an axis.
@@ -674,6 +678,28 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// For a `fieldset`.
+    pub fn fieldset(&mut self, of: &mut Styled, style: &Style) {
+        // It is no part of a table, whatever `display` says.
+        let own = match of.own.table {
+            Some(_) => BoxStyle {
+                holds: of.own.holds,
+                ..BoxStyle::of(style)
+            },
+            None => BoxStyle::clone(&of.own),
+        };
+        let [mut own, content] = own.divide();
+        own.inside = Some(self.boxes.put(content));
+        of.own = self.boxes.put(own);
+    }
+
+    /// For a `legend`.
+    pub fn legend(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.is_legend = true;
+        of.own = self.boxes.put(own);
+    }
+
     /// For what is no part of a table though its style says so, as a picture: in Chrome 159 it is a block in a cell of its own.
     pub fn no_part(&mut self, of: &mut Styled) {
         let mut own = BoxStyle::clone(&of.own);
@@ -878,7 +904,7 @@ impl BoxStyle {
             // As Chrome 159 has them on Linux.
             bar: LayoutUnit::whole(match word(style, "scrollbar-width") {
                 "none" => 0,
-                "thin" => 11,
+                "thin" => 10,
                 _ => 15,
             }),
             ratio: ratio(own("aspect-ratio")),
@@ -897,6 +923,8 @@ impl BoxStyle {
             columns: None,
             breaks: Breaks::of(style),
             item: ItemStyle::of(style),
+            inside: None,
+            is_legend: false,
             align: vertical_align(own("vertical-align")),
             source: match word(style, "baseline-source") {
                 "first" => Some(0),
@@ -1021,6 +1049,8 @@ impl BoxStyle {
             columns: None,
             breaks: Breaks::default(),
             item: ItemStyle::default(),
+            inside: None,
+            is_legend: false,
             align: VerticalAlign::Baseline,
             source: Some(1),
         }
