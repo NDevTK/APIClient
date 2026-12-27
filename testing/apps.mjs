@@ -5,7 +5,7 @@
  * long as the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
- *   usable       those of them with an example for each unknown of one such request
+ *   usable       those of them with an example for each unknown of one such request, and with a body where the server takes one
  *   wrong        requests to the app's API that no endpoint takes: another path, or the path with another method
  * Of those in scripts that the run did not come to, by where they are spelled:
  *   called       some path called the function, and did not come to the request
@@ -100,7 +100,8 @@ function fits(path, segments) {
 
 /* What a run said until so much work. */
 function read(records, endpoints, app, most) {
-  const [named, usable, wrong] = [new Map(), new Set(), new Set()];
+  const [named, usable, wrong, bodies] = [new Map(), new Set(), new Set(), new Set()];
+  const takes = new Set(endpoints.filter((of) => of[2]).map((of) => `${of[0]} ${of[1]}`));
   for (const record of records.filter((of) => of.at <= most)) {
     const segments = pathOf(record);
     const method = record.method.map((of) => of.text ?? '').join('');
@@ -109,7 +110,7 @@ function read(records, endpoints, app, most) {
     let [best, most] = [null, -1];
     for (const of of endpoints) {
       const same = of[0] === method ? fits(of[1], segments) : -1;
-      if (same > most) [best, most] = [of.join(' '), same];
+      if (same > most) [best, most] = [`${of[0]} ${of[1]}`, same];
     }
     if (!best) {
       wrong.add(`${method} ${path}`);
@@ -117,9 +118,11 @@ function read(records, endpoints, app, most) {
     }
     if (!named.has(best)) named.set(best, record.at);
     const values = [...segments, ...(record.body ?? []).map((of) => ({ isKnown: !of.from.length || !!of.text }))];
-    if (values.every((of) => of.isKnown)) usable.add(best);
+    if (record.body) bodies.add(best);
+    if (values.every((of) => of.isKnown) && (record.body || !takes.has(best))) usable.add(best);
   }
-  return { named, usable, wrong };
+  const lacks = [...named.keys()].filter((of) => takes.has(of) && !bodies.has(of)).length;
+  return { named, usable, wrong, lacks };
 }
 
 const given = process.argv.slice(2);
@@ -142,11 +145,11 @@ for (const name of names) {
   const app = APPS[name] ?? die(`no app is called ${name}: ${Object.keys(APPS).join(', ')}`);
   const own = prepared(name, dir);
   const site = join(own, 'site');
-  const stated = new Map(app.endpoints(join(own, 'archive')).map((of) => [of.join(' '), of]));
+  const stated = new Map(app.endpoints(join(own, 'archive')).map((of) => [`${of[0]} ${of[1]}`, of]));
   const endpoints = [...stated.values()].filter((of) => app.api.test(of[1] + '/'));
   const files = filesOf(site).filter((of) => of.endsWith('.js'));
   const scripts = files.map((of) => ({ file: `${ORIGIN}/${relative(site, of)}`, text: readFileSync(of, 'utf8') }));
-  const all = endpoints.map((of) => [of.join(' '), spelledAt(of, scripts)]);
+  const all = endpoints.map((of) => [`${of[0]} ${of[1]}`, spelledAt(of, scripts)]);
   const spelled = new Map(all.filter(([, places]) => places.length));
   const said = join(own, 'said.txt');
   const page = app.page ?? '/';
@@ -164,7 +167,7 @@ for (const name of names) {
     last = read(records, endpoints, app, most * 1e6);
     const known = [...last.named.keys()].filter((of) => spelled.has(of)).length;
     const share = Math.round((known / spelled.size) * 1000) / 10;
-    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.wrong.size} wrong`);
+    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.lacks} without the body that they take, ${last.wrong.size} wrong`);
   }
   const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
   const came = new Map(functions.map((of) => [of.came, of.functions]));
