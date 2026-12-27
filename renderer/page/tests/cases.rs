@@ -206,8 +206,9 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     })
 }
 
-/// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it.
-fn acts(markup: &str) -> Vec<Changed<'_>> {
+/// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it. What stands together is
+/// done at once.
+fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
     let named = markup.split_once("<!-- person ");
     let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
     let number = |of: &str| of.parse::<f64>().expect("a number");
@@ -267,8 +268,12 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
         };
         Changed::Pointer(0, pointer)
     };
+    let mut one = |of| match str::trim(of) {
+        "click" => vec![act("press"), act("release")],
+        of => vec![act(of)],
+    };
     named.map_or(Vec::new(), |(all, _)| {
-        all.split(';').map(&mut act).collect()
+        all.split(';').map(&mut one).collect()
     })
 }
 
@@ -564,7 +569,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     continue;
                 }
                 if let Some(act) = acts.next() {
-                    pages.changed(&mut world, &act);
+                    for act in &act {
+                        pages.changed(&mut world, act);
+                    }
                     continue;
                 }
                 return pages.interpreter.printed;
@@ -1039,6 +1046,11 @@ fn a_field_of_files_has_the_parts_that_it_has_in_chrome() {
 #[test]
 fn a_list_box_has_the_rows_that_it_has_in_chrome() {
     check("list-boxes");
+}
+
+#[test]
+fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
+    check("scroll-bar-acts");
 }
 
 #[test]

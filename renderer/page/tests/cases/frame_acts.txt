@@ -238,27 +238,28 @@ frame pointerdown body none  100,150 1 0,0
 frame mousedown body none  100,150 1 0,0
 top blur window none 
 frame focus window none 
-frame pointerout body none  -40,160 1 0,0
-frame mouseout body none  -40,160 1 0,0
-top pointerout iframe#f body  60,260 1 0,0
-top pointerover body iframe#f  60,260 1 0,0
-top mouseout iframe#f body  60,260 1 0,0
-top mouseover body iframe#f  60,260 1 0,0
-top pointermove body none  60,260 1 -140,10
-top mousemove body none  60,260 1 -140,10
-top pointerout body iframe#g  500,150 1 0,0
-top pointerover iframe#g body  500,150 1 0,0
-top mouseout body iframe#g  500,150 1 0,0
-top mouseover iframe#g body  500,150 1 0,0
-other pointerover html none  50,50 1 0,0
-other mouseover html none  50,50 1 0,0
-other pointermove html none  50,50 1 0,0
-other mousemove html none  50,50 1 0,0
-other pointerup html none  50,50 0 0,0
-other mouseup html none  50,50 0 0,0
+frame pointerout body html  -40,160 1 0,0
+frame pointerover html body  -40,160 1 0,0
+frame mouseout body html  -40,160 1 0,0
+frame mouseover html body  -40,160 1 0,0
+frame pointermove html none  -40,160 1 -140,10
+frame mousemove html none  -40,160 1 -140,10
+frame pointermove html none  400,50 1 440,-110
+frame mousemove html none  400,50 1 440,-110
+frame pointerup html none  400,50 0 0,0
+frame mouseup html none  400,50 0 0,0
+frame click html none  400,50 0 0,0
 state iframe#f,true,true body,true,true body,false,true body,false,true
-other pointermove html none  51,51 0 1,1
-other mousemove html none  51,51 0 1,1
+frame pointerout html none  401,51 0 0,0
+frame mouseout html none  401,51 0 0,0
+top pointerout iframe#f iframe#g  501,151 0 0,0
+top pointerover iframe#g iframe#f  501,151 0 0,0
+top mouseout iframe#f iframe#g  501,151 0 0,0
+top mouseover iframe#g iframe#f  501,151 0 0,0
+other pointerover html none  51,51 0 0,0
+other mouseover html none  51,51 0 0,0
+other pointermove html none  51,51 0 0,0
+other mousemove html none  51,51 0 0,0
 other pointerout html none  -400,160 0 0,0
 other mouseout html none  -400,160 0 0,0
 top pointerout iframe#g body  50,260 0 0,0
@@ -275,11 +276,10 @@ top pointerout body iframe#f  200,250 1 0,0
 top pointerover iframe#f body  200,250 1 0,0
 top mouseout body iframe#f  200,250 1 0,0
 top mouseover iframe#f body  200,250 1 0,0
-frame pointerover body none  100,150 1 0,0
-frame mouseover body none  100,150 1 0,0
-frame pointermove body none  100,150 1 0,0
-frame mousemove body none  100,150 1 0,0
+top pointermove iframe#f none  200,250 1 0,0
+top mousemove iframe#f none  200,250 1 0,0
+frame pointerover body none  100,150 0 0,0
+frame mouseover body none  100,150 0 0,0
 frame pointerup body none  100,150 0 0,0
 frame mouseup body none  100,150 0 0,0
-frame click body none  100,150 0 0,0
 state body,true,true body,false,true body,false,true body,false,true
