@@ -939,13 +939,9 @@ pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>
     let states = States { store, mem };
     let field = renderer_dom::focus::focused(mem, document)?;
     let is_one = states.is_one(field, &["input", "textarea"]) && focus::takes_text(states, field);
-    is_one.then(|| {
-        let length = states.written_in(field).len() as u32;
-        let (from, to) = states.chosen(field, length);
-        let is_back = node::control(mem, field)
-            .is_some_and(|held| held.has(renderer_dom::control::flag::BACKWARD));
-        (field, if is_back { from } else { to })
-    })
+    let length = states.written_in(field).len() as u32;
+    let (from, to) = states.chosen(field, length);
+    (is_one && from == to).then_some((field, to))
 }
 
 /// What an upload control says of the files that are chosen: FileInputType::FileStatusText.

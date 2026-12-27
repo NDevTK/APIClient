@@ -1337,6 +1337,21 @@ fn a_selection_is_that_of_chrome() {
 }
 
 #[test]
+fn a_caret_goes_by_steps_as_in_chrome() {
+    check("selection-steps");
+}
+
+#[test]
+fn the_pointer_and_the_keys_select_as_in_chrome() {
+    check("selection-acts");
+}
+
+#[test]
+fn a_field_is_selected_in_as_in_chrome() {
+    check("selection-fields");
+}
+
+#[test]
 fn the_focus_moves_as_in_chrome() {
     check("focus");
 }

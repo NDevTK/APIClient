@@ -299,8 +299,7 @@ impl States<'_> {
         match self.held(r) {
             Some(held) if held.has(flag::PLACED) => (held.start.min(length), held.end.min(length)),
             Some(held) if held.value != Value::HOLE => (length, length),
-            _ if self.is_one(r, &["textarea"]) => (0, 0),
-            _ => (length, length),
+            _ => (0, 0),
         }
     }
 
