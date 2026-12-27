@@ -118,6 +118,7 @@ impl WebSocket {
                     tell(FromSocket::Opened {
                         protocol: text(&upgraded.sub_protocol),
                         extensions: text(&upgraded.extensions),
+                        cookies: upgraded.cookies,
                     });
                     channel.read_frames();
                     State::Open(channel)

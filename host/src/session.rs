@@ -804,6 +804,16 @@ impl Session {
 
     /// Hands each fetch that ended to who began it.
     fn settle(&mut self) {
+        for (fetch, socket) in self.zone.take_sockets() {
+            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
+                panic!("a page alone opens a WebSocket");
+            };
+            let mut zone = solving::Zone {
+                net: &mut self.net,
+                fetch: &mut self.zone,
+            };
+            self.solving.opens(owed, socket, &mut zone);
+        }
         loop {
             let finished = self.zone.take_finished();
             if finished.is_empty() {
@@ -887,6 +897,12 @@ impl Session {
         if Some(peer) == self.net.peer_id() {
             for (send, answer) in self.net.take(event) {
                 self.zone.on_answer(&mut self.net, send, answer);
+            }
+            // Those that left are the pages' before anything comes of them.
+            self.settle();
+            for (socket, event) in self.net.take_socket_events() {
+                self.zone.on_socket(socket, &event);
+                self.solving.hear_socket(socket, event);
             }
         } else {
             let who = self.solving.who(peer);

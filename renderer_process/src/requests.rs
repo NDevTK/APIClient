@@ -1,12 +1,13 @@
 //! What the documents of this renderer ask of the zone, and its answers as they come.
 
 use crate::images::Files;
+use crate::sockets::Socket;
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
     Request, Str, ToHost, ToRenderer, Way,
 };
 use renderer_solver::{
-    Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent, fragment_of,
+    Answer, Ask, Came, Destination as For, Filter as Seen, Heard, Reply, Says, Sent, fragment_of,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,7 +38,14 @@ pub struct Requests {
     /// Those whose documents are in other renderers, and of these the documents that asked, until no frame shows them.
     far: HashMap<Request, Far>,
     askers: HashMap<Request, Document>,
+    sockets: HashMap<Request, Socket>,
     files: Arc<Files>,
+}
+
+/// What a request comes to, or the socket that it opened, so many milliseconds behind the asking.
+pub enum News {
+    Came(Came),
+    Heard(Heard, f64),
 }
 
 /// What is known of a document in another renderer.
@@ -69,11 +77,13 @@ impl Requests {
             frames: HashMap::new(),
             far: HashMap::new(),
             askers: HashMap::new(),
+            sockets: HashMap::new(),
             files,
         }
     }
 
-    pub fn ask(&mut self, page: Document, ask: &Ask) -> Asks {
+    /// `is_visits`: whether the page's renderer runs the visit alone.
+    pub fn ask(&mut self, page: Document, is_visits: bool, ask: &Ask) -> Asks {
         if let Some(number) = ask.sent.loads.checked_sub(1) {
             let request = self.number(page, number);
             let request = request.expect("a document that was asked for");
@@ -108,6 +118,10 @@ impl Requests {
             reply: Reply::default(),
         };
         self.open.insert(request, open);
+        if ask.sent.destination == For::Socket {
+            let socket = Socket::new(request, page, is_visits, ask);
+            self.sockets.insert(request, socket);
+        }
         self.numbers.insert((page, ask.number), request);
         Asks::Zone(messages)
     }
@@ -136,8 +150,64 @@ impl Requests {
         self.numbers.get(&(document, number)).copied()
     }
 
-    /// Takes a message about a request. With its last one: whose it was, its number there, and what came of it.
-    pub fn hear(&mut self, message: ToRenderer) -> Option<(Document, u32, Came)> {
+    /// The page does this at this moment with the socket of the request that its solver calls by this number: what of it the solver hears, if
+    /// anything.
+    pub fn does(
+        &mut self,
+        page: Document,
+        (at, number): (f64, u32),
+        (says, bytes): (Says, Vec<u8>),
+        say: &dyn Fn(&ToHost),
+    ) -> Option<(Heard, f64)> {
+        // None for one that no message holds.
+        let request = self.number(page, number)?;
+        let socket = self.sockets.get_mut(&request).expect("it opened one");
+        let (messages, heard, took) = socket.does(at, says, bytes);
+        messages.iter().for_each(say);
+        Some((heard?, took))
+    }
+
+    /// Takes a message about a request. With its last one, or with what came of a socket: whose it was, its number there, and what came of
+    /// it. `say`: tells the zone.
+    pub fn hear(
+        &mut self,
+        message: ToRenderer,
+        say: &dyn Fn(&ToHost),
+    ) -> Option<(Document, u32, News)> {
+        if let ToRenderer::Socket {
+            request,
+            took,
+            hears,
+        } = message
+        {
+            self.open.remove(&request);
+            let socket = self.sockets.get_mut(&request).expect("it was asked for");
+            let (messages, heard) = socket.hears(hears);
+            messages.iter().for_each(say);
+            return Some((socket.page, socket.number, News::Heard(heard?, took.into())));
+        }
+        if let ToRenderer::Ended {
+            request,
+            end: End::Failed,
+            took,
+        } = message
+            && self.sockets.contains_key(&request)
+        {
+            let open = self
+                .open
+                .remove(&request)
+                .expect("a socket that is asked for");
+            return Some((
+                open.document,
+                open.number,
+                News::Heard(Heard::Failed, took.into()),
+            ));
+        }
+        let (document, number, came) = self.answered(message)?;
+        Some((document, number, News::Came(came)))
+    }
+
+    fn answered(&mut self, message: ToRenderer) -> Option<(Document, u32, Came)> {
         const OPEN: &str = "the zone answers what was asked and has no answer";
         match message {
             ToRenderer::Answered {
@@ -269,6 +339,7 @@ fn asking(
         document: _,
         frame,
         loads: _,
+        says: _,
     } = &*ask.sent;
     let frame = match frame {
         Some(of) => Some(FrameOf {
@@ -304,6 +375,7 @@ fn asking(
             "no-cors" => Mode::NoCors,
             "cors" => Mode::Cors,
             "navigate" => Mode::Navigate,
+            "websocket" => Mode::WebSocket,
             mode => unreachable!("a page asks nothing with the mode {mode}"),
         },
         credentials: credentials_mode(credentials),
@@ -334,6 +406,7 @@ fn asking(
             For::Frame => Destination::Frame,
             For::Audio => Destination::Audio,
             For::Video => Destination::Video,
+            For::Socket => Destination::Socket,
             For::Document => unreachable!("a page leaves for a document"),
         },
         sheet,
