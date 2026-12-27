@@ -1116,6 +1116,10 @@ impl Interpreter<'_> {
 
     /// The operator, on values of which some may be unknown but none is an object.
     pub fn math(&mut self, mem: &mut Mem, math: Math, a: Value, b: Value) -> Result<Value, Fault> {
+        // An object says its own primitive value, whatever is unknown of the other.
+        if a.as_object().is_some() || b.as_object().is_some() {
+            return Err(Fault::Object);
+        }
         let store = self.store;
         let mut of = [a, b];
         // What is known of the whole stays so beside a part that no text is known of.

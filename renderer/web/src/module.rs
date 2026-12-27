@@ -581,10 +581,10 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
         }
         0 => s.read_module(s.at(B), GOT, READ),
         READ => {
-            match s.module_read(GOT) {
+            let address = s.mem.get(me).address;
+            match s.module_read(GOT, value(me), address) {
                 Err(error) => s.mem.edit(me).error = error,
                 Ok(code) => {
-                    let address = s.mem.get(me).address;
                     let module = s.interpreter.new_module(s.mem, code, address, value(me));
                     if s.at(D) != Value::HOLE {
                         s.interpreter.show_module(s.mem, module, s.at(D));
@@ -640,6 +640,11 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
             Next::Return(Value::UNDEFINED)
         }
     }
+}
+
+/// Whether the [[HostDefined]] of a text is that of a classic script whose "muted errors" are true.
+pub fn is_muted(mem: &Mem, host: Value) -> bool {
+    host.tag() == tag::STATE && mem.get(script(host)).address == Value::NULL
 }
 
 /// Loads what a module asks for, or gives the message of the first request that names nothing.

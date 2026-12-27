@@ -307,7 +307,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
     let mut acts = acts(&markup).into_iter();
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
@@ -781,6 +781,7 @@ fn a_request_says_its_referrer_as_in_chrome() {
 fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");
+    check("worker-more");
 }
 
 #[test]
@@ -831,6 +832,21 @@ fn a_fragment_is_scrolled_to_and_a_place_given_back() {
 #[test]
 fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
     check("fragment-loads");
+}
+
+#[test]
+fn errors_and_pictures_are_cloned_as_in_chrome() {
+    check("clone-more");
+}
+
+#[test]
+fn what_is_transferred_goes_once_the_value_is_copied() {
+    check("transfer-order");
+}
+
+#[test]
+fn a_fragment_scrolls_no_picture_in_a_frame() {
+    check("fragment-svg");
 }
 
 #[test]
@@ -1363,6 +1379,16 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn animations_of_svg_are_as_in_chrome() {
+    check("svg-smil");
+}
+
+#[test]
+fn animations_of_svg_begin_by_each_other_as_in_chrome() {
+    check("svg-smil-events");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
@@ -1605,6 +1631,23 @@ fn an_outline_changes_no_layout() {
 }
 
 #[test]
+fn colours_are_those_of_the_scheme_as_in_chrome() {
+    check("color-schemes");
+}
+
+/// The boxes of fieldsets with and without a legend, and how they scroll.
+#[test]
+fn a_fieldset_has_its_legend_in_its_border_as_in_chrome() {
+    check("fieldsets");
+}
+
+#[test]
 fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
     check("scroll-bars-by-a-part");
+}
+
+/// `-webkit-center` and `justify-self` of blocks.
+#[test]
+fn blocks_go_where_a_line_of_text_would_as_in_chrome() {
+    check("block-alignment");
 }

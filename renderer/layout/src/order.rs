@@ -373,7 +373,8 @@ impl Walk {
                 content @ (Content::Blocks(_)
                 | Content::Table(_)
                 | Content::Part(_)
-                | Content::Columns(_)),
+                | Content::Columns(_)
+                | Content::Fieldset(_)),
                 Parts::Blocks(_) | Parts::Some(_),
             ) => {
                 let boxes = content.kids().expect("they are boxes");

@@ -6,8 +6,8 @@
 
 use crate::svg_path;
 use renderer_base::Text;
-use renderer_content::store::{Name, Symbol, SymbolSort};
-use renderer_dom::{Attributes, Node, Space, Tree, node};
+use renderer_content::store::Name;
+use renderer_dom::{Attributes, Node, Space, Tree, attributes, node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::object::ObjectValue;
 use renderer_js::property;
@@ -108,13 +108,13 @@ struct Element<'a> {
     r: Ref<Node>,
     /// Its attributes without a namespace.
     all: Vec<(&'a Text, Value)>,
+    /// Whether an animation has some of them be others.
+    is_animated: bool,
 }
 
 /// The key under which an img element keeps the source of its picture that was chosen.
 pub fn sides_key(store: &Store) -> Name {
-    let description = Some(store.name("sides"));
-    let sort = SymbolSort::Private(None);
-    store.symbol_of(Symbol { description, sort })
+    property::own_key(store, "sides")
 }
 
 impl<'a> Element<'a> {
@@ -122,7 +122,10 @@ impl<'a> Element<'a> {
         let attributes = node::attributes(mem, r);
         let all = (0..).map_while(|at| Attributes::get(mem, attributes, at));
         let all = all.filter(|(name, _)| name.space() == Space::None);
+        let is_animated = mem.get(r).name().space() == Space::Svg
+            && property::kept(store, mem, r, attributes::animated_key(store)).is_some();
         Element {
+            is_animated,
             store,
             mem,
             r,
@@ -138,6 +141,16 @@ impl<'a> Element<'a> {
         let value = self.all.iter().find(|(own, _)| is(own))?.1;
         let units = text::units(self.store, self.mem, value);
         Some(String::from_utf16_lossy(&units))
+    }
+
+    /// The attribute of an element of a drawing, where an animation may have it be another.
+    fn animated(&self, name: &str) -> Option<String> {
+        let (store, mem) = (self.store, self.mem);
+        let made = self.is_animated.then(|| store.name(name));
+        match made.and_then(|name| attributes::animated(store, mem, self.r, name)) {
+            Some(value) => Some(text::whole(store, mem, value).to_string()),
+            None => self.attribute(name),
+        }
     }
 
     /// HTML §4.8.4.1 "dimension attribute source" of an img element: a source of its picture that has the width or the height, or itself.
@@ -188,6 +201,10 @@ pub fn hints(store: &Store, mem: &Mem, r: Ref<Node>) -> String {
     let mut to = String::new();
     let node = mem.get(r);
     let name = node.name();
+    if name.space() == Space::Svg {
+        svg(&Element::new(store, mem, r), &mut to);
+        return to;
+    }
     if node::attributes(mem, r) == Default::default()
         && !matches!(store.text(name.local()).to_string().as_str(), "td" | "th")
     {
@@ -199,8 +216,6 @@ pub fn hints(store: &Store, mem: &Mem, r: Ref<Node>) -> String {
     }
     if name.is_html() {
         html(&element, &mut to);
-    } else if name.space() == Space::Svg {
-        svg(&element, &mut to);
     }
     to
 }
@@ -230,11 +245,17 @@ fn is_plain(value: &str) -> bool {
 }
 
 fn svg(element: &Element<'_>, to: &mut String) {
+    if element.all.is_empty() && !element.is_animated {
+        return;
+    }
+    if let Some(lang) = element.attribute("lang") {
+        locale(&lang, to);
+    }
     let tag = element.tag();
     let mut all: Vec<&str> = SVG.to_vec();
     all.extend(geometry(&tag));
     for name in all {
-        let Some(value) = element.attribute(name).filter(|value| is_plain(value)) else {
+        let Some(value) = element.animated(name).filter(|value| is_plain(value)) else {
             continue;
         };
         let value = value.trim();
@@ -246,7 +267,7 @@ fn svg(element: &Element<'_>, to: &mut String) {
         }
     }
     if tag == "path"
-        && let Some(path) = element.attribute("d")
+        && let Some(path) = element.animated("d")
     {
         let units: Vec<u16> = path.encode_utf16().collect();
         let (segments, _) = svg_path::begun(&units);
@@ -264,7 +285,7 @@ fn svg(element: &Element<'_>, to: &mut String) {
         _ => "transform",
     };
     if let Some(transform) = element
-        .attribute(attribute)
+        .animated(attribute)
         .and_then(|text| transform(&text))
     {
         put(to, "transform", &transform);
@@ -639,48 +660,20 @@ fn html(element: &Element<'_>, to: &mut String) {
                 put(to, "list-style-type", kind);
             }
         }
-        "caption" => match element.word("align").as_deref() {
-            Some("bottom") => put(to, "caption-side", "bottom"),
-            Some("left") => put(to, "text-align", "-webkit-left"),
-            Some("right") => put(to, "text-align", "-webkit-right"),
-            _ => {}
-        },
+        "caption" if element.word("align").as_deref() == Some("bottom") => {
+            put(to, "caption-side", "bottom")
+        }
         "legend" => {
-            if let Some(side @ ("left" | "right" | "center")) = element.word("align").as_deref() {
+            // By selectors in Chrome 159, which take no spaces.
+            let align = given("align").map(|align| align.to_ascii_lowercase());
+            if let Some(side @ ("left" | "right" | "center")) = align.as_deref() {
                 put(to, "justify-self", side);
             }
         }
         "table" => table(element, to),
         _ => {}
     }
-    if matches!(
-        tag,
-        "div"
-            | "p"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "td"
-            | "th"
-            | "tr"
-            | "thead"
-            | "tbody"
-            | "tfoot"
-    ) {
-        let divided = !matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
-        match element.word("align").as_deref() {
-            Some("middle" | "center") if divided => put(to, "text-align", "-webkit-center"),
-            Some("absmiddle") if tag != "div" && divided => put(to, "text-align", "center"),
-            Some(side @ ("left" | "right")) if divided => {
-                put(to, "text-align", &format!("-webkit-{side}"))
-            }
-            Some(side @ ("left" | "right" | "center" | "justify")) => put(to, "text-align", side),
-            _ => {}
-        }
-    }
+    text_align(tag, element, to);
     if matches!(
         tag,
         "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "col" | "colgroup"
@@ -739,6 +732,36 @@ fn font_size(text: &str) -> Option<&'static str> {
         "xxx-large",
     ];
     Some(sizes[value.clamp(1, 7) as usize - 1])
+}
+
+/// HTML §15.3.3 Flow content has `align` for some elements. As in Chrome 159 it is one of all but these, with any alignment of a text.
+fn text_align(tag: &str, element: &Element<'_>, to: &mut String) {
+    const OTHERS: [&str; 12] = [
+        "button", "caption", "embed", "hr", "iframe", "img", "input", "marquee", "object",
+        "select", "table", "textarea",
+    ];
+    if OTHERS.contains(&tag) {
+        return;
+    }
+    let is_part = matches!(
+        tag,
+        "col" | "colgroup" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr"
+    );
+    // These have the blocks in them go there as well.
+    let is_divided = is_part || matches!(tag, "div" | "p");
+    match element.word("align").as_deref() {
+        Some("middle" | "center") if is_divided => put(to, "text-align", "-webkit-center"),
+        Some(side @ ("left" | "right")) if is_divided => {
+            put(to, "text-align", &format!("-webkit-{side}"))
+        }
+        Some("middle") => put(to, "text-align", "center"),
+        Some("absmiddle") if is_part => put(to, "text-align", "center"),
+        Some(
+            side @ ("left" | "right" | "center" | "justify" | "start" | "end" | "match-parent"
+            | "-webkit-left" | "-webkit-right" | "-webkit-center"),
+        ) => put(to, "text-align", side),
+        _ => {}
+    }
 }
 
 fn table(element: &Element<'_>, to: &mut String) {

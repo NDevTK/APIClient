@@ -20,6 +20,7 @@ fn style(families: &[&str]) -> TextStyle {
             weight: Float::of(700.0),
             stretch: Float::of(80.0),
             is_italic: true,
+            makes: [true; 2],
             is_optical: true,
             axes: Vec::new(),
             features: Vec::new(),
@@ -30,6 +31,7 @@ fn style(families: &[&str]) -> TextStyle {
         collapse: Collapse::Collapse,
         wraps: true,
         align: TextAlign::Start,
+        divides: false,
         indent: Length::ZERO,
         is_rtl: false,
         bidi: "normal",
@@ -101,6 +103,9 @@ fn a_text_waits_for_its_faces_and_then_no_more() {
     let mut all = widths.iter().zip([5.0, 21.0, 24.0, 21.0]);
     assert!(all.all(is_near), "{widths:?}");
     assert_eq!(widths.len(), 1 + text.len());
+    // Ahem is neither bold nor slanted.
+    let made = table.first(&style).expect("a font").made();
+    assert!(made.is_bold && made.is_slanted);
     let metrics = table.metrics(&style);
     let whole = LayoutUnit::whole;
     assert_eq!((metrics.ascent, metrics.descent), (whole(16), whole(4)));

@@ -6,7 +6,7 @@
 //! its work where a rule sets ten thousand custom properties.
 
 use crate::cascade::{self, Cascade, Declared, Origin, Winner, is_logical, logical};
-use crate::compute::{Computing, Context, Environment, FACE, Face, NORMAL_LINE, Shares};
+use crate::compute::{Computing, Context, Environment, FACE, Face, NORMAL_LINE, Shares, color_of};
 use crate::containers::Size;
 use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
@@ -45,6 +45,8 @@ struct Ids {
     math_depth: u16,
     math_style: u16,
     face: [u16; 5],
+    /// Of each whether it is of the background or of the borders.
+    look: Vec<bool>,
     boxes: Boxes,
 }
 
@@ -81,6 +83,14 @@ fn ids() -> &'static Ids {
         math_depth: longhand("math-depth"),
         math_style: longhand("math-style"),
         face: FACE.map(longhand),
+        look: {
+            let is_look = |name: &str| {
+                let is_border = name.starts_with("border-");
+                name.starts_with("background-")
+                    || is_border && !matches!(name, "border-collapse" | "border-spacing")
+            };
+            LONGHANDS.iter().map(|one| is_look(one.name)).collect()
+        },
         boxes: Boxes {
             display: longhand("display"),
             position: longhand("position"),
@@ -154,6 +164,10 @@ pub enum Kind {
     Control,
     /// The same of a `button`, whose own box may be left out.
     Button,
+    /// A `legend`, which is a block wherever it is, as in Chrome 159.
+    Legend,
+    /// A `table`, whose text does not go where the blocks around it are sent, as in Chrome 159.
+    Table,
     /// What shows something else than what is in it, or ends a line.
     Replaced,
     /// `::before` or `::after`, for which `content: normal` is `none` (css-content-3 §2).
@@ -333,6 +347,8 @@ impl Styles {
             is_sized: making.is_sized,
             blockifies: false,
             was_inline: false,
+            is_styled: false,
+            is_dark: making.context.dark,
         };
         // Of a flow-relative longhand and its physical one the stronger stays.
         if given.iter().any(|(longhand, _)| is_logical(*longhand)) {
@@ -359,6 +375,14 @@ impl Styles {
             }
             making.context.vertical = flow.vertical;
         }
+        let sets = |(longhand, one): &(u16, Given)| {
+            let of = match one {
+                Given::Declared(winner) => winner.of,
+                Given::Parsed(_, _, of) => *of,
+            };
+            all[usize::from(of)].origin == Origin::Author && ids.look[usize::from(*longhand)]
+        };
+        style.is_styled = given.iter().any(sets);
         for (longhand, one) in &given {
             making.set(*longhand, one);
         }
@@ -384,7 +408,7 @@ impl Styles {
         style
     }
 
-    /// What each of the longhands has once all is put in. One that is invalid then is as one without a declaration.
+    /// What each of the longhands has once all is put in.
     fn given(
         &mut self,
         store: &Store,
@@ -409,12 +433,12 @@ impl Styles {
                 let one = self.put_in(store, on, given, text, variables);
                 // What it comes to may be that it is reverted.
                 match &one {
-                    Some(Given::Parsed(parsed, value, _))
+                    Given::Parsed(parsed, value, _)
                         if let Some(reverted) = of.reverted(parsed.0.get(*value)) =>
                     {
                         winner = cascade.below(all, *longhand, won, reverted);
                     }
-                    _ => break one,
+                    _ => break Some(one),
                 }
             };
             given.extend(one.map(|one| (*longhand, one)));
@@ -560,7 +584,8 @@ impl Styles {
         cut
     }
 
-    /// What a longhand has of the text that the property was given, once all is put in.
+    /// What a longhand has of the text that the property was given, once all is put in: `unset` where that is nothing of the property's, which
+    /// is css-variables-1 §3.1 Invalid Variables.
     fn put_in(
         &mut self,
         store: &Store,
@@ -568,28 +593,35 @@ impl Styles {
         (property, longhand, of): (u16, u16, u16),
         text: &Text,
         (variables, alone): (&Variables, &Variables),
-    ) -> Option<Given> {
-        let cut = self.cut(store, text)?;
-        let from = Sources {
-            variable: &|name| self.variable(variables, alone, name),
-            attribute: on.attribute,
-        };
-        let text = cut.substituted(store, &from)?;
+    ) -> Given {
+        let text = self.cut(store, text).and_then(|cut| {
+            let from = Sources {
+                variable: &|name| self.variable(variables, alone, name),
+                attribute: on.attribute,
+            };
+            cut.substituted(store, &from)
+        });
+        let parsed = text.and_then(|text| self.parsed(store, property, text));
+        let parsed = parsed.or_else(|| self.parsed(store, property, Text::from("unset")));
+        let parsed = parsed.expect("each property has the CSS-wide keywords");
+        let own = parsed.1.iter().find(|(own, _)| *own == longhand);
+        let value = own.expect("what a property has for a longhand is said").1;
+        Given::Parsed(parsed, value, of)
+    }
+
+    /// What a text is as the value of a property, if it is one.
+    fn parsed(&mut self, store: &Store, property: u16, text: Text) -> Parsed {
         let key = (property, text);
-        let parsed = match self.parsed.get(&key) {
-            Some(parsed) => parsed.clone(),
-            None => {
-                let quirks = self.environment.quirks;
-                let parsed = match &key.1 {
-                    Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
-                    Text::Units(units) => read(store, Property(property), &units[..], quirks),
-                };
-                self.parsed.insert(key, parsed.clone());
-                parsed
-            }
-        }?;
-        let value = parsed.1.iter().find(|(own, _)| *own == longhand)?.1;
-        Some(Given::Parsed(parsed, value, of))
+        if let Some(parsed) = self.parsed.get(&key) {
+            return parsed.clone();
+        }
+        let quirks = self.environment.quirks;
+        let parsed = match &key.1 {
+            Text::Latin1(units) => read(store, Property(property), &units[..], quirks),
+            Text::Units(units) => read(store, Property(property), &units[..], quirks),
+        };
+        self.parsed.insert(key, parsed.clone());
+        parsed
     }
 }
 
@@ -692,15 +724,6 @@ fn groups(open: &HashMap<Name, Arc<Cut>, Seeded>) -> Vec<Vec<Name>> {
 
 fn pixels(style: &Style, longhand: u16) -> f64 {
     style.get(longhand).number().map_or(0.0, |(value, _)| value)
-}
-
-/// css-color-adjust-1 §2.3: whether the scheme is the dark one, on a machine whose person asked for none.
-pub fn is_dark(scheme: &Computed) -> bool {
-    let has = |word: &str| {
-        let word = Grammar::get().keywords.find(word);
-        word.is_some_and(|word| scheme.items().contains(&Item::Keyword(word)))
-    };
-    has("dark") && !has("light")
 }
 
 fn line(style: &Style) -> f64 {
@@ -871,7 +894,10 @@ impl Making<'_> {
                 self.set(id, &one);
             }
         }
-        self.context.dark = is_dark(self.get(ids.color_scheme));
+        self.context.dark = self.environment.schemes.is_dark(self.get(ids.color_scheme));
+        if std::ptr::eq(self.parent, self.initial) {
+            self.put(ids.color, self.initial_of(ids.color));
+        }
         self.size(size.as_ref());
         if let Some(height) = height {
             self.line_height(&height);
@@ -948,11 +974,27 @@ impl Making<'_> {
         let inherits = LONGHANDS[usize::from(longhand)].inherited;
         let from = match word {
             kw::INHERIT => self.parent,
-            kw::INITIAL => self.initial,
+            kw::INITIAL => return Some(self.initial_of(longhand)),
             _ if inherits => self.parent,
-            _ => self.initial,
+            _ => return Some(self.initial_of(longhand)),
         };
         Some(from.get(longhand).clone())
+    }
+
+    /// The computed value of the initial one, which is `CanvasText` for `color`.
+    fn initial_of(&self, longhand: u16) -> Computed {
+        let word = Grammar::get().keywords.find("canvastext");
+        let text = word.and_then(|word| color_of(word, self.context.dark));
+        match text.filter(|_| longhand == ids().color) {
+            Some(text) => {
+                let items = vec![Item::Color(text)];
+                Computed::of(Values {
+                    items,
+                    ..Values::default()
+                })
+            }
+            None => self.initial.get(longhand).clone(),
+        }
     }
 
     fn set(&mut self, longhand: u16, given: &Given) {
@@ -993,7 +1035,7 @@ impl Making<'_> {
         };
         let items = computing.items(longhand, items);
         if computing.is_invalid {
-            return self.initial.get(longhand).clone();
+            return self.initial_of(longhand);
         }
         let mut values = computing.to;
         values.items = items;
@@ -1077,7 +1119,12 @@ impl Making<'_> {
         // css-display-3 Appendix B: Effects of display: contents on Unusual Elements, and what Chrome 159 makes of a control.
         let is_control = matches!(kind, Kind::Mark | Kind::Control | Kind::Button);
         match self.word(ids.display) {
-            "contents" if !matches!(kind, Kind::Plain | Kind::Generated | Kind::Button) => {
+            "contents"
+                if !matches!(
+                    kind,
+                    Kind::Plain | Kind::Generated | Kind::Button | Kind::Legend | Kind::Table
+                ) =>
+            {
                 self.put_word(ids.display, "none");
             }
             "inline" | "inline-table" if is_control => self.put_word(ids.display, "inline-block"),
@@ -1087,13 +1134,17 @@ impl Making<'_> {
             }
             _ => {}
         }
+        if kind == Kind::Table && self.word(ids.text_align).starts_with("-webkit-") {
+            self.put_word(ids.text_align, "start");
+        }
         // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.
         let away = matches!(self.word(ids.position), "absolute" | "fixed");
         if away {
             self.put_word(ids.float, "none");
         }
+        let is_block = is_root || kind == Kind::Legend;
         let blockified =
-            is_root || away || self.parent.blockifies || self.word(ids.float) != "none";
+            is_block || away || self.parent.blockifies || self.word(ids.float) != "none";
         // css-display-3 §2.8 The Root Element's Principal Box: the root has one.
         if is_root && self.word(ids.display) == "contents" {
             self.put_word(ids.display, "block");
@@ -1347,5 +1398,7 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         is_sized: false,
         blockifies: false,
         was_inline: false,
+        is_styled: false,
+        is_dark: false,
     }
 }

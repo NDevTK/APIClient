@@ -13,19 +13,21 @@ pub mod css;
 pub mod effects;
 pub mod keyframes;
 pub mod members;
+pub mod moving;
 pub mod playback;
 pub mod timing;
 
 use crate::member::thread;
+use crate::performance;
 use crate::tasks::{self, FRAME};
 use crate::tree::is_connected;
-use crate::{platform, rendering, sheets, window};
+use crate::{platform, rendering, sheets, smil, window};
 use members::timeline;
 use playback::{bring, plan, tell_playback};
 use renderer_base::Work;
 use renderer_css::effects::Layer;
 use renderer_dom::node::{Changes, Node};
-use renderer_dom::shadow;
+use renderer_dom::{Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
@@ -150,6 +152,11 @@ pub(crate) fn word(store: &Store, mem: &Mem, v: Value) -> String {
 /// §4.3.1 Document timelines: milliseconds since the page's time began, at the last frame that there was or would have been when the task began.
 pub fn clock(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(rendering::of(interpreter, mem)).clock
+}
+
+/// The same as a page is told it: of the timeline and as the time of a frame.
+pub fn told(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    performance::coarse(clock(interpreter, mem))
 }
 
 /// Before a task or a script of the parser runs. The time stays the same until it ends.
@@ -485,11 +492,18 @@ fn note(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
         progress(interpreter, mem, effect, &at)
     });
     let progress = resolved(progress.flatten());
-    if cell(mem, animation, of::SHOWN) != progress {
-        set(mem, animation, of::SHOWN, progress);
-        if let Some(r) = target(mem, animation) {
-            moves(mem, r);
-        }
+    if cell(mem, animation, of::SHOWN) == progress {
+        return;
+    }
+    set(mem, animation, of::SHOWN, progress);
+    let Some(target) = target(mem, animation) else {
+        return;
+    };
+    let document = window::document(interpreter, mem);
+    let before = Changes::count(mem, document);
+    moves(mem, target);
+    if mem.get(target).owner() == document {
+        rendering::has_moved(interpreter, mem, before);
     }
 }
 
@@ -501,6 +515,7 @@ pub fn tick(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         return;
     }
     mem.edit(frames).ticked = now;
+    smil::update(interpreter, mem);
     let document = window::document(interpreter, mem);
     for animation in all_of(interpreter.store, mem, document) {
         note(interpreter, mem, animation);
@@ -509,7 +524,7 @@ pub fn tick(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// What animations make of an element's style: see `Elements::effects`.
 pub fn effects(store: &Store, mem: &Mem, r: Ref<Node>) -> Vec<Layer> {
-    let mut layers = Vec::new();
+    let mut layers = smil::layers(store, mem, r);
     for animation in all_of(store, mem, r) {
         let Some(progress) = number(mem, animation, of::SHOWN) else {
             continue;
@@ -547,7 +562,8 @@ const MOVE: u64 = 32;
 pub fn update_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, work: &mut Work) -> bool {
     let document = window::document(interpreter, mem);
     let all = all_of(interpreter.store, mem, document);
-    work.charge(MOVE * all.len() as u64);
+    work.charge(MOVE * all.len() as u64 + smil::cost(interpreter, mem));
+    smil::update(interpreter, mem);
     for animation in &all {
         bring(interpreter, mem, *animation, false, false);
         plan(interpreter, mem, *animation);

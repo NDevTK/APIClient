@@ -160,7 +160,12 @@ enum Went {
 
 /// A store of what pages name, with the interfaces of the web.
 pub fn store() -> Store {
-    Store::with(renderer_web::tables())
+    Store::with(renderer_web::tables(false))
+}
+
+/// The same for pages of our own, which have `unknown`: see `renderer_web::tables`.
+pub fn asked_store() -> Store {
+    Store::with(renderer_web::tables(true))
 }
 
 /// The records of this crate.

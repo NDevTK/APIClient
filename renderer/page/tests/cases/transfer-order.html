@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script>/*print*/</script>
+<script>
+"use strict";
+// What a message is refused for when both its value and what it transfers are wrong, and what a refusal leaves where it was.
+const hi = new Error("the getter's");
+const throws = () => ({ get x() { throw hi; } });
+const says = (name, does) => {
+  let what = "done";
+  try { does(); } catch (e) { what = `${e.name}: ${e.message}`; }
+  print(name, what);
+};
+const send = (value, list) => self.postMessage(value, "*", list);
+const canvas = () => { const c = document.createElement("canvas"); c.width = c.height = 2; return c; };
+(async () => {
+  const drawn = () => { const c = new OffscreenCanvas(2, 2); c.getContext("2d"); return c; };
+  const kinds = {
+    buffer: () => new ArrayBuffer(8),
+    memory: () => new WebAssembly.Memory({ initial: 1 }).buffer,
+    port: () => new MessageChannel().port1,
+    bitmap: () => createImageBitmap(canvas()),
+    offscreen: () => new OffscreenCanvas(2, 2),
+    drawn,
+    other: () => ({}),
+  };
+  for (const [name, make] of Object.entries(kinds)) {
+    const one = await make();
+    says(`${name} twice, a getter that throws:`, () => send(throws(), [one, one]));
+    says(`${name}, a getter that throws:`, () => send(throws(), [one]));
+    says(`${name}:`, () => send(null, [one]));
+    says(`${name} again:`, () => send(null, [one]));
+    says(`${name} again, a getter that throws:`, () => send(throws(), [one]));
+    says(`${name} again, in the value:`, () => send(one, [one]));
+    const two = await make();
+    says(`${name}, a getter that sends it:`, () => send({ get x() { send(null, [two]); return 1; } }, [two]));
+    const three = await make();
+    says(`${name}, sent before it is met:`, () => send({ get a() { send(null, [three]); return 1; }, b: three }, [three]));
+  }
+  // What stays when a later one is refused.
+  const alive = async () => {
+    const { port1, port2 } = new MessageChannel();
+    return { all: [new ArrayBuffer(8), port1, await createImageBitmap(canvas()), new OffscreenCanvas(3, 3), port2, new ArrayBuffer(9)], port1, port2 };
+  };
+  const left = all => print("  left:", all[0].byteLength, all[2].width, all[3].width, all[5].byteLength);
+  const gone = { port: new MessageChannel().port1, buffer: new ArrayBuffer(1), bitmap: await createImageBitmap(canvas()), offscreen: new OffscreenCanvas(1, 1), drawn: drawn(), other: {}, memory: kinds.memory() };
+  for (const name of ["port", "buffer", "bitmap", "offscreen"]) send(null, [gone[name]]);
+  for (const [name, one] of Object.entries(gone)) {
+    const { all } = await alive();
+    says(`all and a gone ${name}:`, () => send(null, [...all, one]));
+    left(all);
+    says(`  and with one twice:`, () => send(null, [...all, all[5]]));
+  }
+  // The first that is named of two that are gone.
+  for (const [a, b] of [["port", "buffer"], ["buffer", "port"], ["bitmap", "buffer"], ["port", "bitmap"], ["offscreen", "port"], ["offscreen", "bitmap"], ["drawn", "port"], ["drawn", "buffer"], ["drawn", "bitmap"]]) {
+    says(`gone ${a}, ${b}:`, () => send(null, [gone[a], gone[b]]));
+  }
+  const { all, port1, port2 } = await alive();
+  says("a port by itself:", () => port1.postMessage(throws(), [port1]));
+  says("a port by itself, no getter:", () => port1.postMessage(1, [port1]));
+  says("a port by itself and a gone one:", () => port1.postMessage(1, [port1, gone.port]));
+  says("clone of a gone buffer:", () => structuredClone(1, { transfer: [gone.buffer] }));
+  says("clone of a gone port:", () => structuredClone(1, { transfer: [gone.port] }));
+  try { port1.postMessage(throws(), [port2]); } catch {}
+  port1.postMessage("before it goes");
+  self.onmessage = e => {
+    if (e.data === "all") {
+      print("all came", e.ports.length, e.ports[0] === port1);
+      e.ports[1].onmessage = e => print("port2 has", e.data);
+      e.ports[0].postMessage("it is alive");
+    }
+  };
+  send("all", all);
+  left(all);
+})();
+</script>

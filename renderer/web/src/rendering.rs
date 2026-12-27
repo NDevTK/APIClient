@@ -12,8 +12,10 @@ use crate::picture_document;
 use crate::platform;
 use crate::request::{self, Request};
 use crate::shown;
+use crate::smil;
 use crate::tasks::{self, FRAME};
 use crate::window;
+use crate::worker;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Changes, Node};
@@ -44,6 +46,9 @@ record! {
         crossed: u32,
         /// How many it had when animations and transitions were last begun by its styles.
         pub settled: u32,
+        /// The last changes that animations made by the time alone, one behind the other: how many there were before these, and with them.
+        still: u32,
+        moved: u32,
         /// Whether a frame was due while the document was render-blocked, which comes once it is not.
         is_held: u32,
         /// The number of the last callback.
@@ -81,6 +86,8 @@ record! {
         /// One more than `scrolled` was where the window was last brought to its document's target, which it stays at until the page has
         /// loaded or something else scrolls. 0 for none.
         anchored: u32,
+        /// The animations in its drawings, or none.
+        pub drawings: Ref<smil::Moving>,
         /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
         pub names: u32,
         pub pictured: u32,
@@ -123,6 +130,11 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     ask_at(interpreter, mem, 0.0);
 }
 
+/// The frame that was asked for is there.
+pub fn has_come(mem: &mut Mem, r: Ref<Frames>) {
+    mem.edit(r).is_framed = 0;
+}
+
 /// Has the first frame come that is no sooner than a time of the page.
 pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
     let r = of(interpreter, mem);
@@ -143,7 +155,11 @@ pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
         delay > FRAME * 0.005,
         "a frame comes behind what asks for it"
     );
-    let machine = web(interpreter.store).frame;
+    // A worker draws nothing of its own.
+    let machine = match worker::of_realm(mem, interpreter.realm) {
+        Some(_) => web(interpreter.store).callbacks,
+        None => web(interpreter.store).frame,
+    };
     let waits = tasks::queue_later(interpreter, mem, machine, [], delay);
     let of = mem.edit(r);
     (of.is_framed, of.waits, of.due) = (1, waits, due);
@@ -174,8 +190,45 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
                     || animation::may_begin(interpreter, mem)
                     || shown::may_ask(interpreter, mem)));
     let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
-    if is_changed || is_asked || kept::is_unseen(mem, document) {
+    if is_changed || is_asked || smil::waits(interpreter, mem) || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
+    }
+}
+
+/// The last changes of a document, which had so many before, were made by an animation as the time went on.
+pub fn has_moved(interpreter: &Interpreter<'_>, mem: &mut Mem, before: u32) {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    let of = mem.edit(of(interpreter, mem));
+    if of.moved != before {
+        of.still = before;
+    }
+    of.moved = count;
+}
+
+/// The elements that are others since a document had so many changes, if animations alone made all of these.
+pub fn moved_since(interpreter: &Interpreter<'_>, mem: &Mem, seen: u32) -> Option<Vec<Ref<Node>>> {
+    let document = window::document(interpreter, mem);
+    let count = Changes::count(mem, document);
+    if count == seen {
+        return Some(Vec::new());
+    }
+    let of = mem.get(of(interpreter, mem));
+    let is_alone = of.moved == count && count.wrapping_sub(seen) <= count.wrapping_sub(of.still);
+    is_alone.then(|| Changes::since(mem, document, seen))
+}
+
+/// Brings the animations of a document to its time for who looks at it. The page has no frame for that, unless something of it watches what
+/// moves.
+pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let (r, document) = (of(interpreter, mem), window::document(interpreter, mem));
+    let is_seen = Changes::count(mem, document) == mem.get(r).seen;
+    animation::begins(interpreter, mem);
+    animation::tick(interpreter, mem);
+    let of = mem.get(r);
+    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let count = Changes::count(mem, document);
+    if is_seen && !is_watched && of.seen != count {
+        mem.edit(r).seen = count;
     }
 }
 

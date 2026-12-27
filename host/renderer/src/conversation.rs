@@ -315,6 +315,7 @@ impl Conversation {
             | ToHost::Socket { .. }
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
+            | ToHost::Moves { .. }
             | ToHost::FrameGone { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
@@ -434,6 +435,11 @@ impl Conversation {
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
+                ToHost::Moves { document, .. } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
@@ -564,7 +570,7 @@ impl Conversation {
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
         // The document of a frame does not rest by itself.
         let page = match message {
-            ToHost::Resting { .. } => document,
+            ToHost::Resting { .. } | ToHost::Moves { .. } => document,
             _ => self.page(document),
         };
         let state = self
@@ -573,7 +579,10 @@ impl Conversation {
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
-            (State::Resting, ToHost::Gap { .. } | ToHost::FrameGone { .. }) => Ok(()),
+            (
+                State::Resting,
+                ToHost::Gap { .. } | ToHost::FrameGone { .. } | ToHost::Moves { .. },
+            ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
@@ -764,6 +773,8 @@ mod tests {
             down: 0,
             holds: List::new(Vec::new()).expect("it is short"),
             ground: 0,
+            thumb: 0,
+            track: 0,
             stills: 0,
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
@@ -783,6 +794,19 @@ mod tests {
             memory: 0,
             done: 0,
         }
+    }
+
+    fn moves(document: u32) -> ToHost {
+        let document = Document(document);
+        ToHost::Moves { document, at: 0 }
+    }
+
+    /// A visit says at work and at rest that something of it moves.
+    #[test]
+    fn a_page_at_rest_moves() {
+        let said = [moves(1), resting(1), moves(1)];
+        let (heard, result) = hear(&said);
+        assert_eq!((heard.len(), result), (3, Ok(())));
     }
 
     /// What is heard of these messages, however the stream is cut.
@@ -1037,6 +1061,8 @@ mod tests {
                 Broken::Order(Document(1)),
             ),
             (vec![resting(1), threw(1)], Broken::Order(Document(1))),
+            (vec![moves(2)], Broken::Paths(Document(2))),
+            (vec![moves(3)], Broken::Unknown(Document(3))),
             // A frame has the next number and a place that there is, and two wait at most.
             (vec![drawn(3, 1, 0)], Broken::Unknown(Document(3))),
             (vec![drawn(2, 1, 0)], Broken::Order(Document(2))),

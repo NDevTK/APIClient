@@ -1,0 +1,12 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body><iframe id=framed style="width:300px;height:200px" src="fragment-svg.svg#far"></iframe><script>
+const later = time => new Promise(done => setTimeout(done, time));
+onload = async () => {
+  const inner = framed.contentWindow, says = what => print(what, inner.scrollY > 0, inner.document.querySelector(":target")?.id, inner.document.contentType);
+  await later(100); says("loaded");
+  inner.location.hash = "near"; await later(100); says("moved");
+  inner.scrollTo(0, 300); inner.location.hash = "far"; await later(100); print(inner.scrollY);
+  inner.location.hash = ""; await later(100); print(inner.scrollY);
+};
+</script>

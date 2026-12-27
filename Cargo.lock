@@ -1435,6 +1435,7 @@ name = "renderer-solver"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "raster",
  "renderer-base",
  "renderer-compile",
  "renderer-content",

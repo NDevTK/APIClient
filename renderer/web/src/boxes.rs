@@ -9,6 +9,7 @@ use crate::animation::{self, css};
 use crate::focus;
 use crate::fonts;
 use crate::frames;
+use crate::gauges;
 use crate::hits::Hits;
 use crate::member::thread;
 use crate::select::Answers;
@@ -741,7 +742,7 @@ fn used_of(own: &Own<'_>) -> Used {
     }
     // CSS 2 §10.3.3: the margins of a block that are `auto` have what is left over.
     if style.outer == Outer::Block && !style.is_floating() && !style.is_out_of_flow() {
-        margin[LEFT] = left_of(style, whole[0], room[0], false);
+        margin[LEFT] = left_of(style, whole[0], room[0], (None, false));
         if style.margin[RIGHT].is_none() {
             margin[RIGHT] = (room[0] - whole[0] - margin[LEFT]).or_zero();
         }
@@ -921,15 +922,17 @@ pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>
 
 /// What the element is drawn as, if it is a control that the browser has a look for.
 pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
-    const OTHERS: [&str; 5] = ["color", "file", "hidden", "image", "range"];
+    const OTHERS: [&str; 4] = ["color", "file", "hidden", "image"];
     let states = States { store, mem };
     let kind = match () {
         () if states.is_one(r, &["button"]) => Drawn::Button,
         () if states.is_one(r, &["select"]) => Drawn::Select,
         () if states.is_one(r, &["textarea"]) => Drawn::Field,
+        () if states.is_one(r, &["progress"]) => Drawn::Progress,
         () if !states.is_one(r, &["input"]) || states.is_input(r, &OTHERS) => return None,
         () if states.is_input(r, &["checkbox"]) => Drawn::Checkbox,
         () if states.is_input(r, &["radio"]) => Drawn::Radio,
+        () if states.is_input(r, &["range"]) => Drawn::Range,
         () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
         () => Drawn::Field,
     };
@@ -939,6 +942,11 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
         is_on: is_marked && states.is_checked(r),
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
         is_disabled: states.is_disabled(r),
+        share: match kind {
+            Drawn::Range => Some(states.share(r) as f32),
+            Drawn::Progress => gauges::position(states, r).map(|share| share as f32),
+            _ => None,
+        },
     })
 }
 
@@ -1092,6 +1100,18 @@ impl<'a> View<'a> {
         self.laid.own(r)
     }
 
+    /// The corner and the size of what an element leaves of what is in it, from the corner of what the window shows: the padding box without
+    /// its scroll bars. None where it cuts nothing off.
+    pub fn port_of(&self, r: Ref<Node>) -> Option<(Own<'a>, Rect)> {
+        let (own, by) = self.laid.inside_of(r)?;
+        (own.style.overflow != [Overflow::Visible; 2]).then(|| {
+            let (at, border, size) = (self.rect(r), client_corner(&own), client_size(&own));
+            let at = [0, 1].map(|axis: usize| at[axis] + (by[axis] + border[axis]).pixels());
+            let port = [at[0], at[1], size[0].pixels(), size[1].pixels()];
+            (own, port)
+        })
+    }
+
     /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
     pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
         self.laid.rects(r, self.window().at)
@@ -1151,7 +1171,7 @@ impl<'a> View<'a> {
 
     /// The box of an element that scrolls.
     pub fn scroller(&self, r: Ref<Node>) -> Option<Port> {
-        let own = self.own(r)?;
+        let (own, _) = self.laid.inside_of(r)?;
         let (mut area, seen) = (own.fragment.area(own.style), own.fragment.port(own.style));
         let [start, size] = seen;
         for axis in 0..2 {

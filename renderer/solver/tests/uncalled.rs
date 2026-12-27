@@ -11,7 +11,7 @@ fn records(script: &str) -> Vec<String> {
 }
 
 fn within(ceiling: usize, script: &str) -> Vec<String> {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
@@ -122,7 +122,7 @@ fn one_that_asks_leads_to_those_beside_it() {
         "<!doctype html><script>var kept = []; {} class Api {{ {methods} }} {}</script>",
         blocks, blocks,
     );
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::new(&store, &script, &Visit::of(&visit));
     while explorer.records.len() < 30 {
@@ -158,4 +158,99 @@ fn a_call_that_waits_for_the_page_s_request_is_over() {
     asked.sort();
     asked.dedup();
     assert_eq!(asked, ["a", "never"]);
+}
+
+/// How many turns the solver has until nothing waits, on a page of which no request leaves.
+fn turns(script: &str) -> usize {
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    let is_over = |turn: &usize| {
+        let waits = explorer.turn(1000);
+        let asks = explorer.asks();
+        let is_over = asks.is_empty() && waits == Waits::Nothing;
+        for ask in asks {
+            explorer.came(ask.number, Came::Unsent);
+        }
+        is_over || *turn == 5000
+    };
+    (0..=5000).find(is_over).expect("the last one is the end")
+}
+
+/// Another path may have called all that waited to be called, and then nothing is left.
+#[test]
+fn a_page_whose_functions_call_each_other_ends() {
+    let script = "const org = new URL(location.href);
+        const same = n => (n = new URL(n, location.origin), org.protocol === n.protocol && org.host === n.host && org.port === n.port);
+        const send = p => { const x = new XMLHttpRequest; x.open('GET', p, true); x.send(); };
+        const send2 = p => { const s = same(p); const x = new XMLHttpRequest; x.open('GET', p, true); if (s) x.setRequestHeader('a', 'b'); x.send(); };
+        const one = e => send(`/api/one/${e}/meta`); const two = e => send2(`/api/two/${e}/meta`);";
+    let turns = turns(script);
+    assert!(turns < 5000, "it goes on after {turns} turns");
+}
+
+/// URL §4.4 "path state": what stands behind a `..` is where it came from, and a part of which no text is known has no units there.
+#[test]
+fn an_argument_stands_in_a_path_that_goes_up() {
+    let script = "const one = id => fetch(`../v1/one/${id}/meta`); const two = (a, b) => fetch(`./x/../two/${a}/${b}`);
+        const three = id => fetch(`../${id}/three`);";
+    let all = records(script);
+    let all: Vec<_> = all
+        .iter()
+        .map(|of| of.replace("https://a.test/", ""))
+        .collect();
+    let expected = [
+        "one: GET v1/one/{}/meta",
+        "three: GET {}/three",
+        "two: GET two/{}/{}",
+    ];
+    assert_eq!(all, expected);
+}
+
+/// Whoever calls a function gives it what it takes: the first request of a call has all the parts that it can have, by answers that agree.
+#[test]
+fn the_first_request_of_a_call_has_all_its_parts() {
+    let script = "const make = (id, of) => { let to = 'x/' + id; if (of.sort) to += '?sort=' + of.sort;
+            const ids = []; for (let i = 0; i < of.items.length; i++) ids.push(of.items[i].id);
+            const body = of.data ? of.data : null; const sent = body === undefined ? 'none' : { data: body ?? 'null', ids };
+            return fetch(to, { method: of.method === undefined ? 'GET' : 'POST', body: JSON.stringify(sent) }); };";
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    let mut turns = 0..200;
+    turns.find(|_| {
+        explorer.turn(1000);
+        !explorer.records.is_empty()
+    });
+    let first = explorer.records.first().expect("it asks");
+    let spelled = |runs: &renderer_solver::record::Runs| -> String {
+        let runs = runs.iter();
+        let runs = runs.map(|run| run.text.as_deref().filter(|_| run.from.is_empty()));
+        runs.map(|text| text.unwrap_or("{}")).collect()
+    };
+    let Some(renderer_solver::record::Body::Text { runs: body, .. }) = &first.body else {
+        panic!("it has no body: {first:?}");
+    };
+    let all = [&first.method, &first.address, body].map(spelled);
+    let expected = [
+        "POST",
+        "https://a.test/p/x/{}?sort={}",
+        r#"{"data":{},"ids":[{}]}"#,
+    ];
+    assert_eq!(all, expected);
+}
+
+/// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
+#[test]
+fn a_path_of_many_requests_is_not_walked_at_each() {
+    let script = "const each = all => all.map(id => fetch('each/' + id));";
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    while explorer.records.len() < 150 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
 }

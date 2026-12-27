@@ -31,6 +31,7 @@ mod rounded;
 mod rows;
 pub mod scroll_bar;
 pub mod shadow;
+pub mod shared;
 mod sort;
 pub mod spare;
 pub mod stroke;

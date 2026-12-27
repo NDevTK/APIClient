@@ -19,7 +19,7 @@ use crate::solving::PageId;
 use raster::list::{Item, List, Paint, Shape};
 use raster::mode::Mode;
 use raster::path::Rect;
-use raster::scroll_bar::{self, Range};
+use raster::scroll_bar::{self, Colors, Range};
 
 /// A picture of a page that the zone has the renderer's word for.
 #[derive(Clone)]
@@ -285,18 +285,26 @@ impl PageView {
         let rect = |[left, top]: [u32; 2], [right, bottom]: [u32; 2]| {
             Rect::new(left as f32, top as f32, right as f32, bottom as f32)
         };
+        let color = |of: u32| {
+            let [_, red, green, blue] = of.to_be_bytes();
+            [red, green, blue, 255]
+        };
+        let colors = Colors {
+            thumb: color(frame.thumb),
+            track: color(frame.track),
+        };
         let mut all = Vec::new();
         if wide < width {
             let area = rect([wide, 0], [width, high]);
-            all.extend(scroll_bar::shapes(area, true, range(1)));
+            all.extend(scroll_bar::shapes(area, true, range(1), colors));
         }
         if high < height {
             let area = rect([0, high], [wide, height]);
-            all.extend(scroll_bar::shapes(area, false, range(0)));
+            all.extend(scroll_bar::shapes(area, false, range(0), colors));
         }
         if wide < width && high < height {
             let corner = Shape::Rect(rect([wide, high], [width, height]));
-            all.push((corner, scroll_bar::TRACK));
+            all.push((corner, colors.track));
         }
         let item = |(shape, color)| Item {
             transform: None,
@@ -542,6 +550,8 @@ mod tests {
                 wheels,
                 across: 0,
                 down: 0,
+                thumb: 0,
+                track: 0,
                 holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
                 stills: 0,
