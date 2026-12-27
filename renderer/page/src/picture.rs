@@ -1,10 +1,9 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
 //!
-//! Residual. Not covered: a list by parts that stay over a change, so each picture is made of the whole page; the document of a frame that
-//! another renderer has; and the scroll bars of a frame. The next diffs build: the list of a fragment, found by the fragment; the box of
-//! such a frame in the list, in which who draws it lays the other renderer's picture; and the bars of a hole. Absence shows as: a page of
-//! much text that answers late, an empty box where an advertisement stands, and a frame that scrolls without a bar.
+//! Residual. Not covered: the document of a frame that another renderer has, and the scroll bars of a frame. The next diffs build: the box of
+//! such a frame in the list, in which who draws it lays the other renderer's picture; and the bars of a hole. Absence shows as: an empty box
+//! where an advertisement stands, and a frame that scrolls without a bar.
 
 use crate::{Pages, tasks};
 use raster::list::{Moves, Node as Space};
