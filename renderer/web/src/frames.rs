@@ -24,6 +24,7 @@ use crate::javascript;
 use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
+use crate::others;
 use crate::outside;
 use crate::remote;
 use crate::rendering;
@@ -62,7 +63,8 @@ record! {
         is_initial: u16,
         /// 1 while the document around it waits for this one to be loaded.
         delays: u32,
-        /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such.
+        /// `FAR` while it shows a document that no script here sees, with `COMES` where the next one is such, and `GONE` for one whose container
+        /// is in another renderer and is there no more.
         is_far: u16,
         /// 1 once its parser got a text: see `loading`.
         pub has_text: u16,
@@ -73,8 +75,10 @@ record! {
         comes: u32,
         /// Its container, or none for the page's own.
         pub element: Ref<Node>,
-        /// The navigable around one of another renderer, or none for the outermost.
-        outer: Ref<Frame>,
+        /// The navigable around one whose container is in another renderer, or none for the outermost.
+        pub outer: Ref<Frame>,
+        /// The name of such a one, or a hole.
+        pub name: Value,
         /// That of its window, or none before something asked for it.
         pub realm: Ref<Realm>,
         /// Its WindowProxy, once there is one: that realm's global object, or a `remote::window`.
@@ -96,13 +100,13 @@ record! {
         pub deferred: f64,
         /// The size of its content box that who runs the page was told last, while its document is in another renderer.
         told: [u32; 2],
+        /// The number of its window: see `others`.
+        pub number: u32,
+        gap: u32,
     }
 }
 
-/// How many frames a page may have. One more is an element that shows nothing: Chrome 159.
-///
-/// Residual. Not covered: those below a frame whose document another renderer has. The next diff builds: the count of the page in what the zone
-/// says of its frames. Absence shows as: more than so many `iframe`s of a page with frames of other origins that show something.
+/// How many frames a page may have. One more is an element that shows nothing: Chrome 159, which counts those of all its renderers.
 const MOST: u32 = 1000;
 
 /// The type of the document that comes, or that it shows.
@@ -122,6 +126,7 @@ pub fn set_kind(store: &Store, mem: &mut Mem, frame: Ref<Frame>, kind: &str) {
 
 const COMES: u16 = 1;
 const FAR: u16 = 2;
+const GONE: u16 = 4;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -171,11 +176,17 @@ pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     })
 }
 
-/// What stands for a navigable around the page whose document another renderer has, in this one.
-pub fn outer(mem: &mut Mem, around: Ref<Frame>) -> Ref<Frame> {
+/// What stands for a navigable whose container is in another renderer, in the document that `around` shows.
+pub fn other(mem: &mut Mem, around: Ref<Frame>, number: u32) -> Ref<Frame> {
     let (r, new) = mem.make::<Frame>(0);
-    (new.is_far, new.outer) = (FAR, around);
+    (new.is_far, new.outer, new.number) = (FAR, around, number);
+    new.name = Value::name(Name::EMPTY.0);
     r
+}
+
+/// The container of such a one is gone.
+pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) {
+    mem.edit(frame).is_far |= GONE;
 }
 
 /// Whether it is one of those.
@@ -227,9 +238,18 @@ pub fn above(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Frame>> {
 /// Whether its container is still where a frame shows something: the way up ends at the page's own document.
 pub fn is_alive(mem: &Mem, frame: Ref<Frame>) -> bool {
     let mut way = vec![frame];
-    while let Some(at) = way.last().copied()
-        && let Some(element) = mem.get(at).element.some()
-    {
+    while let Some(at) = way.last().copied() {
+        let of = mem.get(at);
+        if of.is_far & GONE != 0 {
+            return false;
+        }
+        let Some(element) = of.element.some() else {
+            match of.outer.some() {
+                Some(outer) => way.push(outer),
+                None => return true,
+            }
+            continue;
+        };
         // A script may put a container into the document that it shows.
         let above = above(mem, at).filter(|above| !way.contains(above));
         match above.filter(|_| is_connected(mem, element)) {
@@ -270,7 +290,7 @@ fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<R
 }
 
 /// The frame of a container that shows one.
-fn of_element(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
+pub fn of_element(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
     let frames = mem.get(window::site(interpreter, mem)).frames;
     let found = frames.iter(mem).map(at);
     let mut found = found.filter(|frame| mem.get(*frame).element == r);
@@ -437,7 +457,7 @@ fn begin(
         Some(old) => within(interpreter, mem, old, |interpreter, mem| {
             window::target_name(interpreter, mem)
         }),
-        None => own_name(interpreter, mem, frame),
+        None => target_name(interpreter, mem, frame),
     };
     let name = Value::name(interpreter.store.name(&name).0);
     let realm = interpreter.another_realm(mem, global::WINDOW);
@@ -479,12 +499,16 @@ fn own_name(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Stri
 }
 
 /// §7.3.1 "target name", as it is now.
-fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) -> String {
+pub fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) -> String {
     match mem.get(frame).realm.some() {
         Some(realm) => within(interpreter, mem, realm, |interpreter, mem| {
             window::target_name(interpreter, mem)
         }),
-        None => own_name(interpreter, mem, frame),
+        None => match mem.get(frame).name {
+            // That of the document that another renderer has.
+            Value::HOLE => own_name(interpreter, mem, frame),
+            name => text::whole(interpreter.store, mem, name).to_string(),
+        },
     }
 }
 
@@ -527,6 +551,7 @@ fn forget(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     }
     leaves_far(interpreter, mem, frame);
     is_there(interpreter, mem, frame);
+    others::leaves(interpreter, mem, frame);
 }
 
 /// What the frame showed from another renderer is for nobody any more.
@@ -582,8 +607,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
         mem.edit(site).frames = others;
         forget(interpreter, mem, old);
     }
-    // The same as in Chrome 159, which counts those of other renderers too.
-    if mem.get(site).frames.len() >= MOST {
+    if mem.get(site).frames.len() + others::count(interpreter, mem) >= MOST {
         return false;
     }
     let shown = number(interpreter, mem);
@@ -591,6 +615,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     (new.element, new.is_initial, new.shown) = (r, 1, shown);
     let frames = mem.get(site).frames.push(mem, value(frame));
     mem.edit(site).frames = frames;
+    others::enters(interpreter, mem, frame);
     match goal(interpreter, mem, r) {
         None => true,
         Some(goal) => {

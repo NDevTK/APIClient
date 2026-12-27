@@ -1379,6 +1379,8 @@ pub struct Sent {
 /// What the container of a frame and its navigation say of the document that comes: HTML §7.4.2.2 "navigate".
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct FrameOf {
+    /// The number of its window: see `others`.
+    pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
     /// The attributes `sandbox`, if it has one, and `allow`.
@@ -1397,7 +1399,9 @@ impl FrameOf {
             Some(text::whole(store, mem, v).to_string())
         };
         let aim = Aim::of(store, mem, r);
+        let frame = frames::of_element(interpreter, mem, element);
         FrameOf {
+            window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
             sandbox: attribute("sandbox"),
             allow: attribute("allow").unwrap_or_default(),

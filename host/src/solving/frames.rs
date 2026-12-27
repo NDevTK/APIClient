@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{Size, Within};
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{FrameOf, List, Request, Str};
 use apiclient_net::Header;
 use apiclient_renderer::Asked;
@@ -33,6 +34,8 @@ pub struct Around {
     /// The page whose renderer has the container, and the request there that led to the document.
     pub page: PageId,
     pub request: Request,
+    /// The number of its window there.
+    pub window: Navigable,
     /// The origins of the documents around it, the innermost first.
     pub origins: Arc<[Origin]>,
     /// The words that all sandboxes around it allow, or none where it is in none.
@@ -79,6 +82,14 @@ pub enum Came {
 fn words(of: &str) -> BTreeSet<String> {
     let all = of.split_ascii_whitespace();
     all.map(str::to_ascii_lowercase).collect()
+}
+
+/// HTML §7.1.1 "serialization of an origin", as a page sees it.
+pub fn shown(origin: &Origin) -> String {
+    match origin {
+        Origin::Opaque(_) => "null".to_owned(),
+        origin => serialized_origin(origin),
+    }
 }
 
 /// The words that both sandboxes allow.
@@ -135,6 +146,7 @@ impl Container<'_> {
         Around {
             page: self.page,
             request,
+            window: frame.window,
             origins: origins.cloned().collect(),
             sandbox: both(sandbox, frame.sandbox.as_deref()),
             name: frame.name.to_string(),
@@ -300,14 +312,14 @@ impl TryFrom<&Framed> for Within {
     /// None for what no message holds.
     fn try_from(of: &Framed) -> Result<Within, ()> {
         let origins = of.around.origins.iter();
-        let origins = origins.map(|origin| match origin {
-            Origin::Opaque(_) => Str::new("null"),
-            origin => Str::new(serialized_origin(origin)),
-        });
+        let origins = origins.map(|origin| Str::new(shown(origin)));
         let around: Option<Vec<_>> = origins.collect();
         let sandbox = of.around.sandbox.as_deref().map(Str::new);
         Ok(Within {
             around: List::new(around.ok_or(())?).ok_or(())?,
+            // Whoever begins the document has them.
+            windows: List::new(Vec::new()).ok_or(())?,
+            others: List::new(Vec::new()).ok_or(())?,
             sandbox: match sandbox {
                 Some(words) => Some(words.ok_or(())?),
                 None => None,

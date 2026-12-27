@@ -6,6 +6,7 @@
 //! returns as if somebody had seen it.
 
 use crate::frames::{self, Frame};
+use crate::others::{self, Became};
 use crate::window;
 use renderer_dom::node;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -18,6 +19,10 @@ use renderer_js::text;
 pub struct Around<'a> {
     /// The origins of the documents around it, the innermost first.
     pub origins: &'a [&'a str],
+    /// The numbers of their windows, in the same order: see `others`.
+    pub windows: &'a [u32],
+    /// The other windows of the page, each as it is there.
+    pub others: &'a [Became],
     /// The words that all sandboxes around it allow, or none where it is in none.
     pub sandbox: Option<&'a str>,
     /// "Fallback base URL", or nothing where that is the document's address.
@@ -44,14 +49,11 @@ record! {
 }
 
 /// Says what is around the page. Before anything of it runs.
-pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &Around<'_>) {
+pub fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, around: &Around<'_>) {
     let store = interpreter.store;
     let origins = around.origins.iter();
     let origins: Vec<Value> = origins.map(|of| Value::name(store.name(of).0)).collect();
-    let mut frame = Ref::NONE;
-    for _ in &origins {
-        frame = frames::outer(mem, frame);
-    }
+    let frame = others::begin(interpreter, mem, around.windows);
     let origins = List::default().extend(mem, origins);
     let origins = Row::of(mem, origins);
     let allows = |word| {
@@ -69,6 +71,9 @@ pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, around: &Around<'_>) 
     };
     let site = window::site(interpreter, mem);
     mem.edit(site).outside = r;
+    for of in around.others {
+        others::changed(interpreter, mem, of);
+    }
     if !allows("allow-scripts") {
         let document = window::document(interpreter, mem);
         mem.edit(document).raise(node::flag::NO_SCRIPTS);

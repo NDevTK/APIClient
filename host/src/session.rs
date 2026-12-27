@@ -682,6 +682,10 @@ impl Session {
             }
             return;
         }
+        let did = match did {
+            Did::Posts { post } => return self.solving.posts(page, post, &document),
+            did => did,
+        };
         if let Some(around) = self.solving.around(page) {
             let (container, request) = (around.page, around.request);
             return self.frame_did(page, (container, request), did, &document);
@@ -745,6 +749,7 @@ impl Session {
                     self.load(entry, CacheMode::NoCache, navigation, false, None);
                 }
             }
+            Did::Windows { .. } | Did::Posts { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
                     self.load(entry, CacheMode::Default, navigation, true, None);
@@ -1061,6 +1066,7 @@ impl Session {
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());
+            let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
             self.solving.run_visits(Instant::now());
             self.settle();
@@ -1087,7 +1093,7 @@ impl Session {
             self.give_work();
             // What each of these left to another is due at once.
             let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
-            let due = [next_act, next_picture, next_send, next_run];
+            let due = [next_act, next_news, next_picture, next_send, next_run];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty() || !self.heads.is_empty();
             if self.view.is_none() && !waits && !self.solving.is_busy() {
