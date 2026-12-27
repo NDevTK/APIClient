@@ -146,6 +146,7 @@ pub mod url_record;
 pub mod validity;
 pub mod view;
 pub mod visit;
+pub mod wasm;
 pub mod web_socket;
 pub mod window;
 pub mod worker;

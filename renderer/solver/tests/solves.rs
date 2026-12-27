@@ -891,6 +891,39 @@ fn a_path_that_takes_all_memory_ends() {
     );
 }
 
+/// An instance of a module whose `put` writes a number to its memory, whose `run` gives what the import `f` returns and that number together,
+/// and whose `spin` never ends.
+fn module(rest: &str) -> String {
+    format!(
+        "var h = unknown('h', 'a'), of = new WebAssembly.Module(Uint8Array.fromBase64('AGFzbQEAAAABEARgAAF/YAF/AGAAAX9gAAACBwEBbQFmAAADBAMBAgMFBAEBAQEHFAMDcHV0AAEDcnVuAAIEc3BpbgADCh4DCQBBACAANgIACwoAEABBACgCAGoLBwADQAwACwsAGARuYW1lAREDAQNwdXQCA3J1bgMEc3Bpbg==')),
+            made = new WebAssembly.Instance(of, {{ m: {{ f() {{ if (h === 'b') {{ made.put(7); return 1; }} return 2; }} }} }}).exports;
+        {rest}"
+    )
+}
+
+/// The question is asked inside a call from the module, and each arm goes on in it with a memory of its own.
+#[test]
+fn a_path_forks_inside_a_module() {
+    let source = module("made.put(3); print(made.run());");
+    check(&source, &[("a", "5"), ("b", "8")], 1);
+}
+
+/// A loop of a module that never ends is the page's right, and the other paths go on.
+#[test]
+fn a_module_that_never_ends_holds_no_path_but_its_own() {
+    let source = module("if (h !== 'b') { print('spins'); made.spin(); } print('goes on');");
+    let (ends, _) = explore_for(&source, 1000, 200);
+    // One more calls the import, which nothing in the page does.
+    assert!(!ends.is_empty(), "the other path ends");
+    for end in ends {
+        let held = (&end.held[0].0[..], &end.held[0].1[..]);
+        assert_eq!(
+            (held, &end.printed[..]),
+            (("h", "b"), &["goes on".to_owned()][..])
+        );
+    }
+}
+
 /// The paths that were given no answer, whatever was given on others before their text was found.
 fn leads(source: &str, expected: &[(&str, &str)]) {
     let free = solve(source).0;

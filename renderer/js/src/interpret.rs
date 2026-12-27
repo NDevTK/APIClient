@@ -152,6 +152,8 @@ pub struct Interpreter<'s> {
     /// Whose machine the page finds itself on.
     pub person: Person,
     pub formats: Formats,
+    /// Where the instructions of WebAssembly have the registers of the frames that run: see `wasm::run`. Nothing stands in it between two steps.
+    pub registers: Vec<u64>,
     /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
     pub start: f64,
     /// What the draws of a new path begin with.
@@ -206,6 +208,7 @@ impl<'s> Interpreter<'s> {
             asks_sources: false,
             person: Person::default(),
             formats: Formats::default(),
+            registers: Vec::new(),
             start: 0.0,
             seed: 0,
         }

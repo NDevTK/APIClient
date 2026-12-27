@@ -284,6 +284,15 @@ fn resize(s: &mut Step<'_, '_>) -> Next {
     if !(0.0..=f64::from(s.mem.get(bytes).most)).contains(&length) {
         return s.range_error(&format!("{NAME}: Invalid length parameter"));
     }
+    if s.mem.get(bytes).is_memory() {
+        // WebAssembly JavaScript Interface §5.3 HostResizeArrayBuffer: the memory grows by whole pages.
+        let (old, new) = (s.mem.get(bytes).length(), length as u32);
+        if new < old || !new.is_multiple_of(crate::wasm::PAGE) {
+            return s.range_error(&format!("{NAME}: Invalid length parameter"));
+        }
+        Bytes::lengthen(s.mem, bytes, new);
+        return Next::Return(Value::UNDEFINED);
+    }
     s.work.charge(1 + (length / 64.0) as u64);
     Bytes::resize(s.mem, bytes, length as u32);
     Next::Return(Value::UNDEFINED)
@@ -309,6 +318,9 @@ fn transfer(s: &mut Step<'_, '_>, keeps: bool) -> Next {
         _ => {
             let bytes = crate::need!(receiver(s, name));
             let old = s.mem.get(bytes);
+            if old.is_memory() {
+                return s.type_error("ArrayBuffer is not detachable and could not be cloned.");
+            }
             let (length, most) = (old.length(), old.is_resizable().then_some(old.most));
             let most = most.filter(|_| keeps);
             let wanted = s.at(A).as_number().unwrap_or(f64::from(length));

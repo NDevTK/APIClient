@@ -136,8 +136,7 @@ enum Then {
 }
 
 /// Reads the stream, and settles the promise as `body::reads` does with the bytes.
-pub fn reads(s: &mut Step<'_, '_>, stream: Value, how: i32, kind: Value) -> Next {
-    let promise = s.interpreter.new_promise(s.mem);
+pub fn reads(s: &mut Step<'_, '_>, stream: Value, how: i32, kind: Value, promise: Value) -> Next {
     let ctx = [
         Value::int(Then::Settles as i32),
         promise,

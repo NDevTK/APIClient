@@ -121,6 +121,15 @@ intrinsics! {
     DisplayNamesPrototype = Ordinary ObjectPrototype,
     SegmentsPrototype = Ordinary ObjectPrototype,
     SegmentIteratorPrototype = Ordinary IteratorPrototype,
+    WebAssembly = Ordinary ObjectPrototype,
+    WasmModulePrototype = Ordinary ObjectPrototype,
+    WasmInstancePrototype = Ordinary ObjectPrototype,
+    WasmMemoryPrototype = Ordinary ObjectPrototype,
+    WasmTablePrototype = Ordinary ObjectPrototype,
+    WasmGlobalPrototype = Ordinary ObjectPrototype,
+    WasmCompileErrorPrototype = Ordinary ErrorPrototype,
+    WasmLinkErrorPrototype = Ordinary ErrorPrototype,
+    WasmRuntimeErrorPrototype = Ordinary ErrorPrototype,
     // The constructors, which their entries in the tables make.
     ObjectConstructor = Native FunctionPrototype,
     FunctionConstructor = Native FunctionPrototype,
@@ -176,6 +185,14 @@ intrinsics! {
     Float32ArrayConstructor = Native TypedArrayConstructor,
     Float64ArrayConstructor = Native TypedArrayConstructor,
     DataViewConstructor = Native FunctionPrototype,
+    WasmModuleConstructor = Native FunctionPrototype,
+    WasmInstanceConstructor = Native FunctionPrototype,
+    WasmMemoryConstructor = Native FunctionPrototype,
+    WasmTableConstructor = Native FunctionPrototype,
+    WasmGlobalConstructor = Native FunctionPrototype,
+    WasmCompileErrorConstructor = Native ErrorConstructor,
+    WasmLinkErrorConstructor = Native ErrorConstructor,
+    WasmRuntimeErrorConstructor = Native ErrorConstructor,
     // Functions that algorithms ask for by themselves.
     ArrayValues = Native FunctionPrototype,
     ArrayFrom = Native FunctionPrototype,
@@ -577,8 +594,12 @@ impl Interpreter<'_> {
                     None => {
                         // Web IDL §3.7.6 Attributes: those of an interface are enumerable.
                         // ECMAScript gives the global object no accessor: those that it has are a Window's.
-                        let is_own =
-                            native.home < HOMES && native.home != Intrinsic::Global as Home;
+                        const INTERFACES: std::ops::RangeInclusive<Home> =
+                            Intrinsic::WasmModulePrototype as Home
+                                ..=Intrinsic::WasmGlobalPrototype as Home;
+                        let is_own = native.home < HOMES
+                            && native.home != Intrinsic::Global as Home
+                            && !INTERFACES.contains(&native.home);
                         let shown = if is_own { 0 } else { ENUMERABLE };
                         self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR | shown);
                     }

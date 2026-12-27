@@ -1,0 +1,273 @@
+{
+ "spec": "WebAssembly JavaScript Interface",
+ "key": "wasmjs",
+ "base": "https://webassembly.github.io/spec/js-api/",
+ "specUpdated": "11 December 2026",
+ "fetched": "2026-12-27",
+ "sections": {
+  "1": {
+   "title": "Introduction",
+   "page": "",
+   "id": "intro"
+  },
+  "2": {
+   "title": "Sample API Usage",
+   "page": "",
+   "id": "sample"
+  },
+  "3": {
+   "title": "Notation",
+   "page": "",
+   "id": "notation"
+  },
+  "4": {
+   "title": "Internal storage",
+   "page": "",
+   "id": "webassembly-storage"
+  },
+  "5": {
+   "title": "The WebAssembly Namespace",
+   "page": "",
+   "id": "webassembly-namespace"
+  },
+  "6": {
+   "title": "Builtins",
+   "page": "",
+   "id": "builtins"
+  },
+  "7": {
+   "title": "Error Condition Mappings to JavaScript",
+   "page": "",
+   "id": "errors"
+  },
+  "8": {
+   "title": "Implementation-defined Limits",
+   "page": "",
+   "id": "limits"
+  },
+  "9": {
+   "title": "Security and Privacy Considerations",
+   "page": "",
+   "id": "security-considerations"
+  },
+  "10": {
+   "title": "Change History",
+   "page": "",
+   "id": "change-history"
+  },
+  "4.1": {
+   "title": "Interaction of the WebAssembly Store with JavaScript",
+   "page": "",
+   "id": "store"
+  },
+  "4.2": {
+   "title": "WebAssembly JS Object Caches",
+   "page": "",
+   "id": "object-caches"
+  },
+  "5.1": {
+   "title": "Modules",
+   "page": "",
+   "id": "modules"
+  },
+  "5.2": {
+   "title": "Instances",
+   "page": "",
+   "id": "instances"
+  },
+  "5.3": {
+   "title": "Memories",
+   "page": "",
+   "id": "memories"
+  },
+  "5.4": {
+   "title": "Tables",
+   "page": "",
+   "id": "tables"
+  },
+  "5.5": {
+   "title": "Globals",
+   "page": "",
+   "id": "globals"
+  },
+  "5.6": {
+   "title": "Exported Functions",
+   "page": "",
+   "id": "exported-function-exotic-objects"
+  },
+  "5.7": {
+   "title": "Tags",
+   "page": "",
+   "id": "tags"
+  },
+  "5.7.1": {
+   "title": "Tag types",
+   "page": "",
+   "id": "tag-types"
+  },
+  "5.8": {
+   "title": "Garbage Collected Objects",
+   "page": "",
+   "id": "gc-exotic-objects"
+  },
+  "5.9": {
+   "title": "Exceptions",
+   "page": "",
+   "id": "exceptions"
+  },
+  "5.9.1": {
+   "title": "JavaScript exceptions",
+   "page": "",
+   "id": "js-exceptions"
+  },
+  "5.10": {
+   "title": "Error Objects",
+   "page": "",
+   "id": "error-objects"
+  },
+  "6.1": {
+   "title": "String Builtins",
+   "page": "",
+   "id": "builtins-js-string"
+  },
+  "6.1.1": {
+   "title": "Abstract operations",
+   "page": "",
+   "id": "builtins-js-string-abstract-ops"
+  },
+  "6.1.2": {
+   "title": "cast",
+   "page": "",
+   "id": "js-string-cast"
+  },
+  "6.1.3": {
+   "title": "test",
+   "page": "",
+   "id": "js-string-test"
+  },
+  "6.1.4": {
+   "title": "fromCharCodeArray",
+   "page": "",
+   "id": "js-string-fromCharCodeArray"
+  },
+  "6.1.5": {
+   "title": "intoCharCodeArray",
+   "page": "",
+   "id": "js-string-intoCharCodeArray"
+  },
+  "6.1.6": {
+   "title": "fromCharCode",
+   "page": "",
+   "id": "js-string-fromCharCode"
+  },
+  "6.1.7": {
+   "title": "fromCodePoint",
+   "page": "",
+   "id": "js-string-fromCodePoint"
+  },
+  "6.1.8": {
+   "title": "charCodeAt",
+   "page": "",
+   "id": "js-string-charCodeAt"
+  },
+  "6.1.9": {
+   "title": "codePointAt",
+   "page": "",
+   "id": "js-string-codePointAt"
+  },
+  "6.1.10": {
+   "title": "length",
+   "page": "",
+   "id": "js-string-length"
+  },
+  "6.1.11": {
+   "title": "concat",
+   "page": "",
+   "id": "js-string-concat"
+  },
+  "6.1.12": {
+   "title": "substring",
+   "page": "",
+   "id": "js-string-substring"
+  },
+  "6.1.13": {
+   "title": "equals",
+   "page": "",
+   "id": "js-string-equals"
+  },
+  "6.1.14": {
+   "title": "compare",
+   "page": "",
+   "id": "js-string-compare"
+  },
+  "7.1": {
+   "title": "Stack Overflow",
+   "page": "",
+   "id": "stack-overflow"
+  },
+  "7.2": {
+   "title": "Out of Memory",
+   "page": "",
+   "id": "out-of-memory"
+  },
+  "10.1": {
+   "title": "Release 2.0",
+   "page": "",
+   "id": "release-20"
+  },
+  "10.2": {
+   "title": "Release 3.0",
+   "page": "",
+   "id": "release-30"
+  }
+ },
+ "dfns": {
+  "abstract operation hostresizearraybuffer": [
+   "5.3"
+  ],
+  "arraycharcodeat( array index )": [
+   "6.1.1"
+  ],
+  "arraylength( array )": [
+   "6.1.1"
+  ],
+  "charcodeat( string index )": [
+   "6.1.1"
+  ],
+  "fromcharcode( v )": [
+   "6.1.1"
+  ],
+  "setarraycharcodeat( array index charcode )": [
+   "6.1.1"
+  ],
+  "unwrapstring( v )": [
+   "6.1.1"
+  ]
+ },
+ "ops": {
+  "arraycharcodeat": [
+   "6.1.1"
+  ],
+  "arraylength": [
+   "6.1.1"
+  ],
+  "charcodeat": [
+   "6.1.1"
+  ],
+  "fromcharcode": [
+   "6.1.1"
+  ],
+  "setarraycharcodeat": [
+   "6.1.1"
+  ],
+  "unwrapstring": [
+   "6.1.1"
+  ]
+ },
+ "uses": {
+  "unwrapstring": {
+   "6.1.11": 2,
+   "6.1.14": 2
+  }
+ }
+}
