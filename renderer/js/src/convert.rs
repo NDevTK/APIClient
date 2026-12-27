@@ -444,6 +444,14 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
             } else {
                 s.at(C)
             };
+            if let Some(r) = from.as_object() {
+                if key == Key::Name(Name::LENGTH) {
+                    need!(s.ask_end(r));
+                }
+                if let Got::Ask(question) = s.interpreter.get(s.mem, r, key) {
+                    return Next::Ask(question);
+                }
+            }
             s.get_with(from, key, receiver, OWN, 3)
         }
         _ => Next::Return(s.at(OWN)),
@@ -860,6 +868,9 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
                 let kept = s.key(B).kept();
                 s.set(B, kept);
                 return Next::More;
+            }
+            if let Some(question) = s.interpreter.asks_name(s.mem, r, key) {
+                return Next::Ask(question);
             }
             let length = key == Key::Name(Name::LENGTH) && s.mem.get(r).is(Class::Array);
             if let Some(value) = to.value.filter(|_| length) {

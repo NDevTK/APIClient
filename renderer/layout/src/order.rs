@@ -7,7 +7,7 @@
 use crate::apart::{self, Apart};
 use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::place::{Laid, Within};
-use crate::stacking::{is_decorated, is_out, stacks};
+use crate::stacking::{is, is_decorated, is_out, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
 use crate::tree::{Content, Inline, Item, Shown, ShownId};
@@ -430,7 +430,15 @@ impl Walk {
         pieces: impl Iterator<Item = &'a Piece>,
     ) {
         let inline = unit.inline(laid);
-        let own = self.context.groups[group as usize].contents.len() as u32 - 1;
+        let contents = &self.context.groups[group as usize].contents;
+        let own = contents.len() as u32 - 1;
+        let Some(Contents::Lines(lines)) = contents.last() else {
+            unreachable!("they were put there");
+        };
+        let decorations = match &lines.of {
+            Some((apart, _)) => &apart.decorations,
+            None => &lines.decorations,
+        };
         let start = self.open.len();
         for piece in pieces {
             let fragment = match piece.shows {
@@ -442,7 +450,13 @@ impl Walk {
             let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
                 unreachable!("a box in a line is of an item that is one");
             };
-            let kid = found.kid(laid, unit, (*of, fragment, piece.item as usize), piece.at);
+            let mut kid = found.kid(laid, unit, (*of, fragment, piece.item as usize), piece.at);
+            // css-text-decor-3 §2.1: it ends at an inline block, and not at an image that is missing, which is none in its style.
+            let style = kid.shown(laid).style.as_deref();
+            if style.is_some_and(|style| is(style.named("display"), "inline")) {
+                let around = decorations.get(piece.item as usize);
+                kid.decoration = around.copied().unwrap_or(unit.decoration);
+            }
             self.open.push((kid, Of::Item(group, own, piece.item)));
         }
         self.open[start..].reverse();

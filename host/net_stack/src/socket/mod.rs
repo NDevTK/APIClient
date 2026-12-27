@@ -4,6 +4,7 @@
 pub mod client_socket_factory;
 pub mod datagram_client_socket;
 pub mod socket_bio_adapter;
+pub mod socket_pool_additional_capacity;
 pub mod socket_tag;
 #[cfg(test)]
 pub mod socket_test_util;

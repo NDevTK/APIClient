@@ -1043,6 +1043,7 @@ fn by_machine(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) ->
 }
 
 #[inline(never)]
+#[track_caller]
 pub fn decide(
     store: &Store,
     mem: &mut Mem,

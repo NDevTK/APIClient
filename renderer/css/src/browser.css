@@ -199,6 +199,8 @@ img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain
 summary { list-style: none; }
 details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+img::-webkit-alt-text { display: flow-root; box-sizing: border-box; padding: 1px; border: 1px solid silver; overflow: hidden; }
+img::-webkit-broken-image { display: flow-root; }
 details::-webkit-default-summary { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
 details[open]::-webkit-default-summary { list-style-type: disclosure-open; }
 details::details-content { display: block; content-visibility: hidden; }

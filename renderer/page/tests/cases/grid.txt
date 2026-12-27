@@ -145,6 +145,7 @@ grid-template-columns:repeat(3,50px);grid-template-rows:40px | <img width=20 hei
 width:100px;grid-template-columns:auto auto | <img width=80 height=8 ""><img width=80 height=8 "max-width:100%"> => 80px 20px / 8px | 100 8 | 0,0,80,8; 80,0,20,8 | 100 8
 width:100px;grid-template-columns:1fr 1fr | <img width=80 height=8 "max-width:100%"><img width=80 height=8 "min-width:0"> => 20px 80px / 8px | 100 8 | 0,0,20,8; 20,0,80,8 | 100 8
 grid-template-columns:repeat(3,50px);grid-template-rows:40px | <i "aspect-ratio:1">x</i><i "aspect-ratio:1;justify-self:stretch">x</i><i "aspect-ratio:2;align-self:stretch;height:20px">x</i><i "aspect-ratio:2;width:30px">x</i> => 50px 50px 50px / 40px 15px | 300 55 | 0,0,50,50; 50,0,50,50; 100,0,40,20; 0,40,30,15 | 300 55
+grid-template-columns:repeat(3,50px);grid-template-rows:30px | <i "aspect-ratio:2;align-self:stretch">x</i><i "aspect-ratio:2">x</i><i "aspect-ratio:2;place-self:stretch">x</i> => 50px 50px 50px / 30px | 300 30 | 0,0,60,30; 50,0,50,25; 100,0,50,30 | 300 30
 grid-template-columns:repeat(2,50px); | <div "display:grid;grid-template-columns:1fr 2fr">xxx</div>x => 50px 50px / 20px | 300 20 | 0,0,50,20; 50,0,50,20 | 300 20
 grid-template-columns:auto 1fr | textx more <b>b</b> => 40px 260px / 10px 10px | 300 20 | 40,0,260,10; 40,10,260,10 | 300 20
 overflow:auto;height:30px;padding:5px;grid-template-columns:repeat(2,50px); | <i "height:50px">x</i><i "width:400px;margin:5px">x</i> => 50px 50px / 50px | 310 40 | 5,5,50,50; 60,10,400,40 | 460 60

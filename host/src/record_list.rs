@@ -980,7 +980,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(said(2), [("An attacker can trigger this".to_owned(), true)]);
-        let through = "through the text after # in the page's address";
+        let through = "through # text";
         let shapes = format!("An attacker can shape its address, {through}");
         assert_eq!(said(1), [(shapes, true)]);
         l.filter(&Words::of("after shape"));

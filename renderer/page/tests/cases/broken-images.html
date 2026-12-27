@@ -1,0 +1,23 @@
+<!DOCTYPE html><style>body{margin:8px;font:20px/1 Ahem;width:600px} div{margin-bottom:3px}</style><body>
+<script>/*print*/
+const bad = "src='data:image/png,no'", all = {
+  bare: "<img>", alt: "<img alt=xy>", empty: "<img alt=''>", bad: `<img ${bad}>`, badAlt: `<img ${bad} alt=xyz>`, badEmpty: `<img ${bad} alt=''>`, spaces: `<img ${bad} alt='  x  y '>`, srcEmpty: "<img src='' alt=x>", title: `<img ${bad} title=xx>`,
+  sides: `<img ${bad} width=50 height=40>`, sidesAlt: `<img ${bad} width=50 height=40 alt=xyz>`, sidesEmpty: `<img ${bad} width=50 height=40 alt=''>`, sidesBare: "<img width=50 height=40>", width: `<img ${bad} width=50>`, widthAlt: `<img ${bad} width=50 alt=xyz>`, small: `<img ${bad} width=17 height=40>`, small2: `<img ${bad} width=40 height=9 >`, exact: `<img ${bad} width=18 height=18>`,
+  css: `<img ${bad} style='width:3em;height:50px'>`, ratio: `<img ${bad} style='width:50px;aspect-ratio:2'>`, ratioAlt: `<img ${bad} alt=x style='width:50px;aspect-ratio:2'>`, most: `<img ${bad} style='width:90px;height:50px;max-width:30px'>`, percent: `<img ${bad} style='width:10%;height:30px'>`,
+  block: `<img ${bad} alt=xyz style='display:block'>`, blockSides: `<img ${bad} alt=xyz width=90 height=50 style='display:block'>`, inlineBlock: `<img ${bad} alt=xyz width=90 height=50 style='display:inline-block'>`, float: `<img ${bad} alt=xyz style='float:right'>`, away: `<img ${bad} alt=xyz style='position:absolute'>`, padded: `<img ${bad} alt=xy style='padding:3px 5px;border:2px solid;margin:4px'>`, paddedSides: `<img ${bad} width=60 height=50 style='padding:3px 5px;border:2px solid'>`,
+  long: `<img ${bad} alt='xxxxxxxxxx xxxxxxxxxxxxxxx xxxxxxxxxxx xxxxxxxx'>`, breaks: `<img ${bad} alt='xxx\nyyy'>`, rtl: `<b dir=rtl><img ${bad} alt=xyz></b>`, pre: `<img ${bad} alt='x\ny' style='white-space:pre'>`, nowrap: `<img ${bad} alt='xxxxxxxxxxx xxxxxxxxxxxxxxxxxxxxx xxxxxx' style='white-space:nowrap'>`,
+};
+(async () => {
+for (const [name, markup] of Object.entries(all)) {
+  const e = document.createElement("div"); e.innerHTML = `x${markup}y<i id=e>z</i>`; document.body.append(e);
+  const img = e.querySelector("img"); if (markup.includes("data:")) await new Promise(resolve => img.onerror = resolve);
+  const [r, own, end] = [img, e, e.querySelector("#e")].map(of => of.getBoundingClientRect()), css = getComputedStyle(img);
+  print(name, r.x, r.y - own.y, r.width, r.height, "|", own.height, end.x, end.y - own.y, "|", img.width, img.height, img.offsetWidth, img.naturalWidth, img.complete, css.display, css.width, css.height);
+  e.remove();
+}
+const f = document.createElement("div"); f.style.display = "flex"; f.innerHTML = "<img alt=xyz><img width=50 height=40><b>x</b>"; document.body.append(f);
+print("flex", ...[...f.children].map(of => { const r = of.getBoundingClientRect(); return [r.x, r.width, r.height].join(); }), f.offsetHeight);
+const g = document.createElement("div"); g.innerHTML = "<img alt=xyz>"; document.body.append(g); const own = g.firstChild; print(own.width); own.alt = "wwwww"; print(own.width); own.removeAttribute("alt"); own.title = "zz"; print(own.width);
+own.src = "image.svg?20"; print(own.width); await new Promise(resolve => own.onload = resolve); print(own.width, own.height);
+})();
+</script>

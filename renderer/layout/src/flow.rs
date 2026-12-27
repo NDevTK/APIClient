@@ -1718,6 +1718,15 @@ impl State {
         self.across = self.across.max(end);
         let at = shifted(style, [left, top], self.inner);
         let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
+        // CSS 2 §10.8.1 has an inline-block go by its last line box, which Chrome 159 seeks in no table, and has at the lower margin edge of
+        // a block that scrolls.
+        let last = match style.inner {
+            Inner::Table => None,
+            Inner::Flow | Inner::FlowRoot if style.scrolls() => {
+                Some(top + kid.size[1] + margin(style, BOTTOM, whole))
+            }
+            _ => last,
+        };
         self.baselines = [self.baselines[0].or(first), last.or(self.baselines[1])];
         self.reach = self.reach.with(at, kid.extent());
         let step = self.kids.len() as u32;

@@ -119,10 +119,16 @@ impl Explorer<'_> {
 
     /// Has the page rest between two tasks where the next act is due, or where somebody may do something.
     pub(crate) fn rests_between(&mut self, here: &Here) {
-        self.pages.between = match here.way.due.first() {
-            Some(next) => Some(next.at.saturating_sub(here.way.stood)),
-            None => (self.takes_acts(here) && Self::is_time(here)).then_some(here.looked),
-        };
+        self.rests_where_due(here);
+        if here.way.due.is_empty() && self.takes_acts(here) && Self::is_time(here) {
+            self.pages.between = Some(here.looked);
+        }
+    }
+
+    /// Has the page rest between two tasks where the next act that the path is to have is due.
+    pub(crate) fn rests_where_due(&mut self, here: &Here) {
+        let due = here.way.due.first();
+        self.pages.between = due.map(|next| next.at.saturating_sub(here.way.stood));
     }
 
     fn takes_acts(&self, here: &Here) -> bool {

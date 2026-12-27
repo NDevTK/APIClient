@@ -1,18 +1,17 @@
-//! The network process protocol, version 18: a message crosses a pipe as frames, each a u32 little-endian payload
-//! length and the payload: a byte saying whether another piece of the message follows (1) or not (0), and the
-//! piece. A message is the magic `ACNP`, the version as a u16, a kind byte and the kind's fields; an integer is
-//! little-endian, a byte string its u64 length and its bytes. The zone's first message is one Configure. Every
-//! Send is answered by one Reply or Error carrying its id, as its transfer ends, so several are out at once.
-//! While a send is out the process may ask a Connect for it, each answered by one Connected handing it a socket
-//! the zone connected (apiclient_sandbox::socket), and states once, before the answer, when its whole request is
-//! written (Written). A Send's body, if any, follows in UploadChunk messages, each in one frame, the last marked.
-//! A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its connection kept, and the zone
-//! answers once: RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP
+//! The network process protocol, version 19: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
+//! a byte saying whether another piece of the message follows (1) or not (0), and the piece. A message is the magic `ACNP`, the version
+//! as a u16, a kind byte and the kind's fields; an integer is little-endian, a byte string its u64 length and its bytes. The zone's first
+//! message is one Configure. Every Send is answered by one Reply or Error carrying its id, as its transfer ends, so several are out at
+//! once. While a send is out the process may ask a Connect for it, of a connect job by its number, any number beside each other; the zone
+//! says when it has the addresses (Resolved) and hands a socket that it connected (Connected, apiclient_sandbox::socket), until the job
+//! is over (JobEnded). Written states once, before a send's answer, that its whole request is written. A Send's body, if any, follows in
+//! UploadChunk messages, each in one frame, the last marked. A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its
+//! connection kept, and the zone answers once: RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP
 //! authentication). A send the zone gives up (Cancel) is answered too, by an Error the zone drops.
 //!
-//! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
-//! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
-//! process parses every server's bytes and may be compromised.
+//! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on the zone's frames, which
+//! this codebase computed; the zone refuses the process's frames as input, since the process parses every server's bytes and may be
+//! compromised.
 
 use std::collections::BTreeMap;
 
@@ -25,7 +24,7 @@ pub use apiclient_net_stack::socket::transport_client_socket_pool::{
 };
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 18;
+pub const VERSION: u16 = 19;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -92,7 +91,8 @@ pub enum ToProcess {
     /// Sends `request` in the partition `partition` (the top-level site its connections belong to) at
     /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
     /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's
-    /// host; the zone's broker decides the peer each Connect reaches. `body_length` is None for a request with no
+    /// host; the zone's broker decides the peer each Connect reaches. `supports_spdy`: whether the server spoke HTTP/2 in this partition
+    /// before (GetSupportsSpdy). `body_length` is None for a request with no
     /// body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
@@ -101,27 +101,30 @@ pub enum ToProcess {
         request: RequestHead,
         body_length: Option<u64>,
         proxy: Option<String>,
+        supports_spdy: bool,
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
-    /// The answer to the Connect for send `id`: the connection the zone made, its hand-off's bytes beside the
+    /// The host that `job` connects to has its addresses, and the zone connects now.
+    Resolved { job: u64 },
+    /// The answer to the Connect of `job`: the connection the zone made, its hand-off's bytes beside the
     /// socket, or why the zone made no connection.
     Connected {
-        id: u64,
+        job: u64,
         socket: Result<Handed<Vec<u8>>, NoConnection>,
     },
-    /// The zone's answer to send `id`'s ProxyAuthChallenge: CONNECT again on the kept connection, carrying
+    /// The zone's answer to `job`'s ProxyAuthChallenge: CONNECT again on the kept connection, carrying
     /// `proxy_authorization` (HttpProxyConnectJob's RestartWithAuthCredentials).
     RestartWithAuth {
-        id: u64,
+        job: u64,
         proxy_authorization: Option<Vec<u8>>,
     },
-    /// The zone's answer to send `id`'s ProxyAuthChallenge when no round follows: the tunnel fails with `error`,
+    /// The zone's answer to `job`'s ProxyAuthChallenge when no round follows: the tunnel fails with `error`,
     /// the challenge's result.
-    ProxyAuthFailed { id: u64, error: i32 },
-    /// The zone's answer to send `id`'s ProxyAuthChallenge when no identity answers it (CancelAuth): the 407 is
+    ProxyAuthFailed { job: u64, error: i32 },
+    /// The zone's answer to `job`'s ProxyAuthChallenge when no identity answers it (CancelAuth): the 407 is
     /// the send's response, whose body Read refuses with ERR_TUNNEL_CONNECTION_FAILED.
-    CancelAuth { id: u64 },
+    CancelAuth { job: u64 },
     /// Send `id` has no reader any more (URLLoader's disconnect, URLRequest::Cancel): it leaves the process as it stands, a
     /// request that waits for a connection never written, and one on the wire has its connection or stream closed. The
     /// process answers it ERR_ABORTED once its connect job is over, unless its answer crossed this message.
@@ -139,10 +142,17 @@ pub enum FromProcess {
         id: u64,
         error: SendError,
     },
-    /// Send `id` needs a new connection, for `cause`: the zone connects one to the peer it decided for that send.
+    /// The connect job `job` needs a connection, for `cause`: the zone connects one to the peer it decided for `send`, which is out and
+    /// which the job is for as it asks; the connection may serve another of its group. A job's number is greater than those before
+    /// it, and the job asks again once its last Connect was answered.
     Connect {
-        id: u64,
+        job: u64,
+        send: u64,
         cause: ConnectCause,
+    },
+    /// `job` is over and asks no more. A connection that is being made for it is wanted no more.
+    JobEnded {
+        job: u64,
     },
     /// Every byte of send `id`'s request, its head and its body, has been handed to the connection's transport,
     /// so nothing of it remains for the process to send but what the transport holds. At most once per send,
@@ -159,11 +169,12 @@ pub enum FromProcess {
     Released {
         connection: u64,
     },
-    /// Send `id`'s CONNECT met a 407: `head` is the response's head after SanitizeProxyAuth, in
+    /// The CONNECT of `job` met a 407, which `send` hears of: `head` is the response's head after SanitizeProxyAuth, in
     /// HttpResponseHeaders' raw form (the status line and each field line, each ended by a NUL, then a NUL). The
     /// tunnel's connection is kept until the zone answers RestartWithAuth, CancelAuth or ProxyAuthFailed, once.
     ProxyAuthChallenge {
-        id: u64,
+        job: u64,
+        send: u64,
         head: Vec<u8>,
     },
 }
@@ -176,6 +187,7 @@ const RESTART_WITH_AUTH: u8 = 5;
 const PROXY_AUTH_FAILED: u8 = 6;
 const CANCEL_AUTH: u8 = 7;
 const CANCEL: u8 = 8;
+const RESOLVED: u8 = 10;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -187,6 +199,7 @@ const WRITTEN: u8 = 0x84;
 const SESSIONS: u8 = 0x85;
 const RELEASED: u8 = 0x86;
 const PROXY_AUTH_CHALLENGE: u8 = 0x87;
+const JOB_ENDED: u8 = 0x89;
 
 /// A Connected's TLS kinds.
 const CLEARTEXT: u8 = 0;
@@ -528,6 +541,7 @@ impl ToProcess {
                 request: r,
                 body_length,
                 proxy,
+                supports_spdy,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
@@ -550,6 +564,7 @@ impl ToProcess {
                     }
                     None => w.u8(NO_BODY),
                 }
+                w.u8(u8::from(*supports_spdy));
                 w.u8(r.priority as u8);
                 w.u8(u8::from(r.priority_incremental));
                 w.frame()
@@ -565,9 +580,14 @@ impl ToProcess {
                 }
                 w.frame()
             }
-            ToProcess::Connected { id, socket } => {
+            ToProcess::Resolved { job } => {
+                let mut w = Writer::new(RESOLVED);
+                w.u64(*job);
+                w.frame()
+            }
+            ToProcess::Connected { job, socket } => {
                 let mut w = Writer::new(CONNECTED);
-                w.u64(*id);
+                w.u64(*job);
                 match socket {
                     Ok(handed) => {
                         w.u8(1);
@@ -594,23 +614,23 @@ impl ToProcess {
                 w.frame()
             }
             ToProcess::RestartWithAuth {
-                id,
+                job,
                 proxy_authorization,
             } => {
                 let mut w = Writer::new(RESTART_WITH_AUTH);
-                w.u64(*id);
+                w.u64(*job);
                 w.optional_bytes(proxy_authorization.as_deref());
                 w.frame()
             }
-            ToProcess::ProxyAuthFailed { id, error } => {
+            ToProcess::ProxyAuthFailed { job, error } => {
                 let mut w = Writer::new(PROXY_AUTH_FAILED);
-                w.u64(*id);
+                w.u64(*job);
                 w.0.extend_from_slice(&error.to_le_bytes());
                 w.frame()
             }
-            ToProcess::CancelAuth { id } => {
+            ToProcess::CancelAuth { job } => {
                 let mut w = Writer::new(CANCEL_AUTH);
-                w.u64(*id);
+                w.u64(*job);
                 w.frame()
             }
             ToProcess::Cancel { id } => {
@@ -654,6 +674,11 @@ impl ToProcess {
                     SIZED_BODY => Some(r.u64()?),
                     b => return Err(Malformed(format!("a body kind of {b}"))),
                 };
+                let supports_spdy = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    b => return Err(Malformed(format!("an HTTP/2 flag of {b}"))),
+                };
                 let priority = match RequestPriority::ALL.get(usize::from(r.u8()?)) {
                     Some(&p) => p,
                     None => return Err(Malformed("a request priority past HIGHEST".to_owned())),
@@ -676,6 +701,7 @@ impl ToProcess {
                     },
                     body_length,
                     proxy,
+                    supports_spdy,
                 }
             }
             UPLOAD_CHUNK => {
@@ -691,8 +717,9 @@ impl ToProcess {
                     bytes: r.bytes()?,
                 }
             }
+            RESOLVED => ToProcess::Resolved { job: r.u64()? },
             CONNECTED => ToProcess::Connected {
-                id: r.u64()?,
+                job: r.u64()?,
                 socket: match r.u8()? {
                     1 => {
                         let socket = r.bytes()?;
@@ -719,14 +746,14 @@ impl ToProcess {
                 },
             },
             RESTART_WITH_AUTH => ToProcess::RestartWithAuth {
-                id: r.u64()?,
+                job: r.u64()?,
                 proxy_authorization: r.optional_bytes("a proxy authorization")?,
             },
             PROXY_AUTH_FAILED => ToProcess::ProxyAuthFailed {
-                id: r.u64()?,
+                job: r.u64()?,
                 error: i32::from_le_bytes(r.take(4)?.try_into().expect("four bytes")),
             },
-            CANCEL_AUTH => ToProcess::CancelAuth { id: r.u64()? },
+            CANCEL_AUTH => ToProcess::CancelAuth { job: r.u64()? },
             CANCEL => ToProcess::Cancel { id: r.u64()? },
             k => return Err(Malformed(format!("zone message kind {k:#x}"))),
         };
@@ -764,9 +791,15 @@ impl FromProcess {
                 w.bytes(why.as_bytes());
                 w.frame()
             }
-            FromProcess::Connect { id, cause } => {
+            FromProcess::JobEnded { job } => {
+                let mut w = Writer::new(JOB_ENDED);
+                w.u64(*job);
+                w.frame()
+            }
+            FromProcess::Connect { job, send, cause } => {
                 let mut w = Writer::new(CONNECT);
-                w.u64(*id);
+                w.u64(*job);
+                w.u64(*send);
                 w.u8(match cause {
                     ConnectCause::Job => 0,
                     ConnectCause::AuthReconnect => 1,
@@ -796,9 +829,10 @@ impl FromProcess {
                 w.u64(*connection);
                 w.frame()
             }
-            FromProcess::ProxyAuthChallenge { id, head } => {
+            FromProcess::ProxyAuthChallenge { job, send, head } => {
                 let mut w = Writer::new(PROXY_AUTH_CHALLENGE);
-                w.u64(*id);
+                w.u64(*job);
+                w.u64(*send);
                 w.bytes(head);
                 w.frame()
             }
@@ -846,8 +880,10 @@ impl FromProcess {
                 };
                 FromProcess::Error { id, error }
             }
+            JOB_ENDED => FromProcess::JobEnded { job: r.u64()? },
             CONNECT => FromProcess::Connect {
-                id: r.u64()?,
+                job: r.u64()?,
+                send: r.u64()?,
                 cause: match r.u8()? {
                     0 => ConnectCause::Job,
                     1 => ConnectCause::AuthReconnect,
@@ -872,7 +908,8 @@ impl FromProcess {
                 connection: r.u64()?,
             },
             PROXY_AUTH_CHALLENGE => FromProcess::ProxyAuthChallenge {
-                id: r.u64()?,
+                job: r.u64()?,
+                send: r.u64()?,
                 head: r.bytes()?,
             },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
@@ -957,6 +994,7 @@ mod tests {
                 },
                 body_length: Some(5),
                 proxy: Some("http://127.0.0.1:3128".into()),
+                supports_spdy: false,
             },
             ToProcess::Send {
                 id: 6,
@@ -971,6 +1009,7 @@ mod tests {
                 },
                 body_length: None,
                 proxy: None,
+                supports_spdy: false,
             },
             ToProcess::Configure {
                 additional_trust_anchors: vec![vec![0x30, 0x82], vec![]],
@@ -989,7 +1028,7 @@ mod tests {
                 last: true,
             },
             ToProcess::Connected {
-                id: 7,
+                job: 7,
                 socket: Ok(Handed {
                     socket: vec![],
                     tls: Tls::Cleartext,
@@ -997,7 +1036,7 @@ mod tests {
                 }),
             },
             ToProcess::Connected {
-                id: 9,
+                job: 9,
                 socket: Ok(Handed {
                     socket: vec![1],
                     tls: Tls::Offer {
@@ -1008,7 +1047,7 @@ mod tests {
                 }),
             },
             ToProcess::Connected {
-                id: 10,
+                job: 10,
                 socket: Ok(Handed {
                     socket: vec![2],
                     tls: Tls::Offer {
@@ -1019,18 +1058,22 @@ mod tests {
                 }),
             },
             ToProcess::RestartWithAuth {
-                id: 9,
+                job: 9,
                 proxy_authorization: Some(b"Basic Zm9vOmJhcg==".to_vec()),
             },
             ToProcess::RestartWithAuth {
-                id: 9,
+                job: 9,
                 proxy_authorization: None,
             },
-            ToProcess::ProxyAuthFailed { id: 9, error: -407 },
-            ToProcess::CancelAuth { id: 9 },
+            ToProcess::ProxyAuthFailed {
+                job: 9,
+                error: -407,
+            },
+            ToProcess::CancelAuth { job: 9 },
+            ToProcess::Resolved { job: 9 },
             ToProcess::Cancel { id: 9 },
             ToProcess::Connected {
-                id: 8,
+                job: 8,
                 socket: Err(NoConnection {
                     error: -102,
                     why: "refused".into(),
@@ -1056,17 +1099,21 @@ mod tests {
                 error: SendError::Network("reset".into()),
             },
             FromProcess::Connect {
-                id: 8,
+                job: 3,
+                send: 8,
                 cause: ConnectCause::Job,
             },
             FromProcess::Connect {
-                id: 8,
+                job: 3,
+                send: 8,
                 cause: ConnectCause::AuthReconnect,
             },
             FromProcess::Connect {
-                id: 8,
+                job: 3,
+                send: 8,
                 cause: ConnectCause::AuthReconnectAfterClose,
             },
+            FromProcess::JobEnded { job: 3 },
             FromProcess::Written { id: 8 },
             FromProcess::Sessions {
                 connection: 4,
@@ -1078,7 +1125,8 @@ mod tests {
             },
             FromProcess::Released { connection: 4 },
             FromProcess::ProxyAuthChallenge {
-                id: 9,
+                job: 3,
+                send: 9,
                 head: b"HTTP/1.1 407 Proxy Authentication Required\0Proxy-Authenticate: Basic realm=\"r\"\0\0"
                     .to_vec(),
             },
@@ -1147,7 +1195,7 @@ mod tests {
             "a count past the sessions that follow"
         );
         let offer = ToProcess::Connected {
-            id: 1,
+            job: 1,
             socket: Ok(Handed {
                 socket: vec![],
                 tls: Tls::Offer {
@@ -1192,6 +1240,7 @@ mod tests {
             },
             body_length: None,
             proxy: None,
+            supports_spdy: false,
         };
         let p = payload(&m.encode()).to_vec();
         let n = p.len();

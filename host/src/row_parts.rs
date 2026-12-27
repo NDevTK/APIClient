@@ -9,7 +9,7 @@ use crate::plain_words;
 use crate::send_form::{self, parts_of, parts_sent};
 
 /// The order that a request is written in.
-const PARTS: [&str; 3] = ["path", "query", "body"];
+const PARTS: [&str; 4] = ["address", "path", "query", "body"];
 
 /// Several of one name are one: with the first value that is known, and an attacker's where one is.
 fn joined(all: impl Iterator<Item = Field>) -> Vec<Field> {
@@ -48,7 +48,33 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
 }
 
 pub fn of(a: &ApiRow) -> Vec<Field> {
-    joined(shown(parts_of(a)))
+    marked(joined(shown(parts_of(a))), &[a])
+}
+
+/// Where a record says that its address or its body is an attacker's and no value of it says which part, that stands before them.
+fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
+    let has = |parts: &[&str]| {
+        let mut all = fields.iter();
+        all.any(|field| field.is_attackers && parts.contains(&field.part))
+    };
+    let roots = || records.iter().filter_map(|a| a.attacker.as_ref());
+    let body = roots().any(|roots| !roots.body.is_empty()) && !has(&["body"]);
+    let address = roots().any(|roots| !roots.address.is_empty()) && !has(&["path", "query"]);
+    let parts = [body.then_some("body"), address.then_some("address")];
+    for part in parts.into_iter().flatten() {
+        let at = fields.iter().position(|field| field.part == part);
+        let whole = Field {
+            part,
+            name: String::new(),
+            example: None,
+            is_attackers: true,
+        };
+        fields.insert(
+            at.unwrap_or(if part == "body" { fields.len() } else { 0 }),
+            whole,
+        );
+    }
+    fields
 }
 
 pub fn sent(o: &ObservedRow) -> Vec<Field> {
@@ -78,7 +104,8 @@ pub fn endpoint(g: &GroupRow, records: &[&ApiRow], observed: &[&ObservedRow]) ->
     // What the page itself sent is the best example of a part.
     let rest = observed.iter().flat_map(|o| sent(o));
     let rest = rest.chain(own.into_iter().flatten());
-    joined(path.chain(rest.filter(|field| !is_path(field))))
+    let is_part = |field: &Field| !is_path(field) && !field.name.is_empty();
+    marked(joined(path.chain(rest.filter(is_part))), records)
 }
 
 /// `a`, `b` and `c`.
@@ -100,9 +127,18 @@ pub fn attack(a: &ApiRow) -> Option<Attack> {
 }
 
 fn said(a: &ApiRow) -> Option<String> {
-    let through = |names: &[String]| match names.is_empty() {
-        true => String::new(),
-        false => format!(", through {}", plain_words::sources(names, &a.partition)),
+    let through = |names: &[String]| {
+        let mut all: Vec<String> = Vec::new();
+        for of in names {
+            let of = plain_words::short_source(of, &a.partition);
+            if !all.contains(&of) {
+                all.push(of);
+            }
+        }
+        match all.is_empty() {
+            true => String::new(),
+            false => format!(", through {}", all.join(", ")),
+        }
     };
     if a.part.part == PartKind::Triggered {
         let names = a.input_class.iter().flatten();
