@@ -144,6 +144,17 @@ struct Bound {
     promises: bool,
 }
 
+/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, or it navigates.
+fn asks_caller(of: &Bound) -> bool {
+    match (of.home, of.name) {
+        (Home::Window, "postMessage") => true,
+        (Home::Window | Home::Document, "location") => of.side == Side::Set,
+        (Home::Location, "assign" | "replace") => true,
+        (Home::Location, _) => of.side == Side::Set,
+        _ => false,
+    }
+}
+
 /// What this crate keeps beside js's tables.
 pub struct Web {
     bound: Vec<Bound>,
@@ -215,6 +226,12 @@ pub struct Web {
     /// Those of `focus`, and what of `view` and `tree` goes with them.
     pub area: Machine,
     pub refocus: Machine,
+    pub attends: Machine,
+    pub loses_focus: Machine,
+    pub gets_focus: Machine,
+    pub shows_focus: Machine,
+    pub views_focus: Machine,
+    pub tabs: Machine,
     pub framed: Machine,
     pub show: Machine,
     /// That of `fragment`.
@@ -303,6 +320,7 @@ pub struct Web {
     /// `uncalled::call`.
     pub calls: Machine,
     pub points: Machine,
+    pub turns: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
@@ -1026,6 +1044,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let points = machine(&mut tables, "points", 4, crate::pointer::points);
+    let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1110,6 +1129,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
+    let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
+    let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
+    let shows_focus = machine(&mut tables, "shows_focus", 1, crate::page_focus::shows);
+    let views_focus = machine(&mut tables, "views_focus", 1, crate::page_focus::views);
+    let tabs = machine(&mut tables, "tabs", 2, crate::page_focus::tabs);
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
@@ -1270,17 +1295,21 @@ pub fn tables(is_asked: bool) -> Tables {
         keeps: named::keeps,
         deletes: named::deletes,
     };
-    // A machine of a member has a number of its own beside that of the function that begins it.
-    for of in &mut bound {
-        if let Does::Built(Act::Steps(own, run)) = of.does {
-            let number = tables.natives.len() as u32;
-            let machine = Native::of(0, of.name, 0, Run::Steps(own, run)).role(Role::Loose);
-            tables.natives.push(machine);
-            if of.name == "postMessage" && of.home == Home::Window {
-                tables.asks_caller = Some(Machine::native(number));
+    // A machine of a member has a number of its own beside that of the function that begins it. Those that ask who called stand together.
+    for asks in [false, true] {
+        let first = tables.natives.len() as u32;
+        for of in &mut bound {
+            if let Does::Built(Act::Steps(own, run)) = of.does
+                && asks_caller(of) == asks
+            {
+                let number = tables.natives.len() as u32;
+                let machine = Native::of(0, of.name, 0, Run::Steps(own, run)).role(Role::Loose);
+                tables.natives.push(machine);
+                of.does = Does::Machine(number);
             }
-            of.does = Does::Machine(number);
         }
+        let numbers = [first, tables.natives.len() as u32].map(|of| Machine::native(of).number());
+        tables.asks_caller = numbers[0]..numbers[1];
     }
     tables.more = Box::new(Web {
         sinks: bound.iter().map(sinks_of).collect(),
@@ -1337,6 +1366,12 @@ pub fn tables(is_asked: bool) -> Tables {
         slots_change,
         area,
         refocus,
+        attends,
+        loses_focus,
+        gets_focus,
+        shows_focus,
+        views_focus,
+        tabs,
         framed,
         show,
         applied,
@@ -1402,6 +1437,7 @@ pub fn tables(is_asked: bool) -> Tables {
         clicked,
         calls,
         points,
+        turns,
         types,
         notify,
         observe,

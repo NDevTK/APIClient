@@ -122,7 +122,8 @@ choice! {
         } = 12,
         /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
         /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
-        FrameIs { request: Request, document: Document, } = 13,
+        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that.
+        FrameIs { request: Request, document: Document, referrer: Str<8192>, } = 13,
         /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
         FrameLoaded { request: Request, took: u32, } = 14,
         /// The next bytes of the `visit::Content` of a document, which is a page of the browser's own, and whether they are the last. It has

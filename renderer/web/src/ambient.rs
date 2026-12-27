@@ -168,7 +168,9 @@ pub const DOCUMENT: &[Built] = &[
     does("visibilityState", visibility),
     does("hasFocus", |call| {
         let page = crate::window::document(call.interpreter, call.mem);
-        Ok(Value::boolean(call.this == Value::object(page)))
+        let is_its = call.this == Value::object(page);
+        let has = is_its && crate::page_focus::has(call.interpreter, call.mem);
+        Ok(Value::boolean(has))
     }),
     crate::member::steps("referrer", 1, |s| {
         let this = s.object(renderer_js::machine::B);

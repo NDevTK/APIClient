@@ -744,6 +744,7 @@ fn check_in(name: &str, modes: &[(u32, bool)]) {
 #[test]
 fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
     check("pointer");
+    check("frame_acts");
 }
 
 #[test]

@@ -137,9 +137,8 @@ record! {
         /// Those of other renderers, the page's own among them, each behind those before it in its document: see `others`.
         pub others: List<Value>,
         pub posting: Ref<Posting>,
-        gap2: u32,
-        /// How many frames were made.
-        pub windows: u32,
+        /// See `page_focus`.
+        pub focus: Ref<Frame>,
         /// What is around the page, if a frame of another renderer shows it.
         pub outside: Ref<Outside>,
         /// All `Request`s that were made, by their numbers from 1 on.
@@ -149,7 +148,8 @@ record! {
         pub open: u32,
         /// What `touched` was when the page last kept a close request from doing what it does.
         held: u32,
-        gap4: u32,
+        /// How many frames were made.
+        pub windows: u32,
         /// How many tasks were queued.
         pub order: f64,
         /// How often something was drawn on a canvas.
@@ -393,7 +393,7 @@ pub fn open(
     let (tasks, past) = (tasks::new(interpreter, mem), history::new(mem, address));
     let (frame, _) = mem.make::<Frame>(0);
     let (site, new) = mem.make::<Site>(0);
-    new.top = frame;
+    (new.top, new.focus) = (frame, frame);
     let posting = mem.make::<Posting>(0).0;
     mem.edit(site).posting = posting;
     let agent = custom_elements::agent(interpreter, mem);
@@ -455,6 +455,8 @@ pub fn begin(
     let of = mem.get(above);
     let (browser, hints) = (of.browser, of.hints);
     let creator = creator(interpreter, mem, above, address);
+    // HTML §7.1.7 "clone a policy container": what is said in the creator behind this is not said here.
+    let policy = creator.some().map_or(0, |creator| mem.get(creator).policy);
     let container = container_of(interpreter, mem, above, address);
     let extent = Extent::new(
         mem,
@@ -466,6 +468,7 @@ pub fn begin(
     let of = mem.edit(new);
     (of.browser, of.hints, of.frame) = (browser, hints, frame);
     (of.creator, of.extent, of.container) = (creator, extent, container);
+    of.policy = policy;
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
@@ -546,11 +549,14 @@ pub fn begin_again(
     let agent = mem.get(mem.get(window).site).agent;
     shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
+    // HTML §7.1.7 "clone a policy container": what is said in the creator behind this is not said here.
+    let policy = creator.some().map_or(0, |creator| mem.get(creator).policy);
     let container = container_of(interpreter, mem, above, address);
     let of = mem.edit(window);
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
     (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
+    of.policy = policy;
     let tasks = of.tasks;
     tasks::begins_again(mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
@@ -571,9 +577,9 @@ fn placed(
     let whole = text::whole(store, mem, address);
     let plain = Value::name(store.intern(whole.clone()).0);
     let whole = whole.to_string();
-    // A document of no address of its own is told the origin alone.
+    // The document that a frame begins with is told of the whole address whatever policy there is, and `srcdoc` of the origin alone.
     let around = principal(mem, above);
-    let referrer = match whole.starts_with("about:") {
+    let referrer = match whole.starts_with("about:srcdoc") {
         false => held_by(mem, around, "location.href"),
         true => {
             let origin = text::whole(store, mem, held_by(mem, around, "location.origin"));
@@ -761,14 +767,36 @@ pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
 
 /// `document.referrer` of a document that this window has another one go to, or that comes to the window that runs: its address without the
 /// fragment, where that is one that a server has.
-pub fn referrer_by(interpreter: &Interpreter<'_>, mem: &Mem, window: Ref<Window>) -> Value {
+pub fn referrer_by(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    window: Ref<Window>,
+    (to, policy): (&str, &str),
+) -> Value {
     let store = interpreter.store;
-    let address = text::whole(store, mem, held_by(mem, window, "location.href")).to_string();
-    let bare = address
+    let held =
+        |name| text::whole(store, mem, held_by(mem, principal(mem, window), name)).to_string();
+    let address = held("location.href");
+    let whole = address
         .split('#')
         .next()
         .filter(|of| of.starts_with("http"));
-    Value::name(store.name(bare.unwrap_or_default()).0)
+    let whole = whole.unwrap_or_default();
+    let origin = match whole {
+        "" => String::new(),
+        _ => format!("{}/", held("location.origin")),
+    };
+    // One of no server is of no origin to this.
+    let is_near = !origin.is_empty() && to.starts_with(&origin);
+    let found = match policy {
+        "no-referrer" => "",
+        "same-origin" if !is_near => "",
+        "origin" | "strict-origin" => &origin,
+        "no-referrer-when-downgrade" | "unsafe-url" | "same-origin" => whole,
+        _ if is_near => whole,
+        _ => &origin,
+    };
+    Value::name(store.name(found).0)
 }
 
 pub fn set_referrer(interpreter: &Interpreter<'_>, mem: &mut Mem, referrer: Value) {

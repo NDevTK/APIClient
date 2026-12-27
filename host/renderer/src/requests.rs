@@ -204,6 +204,8 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Those of its guards that an address behind a redirect did not match.
     pub violates: Vec<u32>,
+    /// The `document.referrer` of a document that it brings.
+    pub referrer: String,
 }
 
 /// The messages of an answer that took so many milliseconds. One that no message holds, by an address, a status text or a header

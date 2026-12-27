@@ -91,6 +91,7 @@ pub mod observer;
 pub mod others;
 pub mod outside;
 pub mod own_page;
+mod page_focus;
 pub mod parent;
 pub mod performance;
 pub mod person;

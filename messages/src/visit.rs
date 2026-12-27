@@ -196,12 +196,19 @@ choice! {
         /// So many bytes of the messages that the page posted to other renderers went on, so it may say as many more.
         PostsTaken { bytes: u32, } = 6,
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
-        /// this number. `referrer`: `document.referrer` of the document that comes.
-        FrameGoes { window: Navigable, number: u32, referrer: Str<8192>, } = 7,
+        /// this number.
+        FrameGoes { window: Navigable, number: u32, } = 7,
         /// A document of another renderer has the page go to this address, which is its own but for the fragment.
         Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
         /// The other end of this port, or its owner, is gone, and all that it posted came.
         PortCloses { port: Port, } = 9,
+        /// What `Did` has of these names, in another renderer. The window is the page's own where Tab comes into it.
+        Focuses { window: Navigable, is_left: bool, } = 10,
+        Tabs { window: Navigable, is_on: bool, } = 11,
+        /// The wheel was turned so far over this window.
+        Turns { window: Navigable, by: Place, } = 12,
+        /// They did something in a document in one of its frames that another renderer has: HTML §6.4.2 "activation notification".
+        Touches = 13,
     }
 }
 
@@ -313,6 +320,14 @@ choice! {
         /// It posts a message to a window or a port of another renderer.
         Posts { post: Post, } = 13,
         Ports { does: ports::Does, } = 14,
+        /// HTML §6.6.2: this window has the focus of the page from now on. `is_left`: whether what had it in the document that loses it is to have it
+        /// no more.
+        Focuses { window: Navigable, is_left: bool, } = 15,
+        /// Tab goes on into this window of another renderer, or from the page's own to what is behind its container; or back, with `is_on` not
+        /// true.
+        Tabs { window: Navigable, is_on: bool, } = 16,
+        /// The wheel was turned so far, for which the page has no use: it is for the document around it.
+        Turns { by: Place, } = 17,
     }
 }
 

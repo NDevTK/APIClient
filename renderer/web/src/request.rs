@@ -96,7 +96,8 @@ record! {
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
         pub policy: Value,
-        /// §2.2.5 "referrer" of a Request object: an address, the empty text for "no-referrer", or a hole for "client".
+        /// §2.2.5 "referrer" of a Request object: an address, the empty text for "no-referrer", or a hole for "client". Of a
+        /// frame's, once it is answered, `Reply::referrer`.
         pub referrer: Value,
         /// 1 once its body was read.
         pub is_used: u16,
@@ -510,6 +511,8 @@ pub struct Reply {
     pub violates: Vec<u32>,
     /// Nobody sent it: a path has it to see what the page does with one.
     pub is_made: bool,
+    /// `document.referrer` of the document of a frame that it brings, if who runs the page says that.
+    pub referrer: Option<String>,
 }
 
 impl Reply {
@@ -1021,14 +1024,23 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     }
 }
 
-/// Who runs the page names it so: a document that it brings has that number.
-pub fn numbered(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, number: u32) {
+/// Who runs the page names it so: a document that it brings has that number, and this referrer.
+pub fn numbered(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    id: u32,
+    number: u32,
+    referrer: Option<&str>,
+) {
     let all = mem.get(window::site(interpreter, mem)).requests;
     let me = all.get(mem, id - 1);
     let me = me.expect("an answer names a request that was made");
     let of = mem.edit(request(me));
     if of.purpose() != Use::FrameLoads {
         of.number = number;
+    }
+    if let Some(referrer) = referrer.filter(|_| of.purpose() == Use::Frame) {
+        of.referrer = Value::name(interpreter.store.name(referrer).0);
     }
 }
 

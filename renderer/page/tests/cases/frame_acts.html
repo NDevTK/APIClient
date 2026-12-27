@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- person size 700x500; move 50 60; move 200 250; move 210 255; move 20 20; press; release; down x; up x; move 120 120; press; release; down y; up y; down Tab; up Tab; down Tab; up Tab; down Tab; up Tab; down Tab; up Tab; down Shift; down Tab; up Tab; up Shift; move 120 160; press; release; move 360 270; press; release; move 200 250; press; move 60 260; move 500 150; release; move 501 151; move 50 260; press; move 200 250; release; wheel 0 100 -->
+<title>acts in frames</title><body style="margin:0;height:800px">
+<script>/*print*/</script>
+<script>
+const id = (t) => !t ? "none" : t.document === t ? "document" : t.window === t ? "window" : t.nodeType === 9 ? "document" : t.localName + (t.id ? "#" + t.id : "");
+const all = () => [window, frames[0], frames[0] && frames[0][0], frames[1]].filter((of) => of);
+const state = () => print("state", all().map((w) => [id(w.document.activeElement), w.document.hasFocus(), w.navigator.userActivation.isActive].join()).join(" "));
+function listens(w, name) {
+  for (const kind of ["pointerover", "pointerenter", "pointerdown", "pointerup", "pointerout", "pointerleave", "pointermove", "mouseover", "mouseenter", "mousedown", "mouseup", "mousemove", "mouseout", "mouseleave", "click", "keydown", "keypress", "keyup", "input", "change", "focus", "focusin", "blur", "focusout"]) {
+    w.addEventListener(kind, (e) => {
+      const place = "clientX" in e && !/enter|leave/.test(kind) ? ` ${e.clientX},${e.clientY} ${e.buttons} ${e.movementX},${e.movementY}` : "";
+      print(name, kind, id(e.target), id(e.relatedTarget), (e.key ?? "") + place);
+      if (kind === "mouseup" || kind === "keyup") w.setTimeout(state);
+    }, true);
+  }
+}
+listens(window, "top");
+</script>
+<input id=a style="position:absolute;left:10px;top:10px;width:80px"><iframe id=f style="position:absolute;left:100px;top:100px;width:300px;height:200px;border:0" srcdoc='<!doctype html><body style="margin:0;height:260px"><script>parent.listens(window, "frame")</script><input id=i style="position:absolute;left:10px;top:10px;width:80px"><iframe id=n style="position:absolute;left:10px;top:50px;width:100px;height:60px;border:0" srcdoc="<!doctype html><body style=margin:0><script>top.listens(window, `nested`)</script><button id=k>k</button>"></iframe><input id=j style="position:absolute;left:150px;top:10px;width:80px">'></iframe>
+<iframe id=g style="position:absolute;left:450px;top:100px;width:200px;height:200px;border:0" srcdoc='<!doctype html><body style="margin:0"><script>parent.listens(window, "other")</script>'></iframe>
+<div id=cover style="position:absolute;left:350px;top:250px;width:100px;height:100px;background:red"></div>
+<input id=z style="position:absolute;left:10px;top:400px;width:80px">
+<script>
+addEventListener("load", () => {
+  state();
+  const f = document.querySelector("#f"), g = document.querySelector("#g");
+  const does = (what, act) => { print("--", what); act(); state(); };
+  does("a frame focuses", () => frames[0].document.querySelector("#i").focus());
+  does("another focuses", () => frames[0][0].document.querySelector("#k").focus());
+  does("the top focuses", () => document.querySelector("#a").focus());
+  does("focus of a frame", () => f.focus());
+  does("focus of a window", () => frames[1].focus());
+  does("focus of its parent", () => frames[0].parent.focus());
+  does("blur of a frame", () => f.blur());
+  does("blur of its own", () => { f.focus(); f.blur(); });
+  does("focus and window.focus", () => { f.focus(); focus(); });
+  does("a frame inside", () => { frames[0].document.querySelector("#n").focus(); });
+  does("the end", () => { document.querySelector("#z").focus(); document.activeElement.blur(); });
+});
+</script>
