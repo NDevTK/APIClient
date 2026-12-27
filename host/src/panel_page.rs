@@ -414,11 +414,8 @@ fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
         put!(page, "</a>");
         return;
     }
-    let attacked = if row.attacks.is_empty() {
-        ""
-    } else {
-        " attacked"
-    };
+    let is_relevant = row.attacks.iter().any(|of| of.is_relevant);
+    let attacked = if is_relevant { " attacked" } else { "" };
     // The method is a word of the page's own where it is none that everybody has.
     let method = match row.lead.bytes().all(|b| b.is_ascii_uppercase()) {
         true => &row.lead[..],
@@ -445,7 +442,8 @@ fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
         }
     }
     for attack in &row.attacks {
-        put!(page, "<div class=attack>{}</div>", Plain(attack));
+        let class = if attack.is_relevant { "attack" } else { "sub" };
+        put!(page, "<div class={class}>{}</div>", Plain(&attack.said));
     }
     parts(page, &row.fields);
     below(page);
@@ -609,7 +607,7 @@ fn empty(panel: &PanelState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_state::{Heading, RowRef, Section, Site};
+    use crate::panel_state::{Attack, Heading, RowRef, Section, Site};
 
     fn request(main: &str) -> RowView {
         RowView {
@@ -633,7 +631,10 @@ mod tests {
         let bad = "</a><a href='#1-send' onclick=x>\"&lt;";
         let mut state = PanelState::of(Tab::Api, vec![request(bad)]);
         (state.rows[0].lead, state.rows[0].sub) = (bad.to_owned(), bad.to_owned());
-        state.rows[0].attacks = vec![bad.to_owned()];
+        state.rows[0].attacks = vec![Attack {
+            said: bad.to_owned(),
+            is_relevant: true,
+        }];
         state.rows[0].fields = vec![Field {
             part: "query",
             name: bad.to_owned(),

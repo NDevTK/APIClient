@@ -434,7 +434,7 @@ impl RecordList {
                 };
                 let mut what = vec![address];
                 what.extend(row.view.mark.as_ref().map(record_row::marked));
-                what.extend(row.view.attacks);
+                what.extend(row.view.attacks.into_iter().map(|of| of.said));
                 what.extend(row.said);
                 l.link(by, &what.join(" \u{B7} "), Act::Member(k));
             }
@@ -949,7 +949,7 @@ mod tests {
             body: vec![],
             victim_act: false,
         });
-        a.part.part = PartKind::Shaped;
+        (a.part.part, a.class) = (PartKind::Shaped, RecordClass::SecurityApi);
         put(&mut feed, Row::Api(a));
         let Row::Api(mut a) = api(3, "/sent") else {
             unreachable!()
@@ -958,7 +958,7 @@ mod tests {
             part: PartKind::Triggered,
             victim_act: None,
         };
-        a.safe_method = false;
+        (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
         let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
@@ -977,10 +977,15 @@ mod tests {
         let v = l.view(&feed, &[]);
         assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
         assert!(v.rows[1].main.contains("/chosen"));
-        assert_eq!(v.rows[2].attacks, ["An attacker can trigger this"]);
+        let said = |k: usize| {
+            let all = v.rows[k].attacks.iter();
+            all.map(|of| (of.said.clone(), of.is_relevant))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(2), [("An attacker can trigger this".to_owned(), true)]);
         let through = "through the text after # in the page's address";
         let shapes = format!("An attacker can shape its address, {through}");
-        assert_eq!(v.rows[1].attacks, [shapes]);
+        assert_eq!(said(1), [(shapes, true)]);
         l.filter(&Words::of("after shape"));
         assert_eq!(l.view(&feed, &[]).rows.len(), 2);
         l.filter(&Words::default());

@@ -437,7 +437,7 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
 fn reach(l: &mut Lines, a: &ApiRow) {
     if let Some(can) = row_parts::attack(a) {
         l.heading("What an attacker can do");
-        l.toned("", &can, Tone::Attacker);
+        l.toned("", &can.said, Tone::Attacker);
         if !a.safe_method {
             let method = match a.method.unknown {
                 None => a.method.spelled(),

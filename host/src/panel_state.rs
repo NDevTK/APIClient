@@ -110,6 +110,15 @@ pub struct Field {
     pub is_attackers: bool,
 }
 
+/// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attack {
+    pub said: String,
+    /// Whether it makes the request a security-relevant record (docs/spec/tool-output.md), which one that asks for no change is not by being
+    /// sent alone.
+    pub is_relevant: bool,
+}
+
 /// What became of a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -136,8 +145,7 @@ pub struct RowView {
     pub sub: String,
     /// The parts of a request that have a name.
     pub fields: Vec<Field>,
-    /// What an attacker can do with the request, and through what, each in a sentence. Nothing of it was proven by a run of an attack.
-    pub attacks: Vec<String>,
+    pub attacks: Vec<Attack>,
     pub tone: RowTone,
 }
 

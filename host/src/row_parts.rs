@@ -2,9 +2,9 @@
 //! do with it. The detail (record_detail.rs) has every value and what each has to be.
 
 use apiclient_view::endpoint::{Basis, GroupRow, ObservedRow};
-use apiclient_view::surface::{ApiRow, PartKind};
+use apiclient_view::surface::{ApiRow, PartKind, RecordClass};
 
-use crate::panel_state::Field;
+use crate::panel_state::{Attack, Field};
 use crate::plain_words;
 use crate::send_form::{self, parts_of, parts_sent};
 
@@ -92,7 +92,14 @@ fn listed(all: &[String]) -> String {
 
 /// What an attacker can do with a request, and through what: shape parts of it, or make the page send it. That is what the runs of the
 /// page's code show, and no attack was run.
-pub fn attack(a: &ApiRow) -> Option<String> {
+pub fn attack(a: &ApiRow) -> Option<Attack> {
+    Some(Attack {
+        said: said(a)?,
+        is_relevant: a.class == RecordClass::SecurityApi,
+    })
+}
+
+fn said(a: &ApiRow) -> Option<String> {
     let through = |names: &[String]| match names.is_empty() {
         true => String::new(),
         false => format!(", through {}", plain_words::sources(names, &a.partition)),
@@ -100,7 +107,12 @@ pub fn attack(a: &ApiRow) -> Option<String> {
     if a.part.part == PartKind::Triggered {
         let names = a.input_class.iter().flatten();
         let names: Vec<String> = names.map(|input| input.source.clone()).collect();
-        return Some(format!("An attacker can trigger this{}", through(&names)));
+        let no_change = match a.safe_method {
+            true => ". Its method asks for no change",
+            false => "",
+        };
+        let through = through(&names);
+        return Some(format!("An attacker can trigger this{through}{no_change}"));
     }
     let roots = a.attacker.as_ref()?;
     let address = (!roots.address.is_empty()).then(|| "address".to_owned());

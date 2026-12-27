@@ -13,7 +13,7 @@ use apiclient_view::surface::{
 };
 use apiclient_view::unknown::spelled;
 
-use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section};
+use crate::panel_state::{Attack, Mark, RowRef, RowTone, RowView, Section};
 use crate::poc_steps;
 use crate::record_detail;
 use crate::request_text::RequestText;
@@ -196,7 +196,7 @@ pub fn api(a: &ApiRow) -> Record {
         tone: RowTone::Plain,
     };
     engine.extend([view.lead.as_str(), &view.main, &marked]);
-    engine.extend(view.attacks.iter().map(String::as_str));
+    engine.extend(view.attacks.iter().map(|of| of.said.as_str()));
     let roots = a.attacker.iter();
     let roots = roots.flat_map(|of| {
         let headers = of.headers.iter().flat_map(|(_, names)| names);
@@ -333,7 +333,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
         (said, Some(mark))
     };
-    let mut attacks: Vec<String> = Vec::new();
+    let mut attacks: Vec<Attack> = Vec::new();
     for attack in rows.iter().flat_map(|row| &row.view.attacks) {
         if !attacks.contains(attack) {
             attacks.push(attack.clone());
