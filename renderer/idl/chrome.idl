@@ -185,3 +185,9 @@ partial interface ShadowRoot {
 partial interface OfflineAudioContext {
   Promise<undefined> close();
 };
+
+// The actions of Media Session that Chrome 159 has a use for.
+enum MediaSessionAction {
+  "play", "pause", "seekbackward", "seekforward", "previoustrack", "nexttrack", "skipad", "stop", "seekto", "togglemicrophone",
+  "togglecamera", "hangup", "previousslide", "nextslide", "enterpictureinpicture"
+};

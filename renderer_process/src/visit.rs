@@ -83,6 +83,7 @@ impl<'a> Found<'a> {
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,
+            is_apart: self.of.apart,
         }
     }
 }
@@ -115,6 +116,14 @@ pub fn done(input: &Given) -> Input {
             text: key.text.to_string(),
             keys: held(&key.keys),
         }),
+    }
+}
+
+/// What a page of the browser's own holds.
+pub fn filled(of: &told::Content) -> Input {
+    Input::Content {
+        markup: of.markup.to_string(),
+        seen: of.seen.to_string(),
     }
 }
 

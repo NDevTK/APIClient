@@ -734,6 +734,11 @@ impl Step<'_> {
         let is_told = match name {
             IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META => true,
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
+            // Its style may ask for something.
+            _ if count > 0 && !self.has(flag::AHEAD) => {
+                let attributes = node::attributes(self.mem, node);
+                Attributes::find(self.mem, attributes, self.names.style).is_some()
+            }
             _ => false,
         };
         let is_container = matches!(name, IFRAME | FRAME);

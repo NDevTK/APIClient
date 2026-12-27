@@ -35,6 +35,10 @@ pub enum Why {
     Navigates,
     /// It goes to an entry of the session history, whose place it had.
     Traverses,
+    /// The same, or a fragment, where a script intercepted the navigation: nothing is scrolled yet.
+    Waits,
+    /// What a script made of a navigation is there, which begins at the top.
+    Arrives,
 }
 
 /// How many nodes are looked at in one step.
@@ -88,6 +92,7 @@ pub fn applied(s: &mut Step<'_, '_>) -> Next {
             let given = [event, Value::object(global), outside];
             s.run(web(store).dispatch, given, GOT, BEGINS)
         }
+        BEGINS if why == Why::Waits as i32 => ends,
         BEGINS => {
             s.set(AT, Value::object(document));
             s.set_number(WAY, 0.0);
@@ -115,7 +120,7 @@ pub fn applied(s: &mut Step<'_, '_>) -> Next {
             if fragment.is_empty() {
                 // One without a fragment names nothing, and an empty one the top.
                 return match url.fragment() {
-                    None if why != Why::Traverses as i32 => {
+                    None if why == Why::Loads as i32 || why == Why::Navigates as i32 => {
                         kept::set(s.mem, document, None);
                         ends
                     }

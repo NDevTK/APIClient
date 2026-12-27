@@ -1,9 +1,9 @@
 //! css-backgrounds-3 §2 Backgrounds: the layers of a box, each with its place, its size and its repetition, as BackgroundImageGeometry has
 //! them; and the layers of its mask, which css-masking-1 §3.1 has in the same way.
 //!
-//! Residual. Not covered: `background-attachment: fixed` and `local`, `background-clip: text`, `mask-composite`, a mask by its luminance and
-//! one that is an SVG element. The next diffs build: the window's place in a page; the texts of a box as a clip; the modes of a layer; and the
-//! element as a list. Absence shows as: a pattern that goes with the page where it should stand, and a name among the gaps.
+//! Residual. Not covered: `background-attachment: fixed` and `local`, `background-clip: text`, and in a mask an element of another file or below another
+//! layer. The next diffs build: the window's place in a page; the texts of a box as a clip; and a drawing of the file that is asked for the
+//! element. Absence shows as: a pattern that goes with the page where it should stand, and a name among the gaps.
 
 use crate::corners::Rounded;
 use crate::gradient::{self, between_commas};
@@ -13,6 +13,7 @@ use crate::style::Color;
 use raster::image::Source;
 use raster::list::{Paint, Shape};
 use raster::matrix::Matrix;
+use raster::mode::Mode;
 use raster::path::Rect;
 use raster::repeat::{Motif, Repeated};
 use renderer_css::grammar::Grammar;
@@ -156,20 +157,87 @@ pub fn has_mask(style: &Style) -> bool {
 
 /// Why the mask of a style is not drawn, if it is not.
 pub fn unmasked(style: &Style) -> Option<&'static str> {
-    let has = |name: &str, own: &[&str]| {
-        let lists = between_commas(style.named(name).items());
-        lists.iter().any(|items| !own.contains(&word(items)))
-    };
-    let images = style.named("mask-image");
-    let is_element = |item: &Item| matches!(item, Item::Url(at) if images.values().texts[*at as usize].to_string().starts_with('#'));
     match () {
-        () if images.items().iter().any(is_element) => Some("a mask that is an element"),
-        () if has("mask-mode", &["match-source", "alpha"]) => Some("`mask-mode: luminance`"),
-        () if between_commas(images.items()).len() > 1 && has("mask-composite", &["add"]) => {
-            Some("`mask-composite`")
+        () if between_commas(style.named("mask-image").items())
+            .iter()
+            .skip(1)
+            .any(|items| address_in(style, items).is_some()) =>
+        {
+            Some("a mask that is an element below another")
         }
         () => None,
     }
+}
+
+/// The address of a layer of a mask that is an element of the page.
+fn address_in(style: &Style, items: &[Item]) -> Option<String> {
+    let [Item::Url(at)] = items else {
+        return None;
+    };
+    let address = style.named("mask-image").values().texts[*at as usize].to_string();
+    address.starts_with('#').then_some(address)
+}
+
+/// How a layer of a mask is laid on those below it. `count`: of the layers.
+fn laid(style: &Style, layer: usize, count: usize) -> Mode {
+    if layer + 1 == count {
+        return Mode::SrcOver;
+    }
+    match word(of_layer(style.named("mask-composite"), layer)) {
+        "subtract" => Mode::SrcOut,
+        "intersect" => Mode::SrcIn,
+        "exclude" => Mode::Xor,
+        _ => Mode::SrcOver,
+    }
+}
+
+/// The element that a mask is, its uppermost layer. css-masking-1 §3.1.
+pub struct Element {
+    pub address: String,
+    /// The box by which it goes, for which nothing counts that is said of the layer: BoxBackgroundPaintContext::ComputePositioningArea.
+    pub area: Rect,
+    pub mode: Mode,
+    /// Whether `mask-type` of the element says what counts of it, and not the style.
+    pub is_own: bool,
+    pub is_light: bool,
+}
+
+pub fn element(style: &Style, ground: Ground) -> Option<Element> {
+    let all = between_commas(style.named("mask-image").items());
+    let mode = word(of_layer(style.named("mask-mode"), 0));
+    Some(Element {
+        address: address_in(style, all[0])?,
+        area: ground.area.rect,
+        mode: laid(style, 0, all.len()),
+        is_own: mode == "match-source",
+        is_light: mode == "luminance",
+    })
+}
+
+/// Whether an image of a mask is on its way: as in Chrome 159 nothing of the box is seen before all are there.
+pub fn waits(style: &Style, image: Images<'_>) -> bool {
+    let of = style.named("mask-image");
+    let comes = |item: &Item| match item {
+        Item::Url(at) => {
+            let address = of.values().texts[*at as usize].to_string();
+            let natural = (!address.starts_with('#')).then(|| image(&address, true));
+            natural
+                .flatten()
+                .is_some_and(|of| of.shows == Pictured::Nothing)
+        }
+        _ => false,
+    };
+    of.items().iter().any(comes)
+}
+
+/// What is painted of a layer.
+pub struct Layer {
+    pub shape: Shape,
+    pub paint: Paint,
+    /// How it is laid on what is below it.
+    pub mode: Mode,
+    /// Whether only how light it is counts.
+    pub is_light: bool,
 }
 
 /// The layers but for the colour, the lowest first. `canvas`: the area that all of them fill where they are the page's own.
@@ -179,7 +247,7 @@ pub fn layers(
     canvas: Option<Rect>,
     current: Color,
     gaps: &mut BTreeSet<&'static str>,
-) -> Vec<(Shape, Paint)> {
+) -> Vec<Layer> {
     let named = |of: &str| style.named(&kind.longhand(of));
     let images = named("image");
     let all = between_commas(images.items());
@@ -192,11 +260,26 @@ pub fn layers(
                 let Some(natural) = image(&address, kind == Kind::Mask) else {
                     continue;
                 };
+                if natural.shows == Pictured::Nothing {
+                    continue;
+                }
                 Some(natural)
             }
             _ => None,
         };
         let of = |name: &str| word(of_layer(named(name), layer));
+        let (mode, is_light) = match kind {
+            Kind::Background => (Mode::SrcOver, false),
+            Kind::Mask => (laid(style, layer, all.len()), of("mode") == "luminance"),
+        };
+        let mut found = |shape: Shape, paint: Paint| {
+            found.push(Layer {
+                shape,
+                paint,
+                mode,
+                is_light,
+            });
+        };
         if kind == Kind::Background && of("attachment") != "scroll" {
             gaps.insert("`background-attachment`");
         }
@@ -270,7 +353,7 @@ pub fn layers(
             let seen = tile.meet(clip.rect);
             if !seen.is_empty() {
                 let paint = Paint::Image(Box::new(part(style, file, tile, seen)));
-                found.push((Shape::Rect(seen), paint));
+                found(Shape::Rect(seen), paint);
             }
             continue;
         }
@@ -283,7 +366,7 @@ pub fn layers(
                 motif,
             })),
         };
-        found.push((clip.shape(), paint));
+        found(clip.shape(), paint);
     }
     found
 }

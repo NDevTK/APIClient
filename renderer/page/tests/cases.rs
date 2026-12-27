@@ -10,6 +10,7 @@ fn media(body: &[u8]) -> Answer {
 }
 
 use ahem::Ahem;
+use raster::image::Pixels;
 use renderer_base::{Text, Work};
 use renderer_faces::Shared;
 use renderer_heap::{Value, World};
@@ -17,10 +18,11 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, ImageFile, Key, Keys, Leaves, Pages, Pointer, Reply, Rest, Sent,
-    Use, Visit, Window,
+    Act, Answer, Asked, Changed, ImageFile, Images, Key, Keys, Leaves, Pages, Pointer, Reply, Rest,
+    Sent, Use, Visit, Window,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 fn file(name: &str) -> PathBuf {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases");
@@ -223,6 +225,33 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
     })
 }
 
+/// Those that were read, of which the first is called 1.
+#[derive(Default)]
+struct Files(Mutex<Vec<Vec<u8>>>);
+
+impl Images for Files {
+    fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
+        let Some(fragment) = drawn else {
+            // As any image that comes over the network.
+            return Some(ImageFile::of([3, 4], 1));
+        };
+        let image = Drawings::new(Shared::default()).image(&file.as_slice().into(), fragment)?;
+        let mut files = self.0.lock().expect("no one panicked");
+        files.push(file);
+        let name = files.len() as u32;
+        Some(ImageFile { name, ..image })
+    }
+
+    fn part(&self, image: u32, fragment: &str) -> Option<ImageFile> {
+        let file = self.0.lock().expect("no one panicked")[image as usize - 1].clone();
+        self.read(file, Some(fragment))
+    }
+
+    fn pixels(&self, _: u32) -> Option<Pixels> {
+        None
+    }
+}
+
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
@@ -232,11 +261,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
-    // As any image that comes over the network.
-    pages.reads_images_with(Box::new(|file: Vec<u8>, is_svg| match is_svg {
-        true => Drawings::new(Shared::default()).image(&file),
-        false => Some(ImageFile::of([3, 4], 1)),
-    }));
+    pages.reads_images_with(Box::<Files>::default());
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -639,6 +664,21 @@ fn web_audio_has_and_refuses_what_it_does_in_chrome() {
 }
 
 #[test]
+fn navigations_tell_and_keep_what_they_do_in_chrome() {
+    check("navigation");
+}
+
+#[test]
+fn a_script_intercepts_a_navigation_as_in_chrome() {
+    check("intercepts");
+}
+
+#[test]
+fn a_media_session_is_what_chrome_gives_a_page() {
+    check("mediasession");
+}
+
+#[test]
 fn an_audio_graph_renders_what_it_does_in_chrome() {
     check("audio");
 }
@@ -894,6 +934,16 @@ fn a_ratio_gives_a_box_its_other_side_as_in_chrome() {
 #[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
+}
+
+#[test]
+fn a_style_attribute_asks_for_its_images() {
+    check("style-asks");
+}
+
+#[test]
+fn a_transform_changes_how_far_there_is_to_scroll() {
+    check("moved-overflow");
 }
 
 #[test]

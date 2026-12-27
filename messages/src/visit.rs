@@ -23,7 +23,7 @@ record! {
         pub cookies: List<Text, 4096>,
         pub local: List<Item, { 1 << 20 }>,
         pub session: List<Item, { 1 << 20 }>,
-        /// The entry's "classic history API state" as `Did::Entry` gave it, empty for null.
+        /// The states and the names of the entry as `Did::Entry` gave them, empty for an entry that has none yet.
         pub state: Bytes<LONGEST>,
         /// How many entries of the session history are before and behind it.
         pub before: u32,
@@ -34,6 +34,8 @@ record! {
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
+        /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
+        pub apart: bool,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
@@ -122,6 +124,16 @@ record! {
     pub struct Item {
         pub key: Text,
         pub value: Text,
+    }
+}
+
+record! {
+    /// What a page of the browser's own holds in its body from now on.
+    pub struct Content {
+        /// Written by the zone, in which every text that a site wrote is no markup.
+        pub markup: Text,
+        /// The id of the element that is to be seen of it, or nothing.
+        pub seen: Text,
     }
 }
 
@@ -221,7 +233,7 @@ choice! {
     pub enum Did {
         /// `document.title` is another.
         Title { title: Text, } = 1,
-        /// The same document has this address and state now.
+        /// The same document has this address now, and these states and names of its entry.
         Entry { address: Text, state: Bytes<LONGEST>, how: How, } = 2,
         /// Its DOMContentLoaded event and its load event were fired.
         ContentLoaded = 3,
@@ -338,6 +350,7 @@ impl Opens {
             },
             window: Window::COMMON,
             refresh: none(),
+            apart: false,
             seed: 0,
             secret: [0; 4],
         })
@@ -351,6 +364,19 @@ impl Opens {
     }
 
     pub fn of(bytes: &[u8]) -> Result<Opens, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+impl Content {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Content, Wrong> {
         Piece::whole(bytes)
     }
 }

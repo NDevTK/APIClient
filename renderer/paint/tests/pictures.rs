@@ -71,6 +71,7 @@ cases! {
     layers,
     lines,
     lists,
+    mask_elements,
     masks,
     order,
     placed,
@@ -78,4 +79,5 @@ cases! {
     svg,
     tables,
     text,
+    triangles,
 }

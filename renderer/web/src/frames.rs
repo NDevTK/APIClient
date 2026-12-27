@@ -590,7 +590,8 @@ fn departs(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, 
     match mem.get(frame).realm.some() {
         Some(realm) => within(interpreter, mem, realm, |interpreter, mem| {
             let depart = web(interpreter.store).depart;
-            tasks::queue(interpreter, mem, depart, [request::value(r)]);
+            let given = history::departure(mem, r, [Value::NULL; 2]);
+            tasks::queue(interpreter, mem, depart, given);
         }),
         None => navigate(interpreter, mem, frame, r),
     }

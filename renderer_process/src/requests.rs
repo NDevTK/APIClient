@@ -5,7 +5,9 @@ use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Redirect,
     Request, Str, ToHost, ToRenderer, Way,
 };
-use renderer_solver::{Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent};
+use renderer_solver::{
+    Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent, fragment_of,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,7 +19,8 @@ struct Open {
     asker: Document,
     /// Its number in the page's solver.
     number: u32,
-    is_image: bool,
+    /// The fragment of the address, of an image.
+    image: Option<String>,
     is_frames: bool,
     is_media: bool,
     /// The answer as far as it came.
@@ -93,11 +96,13 @@ impl Requests {
             return Asks::Unsaid;
         };
         self.last += 1;
+        let is_image = ask.sent.destination == For::Image;
+        let image = is_image.then(|| fragment_of(&ask.sent.address).to_owned());
         let open = Open {
             document: page,
             asker: document,
             number: ask.number,
-            is_image: ask.sent.destination == For::Image,
+            image,
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
             reply: Reply::default(),
@@ -203,9 +208,9 @@ impl Requests {
                     }
                     End::Unsent => return Some((open.document, open.number, Came::Unsent)),
                     End::Failed => Answer::Failed,
-                    End::Whole if open.is_image => {
-                        let is_svg = open.reply.is_drawing();
-                        let file = self.files.read(open.reply.body, is_svg);
+                    End::Whole if let Some(fragment) = &open.image => {
+                        let drawn = open.reply.is_drawing().then_some(&**fragment);
+                        let file = self.files.read(open.reply.body, drawn);
                         file.map_or(Answer::Failed, Answer::Image)
                     }
                     End::Whole if open.is_media => played(&open.reply),

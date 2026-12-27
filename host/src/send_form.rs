@@ -174,10 +174,23 @@ fn typed_kind(value: String) -> (LeafKind, String) {
     }
 }
 
-/// The fields of a body, each of its leaves one, a value no source chose from `fixed`; None where the bytes to send are
-/// not known.
-fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Field>> {
-    let mut fields = Vec::new();
+/// What a body holds.
+#[derive(Default)]
+struct Leaves {
+    /// Each of its leaves that a person can fill in.
+    fields: Vec<Field>,
+    /// The name of each file and each stretch of bytes in it.
+    fixed: Vec<String>,
+    /// Whether all bytes to send are known once the fields are.
+    is_whole: bool,
+}
+
+/// The leaves of a body, a value that no source chose from `fixed`.
+fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
+    let mut all = Leaves {
+        is_whole: true,
+        ..Leaves::default()
+    };
     if let Some(BodyContent::Composed(c)) = body.map(|b| &b.content) {
         // The name a leaf is shown under: its own, or that of the nearest member above it.
         let mut path: Vec<(usize, String)> = Vec::new();
@@ -187,36 +200,38 @@ fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Fie
             }
             let own = n.name.as_ref().map(|m| m.text.clone());
             let own = own.or_else(|| wire_body::label(n));
-            let leaf = match &n.value {
-                NodeValue::Leaf(leaf) => leaf,
-                NodeValue::Bytes(spans) if spans.iter().any(|s| s.bytes.is_none()) => return None,
-                NodeValue::Bytes(_) => continue,
-                _ => {
-                    path.push((n.depth, own.unwrap_or_default()));
-                    continue;
-                }
-            };
-            if leaf.kind == LeafKind::File {
-                // Only a multipart body holds a file's bytes; the others hold its name.
-                if c.encoding == Encoding::Multipart {
-                    return None;
-                }
-                continue;
-            }
             let above = path.iter().map(|(_, m)| m.as_str());
             let name: Vec<&str> = above
                 .chain(own.as_deref())
                 .filter(|m| !m.is_empty())
                 .collect();
+            let name = match name.is_empty() {
+                true => "body".to_owned(),
+                false => name.join("."),
+            };
+            let leaf = match &n.value {
+                NodeValue::Leaf(leaf) if leaf.kind == LeafKind::File => {
+                    // Only a multipart body holds a file's bytes; the others hold its name.
+                    all.is_whole &= c.encoding != Encoding::Multipart;
+                    all.fixed.push(name);
+                    continue;
+                }
+                NodeValue::Leaf(leaf) => leaf,
+                NodeValue::Bytes(spans) => {
+                    all.is_whole &= spans.iter().all(|s| s.bytes.is_some());
+                    all.fixed.push(name);
+                    continue;
+                }
+                _ => {
+                    path.push((n.depth, own.unwrap_or_default()));
+                    continue;
+                }
+            };
             let (from, attacker) = origin_of(&leaf.spans, origin, fixed);
-            fields.push(Field {
+            all.fields.push(Field {
                 place: Place::Body(k),
                 part: "body",
-                name: if name.is_empty() {
-                    "body".to_owned()
-                } else {
-                    name.join(".")
-                },
+                name,
                 value: known(&leaf.spans),
                 from,
                 attacker,
@@ -224,7 +239,79 @@ fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Fie
             });
         }
     }
-    Some(fields)
+    all
+}
+
+/// The parts of the address and of the body of a record, for a row that names them, and what else the body holds.
+pub fn parts_of(row: &ApiRow) -> (Vec<Field>, Vec<String>) {
+    let Leaves { fields, fixed, .. } = leaves(row.body.as_ref(), &row.partition, FIXED);
+    (
+        address_fields(row).into_iter().chain(fields).collect(),
+        fixed,
+    )
+}
+
+/// The same of what the page sent.
+pub fn parts_sent(o: &ObservedRequest) -> (Vec<Field>, Vec<String>) {
+    let Leaves { fields, fixed, .. } = leaves(o.body.as_ref(), "", SENT);
+    (sent_params(o).into_iter().chain(fields).collect(), fixed)
+}
+
+/// The unknowns of a record's path, and the params of its query.
+fn address_fields(row: &ApiRow) -> Vec<Field> {
+    let origin = row.partition.as_str();
+    let mut fields = Vec::new();
+    // Each unknown of the path is called as the request's text calls it.
+    let mut called = RequestText::new(row).address_values.into_iter();
+    for (k, of) in row.address.iter().enumerate() {
+        let Some(unknown) = &of.unknown else {
+            continue;
+        };
+        let (name, ..) = called.next().expect("the text names each unknown");
+        fields.push(Field {
+            place: Place::Path(k),
+            part: "path",
+            name,
+            value: of.text.clone(),
+            from: plain_words::unknown(unknown, origin),
+            attacker: unknown.is_attackers(),
+            others: Vec::new(),
+        });
+    }
+    for (k, p) in row.params.iter().enumerate() {
+        let from = p.unknown.as_ref().map(|u| plain_words::unknown(u, origin));
+        let mut examples = p.examples.iter().map(|e| e.text.clone());
+        fields.push(Field {
+            place: Place::Param(k),
+            part: "query",
+            name: p.name.clone(),
+            value: examples.next(),
+            from: from.unwrap_or_else(|| FIXED.to_owned()),
+            attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
+            others: examples.collect(),
+        });
+    }
+    fields
+}
+
+/// The params of what the page sent, by the last value of each.
+fn sent_params(o: &ObservedRequest) -> Vec<Field> {
+    let of = |(k, p): (usize, &Param)| {
+        let mut sent = p.examples.iter().map(|e| e.text.clone());
+        Field {
+            place: Place::Param(k),
+            part: match p.location {
+                Location::Path => "path",
+                Location::Query => "query",
+            },
+            name: p.name.clone(),
+            value: Some(sent.next().expect("a sent param has its value")),
+            from: SENT.to_owned(),
+            attacker: false,
+            others: sent.collect(),
+        }
+    };
+    o.params.iter().enumerate().map(of).collect()
 }
 
 impl SendForm {
@@ -245,36 +332,7 @@ impl SendForm {
                 others: Vec::new(),
             });
         }
-        // Each unknown of the path is called as the request's text calls it.
-        let mut called = RequestText::new(row).address_values.into_iter();
-        for (k, of) in row.address.iter().enumerate() {
-            let Some(unknown) = &of.unknown else {
-                continue;
-            };
-            let (name, ..) = called.next().expect("the text names each unknown");
-            fields.push(Field {
-                place: Place::Path(k),
-                part: "path",
-                name,
-                value: of.text.clone(),
-                from: plain_words::unknown(unknown, origin),
-                attacker: unknown.is_attackers(),
-                others: Vec::new(),
-            });
-        }
-        for (k, p) in row.params.iter().enumerate() {
-            let from = p.unknown.as_ref().map(|u| plain_words::unknown(u, origin));
-            let mut examples = p.examples.iter().map(|e| e.text.clone());
-            fields.push(Field {
-                place: Place::Param(k),
-                part: "query",
-                name: p.name.clone(),
-                value: examples.next(),
-                from: from.unwrap_or_else(|| FIXED.to_owned()),
-                attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
-                others: examples.collect(),
-            });
-        }
+        fields.extend(address_fields(row));
         for (k, h) in row.headers.iter().enumerate() {
             let own = |(n, _): &&(String, String)| n.eq_ignore_ascii_case(&h.name);
             let sent = row.sent_here.headers.iter().find(own).map(|(_, v)| v);
@@ -296,7 +354,8 @@ impl SendForm {
                 others: Vec::new(),
             });
         }
-        fields.extend(body_fields(row.body.as_ref(), origin, FIXED)?);
+        let body = leaves(row.body.as_ref(), origin, FIXED);
+        fields.extend(body.is_whole.then_some(body.fields)?);
         Some(SendForm {
             request: Request::Recorded(Box::new(row.clone())),
             fields,
@@ -305,32 +364,21 @@ impl SendForm {
 
     /// The form of a request the person's page sent by `method`, each field the value it last sent; None as for a record.
     pub fn sent(method: &str, o: &ObservedRequest) -> Option<SendForm> {
-        let field = |place, part, name: &str, value: &str, others| Field {
-            place,
-            part,
-            name: name.to_owned(),
-            value: Some(value.to_owned()),
-            from: SENT.to_owned(),
-            attacker: false,
-            others,
-        };
-        let mut fields = Vec::new();
-        let query = o.params.iter().enumerate();
-        for (k, p) in query.filter(|(_, p)| p.location == Location::Query) {
-            let mut sent = p.examples.iter().map(|e| e.text.clone());
-            let last = sent.next().expect("a sent param has its value");
-            fields.push(field(
-                Place::Param(k),
-                "query",
-                &p.name,
-                &last,
-                sent.collect(),
-            ));
-        }
+        let mut fields = sent_params(o);
+        fields.retain(|field| field.part == "query");
         for (k, (name, value)) in o.headers.iter().enumerate() {
-            fields.push(field(Place::Header(k), "header", name, value, Vec::new()));
+            fields.push(Field {
+                place: Place::Header(k),
+                part: "header",
+                name: name.clone(),
+                value: Some(value.clone()),
+                from: SENT.to_owned(),
+                attacker: false,
+                others: Vec::new(),
+            });
         }
-        fields.extend(body_fields(o.body.as_ref(), "", SENT)?);
+        let body = leaves(o.body.as_ref(), "", SENT);
+        fields.extend(body.is_whole.then_some(body.fields)?);
         Some(SendForm {
             request: Request::Sent {
                 method: method.to_owned(),

@@ -125,6 +125,7 @@ impl Vectors {
                             parent: group,
                             opacity: f32::from(of.alpha) / 255.0,
                             begins_below: false,
+                            is_light: false,
                             mode: item.mode,
                             clip: item.clip,
                         });
@@ -218,10 +219,10 @@ mod tests {
     #[test]
     fn a_drawing_stands_in_the_place_of_its_image() {
         let files = Arc::new(Files::new(true, Shared::default()));
-        let image = files.read(FILE.to_vec(), true).expect("an image");
+        let image = files.read(FILE.to_vec(), Some("")).expect("an image");
         assert_eq!(image.size, [300.0, 150.0]);
         assert_eq!(
-            files.read(b"<svg/>".to_vec(), true),
+            files.read(b"<svg/>".to_vec(), Some("")),
             None,
             "it is of no namespace"
         );
@@ -253,5 +254,26 @@ mod tests {
             reds(&files, &all, [[1, 1], [2, 1], [9, 13], [11, 13]]),
             [true, false, true, false]
         );
+    }
+
+    /// As sprites of icons are written.
+    #[test]
+    fn a_fragment_names_what_is_seen() {
+        const FILE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>\
+             <style>svg>[id]{display:none}svg>[id]:target{display:inline}</style>\
+             <rect id='a' width='5' height='5' fill='red'/><g id='b'><rect x='10' width='5' height='5' fill='red'/></g>\
+             <rect y='10' width='5' height='5' fill='red'/><view id='c' viewBox='5 5 20 20'/></svg>";
+        let files = Arc::new(Files::new(true, Shared::default()));
+        let whole = files.read(FILE.into(), Some("a")).expect("an image");
+        let seen = |name: u32| {
+            let list = files.draw(name, [20.0; 2]).expect("it is drawn");
+            reds(&files, &list, [[2, 2], [12, 2], [2, 12], [2, 7]])
+        };
+        assert_eq!(seen(whole.name), [true, false, true, false]);
+        let part = |fragment| files.part(whole.name, fragment).expect("an image").name;
+        assert_eq!(seen(part("b")), [false, true, true, false]);
+        assert_eq!(seen(part("")), [false, false, true, false]);
+        assert_eq!(seen(part("c")), [false; 4]);
+        assert_eq!(part("a"), whole.name);
     }
 }
