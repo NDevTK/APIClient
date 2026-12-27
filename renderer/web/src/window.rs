@@ -875,13 +875,14 @@ impl Extent {
             outer: self.outer,
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
+            is_on_dark: self.scheme & scheme::AROUND != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
-        self.scheme &= !scheme::ASKED;
-        self.scheme |= u16::from(of.prefers_dark) * scheme::ASKED;
+        self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
+        self.scheme |= u16::from(of.is_on_dark) * scheme::AROUND;
     }
 
     /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
@@ -908,6 +909,7 @@ pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
         false => Sizes {
             view: sizes.view,
             prefers_dark: sizes.prefers_dark,
+            is_on_dark: sizes.is_on_dark,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
         },
     }
@@ -930,10 +932,12 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
         view: pair(0),
         outer: pair(2),
         screen: pair(4),
-        ..was
+        prefers_dark: side(6) == Some(1.0),
+        is_on_dark: side(7) == Some(1.0),
     };
     s.mem.edit(extent).set(new);
-    if (was.view, was.screen) != (new.view, new.screen) {
+    let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.is_on_dark);
+    if look(&was) != look(&new) {
         is_resized(s.interpreter, s.mem);
     }
     Next::Return(Value::UNDEFINED)
@@ -954,7 +958,10 @@ pub fn is_resized(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the page's window take these sizes, in a task of its own.
 pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
-    let sides = [to.view, to.outer, to.screen].into_iter().flatten();
+    let schemes = [to.prefers_dark, to.is_on_dark].map(u32::from);
+    let sides = [to.view, to.outer, to.screen, schemes]
+        .into_iter()
+        .flatten();
     let sides = sides.map(|side| Value::number(side.into()));
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));

@@ -189,12 +189,10 @@ pub struct DateTimeFormat {
     pub system: String,
     pub zone: Zone,
     pub pattern: Vec<Item>,
-    /// How the numbers of a style of a date are written where that is not by the system: `d=hanidays`, or a system for all.
-    pub numbers: Option<String>,
 }
 
 /// The pattern with its hours counted so: a space comes between a day and the hour behind it, whose digits would be one number.
-pub fn hours_by(pattern: &str, cycle: HourCycle) -> String {
+fn with_cycle(pattern: &str, cycle: HourCycle) -> String {
     let mut out = String::new();
     let (mut is_quoted, mut last) = (false, '\0');
     for c in pattern.chars() {
@@ -225,20 +223,14 @@ fn skeleton_with(skeleton: &str, cycle: HourCycle) -> String {
     letters.collect()
 }
 
-/// ECMA-402 §11.5.2 DateTimeStyleFormat ( dateStyle, timeStyle, styles ) and §11.1.2's choice of a format for fields, with how the style writes
-/// its numbers.
-///
-/// Residual: not covered are the times that a few regions (es-MX, en-GB, en-ZA) have in some calendars besides the Gregorian one, and names of
-/// time zones that Chrome has newer than CLDR 48.1. The diff that has `cldr.mjs` ask Chrome for both builds them; until then such an hour
-/// has a digit more or less, and such a zone another name.
+/// ECMA-402 §11.5.2 DateTimeStyleFormat ( dateStyle, timeStyle, styles ) and §11.1.2's choice of a format for fields.
 pub fn pattern(
     locale: Locale,
     calendar: Calendar,
     system: &str,
     asked: &Asked,
     cycle: HourCycle,
-) -> (Vec<Item>, Option<&'static str>) {
-    let mut numbers = None;
+) -> Vec<Item> {
     let generator = || Generator::new(locale, calendar, system);
     let of = match asked {
         Asked::Fields(skeleton) => {
@@ -246,24 +238,13 @@ pub fn pattern(
             let skeleton: String = letters
                 .map(|c| if c == 'H' { cycle.letter() } else { c })
                 .collect();
-            hours_by(&generator().best(&skeleton), cycle)
+            with_cycle(&generator().best(&skeleton), cycle)
         }
         Asked::Styles(date, time) => {
             let say = |name: &str, width: usize| {
                 calendar_text(locale, calendar, &format!("{name}/{}", WIDTHS[width]))
             };
             let time_of = time.map(|time| say("time", time));
-            if let Some(date) = date {
-                let name = format!("numbers/{}", WIDTHS[*date]);
-                numbers = own_text(locale, calendar, &name);
-            }
-            // With this system alone ICU gives up, and has the pattern of a format without one.
-            if numbers == Some("hebr") {
-                numbers = None;
-                if time.is_none() {
-                    return (items("yyyyMMdd hh:mm a"), None);
-                }
-            }
             let pattern = match (date, time_of) {
                 (Some(date), Some(time)) => {
                     let both = say("at", *date);
@@ -274,19 +255,18 @@ pub fn pattern(
             };
             match hour_cycle(&items(&pattern)) {
                 Some(own) if own != cycle => {
-                    numbers = None;
                     let skeleton = crate::pattern::skeleton(&pattern);
-                    hours_by(&generator().best(&skeleton_with(&skeleton, cycle)), cycle)
+                    with_cycle(&generator().best(&skeleton_with(&skeleton, cycle)), cycle)
                 }
                 _ => pattern,
             }
         }
     };
-    (items(&of), numbers)
+    items(&of)
 }
 
 /// Chrome writes the narrow spaces of CLDR as wide ones: V8's `JSDateTimeFormat`, FormatDateTime.
-pub fn plain(text: &str) -> String {
+fn plain(text: &str) -> String {
     text.replace(['\u{202F}', '\u{2009}'], " ")
 }
 
@@ -298,82 +278,24 @@ pub fn hour_cycle(pattern: &[Item]) -> Option<HourCycle> {
     })
 }
 
-/// A text that a calendar has in a locale, or one that others like it have.
-pub fn own_text(locale: Locale, calendar: Calendar, name: &str) -> Option<&'static str> {
-    let mut of = calendar.texts().iter();
-    of.find_map(|own| locale.text(&format!("{own}/{name}")))
-}
-
-/// A text of a calendar in a locale: its own, or the Gregorian one's.
+/// A text of a calendar in a locale: its own, one that all calendars but the Gregorian share, or the Gregorian one's.
 pub fn calendar_text(locale: Locale, calendar: Calendar, name: &str) -> &'static str {
-    let of = own_text(locale, calendar, name).or_else(|| locale.text(name));
-    of.unwrap_or_else(|| panic!("{} has {name}", locale.tag()))
+    let own = calendar.name().and_then(|own| {
+        let own = locale.text(&format!("{own}/{name}"));
+        own.or_else(|| locale.text(&format!("generic/{name}")))
+    });
+    own.or_else(|| locale.text(name))
+        .unwrap_or_else(|| panic!("{} has {name}", locale.tag()))
 }
-
-/// The days of a month of China as ICU's rules of `hanidays` spell them.
-fn hanidays(day: u32) -> String {
-    let digit =
-        |of: u32| ["十", "一", "二", "三", "四", "五", "六", "七", "八", "九"][of as usize % 10];
-    match day {
-        20 => "二十".to_owned(),
-        30 => "三十".to_owned(),
-        _ => ["初", "十", "廿"][(day / 10 - u32::from(day == 10)) as usize].to_owned() + digit(day),
-    }
-}
-
-/// A piece of a date, and the letter of its field if it is one.
-pub type Piece = (Option<char>, Part);
 
 impl DateTimeFormat {
-    /// The second of the local time, and its days and seconds of the day.
-    fn local(&self, time: i64) -> (i64, i64) {
-        let second = time.div_euclid(1000);
-        let local = second + i64::from(self.zone.ahead(second));
-        (local.div_euclid(86_400), local.rem_euclid(86_400))
-    }
-
-    /// The era, the year, the month, the day, the half of the day, the hour of it, the minute, the second and the millisecond.
-    pub fn fields(&self, time: i64) -> [i64; 9] {
-        let (day, of_day) = self.local(time);
-        let day = self.calendar.day(day);
-        let era = match self.calendar {
-            Calendar::Chinese | Calendar::Dangi => (day.common - 4).div_euclid(60),
-            _ => day.era as i64,
-        };
-        let hour = of_day / 3600;
-        [
-            era,
-            day.year,
-            day.month.into(),
-            day.day.into(),
-            hour / 12,
-            hour % 12,
-            of_day / 60 % 60,
-            of_day % 60,
-            time.rem_euclid(1000),
-        ]
-    }
-
-    /// The parts of a time in milliseconds since 1970.
+    /// ECMA-402 §11.5.5 FormatDateTimePattern ( dateTimeFormat, format, pattern, epochNanoseconds ), of milliseconds since 1970.
     pub fn parts(&self, time: i64) -> Vec<Part> {
-        let mut out: Vec<Part> = Vec::new();
-        for (letter, piece) in self.pieces(&self.pattern, time) {
-            match out
-                .last_mut()
-                .filter(|last| letter.is_none() && last.kind == "literal")
-            {
-                Some(last) => last.text += &piece.text,
-                None => out.push(piece),
-            }
-        }
-        out
-    }
-
-    /// ECMA-402 §11.5.5 FormatDateTimePattern ( dateTimeFormat, format, pattern, epochNanoseconds ), of milliseconds since 1970: each piece of
-    /// the pattern with its letter.
-    pub fn pieces(&self, pattern: &[Item], time: i64) -> Vec<Piece> {
-        let (local_day, of_day) = self.local(time);
-        let day = self.calendar.day(local_day);
+        let second = time.div_euclid(1000);
+        let ahead = self.zone.ahead(second);
+        let local = second + i64::from(ahead);
+        let day = self.calendar.day(local.div_euclid(86_400));
+        let of_day = local.rem_euclid(86_400);
         let (hour, minute, second) = (of_day / 3600, of_day / 60 % 60, of_day % 60);
         let minus = self
             .locale
@@ -384,53 +306,31 @@ impl DateTimeFormat {
             let sign = if value < 0 { minus } else { "" };
             format!("{sign}{}", written(&self.system, &digits))
         };
-        // A style of a date may have a system of its own for its numbers.
-        let of_date = self.numbers.as_deref().filter(|all| !all.contains('='));
-        let dated = |value: i64, len: usize| match of_date {
-            Some(system) => written(system, &format!("{value:0len$}")),
-            None => number(value, len),
-        };
-        let width = |len: usize| match len {
-            0..=3 => "abbreviated",
-            4 => "wide",
-            5 => "narrow",
-            _ => "short",
-        };
         let name = |name: &str, len: usize, at: usize| {
-            let width = width(len);
+            let width = match len {
+                0..=3 => "abbreviated",
+                4 => "wide",
+                5 => "narrow",
+                _ => "short",
+            };
             let all = calendar_text(self.locale, self.calendar, &format!("{name}/{width}"));
             all.split('|').nth(at).expect("a name of each").to_owned()
         };
         let has = |letter: char| {
-            pattern
+            self.pattern
                 .iter()
                 .any(|item| matches!(item, Item::Field(c, _) if *c == letter))
         };
-        let is_moon = matches!(self.calendar, Calendar::Chinese | Calendar::Dangi);
-        // A leap month has a pattern around the name or the number of the month that it is behind.
-        let leaps = |context: &str, text: String| match is_moon && day.is_leap {
-            true => self.text(&format!("leap/{context}")).replace("{0}", &text),
-            false => text,
-        };
-        // ICU writes the years of Japan's eras without a zero, and the first one by its word, where the word for a year is behind them.
-        let is_of_japan = self.calendar == Calendar::Japanese
-            && self.locale.tag().starts_with("ja")
-            && pattern
-                .iter()
-                .any(|item| matches!(item, Item::Text(text) if text.contains('年')));
-        let mut out = Vec::new();
-        for item in pattern {
+        let mut out: Vec<Part> = Vec::new();
+        for item in &self.pattern {
             let (letter, len) = match item {
                 Item::Text(text) => {
-                    out.push((None, part("literal", plain(text))));
+                    out.push(part("literal", plain(text)));
                     continue;
                 }
                 Item::Field(letter, len) => (*letter, *len),
             };
             let (kind, text) = match letter {
-                // ICU counts the cycles of sixty years by the era, and names none of the Copts' before the first.
-                'G' if is_moon => ("era", dated((day.common + 2636).div_euclid(60) + 1, 1)),
-                'G' if self.calendar == Calendar::Coptic && day.era == 0 => continue,
                 'G' => {
                     let width = match len {
                         4 => "long",
@@ -443,44 +343,19 @@ impl DateTimeFormat {
                         calendar_text(self.locale, self.calendar, &of).to_owned(),
                     )
                 }
-                'y' if is_of_japan && day.year == 1 => ("year", "元".to_owned()),
-                'y' if is_of_japan => ("year", dated(day.year, 1)),
-                'r' => ("relatedYear", dated(day.common, len)),
-                'U' if is_moon => {
-                    let names = self.text("cycle");
-                    let name = names.split('|').nth(day.year as usize - 1);
-                    ("yearName", name.expect("a name of each").to_owned())
-                }
-                'U' => ("year", dated(day.year, len)),
-                'y' if len == 2 => ("year", dated(day.year % 100, 2)),
-                'y' => ("year", dated(day.year, len)),
-                'Y' if len == 2 => ("year", dated(self.week_year(local_day) % 100, 2)),
-                'Y' => ("year", dated(self.week_year(local_day), len)),
-                'M' | 'L' if len < 3 => {
-                    let is_adar =
-                        self.calendar == Calendar::Hebrew && !day.is_leap && day.month > 6;
-                    let month = dated(i64::from(day.month - u32::from(is_adar)), len);
-                    ("month", leaps("numeric", month))
-                }
-                'M' | 'L' => {
-                    let context = if letter == 'M' {
-                        "format"
-                    } else {
-                        "stand-alone"
-                    };
-                    // The second Adar of a leap year has its name behind those of all months.
-                    let is_second =
-                        self.calendar == Calendar::Hebrew && day.is_leap && day.month == 7;
-                    let at = if is_second {
-                        13
-                    } else {
-                        day.month as usize - 1
-                    };
-                    let month = name(&format!("months/{context}"), len, at);
-                    ("month", leaps(&format!("{context}/{}", width(len)), month))
-                }
-                'd' if self.numbers.as_deref() == Some("d=hanidays") => ("day", hanidays(day.day)),
-                'd' => ("day", dated(i64::from(day.day), len)),
+                'y' if len == 2 => ("year", number(day.year % 100, 2)),
+                'y' => ("year", number(day.year, len)),
+                'Y' => (
+                    "year",
+                    number(self.week_year(local.div_euclid(86_400)), len),
+                ),
+                'M' | 'L' if len < 3 => ("month", number(i64::from(day.month), len)),
+                'M' => ("month", name("months/format", len, day.month as usize - 1)),
+                'L' => (
+                    "month",
+                    name("months/stand-alone", len, day.month as usize - 1),
+                ),
+                'd' => ("day", number(i64::from(day.day), len)),
                 'E' => ("weekday", name("days/format", len, day.weekday)),
                 'c' if len >= 3 => ("weekday", name("days/stand-alone", len, day.weekday)),
                 'a' | 'b' | 'B' => {
@@ -510,13 +385,9 @@ impl DateTimeFormat {
                 }
                 _ => unreachable!("no pattern for the fields of a DateTimeFormat has {letter}"),
             };
-            out.push((Some(letter), part(kind, plain(&text))));
+            out.push(part(kind, plain(&text)));
         }
         out
-    }
-
-    fn text(&self, name: &str) -> &'static str {
-        calendar_text(self.locale, self.calendar, name)
     }
 
     pub fn format(&self, time: i64) -> String {

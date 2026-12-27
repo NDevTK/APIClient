@@ -53,8 +53,8 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Linux man-pages, resolv.conf(5) | man-pages-6.20 | `host/net_stack/src/dns/public/res_state.rs`, written from its description of the format | BSD-4-Clause-UC-style (the man page's PERMISSIVE_MISC notice, below) |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
 | The Unicode CLDR | 48.1 | `renderer/locale/src/collation.bin`, from `common/uca` and `common/collation` of core.zip | Unicode-3.0 |
-| The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,chinese,coptic,dangi,ethiopic,hebrew,indian,islamic,japanese,persian,roc}-full, and `common/main/root.xml` of its repository | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
-| ICU | as Chromium 159.0.8154.112 carries it | `renderer/locale/src`: `pattern.rs`'s distances and order of patterns, after `i18n/dtptngen.cpp`, the order of `date.rs`'s and `number.rs`'s choices, after `i18n/smpdtfmt.cpp` and `i18n/number_*.cpp`, `range.rs`, after `i18n/dtitvfmt.cpp` and `i18n/dtitvinf.cpp`, and `calendar/moon.rs`, after `i18n/astro.cpp`, `i18n/chnsecal.cpp`, `i18n/dangical.cpp` and `i18n/islamcal.cpp` | Unicode-3.0 |
+| The Unicode CLDR, in the npm packages cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and cldr-cal-{buddhist,japanese,persian,roc}-full | 48.1.0 | `renderer/locale/src/data.bin` | Unicode-3.0 |
+| ICU | as Chromium 159.0.8154.112 carries it | `renderer/locale/src`: `pattern.rs`'s distances and order of patterns, after `i18n/dtptngen.cpp`, and the order of `date.rs`'s and `number.rs`'s choices, after `i18n/smpdtfmt.cpp` and `i18n/number_*.cpp` | Unicode-3.0 |
 | The Unicode Character Database, with its emoji sequences and its IDNA mapping table | 17.0.0 | `unicode/src`: `tables.bin` and `names.rs` | Unicode-3.0 |
 
 ## Specification text
@@ -262,9 +262,7 @@ The name and trademarks of copyright holders may NOT be used in advertising or p
 ### Ecma International
 
 This document includes material copied from or derived from ECMAScript® 2027 Language Specification
-<https://tc39.es/ecma262/>, from the ECMAScript® 2027 Internationalization API Specification
-<https://tc39.es/ecma402/>, and from the proposals Temporal <https://tc39.es/proposal-temporal/> and Intl era and
-monthCode <https://tc39.es/proposal-intl-era-monthcode/>. Copyright © Ecma International.
+<https://tc39.es/ecma262/>. Copyright © Ecma International.
 
 ```text
 Copyright Notice

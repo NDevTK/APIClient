@@ -1,7 +1,7 @@
 // Asks the Intl object of real Chrome for numbers or dates in formats at random and writes a line of each to a file: the format, the
 // value and the parts.
 //
-//   node renderer/locale/tests/chrome.mjs <chrome> <numbers|dates|ranges> <file> [<count> <seed>]
+//   node renderer/locale/tests/chrome.mjs <chrome> <numbers|dates> <file> [<count> <seed>]
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,22 +81,11 @@ const ask = (kind, count, seed) => {
     }
     if (upto(6) === 0) of.hour12 = !!upto(2);
     else if (upto(6) === 0) of.hourCycle = one(["h11", "h12", "h23", "h24"]);
-    if (upto(2) === 0) of.calendar = one(Intl.supportedValuesOf("calendar"));
+    if (upto(6) === 0) of.calendar = one(["gregory", "buddhist", "roc", "japanese", "persian"]);
     of.timeZone = one(upto(2) ? usual : zones);
     if (upto(20) === 0) of.numberingSystem = one(["arab", "deva", "latn"]);
     return of;
   };
-  if (kind === "ranges") {
-    for (let i = 0; i < count; i++) {
-      const tag = one(upto(2) ? often : languages), given = date();
-      const format = new Intl.DateTimeFormat(tag, given), of = format.resolvedOptions();
-      const from = upto(4) ? word() * 512 : 864e5 * upto(20000) + 36e5 * upto(24);
-      const to = from + (upto(8) ? 1 : -1) * one([1, 7e3, 13e4, 5e6, 5e7, 2e8, 3e9, 4e10, 9e11]) * (1 + upto(5));
-      const parts = format.formatRangeToParts(from, to).map(part => `${part.type} ${part.value} ${part.source}`).join("|");
-      lines.push([JSON.stringify([tag, given]), Object.entries(given).flat().join(" "), Object.entries(of).flat().join(" "), `${from} ${to}`, parts].join("\t"));
-    }
-    return lines.join("\n");
-  }
   if (kind === "dates") {
     for (let i = 0; i < count; i++) {
       const tag = one(upto(2) ? often : languages), given = date();

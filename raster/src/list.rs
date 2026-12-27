@@ -192,7 +192,7 @@ impl Shape {
     }
 
     /// A rectangle around it.
-    pub fn bounds(&self) -> Option<Rect> {
+    fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
             Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
             Shape::Path(path, _) | Shape::Sharp(path, _) => return path.bounds(),
@@ -247,6 +247,8 @@ pub enum Paint {
     Pattern(Box<Pattern>),
     /// So much of it as the item's shape leaves.
     Shadow(Box<Shadow>),
+    /// White, where another picture is to be seen that this number names: by the alpha that comes of it.
+    Place(u32),
 }
 
 /// A paint that needs no picture made ahead.
@@ -551,6 +553,9 @@ impl<L: Deref<Target = List>> Picture<L> {
                 Paint::Color(color) => {
                     held.ink((&item.shape, Plain::Color(*color)), &matrix, &self.album)
                 }
+                Paint::Place(_) => {
+                    held.ink((&item.shape, Plain::Color([255; 4])), &matrix, &self.album)
+                }
                 Paint::Text(color) => {
                     held.ink((&item.shape, Plain::Text(*color)), &matrix, &self.album)
                 }
@@ -581,6 +586,7 @@ impl<L: Deref<Target = List>> Picture<L> {
                         [r, g, b, faint(&item.shape, &matrix, a)].map(|v| f32::from(v) / 255.0);
                     [r * a, g * a, b * a, a]
                 }
+                Paint::Place(_) => [1.0; 4],
                 _ => [0.0; 4],
             };
             let mut painter = Painter {

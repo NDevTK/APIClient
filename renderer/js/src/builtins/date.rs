@@ -144,17 +144,6 @@ pub const NATIVES: &[Native] = &[
             text::of_str(mem, &in_iso(t[0]))
         }))
     }),
-    // tc39.es/proposal-temporal §14.9.1 Date.prototype.toTemporalInstant ( ).
-    steps(HERE, "toTemporalInstant", 0, 0, |s| {
-        let Some(r) = date_of(s.mem, s.at(THIS)) else {
-            return s.type_error(NO_DATE);
-        };
-        let of = need!(s.assume(s.mem.get(r).own_cell(0), Assumed::Looked));
-        match of.as_number().filter(|t| !t.is_nan()) {
-            Some(t) => Next::Return(crate::builtins::temporal::of_date(s, t)),
-            None => s.range_error("Invalid time value"),
-        }
-    }),
     steps(HERE, "toLocaleString", 0, 1, |s| {
         in_locale(s, Service::Date)
     }),

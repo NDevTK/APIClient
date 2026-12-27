@@ -3,8 +3,8 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Size, Target,
-    Window as Sizes,
+    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Place, Scheme, Size,
+    Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
@@ -140,8 +140,8 @@ fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         outer: size(&of.whole),
         screen: size(&of.screen),
-        // The window is light until there is a setting.
-        prefers_dark: false,
+        prefers_dark: of.scheme.asks_dark,
+        is_on_dark: of.scheme.is_dark,
     }
 }
 
@@ -150,7 +150,7 @@ pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
         Given::Retires => Input::Retires(own),
-        Given::Pointer { pointer } => Input::Pointer(points(pointer)),
+        Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
         Given::FrameGoes { window, number } => Input::FrameGoes {
@@ -171,6 +171,10 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::Tabs { window, is_on } => Input::Tabs {
             window: window.0,
             is_on: *is_on,
+        },
+        Given::Holds { window, is_held } => Input::Holds {
+            window: window.0,
+            is_held: *is_held,
         },
         Given::Turns { window, by } => Input::Turns {
             window: window.0,
@@ -286,6 +290,7 @@ fn held(of: &told::Keys) -> Keys {
 fn points(of: &told::Pointer) -> Pointer {
     let pair = |of: Place| [of.0, of.1];
     Pointer {
+        number: of.number,
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
@@ -307,8 +312,8 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
-    /// The content box of that frame is so large.
-    Sized(u32, Size),
+    /// The content box of that frame is so large and of this scheme.
+    Sized(u32, (Size, Scheme)),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -328,9 +333,12 @@ pub fn did((at, did): (f64, Done)) -> Told {
             ..
         }) => return Told::Gone(number),
         Done::Here(Noted {
-            what: Happened::FrameSized(number, [width, height]),
+            what: Happened::FrameSized(number, [width, height], [is_dark, asks_dark]),
             ..
-        }) => return Told::Sized(number, Size { width, height }),
+        }) => {
+            let scheme = Scheme { is_dark, asks_dark };
+            return Told::Sized(number, (Size { width, height }, scheme));
+        }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
             let document = match &of {
@@ -408,6 +416,19 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::Turns([across, down]) => Did::Turns {
             by: Place(across, down),
+        },
+        Happened::Passes {
+            act,
+            window,
+            at: [across, down],
+            enters,
+            leaves,
+        } => Did::Passes {
+            act,
+            window: Navigable(window),
+            at: Place(across, down),
+            enters,
+            leaves,
         },
         Happened::Port(does) => Did::Ports {
             does: match does {

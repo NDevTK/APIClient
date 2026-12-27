@@ -40,7 +40,6 @@ pub mod regexp;
 pub mod sets;
 pub mod sum;
 pub mod symbol;
-pub mod temporal;
 pub mod text;
 pub mod typed_array;
 pub mod wasm;
@@ -355,7 +354,6 @@ impl Tables {
             typed_array::CONSTANTS,
             intl::CONSTANTS,
             wasm::CONSTANTS,
-            temporal::CONSTANTS,
         ];
         let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
             class,
@@ -365,7 +363,7 @@ impl Tables {
             |&(home, name, value, attributes): &ConstantOf| (home as Home, name, value, attributes);
         Tables {
             homes: INTRINSICS.iter().map(made).collect(),
-            natives: [natives.concat(), temporal::natives()].concat(),
+            natives: natives.concat(),
             constants: constants.concat().iter().map(constant).collect(),
             global: (
                 Class::Ordinary,

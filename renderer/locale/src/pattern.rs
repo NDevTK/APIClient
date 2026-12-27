@@ -2,8 +2,8 @@
 //! `DateTimePatternGenerator` does it, whose distances and whose order decide between patterns that fit as well.
 
 use crate::calendar::Calendar;
-use crate::data::{Locale, Named};
-use crate::date::{calendar_text, own_text};
+use crate::data::Locale;
+use crate::date::calendar_text;
 
 /// The fields of a skeleton in ICU's order.
 const FIELDS: usize = 16;
@@ -258,8 +258,6 @@ pub struct Generator {
     calendar: Calendar,
     system: String,
     known: Vec<Known>,
-    /// Whether an hour is as long as it is asked for, and not as the pattern has it.
-    is_hour_asked: bool,
 }
 
 /// The names of the widths of a date or a time.
@@ -272,7 +270,6 @@ impl Generator {
             calendar,
             system: system.to_owned(),
             known: Vec::new(),
-            is_hour_asked: true,
         };
         let single = [
             "G", "y", "Q", "M", "w", "W", "E", "d", "D", "F", "a", "H", "m", "s", "S", "v",
@@ -288,20 +285,19 @@ impl Generator {
             let time = calendar_text(locale, calendar, &format!("time/{width}"));
             this.add(time, None);
         }
-        let mut named = Vec::new();
-        for own in calendar.texts().iter().copied().chain([""]) {
-            // The patterns of the Gregorian calendar are those of no other.
-            let name = match own {
-                "" if !named.is_empty() => break,
-                "" => "skeleton/".to_owned(),
-                own => format!("{own}/skeleton/"),
-            };
-            for other in locale.all(&name) {
-                if !named.iter().any(|named: &Named| named.name == other.name) {
-                    named.push(other);
-                }
+        let mut named = match calendar.name() {
+            None => locale.all("skeleton/"),
+            Some(name) => {
+                let mut own = locale.all(&format!("{name}/skeleton/"));
+                let shared = locale.all("generic/skeleton/");
+                let others = shared
+                    .into_iter()
+                    .filter(|shared| !own.iter().any(|own| own.name == shared.name));
+                let others = others.collect::<Vec<_>>();
+                own.extend(others);
+                own
             }
-        }
+        };
         // Those of the locale itself come first.
         named.sort_unstable_by_key(|named| (named.above, named.name));
         for named in named {
@@ -353,13 +349,7 @@ impl Generator {
         (known, missing)
     }
 
-    /// The same with hours as long as the locale has them.
-    pub fn with_own_hours(mut self) -> Generator {
-        self.is_hour_asked = false;
-        self
-    }
-
-    /// `getBestPattern`, with the hour as long as it is asked for.
+    /// `getBestPattern` with the hour as long as it is asked for.
     pub fn best(&self, skeleton: &str) -> String {
         let wanted = Skeleton::of(skeleton);
         let mask = wanted.mask();
@@ -426,8 +416,7 @@ impl Generator {
             ("Timezone", "zone"),
         ];
         let (key, name) = names[field];
-        let of = format!("append/{key}");
-        let of = own_text(self.locale, self.calendar, &of).or_else(|| self.locale.text(&of));
+        let of = self.locale.text(&format!("append/{key}"));
         let name = self.locale.text(&format!("field/{name}")).unwrap_or(name);
         let of = of.unwrap_or("{0} \u{251C}{2}: {1}\u{2524}");
         let name = written(&[Item::Text(name.to_owned())]);
@@ -472,12 +461,12 @@ impl Generator {
                 asked_len
             };
             let mut new = asked_len;
-            if field == MINUTE || field == SECOND || field == HOUR && !self.is_hour_asked {
+            if field == MINUTE || field == SECOND {
                 new = len;
             } else if of.is_named && !matches!(asked, 'c' | 'e') {
                 let named = of.skeleton.given[field].map_or(0, |(_, len)| len);
-                let is_asked_number = wanted.kinds[field] > 0;
-                if named == asked_len || (own > 0) != is_asked_number {
+                let is_named_number = of.skeleton.kinds[field] > 0;
+                if named == asked_len || (own > 0) != is_named_number {
                     new = len;
                 }
             }

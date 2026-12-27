@@ -1,8 +1,5 @@
 //! css-color-adjust-1 §2 Preferred Color Schemes: which of them a document says that it goes with, by its first meta element of that name,
 //! and what a document in a frame has from the element that shows it.
-//!
-//! Residual. Not covered: a frame whose document another renderer has. The next diff builds: the same two answers in the message with the
-//! size of such a frame. Absence shows as: an advertisement on a light ground in a page that is dark.
 
 use crate::style::tokenized;
 use crate::window;

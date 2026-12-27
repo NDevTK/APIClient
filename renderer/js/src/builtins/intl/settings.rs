@@ -4,7 +4,7 @@
 use crate::assumed::Assumed;
 use crate::convert::Unary;
 use crate::date::Person;
-use crate::machine::native::{A, B, C, D, OWN};
+use crate::machine::native::{A, B, C, OWN};
 use crate::machine::{Next, Step};
 use crate::need;
 use crate::object::{Class, ObjectValue};
@@ -32,17 +32,14 @@ pub enum Service {
     Locale,
     Segmenter,
     DisplayNames,
-    DurationFormat,
     /// ECMA-402 §20.4 Properties of the Date Prototype Object: toLocaleString, toLocaleDateString and toLocaleTimeString.
     Date,
     Day,
     Time,
-    /// The same of a Temporal.ZonedDateTime, which has a time zone.
-    Zoned,
 }
 
 impl Service {
-    const ALL: [Service; 14] = [
+    const ALL: [Service; 12] = [
         Service::NumberFormat,
         Service::PluralRules,
         Service::DateTimeFormat,
@@ -52,11 +49,9 @@ impl Service {
         Service::Locale,
         Service::Segmenter,
         Service::DisplayNames,
-        Service::DurationFormat,
         Service::Date,
         Service::Day,
         Service::Time,
-        Service::Zoned,
     ];
 
     pub fn of(v: Value) -> Service {
@@ -77,7 +72,6 @@ impl Service {
             Service::Locale => "Intl.Locale",
             Service::Segmenter => "Intl.Segmenter",
             Service::DisplayNames => "Intl.DisplayNames",
-            Service::DurationFormat => "Intl.DurationFormat",
             _ => "Intl.DateTimeFormat",
         }
     }
@@ -86,10 +80,7 @@ impl Service {
     fn wants_object(self) -> bool {
         matches!(
             self,
-            Service::ListFormat
-                | Service::Segmenter
-                | Service::DisplayNames
-                | Service::DurationFormat
+            Service::ListFormat | Service::Segmenter | Service::DisplayNames
         )
     }
 
@@ -103,7 +94,6 @@ impl Service {
             Service::Locale => LOCALE,
             Service::Segmenter => SEGMENTER,
             Service::DisplayNames => NAMES,
-            Service::DurationFormat => DURATION,
             _ => DATE,
         }
     }
@@ -323,38 +313,6 @@ const NAMES: &[Read] = &[
     read("languageDisplay", Want::Word(&["dialect", "standard"])),
 ];
 
-const NAMED: Want = STYLE;
-const FRACTIONS: Want = Want::Word(&["long", "short", "narrow", "numeric"]);
-const CLOCK: Want = Want::Word(&["long", "short", "narrow", "numeric", "2-digit"]);
-const DISPLAY: Want = Want::Word(&["auto", "always"]);
-
-const DURATION: &[Read] = &[
-    MATCHER,
-    read("numberingSystem", Want::Type),
-    read("style", Want::Word(&["long", "short", "narrow", "digital"])),
-    read("years", NAMED),
-    read("yearsDisplay", DISPLAY),
-    read("months", NAMED),
-    read("monthsDisplay", DISPLAY),
-    read("weeks", NAMED),
-    read("weeksDisplay", DISPLAY),
-    read("days", NAMED),
-    read("daysDisplay", DISPLAY),
-    read("hours", CLOCK),
-    read("hoursDisplay", DISPLAY),
-    read("minutes", CLOCK),
-    read("minutesDisplay", DISPLAY),
-    read("seconds", CLOCK),
-    read("secondsDisplay", DISPLAY),
-    read("milliseconds", FRACTIONS),
-    read("millisecondsDisplay", DISPLAY),
-    read("microseconds", FRACTIONS),
-    read("microsecondsDisplay", DISPLAY),
-    read("nanoseconds", FRACTIONS),
-    read("nanosecondsDisplay", DISPLAY),
-    read("fractionalDigits", Want::Count(0.0, 9.0)),
-];
-
 const RELATIVE: &[Read] = &[
     MATCHER,
     read("numberingSystem", Want::Type),
@@ -421,13 +379,6 @@ impl Settings {
 
     pub fn set(&mut self, name: &str, value: Setting) {
         self.0.push((name.to_owned(), value));
-    }
-
-    /// The same with another value.
-    pub fn with(mut self, name: &str, value: Setting) -> Settings {
-        let own = self.0.iter_mut().find(|(own, _)| own == name);
-        own.expect("a setting that there is").1 = value;
-        self
     }
 
     pub fn say(&mut self, name: &str, word: &str) {
@@ -612,7 +563,7 @@ pub fn locales(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Reads the options of a service, the third argument, and gives the text of the `Settings` that hold for the locales and the options
-/// before it. The fourth one is the time zone of a `Service::Zoned`.
+/// before it.
 pub fn settings(s: &mut Step<'_, '_>) -> Next {
     const TAGS: usize = OWN;
     const OF: usize = OWN + 1;
@@ -665,11 +616,6 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
                 return missing(s, READ, read, service);
             }
             match read.want {
-                // ECMA-402 §15.4.1 CreateDateTimeFormat of proposal-temporal, step 29.
-                Want::Zone if service == Service::Zoned => {
-                    let own = s.string(D);
-                    s.type_error(&format!("Invalid time zone specified: {own}"))
-                }
                 Want::Raw(i) => {
                     s.set(RAW + i, v);
                     s.to(5)
@@ -704,15 +650,8 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
             }
         }
         5 => {
-            let at = s.number(AT);
-            if service == Service::DurationFormat {
-                let read = Settings::of(&s.string(READ));
-                if !super::duration::is_valid(&read, service.reads()[at as usize].name) {
-                    let shown = s.show(s.at(OF));
-                    return s.range_error(&format!("Invalid object : {shown}"));
-                }
-            }
-            s.set_number(AT, at + 1.0);
+            let next = s.number(AT) + 1.0;
+            s.set_number(AT, next);
             s.to(2)
         }
         _ => {
@@ -751,7 +690,6 @@ pub fn settled(
         Service::RelativeTimeFormat => super::relative::settled(tags, person, read),
         Service::Segmenter => super::segmenter::settled(tags, person, read),
         Service::DisplayNames => super::names::settled(tags, person, read),
-        Service::DurationFormat => super::duration::settled(tags, person, read),
         Service::Locale => super::locale::settled(tags[0], read),
         _ => super::date::settled(tags, person, read, service),
     }

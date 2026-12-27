@@ -252,41 +252,6 @@ impl Zone {
         now
     }
 
-    /// The next change of how far the zone is ahead of UTC behind a second since 1970, or the last one before it.
-    pub fn change(&self, second: i64, is_next: bool) -> Option<i64> {
-        let mut before = self.first;
-        let own = self.changes.iter().filter(|change| {
-            let is_other = change.ahead != before;
-            before = change.ahead;
-            is_other
-        });
-        let own: Vec<i64> = own.map(|change| change.at).collect();
-        let last = self.changes.last().map(|change| change.at);
-        // A rule's change is by the clock of the other one.
-        let yearly = |year: i64| {
-            let of = |i: usize| self.rules[i].local(year) - i64::from(self.rules[1 - i].ahead);
-            let mut both = if self.rules.is_empty() {
-                Vec::new()
-            } else {
-                vec![of(0), of(1)]
-            };
-            both.retain(|at| last.is_none_or(|last| *at > last));
-            both.sort_unstable();
-            both
-        };
-        let year = |second: i64| date(second.div_euclid(86_400)).0;
-        if is_next {
-            let own = own.into_iter().find(|at| *at > second);
-            let from = year(last.map_or(second, |last| last.max(second)));
-            let mut others = (from - 1..=from + 2).flat_map(yearly);
-            return own.or_else(|| others.find(|at| *at > second));
-        }
-        let from = year(second);
-        let mut others = (from - 2..=from + 1).rev();
-        let others = others.find_map(|year| yearly(year).into_iter().rfind(|at| *at < second));
-        others.or_else(|| own.into_iter().rfind(|at| *at < second))
-    }
-
     /// The seconds ahead of UTC that a local second has: ECMAScript §21.4.1.26 UTC ( t ), where the time before a change is taken for
     /// one that the change skips or repeats.
     pub fn ahead_of_local(&self, local: i64) -> i32 {
@@ -302,13 +267,6 @@ impl Zone {
 /// The name of the table for one in whatever letters.
 pub fn canonical(name: &str) -> Option<&'static str> {
     ALL.text(&format!("zone/{}", name.to_ascii_lowercase()))
-}
-
-/// The name that a text in whatever letters is, which is a zone's own or another that the zone goes by: ECMA-402 §6.5.1 AvailableNamedTimeZoneIdentifiers, \[\[Identifier]].
-pub fn identifier(name: &str) -> Option<&'static str> {
-    let name = name.to_ascii_lowercase();
-    ALL.text(&format!("zone/as/{name}"))
-        .or_else(|| canonical(&name))
 }
 
 /// UTS #35 Part 4 §7.1 "Time Zone Format Terminology", the localized GMT format.

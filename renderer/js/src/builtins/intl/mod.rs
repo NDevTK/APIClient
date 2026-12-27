@@ -2,7 +2,6 @@
 
 pub mod collator;
 pub mod date;
-pub mod duration;
 pub mod list;
 pub mod locale;
 pub mod names;
@@ -11,7 +10,6 @@ pub mod plural;
 pub mod relative;
 pub mod segmenter;
 pub mod settings;
-pub mod temporal;
 
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag};
 use crate::convert::Hint;
@@ -28,9 +26,7 @@ use crate::unknown::known;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_locale::info;
 use renderer_locale::number::Part;
-use renderer_locale::range::Source;
 use renderer_locale::resolve;
-use renderer_temporal::zone::TimeZone;
 use settings::{Service, Setting, Settings};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -230,29 +226,9 @@ pub const NATIVES: &[Native] = &[
     .getter(),
     steps(Global, "intl date", 1, 1, date::format).role(Role::Loose),
     steps(Global, "intl number", 1, 1, number::format).role(Role::Loose),
-    constructor("DurationFormat", Service::DurationFormat)
-        .constructor(DurationFormatConstructor, DurationFormatPrototype),
-    supported(DurationFormatConstructor, Service::DurationFormat),
-    now(DurationFormatPrototype, "resolvedOptions", 0, resolved)
-        .data(Service::DurationFormat as u16),
-    steps(DurationFormatPrototype, "format", 1, 1, duration::format),
-    steps(
-        DurationFormatPrototype,
-        "formatToParts",
-        1,
-        1,
-        duration::format,
-    )
-    .data(1),
-    steps(DateTimeFormatPrototype, "formatRange", 2, 0, date::range),
-    steps(
-        DateTimeFormatPrototype,
-        "formatRangeToParts",
-        2,
-        0,
-        date::range,
-    )
-    .data(1),
+    absent("DurationFormat"),
+    range(DateTimeFormatPrototype, "formatRange"),
+    range(DateTimeFormatPrototype, "formatRangeToParts"),
     range(NumberFormatPrototype, "formatRange"),
     range(NumberFormatPrototype, "formatRangeToParts"),
     steps(PluralRulesPrototype, "select", 1, 1, plural::select),
@@ -271,7 +247,6 @@ pub const CONSTANTS: &[ConstantOf] = &[
     tag(LocalePrototype, "Intl.Locale"),
     tag(SegmenterPrototype, "Intl.Segmenter"),
     tag(DisplayNamesPrototype, "Intl.DisplayNames"),
-    tag(DurationFormatPrototype, "Intl.DurationFormat"),
     tag(SegmentIteratorPrototype, "Segmenter String Iterator"),
 ];
 
@@ -283,10 +258,20 @@ const fn supported(home: Intrinsic, service: Service) -> Native {
     steps(home, "supportedLocalesOf", 1, 2, supported_locales).data(service as u16)
 }
 
-/// Residual: no range of numbers is formatted. The diff that has the ranges of UTS #35 Part 3 §3.7 builds these; until then a path that asks for a range goes on no further, for this reason.
+/// Residual: a constructor that every browser has and that is not built here. The diffs that build them, each with its `prototype`, take
+/// them out of the table one by one; until then a path that makes such an object goes on no further, for this reason.
+const fn absent(name: &'static str) -> Native {
+    now(Intl, name, 0, |_| {
+        Err(Stop::Gap("a constructor of Intl that is not built"))
+    })
+    .role(Role::Constructor(None))
+}
+
+/// Residual: no range is formatted. The diff that has the interval formats of UTS #35 Part 4 §2.6.3 and the ranges of Part 3 §3.7
+/// builds these; until then a path that asks for a range goes on no further, for this reason.
 const fn range(home: Intrinsic, name: &'static str) -> Native {
     now(home, name, 2, |_| {
-        Err(Stop::Gap("a range of numbers in a format of Intl"))
+        Err(Stop::Gap("a range of dates or numbers in a format of Intl"))
     })
 }
 
@@ -297,7 +282,6 @@ pub struct Formats {
     dates: HashMap<String, Arc<renderer_locale::date::DateTimeFormat>>,
     collators: HashMap<String, Arc<renderer_locale::collate::Collator>>,
     settled: HashMap<String, String>,
-    zones: HashMap<String, Arc<TimeZone>>,
 }
 
 /// How many of a kind are kept.
@@ -352,26 +336,6 @@ fn joined(s: &mut Step<'_, '_>, parts: &[Part]) -> Next {
     let text: String = parts.iter().map(|part| &part.text[..]).collect();
     s.work.charge(text.len() as u64);
     Next::Return(text::of_str(s.mem, &text))
-}
-
-/// What formatRange gives, or formatRangeToParts.
-fn ranged(s: &mut Step<'_, '_>, parts: Vec<(Part, Source)>, has_parts: bool) -> Next {
-    if !has_parts {
-        let parts: Vec<Part> = parts.into_iter().map(|(part, _)| part).collect();
-        return joined(s, &parts);
-    }
-    let mut all = List::default();
-    for (part, source) in parts {
-        let mut text = |of: &str| text::of_str(s.mem, of);
-        let of = [
-            ("type", text(part.kind)),
-            ("value", text(&part.text)),
-            ("source", text(source.name())),
-        ];
-        let part = s.interpreter.record(s.mem, &of);
-        all = all.push(s.mem, part);
-    }
-    Next::Return(s.array(all))
 }
 
 fn listed(s: &mut Step<'_, '_>, texts: impl Iterator<Item = impl AsRef<str>>) -> Next {
@@ -429,7 +393,6 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         Service::Segmenter => SegmenterPrototype,
         Service::DisplayNames => DisplayNamesPrototype,
         Service::RelativeTimeFormat => RelativeTimeFormatPrototype,
-        Service::DurationFormat => DurationFormatPrototype,
         _ => DateTimeFormatPrototype,
     };
     match s.stage() {
@@ -443,7 +406,6 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
                 | Service::RelativeTimeFormat
                 | Service::Segmenter
                 | Service::DisplayNames
-                | Service::DurationFormat
         ) =>
         {
             s.type_error(&format!("Constructor {} requires 'new'", service.name()))
@@ -614,14 +576,4 @@ fn resolved(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 fn to_primitive(s: &mut Step<'_, '_>, from: usize, then: i32) -> Next {
     let given = [s.at(from), Value::int(Hint::Number as i32)];
     s.run(Machine::ToPrimitive, given, from, then)
-}
-
-impl Formats {
-    /// The time zone of an identifier that there is.
-    pub fn zone(&mut self, id: &str) -> Arc<TimeZone> {
-        remember(&mut self.zones, id, || {
-            let of = renderer_temporal::parse::identifier(id).and_then(Result::ok);
-            Arc::new(of.expect("an identifier of a time zone"))
-        })
-    }
 }

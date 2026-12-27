@@ -11,14 +11,33 @@ record! {
     pub struct Pointed = 97 {
         /// Whether the page canceled the `pointerdown` of the press that is on, which then has no events of a mouse.
         pub is_quiet: u16,
-        gap: u32,
+        /// 1 once `was` is somewhere.
+        has_moved: u32,
         /// What is under the pointer, or none.
         over: Ref<Node>,
         /// What the button went down on that is down: what is `:active`.
         active: Ref<Node>,
         /// The target of the last `mousedown`, which a click needs as well.
         pub pressed: Ref<Node>,
+        /// Where the pointer was on the screen as the document heard of it last, of one whose container is none of this renderer.
+        was: [f64; 2],
     }
+}
+
+/// The pointer is over the document no more: see `moved`.
+pub fn is_left(mem: &mut Mem, document: Ref<Node>) {
+    if of(mem, document).is_some() {
+        edit(mem, document).has_moved = 0;
+    }
+}
+
+/// How far the pointer came since the document heard of it last, which hears now that it is there on the screen: nothing as it
+/// comes.
+pub fn moved(mem: &mut Mem, document: Ref<Node>, to: [f64; 2]) -> [f64; 2] {
+    let of = edit(mem, document);
+    let was = if of.has_moved == 0 { to } else { of.was };
+    (of.has_moved, of.was) = (1, to);
+    [0, 1].map(|axis: usize| to[axis] - was[axis])
 }
 
 pub fn of(mem: &Mem, document: Ref<Node>) -> Option<&Pointed> {

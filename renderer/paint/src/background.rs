@@ -1,8 +1,8 @@
 //! css-backgrounds-3 §2 Backgrounds: the layers of a box, each with its place, its size and its repetition, as BackgroundImageGeometry has
 //! them; and the layers of its mask, which css-masking-1 §3.1 has in the same way.
 //!
-//! Residual. Not covered: `mask-clip: text`, and in a mask an element of another file or below another layer. The next diffs build: the
-//! texts of a box as a clip of its mask; and a drawing of the file that is asked for the element. Absence shows as: a name among the gaps.
+//! Residual. Not covered: `background-clip: text`, and in a mask an element of another file or below another layer. The next diffs build: the
+//! texts of a box as a clip; and a drawing of the file that is asked for the element. Absence shows as: a name among the gaps.
 //!
 //! Residual. Not covered: a layer that stands still in the window below a box that goes by, for all but the page's own background. The next
 //! diff builds: a clip that goes by for a layer of the window's picture that stands. Absence shows as: a pattern in a box that goes with the
@@ -24,7 +24,7 @@ use renderer_css::keywords::kw;
 use renderer_css::style::{Computed, Style};
 use renderer_css::value::Item;
 use renderer_layout::stacking::is;
-use renderer_layout::tree::{Pictured, ShownId};
+use renderer_layout::tree::Pictured;
 use std::collections::BTreeSet;
 
 /// A box whose background is drawn: its border box, and how wide its borders and its paddings are.
@@ -58,8 +58,6 @@ pub struct Attached {
     pub window: Option<Rect>,
     /// All that the box scrolls, as far as it is scrolled, with its borders around, for `local`.
     pub scrolled: Option<Ground>,
-    /// Whose texts those are that a layer is seen through.
-    pub texts: Option<ShownId>,
 }
 
 /// What a longhand has for a layer: its list goes around.
@@ -147,20 +145,6 @@ pub fn of_color(style: &Style, ground: Ground) -> Option<Rounded> {
         "border-box" => None,
         clip => Some(ground.inside(clip)),
     }
-}
-
-/// The colour as a layer, where the last one is seen through the texts of the box.
-pub fn color_on_text(style: &Style, ground: Ground, color: Color) -> Option<Layer> {
-    let layers = between_commas(style.named("background-image").items()).len();
-    let clip = of_layer(style.named("background-clip"), layers - 1);
-    (word(clip) == "text").then(|| Layer {
-        shape: ground.area.shape(),
-        paint: Paint::Color(color),
-        mode: Mode::SrcOver,
-        is_light: false,
-        is_fixed: false,
-        on_text: Some(layers - 1),
-    })
 }
 
 /// Whose layers.
@@ -276,8 +260,6 @@ pub struct Layer {
     pub is_light: bool,
     /// Whether it stands still in the window.
     pub is_fixed: bool,
-    /// Which one it is, where it is seen through the texts of the box alone.
-    pub on_text: Option<usize>,
 }
 
 /// The layers but for the colour, the lowest first.
@@ -318,7 +300,6 @@ pub fn layers(
         };
         let window = attached.window.filter(|_| attachment == "fixed");
         let scrolled = attached.scrolled.filter(|_| attachment == "local");
-        let is_on_text = of("clip") == "text" && attached.canvas.is_none();
         let mut found = |shape: Shape, paint: Paint| {
             found.push(Layer {
                 shape,
@@ -326,7 +307,6 @@ pub fn layers(
                 mode,
                 is_light,
                 is_fixed: window.is_some(),
-                on_text: is_on_text.then_some(layer),
             });
         };
         let area = match window {
@@ -335,8 +315,8 @@ pub fn layers(
         };
         let clip = match (attached.canvas, of("clip")) {
             (Some(canvas), _) => Rounded::square(window.unwrap_or(canvas)),
-            (None, "text") if kind == Kind::Mask => {
-                gaps.insert("`mask-clip: text`");
+            (None, "text") => {
+                gaps.insert("`background-clip: text`");
                 continue;
             }
             (None, _) if scrolled.is_some() => ground.inside("padding-box"),

@@ -12,6 +12,7 @@ mod compose;
 mod confirmation;
 mod data_url;
 mod egress_list;
+mod embeds;
 mod fetch;
 mod font_service;
 mod gap_list;

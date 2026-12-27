@@ -134,6 +134,10 @@ const COMES: u16 = 1;
 const FAR: u16 = 2;
 const GONE: u16 = 4;
 const RETIRED: u16 = 8;
+/// With `FAR`: what is in there has no use for the wheel.
+const FREE: u16 = 16;
+/// The first of the bits of `scheme` that who runs the page was told last with the size.
+const SCHEME: u16 = 1 << 8;
 
 pub fn value(frame: Ref<Frame>) -> Value {
     Value::handle::<{ tag::STATE }, _>(frame)
@@ -226,6 +230,14 @@ pub fn ancestors(interpreter: &Interpreter<'_>, mem: &Mem, of: Ref<Frame>) -> Ve
     });
     let near = near.map(|window| window::origin_of(mem, window));
     near.chain(root::origins(interpreter, mem)).collect()
+}
+
+/// Whether each document around the one whose realm runs is of its origin.
+pub fn has_own_around(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let text = |of: Value| text::whole(interpreter.store, mem, of).to_string();
+    let own = text(window::origin(interpreter, mem));
+    let mut all = ancestors(interpreter, mem, current(interpreter, mem)).into_iter();
+    all.all(|of| own != "null" && text(of) == own)
 }
 
 /// The window around a frame, which its own navigable shows still.
@@ -851,9 +863,12 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let size = if is_there {
         need!(far_size(s, frame))
     } else {
-        [0; 2]
+        Default::default()
     };
     goes_far(s.interpreter, s.mem, frame);
+    // The page has another picture.
+    let frames = rendering::of(s.interpreter, s.mem);
+    s.mem.edit(frames).pictured += 1;
     let number = s.mem.get(frame).shown;
     if number == 0 {
         // Nothing came, and no one says when that is loaded.
@@ -875,23 +890,31 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// How large the content box of the frame's container is, which is in the document whose realm runs: that of an iframe without a size where it
-/// has no box.
-fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<[u32; 2], Next> {
+/// How large the content box of the frame's container is, which is in the document whose realm runs, with the bits of `scheme` for what it
+/// shows: nothing where it has no box.
+fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<([u32; 2], u16), Next> {
     let element = s.mem.get(frame).element;
     let styled = boxes::ready_as_is(s)?;
     let size = |view: Option<View<'_>>| {
-        let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-        own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+        let view = view?;
+        let shows = scheme::within(&view.style(element), styled.schemes);
+        let own = view.own(element).map(|own| content_size(&own))?;
+        let size = own.map(|side| side.round().pixels().max(0.0) as u32);
+        Some((size, shows))
     };
     let size = boxes::view(s.interpreter, s.mem, &styled, size);
-    Ok(size.unwrap_or([0; 2]))
+    Ok(size.unwrap_or_default())
 }
 
-fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, size: [u32; 2]) {
-    s.mem.edit(frame).told = size;
-    let number = s.mem.get(frame).shown;
-    visit::happened(s.interpreter, s.mem, || Happened::FrameSized(number, size));
+fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, (size, shows): ([u32; 2], u16)) {
+    let of = s.mem.edit(frame);
+    of.told = size;
+    of.is_far = of.is_far & (SCHEME - 1) | shows * SCHEME;
+    let number = of.shown;
+    let scheme = [scheme::AROUND, scheme::ASKED].map(|bit| shows & bit != 0);
+    visit::happened(s.interpreter, s.mem, || {
+        Happened::FrameSized(number, size, scheme)
+    });
 }
 
 /// The frames of the document whose realm runs that show one of another renderer.
@@ -914,7 +937,8 @@ pub fn tells_sizes(s: &mut Step<'_, '_>) -> Result<(), Next> {
     let mut changed = Vec::new();
     for frame in far(s.interpreter, s.mem) {
         let size = far_size(s, frame)?;
-        if size != s.mem.get(frame).told {
+        let of = s.mem.get(frame);
+        if size != (of.told, of.is_far / SCHEME) {
             changed.push((frame, size));
         }
     }
@@ -1061,7 +1085,8 @@ pub fn navigate(
 }
 
 /// A document of another renderer has the window of this number go somewhere. Who runs the page has the address and tells it to nobody but the
-/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other.
+/// server, and asks for it as this one says that its frame does: it is that frame's navigation as any other, but the document around it waits
+/// neither for this one nor any more for the one that ends (Chrome 159, nav-cancelation-2 of WPT).
 pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, number: u32) {
     let mut all = all(interpreter, mem).into_iter();
     let frame = all.find(|frame| mem.get(*frame).number == window);
@@ -1071,7 +1096,7 @@ pub fn goes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, numbe
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
     let realm = node::realm_of(mem, mem.get(around).document).expect("a window has one");
     cancel(interpreter, mem, frame);
-    delays(mem, frame);
+    is_there(interpreter, mem, frame);
     within(interpreter, mem, realm, |interpreter, mem| {
         let nowhere = Value::name(Name::EMPTY.0);
         let aim = Aim {
@@ -1433,12 +1458,16 @@ pub fn is_initial(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(current(interpreter, mem)).is_initial != 0
 }
 
-/// The documents of the page's frames that this renderer has, each with how often something in it was scrolled, how often something was
-/// drawn on a canvas, and how many images of its styles came.
+/// The documents of the frames in the one whose realm runs that this renderer has, each with how often something in it was scrolled, how
+/// often something was drawn on a canvas, and how many images of its styles came.
 pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u32; 3])> {
     let shown = |frame: Ref<Frame>| {
         let Frame { realm, is_far, .. } = *mem.get(frame);
-        let is_one = !realm.is_none() && is_far & FAR == 0 && is_alive(mem, frame);
+        let is_in = || {
+            let root = mem.get(window::of_realm(mem, realm)).root;
+            mem.get(root).frame == top(interpreter, mem)
+        };
+        let is_one = !realm.is_none() && is_far & FAR == 0 && is_alive(mem, frame) && is_in();
         is_one.then(|| {
             let window = mem.get(window::of_realm(mem, realm));
             let frames = mem.get(mem.get(window.tasks).frames);
@@ -1453,8 +1482,44 @@ pub fn documents(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(Ref<Node>, [u
         .collect()
 }
 
-/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own. None for one of another
-/// renderer.
+/// The document that another renderer has in this window may have a use for the wheel, or has none.
+pub fn holds(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, is_held: bool) {
+    let Some(frame) = others::find(interpreter, mem, window) else {
+        return;
+    };
+    let of = mem.get(frame);
+    let container = of.element.some().filter(|_| of.is_far & FAR != 0);
+    let Some(container) = container.filter(|_| is_held == (of.is_far & FREE != 0)) else {
+        return;
+    };
+    mem.edit(frame).is_far ^= FREE;
+    // The window hears where it may turn by itself with the next picture.
+    within_that_of(
+        interpreter,
+        mem,
+        mem.get(container).owner(),
+        |interpreter, mem| {
+            let frames = rendering::of(interpreter, mem);
+            mem.edit(frames).pictured += 1;
+        },
+    );
+}
+
+/// Whether the wheel is for what is around this container and for nothing in it, where another renderer has what it shows.
+pub fn is_free(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> bool {
+    let frame = of_element(interpreter, mem, element);
+    frame.is_some_and(|frame| mem.get(frame).is_far & (FAR | FREE) == FAR | FREE)
+}
+
+/// The number of the window of a container whose document another renderer has.
+pub fn far_at(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> Option<u32> {
+    let frame = of_element(interpreter, mem, element)?;
+    let of = mem.get(frame);
+    (of.is_far & FAR != 0 && of.shown != 0).then_some(of.number)
+}
+
+/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own.
+/// None for one of another renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,

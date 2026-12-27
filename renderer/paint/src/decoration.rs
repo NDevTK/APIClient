@@ -4,7 +4,7 @@
 //! which has its own line. The next diff builds: the lines of DecorationLinePainter, and the metrics of the box that is decorated. Absence
 //! shows as: a gap beside the picture, and an underline in steps.
 
-use crate::style::{Color, has, of_decoration};
+use crate::style::{Color, color, has};
 use raster::list::Shape;
 use raster::path::{Path, Point, Rect, Step};
 use renderer_css::numeric::Unit;
@@ -24,7 +24,7 @@ pub struct Along<'a> {
 type Line = (Shape, Color);
 
 impl Along<'_> {
-    /// The lines of a decorated box that are drawn below the text, and the one above it, be they seen or not.
+    /// The lines of a decorated box that are drawn below the text, and the one above it.
     pub fn lines(&self, of: &Style, gaps: &mut BTreeSet<&'static str>) -> [Vec<Line>; 2] {
         if !is(of.named("text-decoration-style"), "solid") {
             gaps.insert("`text-decoration-style`");
@@ -39,7 +39,7 @@ impl Along<'_> {
             })
         };
         let mut lines = [Vec::new(), Vec::new()];
-        let Some(color) = of_decoration(of) else {
+        let Some(color) = color(of, "text-decoration-color").filter(|color| color[3] > 0) else {
             return lines;
         };
         let thickness = length("text-decoration-thickness").map(f32::round);
