@@ -152,6 +152,8 @@ enum Mode {
     None,
     Write,
     ReadWrite,
+    /// The request has the validators of the page's own, which are those of the stored response: a 304 is the page's, and freshens that.
+    Update,
 }
 
 /// What a request says of a stored response that is stale (Fetch §2.2.5 Requests, "cache mode").
@@ -185,7 +187,7 @@ pub struct Transaction {
     key: Key,
     mode: Mode,
     conditionalized: bool,
-    /// A conditionalized send's stored entry, which its 304 freshens even when an invalidation doomed it.
+    /// The stored entry of a send that is conditionalized, or that updates, which its 304 freshens even when an invalidation doomed it.
     stored: Option<Box<Entry>>,
     pub validators: Vec<Field>,
 }
@@ -360,6 +362,34 @@ impl HttpCache {
             return pass(key);
         }
         let entry = self.entries.get(&key);
+        // external_validation_, with BeginExternallyConditionalizedRequest.
+        let own = [
+            (b"if-none-match".as_slice(), "etag"),
+            (b"if-modified-since", "last-modified"),
+        ];
+        let mut own = own
+            .into_iter()
+            .filter_map(|(name, of)| request_value(request, name).map(|value| (value, of)))
+            .peekable();
+        if own.peek().is_some() {
+            let is_of = |entry: &&Entry| {
+                method == "GET"
+                    && own.all(|(value, of)| first(&entry.response.headers, of) == Some(value))
+            };
+            let Some(entry) = entry.filter(is_of) else {
+                return pass(key);
+            };
+            if self.writing.contains(&key) {
+                return Plan::Busy(key);
+            }
+            return Plan::Send(Transaction {
+                key,
+                mode: Mode::Update,
+                conditionalized: false,
+                stored: Some(Box::new(entry.clone())),
+                validators: Vec::new(),
+            });
+        }
         let mode = match (method, flags, entry) {
             ("GET", LoadFlags::BypassCache, _) | ("GET", _, None) => Mode::Write,
             ("GET", _, Some(_))
@@ -476,7 +506,9 @@ impl HttpCache {
         let no_store = has_value(&reply.headers, "cache-control", "no-store");
         match tx.mode {
             Mode::None => reply,
-            Mode::ReadWrite if tx.conditionalized && reply.status == 304 => {
+            Mode::ReadWrite | Mode::Update
+                if (tx.conditionalized || tx.mode == Mode::Update) && reply.status == 304 =>
+            {
                 let mut entry = *tx
                     .stored
                     .expect("a conditionalized send carries the stored entry it validates");
@@ -494,14 +526,17 @@ impl HttpCache {
                 if method == "HEAD" {
                     r.body.clear();
                 }
-                r
+                match tx.mode {
+                    Mode::Update => reply,
+                    _ => r,
+                }
             }
             // A HEAD's full reply replaces nothing: the stored response it would have read is discarded.
-            Mode::ReadWrite | Mode::Write if method == "HEAD" || no_store || doomed => {
+            _ if method == "HEAD" || no_store || doomed => {
                 self.entries.remove(&tx.key);
                 reply
             }
-            Mode::ReadWrite | Mode::Write => {
+            Mode::ReadWrite | Mode::Write | Mode::Update => {
                 let stored = Response {
                     status: reply.status,
                     status_text: reply.status_text.clone(),

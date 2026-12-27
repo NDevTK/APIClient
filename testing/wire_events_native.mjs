@@ -21,6 +21,12 @@ await asks("only", "/cached?default", { cache: "only-if-cached", mode: "same-ori
 await asks("none", "/cached?none", { cache: "only-if-cached", mode: "same-origin" });
 await asks("stale", "/stale", {});
 await asks("stale", "/stale", { cache: "force-cache" });
+for (const url of ["/keeps?max-age=0", "/keeps?max-age=100"]) {
+  await asks("keeps", url);
+  for (const [name, value] of [["If-None-Match", '"e"'], ["If-None-Match", '"f"'], ["If-Match", '"e"'], ["If-Range", '"e"']])
+    for (const cache of ["default", "force-cache"]) await asks(name + " " + cache, url, { headers: { [name]: value }, cache });
+  await asks("keeps still", url);
+}
 await asks("posts", "/posts", { method: "POST", body: "x", cache: "no-store" });
 await asks("asks first", other + "/cors", { method: "PUT", body: "x", cache: "no-cache" });
 await asks("moves", "/moves", { cache: "no-store" });
@@ -80,6 +86,10 @@ const server = createServer(async (req, res) => {
   const own = { 'access-control-allow-origin': req.headers.origin ?? '*', 'access-control-allow-credentials': 'true' };
   if (path === '/cached') return goes(200, { 'cache-control': 'max-age=100', etag: '"e"' }, String(n));
   if (path === '/stale') return goes(200, { 'cache-control': 'max-age=0', etag: '"e"' }, String(n));
+  if (path === '/keeps') {
+    const head = { 'cache-control': req.url.slice('/keeps?'.length), etag: '"e"' };
+    return req.headers['if-none-match'] === undefined ? goes(200, head, String(n)) : goes(304, head);
+  }
   if (path === '/cors') return goes(200, { ...own, 'access-control-allow-methods': 'PUT' }, 'cors');
   if (path === '/away') return goes(302, { location: `http://127.0.0.1:${server.address().port}/script` });
   if (path === '/script') return goes(200, { 'content-type': 'text/javascript' });
