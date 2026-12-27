@@ -101,13 +101,7 @@ impl Renderer {
     }
 
     /// Gives it a document whole, with what that finds, to run for as much work within so many bytes of memory.
-    pub fn open(
-        &mut self,
-        document: Document,
-        (work, memory): (u32, u64),
-        opens: &Opens,
-        body: &[u8],
-    ) {
+    pub fn open(&mut self, document: Document, (work, memory): (u32, u64), opens: &Opens) {
         self.last = self.last.max(document.0);
         self.say(&ToRenderer::Commit {
             document,
@@ -120,10 +114,18 @@ impl Renderer {
             bytes,
             last,
         });
-        self.pieces(body, |bytes, last| ToRenderer::Body {
+    }
+
+    /// Gives a document the next of its bytes, which came so many milliseconds after its page began. `last`: nothing comes behind them.
+    pub fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: bool) {
+        if bytes.is_empty() && !last {
+            return;
+        }
+        self.pieces(bytes, |bytes, is_end| ToRenderer::Body {
             document,
+            at,
             bytes,
-            last,
+            last: last && is_end,
         });
     }
 
@@ -136,7 +138,6 @@ impl Renderer {
         });
     }
 
-    /// Says bytes in as many messages as they take, one where there are none.
     /// Has a page of the browser's own hold this, so many milliseconds after it began.
     pub fn fill(&mut self, document: Document, at: u32, content: &Content) {
         self.pieces(&content.bytes(), |bytes, last| ToRenderer::Content {
@@ -147,6 +148,7 @@ impl Renderer {
         });
     }
 
+    /// Says bytes in as many messages as they take, one where there are none.
     fn pieces(
         &mut self,
         bytes: &[u8],
@@ -208,6 +210,11 @@ impl Renderer {
             events.push(Event::Broke(broken));
         }
         events
+    }
+
+    /// Ends it at once: nobody wants anything more of it, and one that yields to the person's work would take long to end by itself.
+    pub fn stop(&self) {
+        self.peer.end(Duration::ZERO);
     }
 
     /// Lets it end by itself, for as long as the zone lets any process.

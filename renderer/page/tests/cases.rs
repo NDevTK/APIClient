@@ -11,10 +11,9 @@ fn media(body: &[u8]) -> Answer {
 
 use ahem::Ahem;
 use raster::image::Pixels;
-use renderer_base::{Text, Work};
+use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::{Value, World};
-use renderer_html::Parser;
 use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
@@ -296,10 +295,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     pages.open(&mut world, &visit);
     let next = world.fork();
     let mut opened = world.switch(next);
-    let parser = Pages::parser(&world);
-    let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
-    Parser::feed(&mut world.mem, parser, markup);
-    Parser::close(&mut world.mem, parser);
+    // In short turns without a park the page gets its text in pieces, each as it has read the one before. A task may run between two of
+    // them, which these say.
+    let is_whole = ["load", "observe", "iframes"].contains(&name) || quantum != 100 || parks;
+    let size = if is_whole { usize::MAX } else { 97 };
+    let units: Vec<char> = markup.chars().collect();
+    let mut parts = units.chunks(size.min(units.len().max(1)));
+    let mut is_closed = false;
     let mut open: Vec<(f64, Asked, Sent)> = Vec::new();
     let mut sockets = Sockets::default();
     let mut pieces: Vec<(f64, u32, Comes)> = Vec::new();
@@ -307,6 +309,12 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     loop {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
+            Rest::Waits { .. } if !is_closed => {
+                let part = parts.next().map(String::from_iter);
+                is_closed = part.is_none();
+                let part = part.map(|part| Value::name(store.name(&part).0));
+                pages.feed(&mut world, part);
+            }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
@@ -525,7 +533,7 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) => {}
+            Comes::Ends(_) | Comes::Socket(_) | Comes::Markup(_) => {}
         }
     }
     Reply { body, ..whole }
@@ -1488,4 +1496,14 @@ fn a_text_has_the_case_that_it_has_in_chrome() {
 #[test]
 fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
     check("table-fixed");
+}
+
+#[test]
+fn the_units_of_a_font_come_to_what_they_do_in_chrome() {
+    check("font-units");
+}
+
+#[test]
+fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
+    check("scroll-bars-by-a-part");
 }

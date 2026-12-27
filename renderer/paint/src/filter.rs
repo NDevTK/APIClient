@@ -5,10 +5,11 @@ use crate::filter_element;
 use crate::shadow::cast;
 use crate::style::{Color, color};
 use raster::filter::Filter;
-use raster::path::Rect;
+use raster::path::{Point, Rect};
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::Style;
+use renderer_css::transform::Flat;
 use renderer_css::value::{Item, Values};
 use renderer_css::value_text::behind;
 use renderer_dom::Node;
@@ -121,12 +122,32 @@ fn step(function: &str, items: &[Item], values: &Values, current: Color) -> Opti
     })
 }
 
+/// What is around an area that is mapped.
+pub(crate) fn mapped(map: &Flat, area: Rect) -> Rect {
+    let [x, y, shift] = map.0;
+    let of = |[a, b]: [f32; 2]| {
+        let of = |row: usize| x[row] * f64::from(a) + y[row] * f64::from(b) + shift[row];
+        let far = of(2);
+        Point::new((of(0) / far) as f32, (of(1) / far) as f32)
+    };
+    let corners = [
+        [area.left, area.top],
+        [area.right, area.top],
+        [area.right, area.bottom],
+        [area.left, area.bottom],
+    ];
+    let [a, b, c, d] = corners.map(of);
+    Rect::of(a, b).with(Rect::of(c, d))
+}
+
 /// What a filter is of.
 pub struct Subject<'a> {
     pub tree: &'a Tree<'a>,
     pub element: Ref<Node>,
     /// Its box, or for an element of a drawing what is around its shapes, and the size that percentages are of.
     pub bounds: &'a mut dyn FnMut() -> Rect,
+    /// Where its own coordinates begin.
+    pub corner: [f32; 2],
     pub port: [f32; 2],
     /// Whether it is of a drawing.
     pub is_drawn: bool,

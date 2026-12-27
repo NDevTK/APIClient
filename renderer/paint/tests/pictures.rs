@@ -77,6 +77,7 @@ cases! {
     inline_groups,
     effects,
     filtered_root,
+    filter_areas within 1,
     filters within 2,
     flex,
     gradients,

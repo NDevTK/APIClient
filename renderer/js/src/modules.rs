@@ -32,8 +32,9 @@ record! {
         gap: u32,
         /// [[AsyncEvaluationOrder]]: 0 where it is unset, and `DONE`.
         order: u64,
-        /// What its texts were loaded as, for `import()`.
+        /// Its address, for `import.meta`, and [[HostDefined]].
         script: Value,
+        host: Value,
         /// The frame of its body while it rests in front of the first statement.
         frame: Value,
         environment: Value,
@@ -105,19 +106,19 @@ enum Unresolved {
 }
 
 impl<'s> Interpreter<'s> {
-    /// A module of a text that the store read as one. The script is what `import()` in it and `import.meta` are told of where
-    /// it came from.
-    pub fn new_module(&self, mem: &mut Mem, code: u32, script: Value) -> Value {
+    /// A module of a text that the store read as one. `script`: its address, for `import.meta`. `host`: [[HostDefined]], which who loads
+    /// what an `import()` in it asks for has back.
+    pub fn new_module(&self, mem: &mut Mem, code: u32, script: Value, host: Value) -> Value {
         let count = self.store.source_of(code).0.tree.module.requests.len();
         let holes = List::default().extend(mem, (0..count).map(|_| Value::HOLE));
         let requests = Row::of(mem, holes);
-        self.make_module(mem, code, script, requests)
+        self.make_module(mem, code, [script, host], requests)
     }
 
     /// The synthetic module whose `default` is this value: §16.2.1.8.1 CreateDefaultExportSyntheticModule ( defaultExport ).
     pub fn new_value_module(&self, mem: &mut Mem, value: Value) -> Value {
         let requests = Row::of(mem, List::default());
-        let made = self.make_module(mem, NO_CODE, Value::UNDEFINED, requests);
+        let made = self.make_module(mem, NO_CODE, [Value::UNDEFINED; 2], requests);
         let of = Environment::of(mem, Ref::NONE, 1);
         Environment::set(mem, of, 0, value);
         let module = mem.edit(module_of(made));
@@ -127,10 +128,16 @@ impl<'s> Interpreter<'s> {
         made
     }
 
-    fn make_module(&self, mem: &mut Mem, code: u32, script: Value, requests: Ref<Row>) -> Value {
+    fn make_module(
+        &self,
+        mem: &mut Mem,
+        code: u32,
+        [script, host]: [Value; 2],
+        requests: Ref<Row>,
+    ) -> Value {
         let parents = Row::of(mem, List::default());
         let (r, new) = mem.make::<Module>(0);
-        (new.code, new.script) = (code, script);
+        (new.code, new.script, new.host) = (code, script, host);
         (new.requests, new.parents) = (requests, parents);
         for cell in [&mut new.frame, &mut new.environment, &mut new.error] {
             *cell = Value::HOLE;
@@ -216,10 +223,10 @@ impl<'s> Interpreter<'s> {
         let row = mem.get(path).imports.some()?;
         let list = mem.get(row).cells;
         let mut wanted = (0..list.len().min(4)).filter_map(|i| list.get(mem, i));
-        let [script, specifier, attributes, promise] = [(); 4].map(|()| wanted.next());
+        let [host, specifier, attributes, promise] = [(); 4].map(|()| wanted.next());
         let attributes = mem.get(Row::at(attributes?)).cells;
         let wanted = Wanted {
-            script: script?,
+            host: host?,
             specifier: specifier?,
             attributes: (0..attributes.len())
                 .filter_map(|i| attributes.get(mem, i))
@@ -449,18 +456,19 @@ impl<'s> Interpreter<'s> {
         Environment::set(mem, own, home.expect("a module's own binding"), value);
     }
 
-    /// The environment that every function of a text stands in at last: it says what the text was loaded as, and of a module
-    /// which it is. `shown`: what the stack of an error says instead of that, a text, or a `Row` of the call that evaluated the text, or a
-    /// hole for the same. The last cell is the realm of those functions.
+    /// The environment that every function of a text stands in at last: it has the [[HostDefined]] of the text, and of a module
+    /// which it is. `shown`: what the stack of an error says that it comes from, a text, or a `Row` of the call that evaluated it, or
+    /// undefined. The last cell is the realm of those functions.
     pub fn root(
         &self,
         mem: &mut Mem,
-        script: Value,
+        host: Value,
         module: Value,
         shown: Value,
     ) -> Ref<Environment> {
+        debug_assert!(shown != Value::HOLE, "what is not known is undefined");
         let r = Environment::of(mem, Ref::NONE, 4);
-        Environment::set(mem, r, 0, script);
+        Environment::set(mem, r, 0, host);
         Environment::set(mem, r, 1, module);
         Environment::set(mem, r, 2, shown);
         Environment::set(mem, r, 3, realm_value(self.realm));
@@ -469,11 +477,7 @@ impl<'s> Interpreter<'s> {
 
     /// Where the text of a function comes from, as the stack of an error says it.
     pub fn shown_as(&self, mem: &Mem, function: Value) -> Value {
-        let root = self.root_of(mem, function);
-        match Environment::get(mem, root, 2) {
-            Value::HOLE => Environment::get(mem, root, 0),
-            shown => shown,
-        }
+        Environment::get(mem, self.root_of(mem, function), 2)
     }
 
     fn root_of(&self, mem: &Mem, function: Value) -> Ref<Environment> {
@@ -484,8 +488,8 @@ impl<'s> Interpreter<'s> {
         )
     }
 
-    /// What the text of a function was loaded as: §16.2.1.10's referrer.
-    pub fn loaded_as(&self, mem: &Mem, function: Value) -> Value {
+    /// The [[HostDefined]] of the text of a function: §16.2.1.10's referrer.
+    pub fn host_of(&self, mem: &Mem, function: Value) -> Value {
         Environment::get(mem, self.root_of(mem, function), 0)
     }
 
@@ -541,7 +545,8 @@ impl<'s> Interpreter<'s> {
 
 /// An `import()` that waits for its module.
 pub struct Wanted {
-    pub script: Value,
+    /// The [[HostDefined]] of the text that has it.
+    pub host: Value,
     pub specifier: Value,
     /// Its attributes, each key before its value.
     pub attributes: Vec<Value>,
@@ -683,8 +688,9 @@ pub fn link(s: &mut Step<'_, '_>) -> Next {
                 s.set(AT, Value::int(0));
                 return s.to(5);
             };
-            let (code, script) = (s.mem.get(of).code, s.mem.get(of).script);
-            let root = s.interpreter.root(s.mem, script, handle(of), Value::HOLE);
+            let module = s.mem.get(of);
+            let (code, script, host) = (module.code, module.script, module.host);
+            let root = s.interpreter.root(s.mem, host, handle(of), script);
             let function = s.interpreter.closure(s.mem, code, root, Form::Plain);
             s.call(Value::object(function), Value::UNDEFINED, &[], NOW, 4)
         }

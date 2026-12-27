@@ -12,6 +12,7 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
+use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::values::{DictValue, Value};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
@@ -32,7 +33,8 @@ use mime_sniff::Comes;
 use url::Url;
 
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, SentBy, ZoneFetch, serialized_origin, site_of_origin,
+    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type,
+    serialized_origin, site_of_origin, type_is_inside,
 };
 use crate::font_service::FontService;
 use crate::lettering;
@@ -107,6 +109,13 @@ struct View {
     changed: bool,
 }
 
+/// A navigation whose response's type its body tells, and what of that is there.
+struct Head {
+    entry: Entry,
+    navigation: NavigationId,
+    response: Response,
+}
+
 pub struct Session {
     pump: Pump,
     net: NetProcess,
@@ -120,6 +129,8 @@ pub struct Session {
     history: NavigationController,
     storage: WebStorage,
     waiting: BTreeMap<FetchId, Then>,
+    /// The navigations that wait for the first bytes of a body, by its send.
+    heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
     speakers: Vec<Speaker>,
     /// The zone's revision of the refused requests that the store has.
@@ -260,6 +271,7 @@ impl Session {
             history: NavigationController::default(),
             storage: WebStorage::default(),
             waiting: BTreeMap::new(),
+            heads: BTreeMap::new(),
             speakers: Vec::new(),
             refused_seen: 0,
             view: None,
@@ -362,18 +374,77 @@ impl Session {
         self.waiting.insert(fetch, Then::Seed { entry, navigation });
     }
 
-    /// The document of a navigation came, or why there is none. One that another navigation replaced is no page any more (HTML
-    /// §7.4.2.5 Aborting navigation).
-    fn loaded(&mut self, mut entry: Entry, navigation: NavigationId, outcome: Outcome) {
-        if !self.history.is_ongoing(navigation) {
-            return;
+    /// The head of a navigation's response came, or why there is none. One whose type its body tells waits for the first bytes of that.
+    fn responds(&mut self, entry: Entry, navigation: NavigationId, outcome: Outcome) {
+        let response = visit::response(&entry.address, outcome);
+        match response {
+            Ok(response) if response.stream.is_some() && type_is_inside(&response.headers) => {
+                let send = response.stream.expect("just seen");
+                let head = Head {
+                    entry,
+                    navigation,
+                    response,
+                };
+                self.heads.insert(send, head);
+            }
+            response => self.loaded(entry, navigation, response),
         }
-        let document = visit::document(&entry.address, outcome);
+    }
+
+    /// This came of the body of such a one. Whether it is one.
+    fn hear_head(&mut self, send: u64, event: &FromStream) -> bool {
+        let Some(mut head) = self.heads.remove(&send) else {
+            return false;
+        };
+        let is_over = match event {
+            FromStream::Bytes(bytes) => {
+                head.response.body.extend_from_slice(bytes);
+                self.net.stream_taken(send, bytes.len());
+                false
+            }
+            // What came of one that was cut off is there: Chrome shows as much.
+            FromStream::Ended(_) => true,
+        };
+        if is_over {
+            head.response.stream = None;
+        }
+        let of = &mut head.response;
+        if !is_over && of.body.len() < mime_sniff::HEADER {
+            self.heads.insert(send, head);
+            return true;
+        }
+        of.computed_type = computed_type(&of.headers, &of.body);
+        self.loaded(head.entry, head.navigation, Ok(head.response));
+        true
+    }
+
+    /// Nobody wants what is still to come of a body.
+    fn lets_go(&mut self, stream: Option<u64>) {
+        if let Some(send) = stream {
+            self.zone.drop_stream(&mut self.net, send);
+        }
+    }
+
+    /// The document of a navigation is there, or why there is none. One that another navigation replaced is no page any more (HTML
+    /// §7.4.2.5 Aborting navigation).
+    fn loaded(
+        &mut self,
+        mut entry: Entry,
+        navigation: NavigationId,
+        response: Result<Response, String>,
+    ) {
+        if !self.history.is_ongoing(navigation) {
+            return self.lets_go(response.ok().and_then(|response| response.stream));
+        }
         if let Some(view) = &mut self.view {
             view.changed = true;
         }
-        match document {
-            Ok(None) => self.history.stop(),
+        let stream = response.as_ref().ok().and_then(|of| of.stream);
+        match response.map(|response| visit::document(&entry.address, response)) {
+            Ok(None) => {
+                self.history.stop();
+                self.lets_go(stream);
+            }
             Ok(Some(document)) => {
                 let from = self.solved.filter(|_| self.history.is_from_page());
                 self.unload();
@@ -403,6 +474,7 @@ impl Session {
     /// The page that the person had before them is another's place now. What of it had not left does not leave any more, and it is
     /// solved on.
     fn unload(&mut self) {
+        let is_its = self.history.is_from_page();
         if let Some(view) = &mut self.view {
             view.title.clear();
             view.page = Page::None;
@@ -411,7 +483,7 @@ impl Session {
         let Some(page) = self.solved.take() else {
             return;
         };
-        self.solving.leave(page);
+        self.solving.leave(page, is_its);
         self.icon.leaves();
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page));
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
@@ -434,7 +506,7 @@ impl Session {
             if let Some(view) = &mut self.view {
                 view.page = Page::Other(essence.to_owned());
             }
-            return;
+            return self.lets_go(document.stream);
         };
         let url = document.record.url.clone();
         // An address that no message holds is one that no server takes.
@@ -445,6 +517,7 @@ impl Session {
                 opens,
                 from,
                 body: document.body,
+                stream: document.stream,
             };
             let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -455,6 +528,9 @@ impl Session {
                 Ok(page) => self.solved = Some(page),
                 Err(why) => crate::refused(&why),
             }
+        }
+        if self.solved.is_none() {
+            self.lets_go(document.stream);
         }
         eprintln!(
             "[host] @SOLVING {}",
@@ -597,8 +673,12 @@ impl Session {
                     view.changed = true;
                 }
             }
-            Did::Leaves { to } => self.page_navigates(&to, document),
+            Did::Leaves { to } => {
+                self.solving.asks_to_go(page);
+                self.page_navigates(&to, document);
+            }
             Did::Reloads => {
+                self.solving.asks_to_go(page);
                 if let Some((navigation, entry)) = self.history.reload(false) {
                     let entry = Entry {
                         by: Some(document),
@@ -822,6 +902,8 @@ impl Session {
         let shown = self.solved.map(|page| self.solving.solves(page));
         self.solving.end_done(shown);
         let room = platform::commit_room();
+        self.solving
+            .begin_late(&self.pump, room.saturating_sub(RESERVE));
         let is_short = room < RESERVE || self.solving.is_short(room - RESERVE);
         if is_short && self.solving.end_one(shown) {
             // The room comes back as the process ends.
@@ -865,7 +947,7 @@ impl Session {
                         };
                         self.solving.answered(owed, outcome, &mut zone);
                     }
-                    Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
+                    Then::Seed { entry, navigation } => self.responds(entry, navigation, outcome),
                     Then::Icon(address) => self.icon.came(address, &outcome),
                     Then::PersonSend(n) => {
                         let view = self.view.as_mut();
@@ -913,7 +995,8 @@ impl Session {
             let (next_send, next_run) = (self.zone.next_due(), self.solving.next_run());
             let due = [next_act, next_picture, next_send, next_run];
             let due = due.into_iter().flatten().min();
-            if self.view.is_none() && self.waiting.is_empty() && !self.solving.is_busy() {
+            let waits = !self.waiting.is_empty() || !self.heads.is_empty();
+            if self.view.is_none() && !waits && !self.solving.is_busy() {
                 break;
             }
             // With no process left a window still takes the person's acts.
@@ -948,6 +1031,9 @@ impl Session {
             }
             for (send, event) in self.net.take_stream_events() {
                 self.zone.on_stream(&mut self.net, send, &event);
+                if self.hear_head(send, &event) {
+                    continue;
+                }
                 let mut zone = solving::Zone {
                     net: &mut self.net,
                     fetch: &mut self.zone,

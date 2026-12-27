@@ -18,6 +18,7 @@ mod image;
 mod line;
 mod marks;
 mod paint;
+mod reach;
 mod server;
 mod shadow;
 mod style;

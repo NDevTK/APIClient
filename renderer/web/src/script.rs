@@ -417,14 +417,11 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// What the stack of an error says that an inline script's text was loaded as: the document's address where its parser made the script, and
-/// nothing where another did. A hole for a script from outside, whose own address is said.
+/// nothing where another did.
 ///
 /// Residual: lines are counted from the text's beginning, and an address that a path has as unknown is said as the visit has it. The diff
 /// that has the parser tell the line of each script adds that; until then an error of a document's second script says a line too low.
 fn shown(s: &mut Step<'_, '_>) -> Value {
-    if !matches!(s.at(C), Value::HOLE | Value::NULL) {
-        return Value::HOLE;
-    }
     let r: Ref<Node> = s.object(A).cast();
     if !s.mem.get(r).has(node_flag::NOT_ASYNC) {
         return Value::UNDEFINED;
@@ -448,11 +445,11 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
     let all = tasks::of(s.interpreter, s.mem);
     let is_module = module::parts(s.mem, s.at(B)).is_some();
     let is_map = s.at(C) == Value::NULL;
-    let address = match s.at(C) {
-        Value::HOLE | Value::NULL => Value::HOLE,
-        me => s.mem.get(request(me)).address,
-    };
-    let is_outside = address != Value::HOLE;
+    let asked = Some(s.at(C)).filter(|me| !matches!(*me, Value::HOLE | Value::NULL));
+    let asked = asked.map(|me| s.mem.get(request(me)));
+    let outside = asked.filter(|asked| asked.address != Value::HOLE);
+    let outside = outside.map(|asked| (asked.module, asked.address));
+    let is_outside = outside.is_some();
     match s.stage() {
         0 => {
             let element = s.object(A);
@@ -495,16 +492,8 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.give(GOT, Value::object(at), ROOT)
         }
         READ => {
-            let shown = shown(s);
-            match s.script_read(
-                GOT,
-                if is_outside {
-                    address
-                } else {
-                    Value::UNDEFINED
-                },
-                shown,
-            ) {
+            let (host, shown) = outside.unwrap_or_else(|| (Value::UNDEFINED, shown(s)));
+            match s.script_read(GOT, host, shown) {
                 Ok(script) => {
                     s.catch_at(THREW);
                     let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);

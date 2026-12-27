@@ -264,6 +264,7 @@ impl Way {
             marks: self.marks.clone(),
             later,
             due: self.all_acts(0),
+            requests: self.requests.start(),
             ..Way::default()
         }
     }
