@@ -201,6 +201,11 @@ impl States<'_> {
         (made != given).then_some(made)
     }
 
+    /// Whether neither an attribute nor a script nor the person ever gave it a value.
+    pub fn has_no_value(self, r: Ref<Node>) -> bool {
+        self.raw(r).is_none()
+    }
+
     /// What `value` reads of an input as a text.
     pub fn input_value(self, r: Ref<Node>) -> String {
         let kind = self.input_type(r);

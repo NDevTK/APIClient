@@ -160,6 +160,7 @@ fn is_numeric(kind: &str) -> bool {
 pub const INPUT: &[Built] = &[
     OWNER,
     LABELS,
+    steps("showPicker", 0, show_picker),
     FORM_ACTION,
     attribute("value", value, |call| {
         let (this, given) = (call.this_node(), call.text_or_empty(0));
@@ -837,9 +838,9 @@ fn remove(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 pub const OPTIONS: &[Built] = &[LENGTH, SELECTED_INDEX, ADD, does("remove", remove)];
 
-/// §4.10.5.4 `showPicker()` of a select, which lives in the browser's own window over the page.
+/// §4.10.5.4 `showPicker()` of an input and §4.10.7 of a select. The picker lives in a window of the browser's own over the page.
 fn show_picker(s: &mut Step<'_, '_>) -> Next {
-    let select = s.object(B);
+    let field = s.object(B);
     let own = frames::current(s.interpreter, s.mem);
     let top = frames::ancestors(s.interpreter, s.mem, own).pop();
     let is_own = top.is_none_or(|top| {
@@ -851,29 +852,27 @@ fn show_picker(s: &mut Step<'_, '_>) -> Next {
         store: s.interpreter.store,
         mem: s.mem,
     };
+    let is_input = states.is_one(field, &["input"]);
+    let is_own = is_own || states.is_input(field, &["color", "file"]);
     let why = if !is_own {
-        Some((
-            "SecurityError",
-            "showPicker() called from cross-origin iframe.",
-        ))
-    } else if states.is_disabled(select) {
-        let why = "showPicker() cannot be used on immutable controls.";
-        Some(("InvalidStateError", why))
+        Some(("SecurityError", "called from cross-origin iframe."))
+    } else if states.is_disabled(field) || states.is_locked(field) {
+        Some(("InvalidStateError", "cannot be used on immutable controls."))
     } else if !window::is_active(s.interpreter, s.mem) {
-        Some(("NotAllowedError", "showPicker() requires user activation."))
-    } else if need!(view::asked(s, select, |view| view.is_shown(select))) != Some(true) {
-        let why = "showPicker() requires the select is rendered.";
-        Some(("NotSupportedError", why))
+        Some(("NotAllowedError", "requires user activation."))
+    } else if !is_input && need!(view::asked(s, field, |view| view.is_shown(field))) != Some(true) {
+        Some(("NotSupportedError", "requires the select is rendered."))
     } else {
         None
     };
     if let Some((name, why)) = why {
-        return exception::next(s, name, why);
+        let whose = if is_input { "HTMLInputElement::" } else { "" };
+        return exception::next(s, name, &format!("{whose}showPicker() {why}"));
     }
     window::is_used(s.interpreter, s.mem);
     s.run_last(
         web(s.interpreter.store).picker_opens,
-        [Value::object(select)],
+        [Value::object(field)],
     )
 }
 
