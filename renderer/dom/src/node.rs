@@ -101,7 +101,8 @@ record! {
         count: u32,
         /// How many of the changes were of children, attributes or text.
         tree: u32,
-        gap2: u32,
+        /// A bit for each place of the row whose change was of nothing but what the node's own style has beside the rules.
+        styled: u32,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
         row: [Value],
@@ -110,6 +111,10 @@ record! {
 
 /// Changes a document remembers: the record fills its block, so a world copies one block for them however many it makes.
 const REMEMBERED: usize = 29;
+const _: () = assert!(
+    REMEMBERED <= u32::BITS as usize,
+    "`Changes::styled` has a bit for each"
+);
 
 /// DOM §4.4 Interface Node, nodeType.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1260,6 +1265,16 @@ impl Changes {
         changes.count = changes.count.wrapping_add(1);
         let at = changes.count as usize % changes.row.len();
         changes.row[at] = value(r);
+        changes.styled &= !(1 << at);
+    }
+
+    /// The last change, which was of `r`, was of its `style` attribute or of its animations alone: no selector may see it but by the name of
+    /// that attribute.
+    pub fn is_of_style(mem: &mut Mem, r: Ref<Node>) {
+        let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
+        let at = changes.count as usize % changes.row.len();
+        debug_assert_eq!(changes.row[at], value(r), "it was the last");
+        changes.styled |= 1 << at;
     }
 
     /// Notes that the children, the attributes or the text of `r` changed.
@@ -1281,12 +1296,18 @@ impl Changes {
 
     /// The nodes changed since the change number `seen`, the last one first, or none where more changed than are remembered.
     pub fn since(mem: &Mem, document: Ref<Node>, seen: u32) -> Option<Vec<Ref<Node>>> {
+        let told = Changes::told(mem, document, seen)?;
+        Some(told.into_iter().map(|(r, _)| r).collect())
+    }
+
+    /// The same, each with whether it was of the node's own style alone: see `is_of_style`.
+    pub fn told(mem: &Mem, document: Ref<Node>, seen: u32) -> Option<Vec<(Ref<Node>, bool)>> {
         let changes = mem.get(Changes::of(mem, document));
         let behind = changes.count.wrapping_sub(seen);
         (behind as usize <= changes.row.len()).then(|| {
             (0..behind)
                 .map(|i| changes.count.wrapping_sub(i) as usize % changes.row.len())
-                .map(|at| of_value(changes.row[at]))
+                .map(|at| (of_value(changes.row[at]), changes.styled & 1 << at != 0))
                 .collect()
         })
     }
