@@ -30,7 +30,8 @@ function spelledAt([method, path], scripts) {
   const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
   const spelled = segments.slice(Math.max(own, 0))
     .map((of) => (of.startsWith('{') ? '(?:\\$\\{[^`]{1,80}?\\}|\\{\\w+\\})' : escaped(of)));
-  const pattern = new RegExp(`/${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`, 'g');
+  /* Some spell a path without the slash that it begins with, behind a base that ends in one. */
+  const pattern = new RegExp(`(?:/|(?<=["'\`]))${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`, 'g');
   const says = /(?:method: ?|\.open\()["'`](\w+)["'`]/;
   return scripts.flatMap(({ file, text }) => [...text.matchAll(pattern)].map((of) => of.index).filter((at) => {
     const beside = says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
