@@ -22,6 +22,7 @@ mod navigation_controller;
 mod opener_policy;
 mod own_page;
 mod page_dialog;
+mod page_leave;
 mod page_view;
 mod panel;
 mod panel_page;

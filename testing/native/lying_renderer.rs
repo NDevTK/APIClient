@@ -10,7 +10,7 @@ mod hosts;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Opens, Target};
+use apiclient_messages::visit::{Did, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
@@ -523,13 +523,27 @@ fn goes_round(
                 other: None,
             },
         };
-        let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
-        let part = ToHost::Part {
-            document: PAGE,
-            bytes: Bytes::new(bytes).expect("it is short"),
-            last: true,
+        let says = |channel: &mut Channel, did| {
+            let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+            let part = ToHost::Part {
+                document: PAGE,
+                bytes: Bytes::new(bytes).expect("it is short"),
+                last: true,
+            };
+            channel.write_all(&frame(&part)).expect("the zone hears");
         };
-        channel.write_all(&frame(&part)).expect("the zone hears");
+        says(channel, did);
+        let asks = |message: &ToRenderer| {
+            matches!(
+                message,
+                ToRenderer::Input {
+                    input: Input::AsksToLeave,
+                    ..
+                }
+            )
+        };
+        while !next(channel, &mut reader, asks) {}
+        says(channel, Did::MayLeave { asks: false });
     }
     loop {
         next(channel, &mut reader, |_| false);
