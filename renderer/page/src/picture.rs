@@ -13,7 +13,7 @@ use raster::scroll_bar::Colors;
 use renderer_base::Work;
 use renderer_dom::{Changes, Node};
 use renderer_faces::Shared;
-use renderer_heap::{Mem, Ref, Value, World};
+use renderer_heap::{Mem, Ref, World};
 use renderer_js::interpret::Interpreter;
 use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
@@ -55,6 +55,9 @@ pub struct Motion {
     /// What moves of the page's own document and is seen, and the boxes that they change without another painting.
     seen: Vec<moving::Moves>,
     moving: Vec<Moving>,
+    /// See `Pages::beside`, and how many changes the page's own document had.
+    beside: Shows,
+    count: u32,
 }
 
 /// What a picture is of: another one is needed where one of these is another. How often the documents of the page and its frames changed,
@@ -69,6 +72,9 @@ pub struct Painting {
     all: Vec<One>,
     /// How many of them are painted.
     done: usize,
+    /// See `Motion`: what it is of.
+    beside: Shows,
+    count: u32,
     /// See `One`: of the first of all.
     next: Option<f64>,
     motion: Option<Motion>,
@@ -212,6 +218,8 @@ impl One {
                 styled,
                 seen,
                 moving: std::mem::take(&mut shows.painted.moving),
+                beside: Shows::default(),
+                count: 0,
             });
         }
         step
@@ -248,25 +256,61 @@ fn cut(at: Rect, size: [u32; 2]) -> [u32; 4] {
     ]
 }
 
+/// One that another takes the place of has another count, so that a sum alone would not tell.
+fn mix(all: u32, own: u32) -> u32 {
+    all.wrapping_mul(0x0100_0193) ^ own.wrapping_add(1)
+}
+
+/// The same as `Pages::shows` but for how often the page's own document changed.
+fn beside(interpreter: &Interpreter<'_>, mem: &Mem) -> Shows {
+    let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
+    let drawn = mem.get(window::site(interpreter, mem)).drawn;
+    let own = [0, frames.scrolled, drawn, frames.pictured];
+    let inner = frames::documents(interpreter, mem).into_iter();
+    let all = inner.fold(own, |all, (document, [scrolled, drawn, pictured])| {
+        [
+            mix(all[0], Changes::count(mem, document)),
+            mix(all[1], scrolled),
+            mix(all[2], drawn),
+            mix(all[3], pictured),
+        ]
+    });
+    let [changes, scrolls, draws, images] = all;
+    [changes, scrolls, draws, images, frames.wheels]
+}
+
 impl Pages<'_> {
-    /// Brings the animations of the page and its frames to its time without a frame that they hear of, for who looks at it. What of the last
-    /// picture is another by that, where the next one is no more than that, and how many milliseconds later something is again.
-    pub fn moves(
+    /// Brings the animations of the page and its frames to its time without a frame that they hear of, for who looks at it.
+    pub fn moves(&mut self, world: &mut World) {
+        let interpreter = &mut self.interpreter;
+        interpreter.stand(&world.mem, Self::path(world));
+        let document = world.mem.get(world.anchor::<crate::Page>()).document;
+        let mem = &mut world.mem;
+        for (document, _) in frames::documents(interpreter, mem) {
+            frames::within_that_of(interpreter, mem, document, rendering::moves);
+        }
+        frames::within_that_of(interpreter, mem, document, rendering::moves);
+    }
+
+    /// What of the last picture is another by now, where the next one is no more than that, and how many milliseconds later something is
+    /// again.
+    pub fn follows(
         &mut self,
         world: &mut World,
-        motion: Option<&Motion>,
+        motion: &mut Motion,
     ) -> Option<(Moves, Option<f64>)> {
         let interpreter = &mut self.interpreter;
         interpreter.stand(&world.mem, Self::path(world));
         let document = world.mem.get(world.anchor::<crate::Page>()).document;
         let mem = &mut world.mem;
-        let mut is_other = false;
-        for (document, _) in frames::documents(interpreter, mem) {
-            let changed = frames::within_that_of(interpreter, mem, document, rendering::moves);
-            is_other |= !changed.is_empty();
+        if beside(interpreter, mem) != motion.beside {
+            return None;
         }
-        let changed = frames::within_that_of(interpreter, mem, document, rendering::moves);
-        let motion = motion.filter(|_| !is_other)?;
+        let since = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            rendering::moved_since(interpreter, mem, motion.count)
+        };
+        let changed = frames::within_that_of(interpreter, mem, document, since)?;
+        motion.count = Changes::count(mem, document);
         let mut moves = Moves::default();
         let answers = Answers::new(interpreter.store, mem);
         for r in changed {
@@ -294,27 +338,8 @@ impl Pages<'_> {
         let mem = &world.mem;
         let interpreter = &self.interpreter;
         let document = mem.get(world.anchor::<crate::Page>()).document;
-        let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
-        let drawn = mem.get(window::site(interpreter, mem)).drawn;
-        let own = [
-            Changes::count(mem, document),
-            frames.scrolled,
-            drawn,
-            frames.pictured,
-        ];
-        let inner = frames::documents(interpreter, mem).into_iter();
-        // One that another takes the place of has another count, so that the sum alone would not tell.
-        let mix = |all: u32, own: u32| all.wrapping_mul(0x0100_0193) ^ own.wrapping_add(1);
-        let all = inner.fold(own, |all, (document, [scrolled, drawn, pictured])| {
-            [
-                mix(all[0], Changes::count(mem, document)),
-                mix(all[1], scrolled),
-                mix(all[2], drawn),
-                mix(all[3], pictured),
-            ]
-        });
-        let [changes, scrolls, draws, images] = all;
-        let shows = [changes, scrolls, draws, images, frames.wheels];
+        let mut shows = beside(interpreter, mem);
+        shows[0] = mix(shows[0], Changes::count(mem, document));
         (!tasks::is_render_blocked(interpreter, mem)).then_some(shows)
     }
 
@@ -329,8 +354,10 @@ impl Pages<'_> {
         let interpreter = &mut self.interpreter;
         interpreter.stand(&world.mem, Self::path(world));
         if painting.all.is_empty() {
-            let page = world.mem.get(world.anchor::<crate::Page>());
-            painting.all.push(One::new(page.document, None));
+            let document = world.mem.get(world.anchor::<crate::Page>()).document;
+            painting.all.push(One::new(document, None));
+            painting.beside = beside(interpreter, &world.mem);
+            painting.count = Changes::count(&world.mem, document);
         }
         let mem = &mut world.mem;
         while painting.done < painting.all.len() {
@@ -363,8 +390,16 @@ impl Pages<'_> {
             let one = &mut painting.all[own];
             let all = painting.next.into_iter().chain(one.next);
             painting.next = all.min_by(f64::total_cmp);
+            let motion = one.motion.take().map(|motion| Motion {
+                beside: painting.beside,
+                count: painting.count,
+                ..motion
+            });
             if own == 0 {
-                painting.motion = one.motion.take();
+                painting.motion = motion;
+            } else if motion.is_some() {
+                // What moves in a frame has the page painted.
+                painting.motion = None;
             }
             painting.done += 1;
         }

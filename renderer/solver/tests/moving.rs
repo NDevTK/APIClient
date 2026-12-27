@@ -167,6 +167,9 @@ fn a_map_or_an_opacity_moves_without_another_painting() {
         "<div class=turns>text</div>",
         "<p style='margin: 20.3px; opacity: .7'><div style='animation: slides 3s linear infinite'><div class=turns></div></div></p>",
         "<div style='animation: fades 1s alternate infinite; overflow: hidden'>a<b>b</b></div>",
+        // The page has frames of its own, which change nothing.
+        "<div class=turns></div><script>new IntersectionObserver(() => {}).observe(document.querySelector('.turns'))</script>",
+        "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>",
         "<div style='transition: all 2s' id=d></div><script>setTimeout(() => { d.style.cssText = 'scale: 2 .5; opacity: 0; transition: all 2s' }, 505)</script>",
     ] {
         let own = run(page, true);

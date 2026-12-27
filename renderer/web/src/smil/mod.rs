@@ -705,12 +705,11 @@ impl Page {
         targets
     }
 
-    /// Has the targets be what the animations make of them, and the next frame come that something is due in. Those that are others now.
-    fn apply(&self, interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
+    /// Has the targets be what the animations make of them, and the next frame come that something is due in.
+    fn apply(&self, interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         let store = interpreter.store;
-        let mut changed = Vec::new();
         let Some(moving) = moving(interpreter, mem) else {
-            return changed;
+            return;
         };
         let shown = self.sandwiches(store, mem);
         let before = mem.get(moving).shown;
@@ -723,8 +722,9 @@ impl Page {
         for (r, shown) in no_more.chain(shown) {
             if shown != Shown::of(store, mem, r) {
                 shown.keep(interpreter, mem, r);
+                let before = Changes::count(mem, window::document(interpreter, mem));
                 Changes::note(mem, r);
-                changed.push(r);
+                rendering::has_moved(interpreter, mem, before);
             }
         }
         if before != targets {
@@ -744,12 +744,11 @@ impl Page {
                 rendering::ask_at(interpreter, mem, due);
             }
         }
-        changed
     }
 
-    fn finish(mut self, interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
+    fn finish(mut self, interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         self.store(interpreter, mem);
-        self.apply(interpreter, mem)
+        self.apply(interpreter, mem);
     }
 }
 
@@ -928,16 +927,16 @@ pub fn changes(interpreter: &Interpreter<'_>, mem: &Mem, own: Value) -> Option<f
     Some(stands * simple.as_seconds() * 1000.0)
 }
 
-/// Before a style is asked, and in a frame: all of it is brought to the page's time. The elements that are others by that.
-pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Vec<Ref<Node>> {
+/// Before a style is asked, and in a frame: all of it is brought to the page's time.
+pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let is_any =
         |all: Ref<Moving>| !mem.get(all).timed.is_empty() || !mem.get(all).shown.is_empty();
     if !moving(interpreter, mem).is_some_and(is_any) {
-        return Vec::new();
+        return;
     }
     let mut page = Page::load(interpreter, mem);
     page.advance(interpreter, mem);
-    page.finish(interpreter, mem)
+    page.finish(interpreter, mem);
 }
 
 /// What `update` costs, by how much there is of it.
