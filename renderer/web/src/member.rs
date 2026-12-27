@@ -282,6 +282,8 @@ pub struct Web {
     pub worker_failed: Machine,
     pub message: Machine,
     pub clicked: Machine,
+    /// `uncalled::call`.
+    pub calls: Machine,
     pub points: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -929,6 +931,7 @@ pub fn tables() -> Tables {
     let worker_says = machine(&mut tables, "worker says", 0, crate::worker::says);
     let worker_failed = machine(&mut tables, "worker failed", 1, crate::worker::failed);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
+    let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let points = machine(&mut tables, "points", 4, crate::pointer::points);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
@@ -1292,6 +1295,7 @@ pub fn tables() -> Tables {
         worker_failed,
         message,
         clicked,
+        calls,
         points,
         types,
         notify,
