@@ -195,6 +195,8 @@ input[type=color i] {
   appearance: auto; inline-size: 50px; block-size: 27px; background-color: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder;
   padding: 1px 2px; cursor: default;
 }
+input[type=color i]::-webkit-color-swatch-wrapper { display: flex; padding: 4px 2px; box-sizing: border-box; width: 100%; height: 100%; }
+input[type=color i]::-webkit-color-swatch { color-scheme: only light; background-color: #000000; border: 1px solid #777777; min-width: 0; flex: 1; }
 textarea {
   white-space: pre-wrap; border: 1px solid light-dark(#767676, #858585); background-color: Field; cursor: text; padding: 2px;
   column-count: initial; flex-direction: column; overflow-wrap: break-word; font-family: monospace; margin: 0;

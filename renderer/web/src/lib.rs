@@ -227,6 +227,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<root::Partition>(),
     Kind::of::<picker::Picker>(),
     Kind::of::<picker::Dates>(),
+    Kind::of::<picker::Colours>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),

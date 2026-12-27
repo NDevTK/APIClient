@@ -446,6 +446,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     plan.has("mouseup", r, None);
                     let pressed = std::mem::take(&mut pointed::edit(s.mem, document).pressed);
                     let pressed = pressed.some();
+                    // The release of a press that closed a picker, which the page did not hear of.
+                    if pressed.is_none() && slide.is_none() && !is_off(s, r) {
+                        let none = Act::Release(button, 0);
+                        let row = held(s.mem, &Pointer { act: none, ..act });
+                        s.set(A, row);
+                    }
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
                     if let Some(on) = on.filter(|_| !is_off(s, r)) {
                         plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
@@ -644,6 +650,11 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             }
             if stage == PRESSES && at_date(s, at) {
                 let part = pointed::parts(s.mem, at)[0].unwrap_or(0);
+                let states = States { store, mem: s.mem };
+                if temporal::opens_by(states, at, part) && kept::is(s.mem, at) {
+                    // As in Chrome 159 it is not to be seen from there on that the control has the focus.
+                    kept::set(s.mem, document, at, false);
+                }
                 return match temporal::presses(store, s.mem, at, part) {
                     Fires::Nothing => s.to(TELLS),
                     _ => {
