@@ -8,8 +8,8 @@ use apiclient_messages::visit::{
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Input,
-    Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
+    Act, Aim, Area as Kind, Around, Browser, Did as Done, Entry, Happened, Hints, How as Entered,
+    Input, Keys, Left, Noted, Pointer, Says, Sent, Typed, Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -23,6 +23,7 @@ pub struct Found<'a> {
     languages: Vec<&'a str>,
     brands: Vec<[&'a str; 3]>,
     policies: Vec<(bool, &'a str)>,
+    origins: Vec<&'a str>,
 }
 
 impl<'a> Found<'a> {
@@ -46,6 +47,10 @@ impl<'a> Found<'a> {
                 .iter()
                 .map(|of| (of.is_enforced, &of.header[..]))
                 .collect(),
+            origins: match &of.within {
+                Some(within) => within.around.iter().map(|of| &of[..]).collect(),
+                None => Vec::new(),
+            },
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -99,6 +104,13 @@ impl<'a> Found<'a> {
             is_plain,
             is_apart: self.of.apart,
             encoding,
+            within: self.of.within.as_ref().map(|of| Around {
+                origins: &self.origins,
+                sandbox: of.sandbox.as_deref(),
+                base: &of.base,
+                own: &of.own,
+                is_cross_site: of.is_cross_site,
+            }),
         }
     }
 }
@@ -183,6 +195,8 @@ pub enum Told {
     Did(u32, Option<Box<Long>>),
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
+    /// The content box of that frame is so large.
+    Sized(u32, Size),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -201,6 +215,10 @@ pub fn did((at, did): (f64, Done)) -> Told {
             what: Happened::FrameGone(number),
             ..
         }) => return Told::Gone(number),
+        Done::Here(Noted {
+            what: Happened::FrameSized(number, [width, height]),
+            ..
+        }) => return Told::Sized(number, Size { width, height }),
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
             let document = match &of {
@@ -266,7 +284,7 @@ fn happened(of: Happened) -> Option<Did> {
             key: maybe(key)?,
             value: maybe(value)?,
         },
-        Happened::FrameGone(_) | Happened::Took { .. } => {
+        Happened::FrameGone(_) | Happened::FrameSized(..) | Happened::Took { .. } => {
             unreachable!("it has a message of its own")
         }
     })

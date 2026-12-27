@@ -316,7 +316,8 @@ impl Conversation {
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
             | ToHost::Moves { .. }
-            | ToHost::FrameGone { .. } => 0,
+            | ToHost::FrameGone { .. }
+            | ToHost::FrameSized { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -398,6 +399,16 @@ impl Conversation {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     if self.far.remove(&request) != Some(document) {
+                        return Err(Broken::Request(request));
+                    }
+                    return Ok(Some(Heard::Said(Box::new(message))));
+                }
+                ToHost::FrameSized {
+                    document, request, ..
+                } => {
+                    self.judge(document, &message)?;
+                    self.judge_paths(document, Paths::Visit)?;
+                    if self.far.get(&request) != Some(&document) {
                         return Err(Broken::Request(request));
                     }
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -581,7 +592,10 @@ impl Conversation {
             // A page is painted at rest as well, and its picture may lack something; and an answer may come then to what the page gave up.
             (
                 State::Resting,
-                ToHost::Gap { .. } | ToHost::FrameGone { .. } | ToHost::Moves { .. },
+                ToHost::Gap { .. }
+                | ToHost::FrameGone { .. }
+                | ToHost::FrameSized { .. }
+                | ToHost::Moves { .. },
             ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
@@ -605,6 +619,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
+    use apiclient_messages::visit::Size;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
         Redirect, Str, Waits, Way,
@@ -1228,9 +1243,19 @@ mod tests {
             document: Document(document),
             request: Request(request),
         };
+        let sized = |document, request| ToHost::FrameSized {
+            document: Document(document),
+            request: Request(request),
+            size: Size {
+                width: 300,
+                height: 150,
+            },
+        };
         let wrong = |request| Err(Broken::Request(Request(request)));
         assert_eq!(hear(&mut conversation, frame_goes(1, 1)), Ok(()));
-        assert_eq!(hear(&mut conversation, gone(1, 1)), wrong(1));
+        for early in [gone(1, 1), sized(1, 1)] {
+            assert_eq!(hear(&mut conversation, early), wrong(1));
+        }
         conversation.say(&ToRenderer::Ended {
             request: Request(1),
             end: End::Elsewhere,
@@ -1248,12 +1273,17 @@ mod tests {
             end: End::Elsewhere,
             took: 0,
         });
-        assert_eq!(hear(&mut conversation, gone(1, 1)), Ok(()));
+        // As often as its container grows, at rest as well.
+        for message in [sized(1, 1), resting(1), sized(1, 1), gone(1, 1)] {
+            assert_eq!(hear(&mut conversation, message), Ok(()));
+        }
         conversation.say(&ToRenderer::FrameLoaded {
             request: Request(1),
             took: 5,
         });
-        assert_eq!(hear(&mut conversation, gone(1, 1)), wrong(1));
+        for late in [gone(1, 1), sized(1, 1)] {
+            assert_eq!(hear(&mut conversation, late), wrong(1));
+        }
     }
 
     /// The messages of an answer: what no message holds has failed, and is never cut.

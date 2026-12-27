@@ -853,6 +853,11 @@ fn errors_and_pictures_are_cloned_as_in_chrome() {
 }
 
 #[test]
+fn no_script_runs_in_a_sandbox_that_allows_none() {
+    check("sandbox-scripts");
+}
+
+#[test]
 fn what_is_transferred_goes_once_the_value_is_copied() {
     check("transfer-order");
 }

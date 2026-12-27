@@ -6,6 +6,7 @@
 //! that was slow does not make up for the frames it missed.
 
 mod again;
+mod frames;
 mod posted;
 mod replay;
 mod requests;
@@ -21,7 +22,7 @@ use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Act as OfPointer, Content, Did, Input, Opens};
+use apiclient_messages::visit::{Act as OfPointer, Content, Did, Input, Opens, Size, Window};
 use apiclient_messages::{
     Destination, Document, Field, On, Paths, Request, ToHost, ToRenderer, Waits,
 };
@@ -38,8 +39,10 @@ use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin};
 use crate::font_service;
-use crate::page_view::{Picture, Sees};
+use crate::page_view::{self, Picture, Sees};
 
+pub use frames::Framed;
+use frames::{Around, Container, Far};
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
@@ -87,6 +90,10 @@ const ACTIVE: Duration = Duration::from_secs(5);
 
 /// How many such pages one line of them has solvers for.
 const BEHIND: usize = 8;
+
+/// What a visit takes of the machine at the least beside what its heap says: an idle one has 18 MB of its own and a megabyte or so in the
+/// processes around it (measured, a page of one line in the release build, Linux, 27 December 2026).
+const FRAME: u64 = 24 << 20;
 
 /// How many texts a page's searches may have been given in vain until it is taken to have none left that leads anywhere.
 ///
@@ -176,6 +183,12 @@ pub struct Heard {
     pub gone: Option<Gone>,
     /// The page has nothing left now, after so much work, and had something before.
     pub done: Option<u64>,
+    /// Documents for frames of it that are to begin, for each of which `frame` is owed or `frame_loads`.
+    pub framed: Vec<Framed>,
+    /// Those that show one and have another size now.
+    sized: Vec<(PageId, Size)>,
+    /// Those that no frame shows any more.
+    left: Vec<PageId>,
 }
 
 /// A renderer that ended before its time.
@@ -262,6 +275,10 @@ struct Visited {
     is_full: bool,
     /// Whether it is a page of the browser's own, which asks for nothing.
     is_own: bool,
+    /// Of a document that a frame shows what is around it, with the window that it is told of.
+    within: Option<(Around, Window)>,
+    /// What the requests of its visit led to for whose frame another renderer has the document, or none does.
+    far: BTreeMap<Request, Far>,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -314,6 +331,13 @@ impl PageId {
 pub struct Zone<'a> {
     pub net: &'a mut NetProcess,
     pub fetch: &'a mut ZoneFetch,
+}
+
+impl Zone<'_> {
+    /// The number of an origin that is no one else's.
+    fn opaque(&mut self) -> u64 {
+        self.fetch.opaque()
+    }
 }
 
 #[derive(Default)]
@@ -461,10 +485,6 @@ impl Worker {
     }
 
     /// `page`: the zone's record of the page's own document.
-    ///
-    /// Residual. Not covered: a frame's document of another origin, or of one that is no one else's, which nobody loads: its frame is told
-    /// at once that it is loaded elsewhere. The next diff builds: the renderer that has it. Absence shows as: an embedded player whose
-    /// place on the page is empty.
     fn answer(&mut self, asked: &Asked, answer: Answer, took: u32, page: &DocumentRecord) {
         self.open -= 1;
         if self.state == State::Ends {
@@ -475,7 +495,6 @@ impl Worker {
             Answer::Reply(reply) => (reply.address.clone(), requests::policy_of(reply)),
             _ => Default::default(),
         };
-        let is_far = answer == Answer::Elsewhere;
         if let Some(document) = self.renderer.answer(asked, answer, took) {
             let record = DocumentRecord {
                 url: address,
@@ -485,12 +504,16 @@ impl Worker {
             };
             self.frames.insert(document, record);
         }
-        if is_far {
-            let request = asked.request;
-            let loaded = ToRenderer::FrameLoaded { request, took: 0 };
-            self.renderer.say(&loaded);
-        }
         self.goes_on();
+    }
+
+    /// The document that this request led to in another renderer is loaded, so many milliseconds behind the word that it is there.
+    fn frame_loads(&mut self, request: Request, took: u32) {
+        if self.state != State::Ends {
+            self.renderer
+                .say(&ToRenderer::FrameLoaded { request, took });
+            self.goes_on();
+        }
     }
 
     /// The zone's record of a document of this renderer.
@@ -511,6 +534,7 @@ impl Worker {
                     hears,
                 }),
                 Came::Stream(comes) => self.renderer.comes(request, comes, took),
+                Came::FrameLoaded => return self.frame_loads(request, took),
             }
             self.goes_on();
         }
@@ -816,6 +840,8 @@ impl Solving {
             is_told: false,
             is_full: false,
             is_own: false,
+            within: None,
+            far: BTreeMap::new(),
         };
         self.pages.insert(id, new);
         Ok(id)
@@ -837,6 +863,9 @@ impl Solving {
             page.acts.clear();
             page.acts_size = 0;
             page.frames.clear();
+            for page in page.leaves_far() {
+                self.leave(page, false);
+            }
         }
     }
 
@@ -865,6 +894,12 @@ impl Solving {
     pub fn next_picture(&mut self, now: Instant) -> Result<Picture, Option<Instant>> {
         let mut next: Option<Instant> = None;
         for (id, page) in &mut self.pages {
+            if page.within.is_some() {
+                // Residual. Not covered: the picture of a document in a frame. The next diff builds: its place in the picture of its
+                // container. Absence shows as: an embedded player whose place on the page is empty.
+                page.frames.clear();
+                continue;
+            }
             let frames = page.frames.iter();
             let due = frames.take_while(|of| page.moment(of.at) <= now).count();
             // Those before the last are not seen any more.
@@ -986,10 +1021,133 @@ impl Solving {
         heard.done = done.filter(|_| is_done && !page.is_told);
         page.is_told = is_done;
         page.lets_go(zone);
+        let is_over = page.visit.as_ref().is_none_or(|of| of.state == State::Ends);
+        if is_over {
+            heard.left.extend(page.leaves_far());
+        }
         if page.visit.is_none() && page.solver.is_none() {
-            self.pages.remove(&who.page);
+            let gone = self.pages.remove(&who.page).expect("just seen");
+            // One that ended before it was loaded is loaded for who waits for that.
+            if let Some((around, _)) = gone.within {
+                self.frame_loads(around.page, around.request);
+            }
+        }
+        for page in std::mem::take(&mut heard.left) {
+            self.leave(page, false);
+        }
+        for (page, size) in std::mem::take(&mut heard.sized) {
+            self.sizes(page, size);
         }
         heard
+    }
+
+    /// The document that this request of a page's visit led to in another renderer is loaded, or there is none. It is said once.
+    pub fn frame_loads(&mut self, page: PageId, request: Request) {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return;
+        };
+        let Some(Far::Is(_, since)) = page.far.get(&request) else {
+            return;
+        };
+        let took = took(*since);
+        page.far_is_loaded(request, took);
+    }
+
+    /// The page that a frame shows has a window of this size from now on.
+    fn sizes(&mut self, id: PageId, size: Size) {
+        let page = self.pages.get_mut(&id);
+        let Some((_, window)) = page.and_then(|page| page.within.as_mut()) else {
+            return;
+        };
+        window.page = size;
+        let window = window.clone();
+        self.does(id, |renderer, at| {
+            renderer.say(&ToRenderer::Input {
+                document: DOCUMENT,
+                at,
+                input: Input::Window { window },
+            });
+        });
+    }
+
+    /// Gives a document for a frame to a renderer of its own, where all documents that the frames of the page show have room for one more.
+    /// `room`: how many bytes the machine has left. Whether it is there: if not, its container shows nothing and is told that it is loaded.
+    pub fn frame(&mut self, pump: &Pump, framed: Framed, opens: Opens, room: u64) -> bool {
+        let Framed {
+            around, document, ..
+        } = framed;
+        let (of, request) = (around.page, around.request);
+        let is_wanted = |page: &Visited| {
+            let is_live = page
+                .visit
+                .as_ref()
+                .is_some_and(|of| of.state != State::Ends);
+            is_live && page.far.contains_key(&request)
+        };
+        if !self.pages.get(&of).is_some_and(is_wanted) {
+            return false;
+        }
+        let page = Page {
+            document: document.record,
+            top_level_site: framed.top_level_site,
+            opens,
+            from: None,
+            body: document.body,
+            stream: document.stream,
+        };
+        let window = page.opens.window.clone();
+        let nothing = page_view::first([0; 2]);
+        let begun = self
+            .has_room(of, room)
+            .then(|| self.begin(pump, page, nothing, None));
+        let begun = begun.and_then(|begun| begun.map_err(|why| crate::refused(&why)).ok());
+        let shown = match begun {
+            Some(id) => {
+                let page = self.pages.get_mut(&id).expect("it began");
+                page.within = Some((around, window));
+                Far::Is(id, Instant::now())
+            }
+            None => Far::Nothing,
+        };
+        let container = self.pages.get_mut(&of).expect("just seen");
+        container.far.insert(request, shown);
+        if begun.is_none() {
+            container.far_is_loaded(request, 0);
+        }
+        begun.is_some()
+    }
+
+    /// Whether the visits of the documents in the frames of this page may be one more: they have together the same share of the machine as
+    /// the solvers have.
+    fn has_room(&self, page: PageId, room: u64) -> bool {
+        let top = self.top_of(page);
+        let its = self.pages.iter().filter(|(id, _)| self.top_of(**id) == top);
+        let held = its.filter_map(|(_, page)| page.visit.as_ref());
+        let held = held.map(|visit| visit.holds.max(FRAME));
+        let held = held.fold(0, u64::saturating_add);
+        let free = held.saturating_add(room);
+        held.saturating_add(FRAME) <= share(platform::machine_memory(), free)
+    }
+
+    /// The page of the tab that it is in, which is itself where no frame shows it.
+    pub fn top_of(&self, page: PageId) -> PageId {
+        let above = |id: &PageId| {
+            let (around, _) = self.pages.get(id)?.within.as_ref()?;
+            Some(around.page)
+        };
+        let way = std::iter::successors(Some(page), above);
+        way.last().expect("it begins with one")
+    }
+
+    pub fn site(&self, page: PageId) -> String {
+        let page = self.pages.get(&page);
+        page.map_or(String::new(), |page| page.top_level_site.clone())
+    }
+
+    /// What is around the page, where a frame shows it.
+    pub fn around(&self, page: PageId) -> Option<&Around> {
+        let (around, _) = self.pages.get(&page)?.within.as_ref()?;
+        Some(around)
     }
 
     /// Gives the solvers what is known by now of the requests of their visits' paths.
@@ -1061,6 +1219,19 @@ impl Solving {
         };
         if owed.asked.wants != Wants::Whole {
             return page.begins(owed, outcome, zone);
+        }
+        let mut outcome = outcome;
+        if let Some(place) = owed.place.filter(|_| owed.asked.frame.is_some()) {
+            let opaque = zone.opaque();
+            let container = page.container(owed.who, &owed.asked);
+            let came = container.map(|of| of.answered(&owed.asked, outcome, opaque));
+            match came.unwrap_or(frames::Came::Nothing) {
+                frames::Came::Near(near) => outcome = near,
+                came => {
+                    let took = took(owed.since);
+                    return page.shows_far(owed.who, (&owed.asked, place), came, took);
+                }
+            }
         }
         let by = page.namer_of(owed.who, &owed.asked);
         let by = by.expect("it was looked at as it was asked for");
@@ -1288,6 +1459,55 @@ impl Solving {
 }
 
 impl Visited {
+    /// Who asks for the document of a frame, if its renderer is there still.
+    fn container(&self, who: Who, asked: &Asked) -> Option<Container<'_>> {
+        let visit = self.visit.as_ref()?;
+        Some(Container {
+            page: who.page,
+            record: visit.record(asked.document, &self.document),
+            around: self.within.as_ref().map(|(around, _)| around),
+            top_level_site: &self.top_level_site,
+        })
+    }
+
+    /// Tells both renderers what came of a request of the visit for the document of a frame that is not theirs.
+    fn shows_far(
+        &mut self,
+        who: Who,
+        (asked, place): (&Asked, usize),
+        came: frames::Came,
+        took: u32,
+    ) {
+        let (answer, far) = match came {
+            frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
+            frames::Came::Nothing => (Answer::Failed, None),
+            frames::Came::Stays => (requests::stays(asked), None),
+            frames::Came::Near(_) => unreachable!("it is its own"),
+        };
+        self.far.extend(far.map(|far| (asked.request, far)));
+        self.replay.answered(place, answer.clone(), took, None);
+        self.answers(who.is_visits, asked, answer, took);
+    }
+
+    /// The pages that its frames show, which nobody does any more.
+    fn leaves_far(&mut self) -> Vec<PageId> {
+        let far = std::mem::take(&mut self.far).into_values();
+        let is_one = |far| match far {
+            Far::Is(page, _) => Some(page),
+            _ => None,
+        };
+        far.filter_map(is_one).collect()
+    }
+
+    fn far_is_loaded(&mut self, request: Request, took: u32) {
+        if let Some(visit) = &mut self.visit {
+            visit.frame_loads(request, took);
+        }
+        if let Some(place) = self.replay.place_of(request) {
+            self.replay.hears(place, Came::FrameLoaded, took);
+        }
+    }
+
     fn answers(&mut self, is_visits: bool, asked: &Asked, answer: Answer, took: u32) {
         let page = self.document.clone();
         if let Some((_, fate)) = self.fates.get_mut(&(is_visits, asked.request.0)) {
@@ -1513,8 +1733,27 @@ impl Visited {
                 heard.fonts.push(font_service::Asked::Bytes(file));
                 return None;
             }
-            // No renderer has what a frame showed from elsewhere.
-            Event::Said(ToHost::FrameGone { .. }) => return None,
+            Event::Said(ToHost::FrameGone { request, .. }) => {
+                if let Some(Far::Is(page, _)) = self.far.remove(&request) {
+                    heard.left.push(page);
+                }
+                return None;
+            }
+            Event::Said(ToHost::FrameSized { request, size, .. }) => {
+                match self.far.remove(&request) {
+                    Some(Far::Comes(mut framed)) => {
+                        framed.size = size;
+                        heard.framed.push(*framed);
+                        self.far.insert(request, Far::Nothing);
+                    }
+                    Some(Far::Is(page, since)) => {
+                        heard.sized.push((page, size));
+                        self.far.insert(request, Far::Is(page, since));
+                    }
+                    was => self.far.extend(was.map(|was| (request, was))),
+                }
+                return None;
+            }
             Event::Said(message) => unreachable!("{message:?} is a part of a request"),
             Event::Asked(asked) => {
                 worker.open += 1;
@@ -1696,11 +1935,19 @@ impl Visited {
         place: Option<usize>,
         zone: &mut Zone<'_>,
     ) -> Result<Option<(FetchId, Owed)>, String> {
-        if requests::is_far(&asked, &self.document) {
-            if let Some(place) = place {
-                self.replay.answered(place, Answer::Elsewhere, 0, None);
-            }
-            self.answers(who.is_visits, &asked, Answer::Elsewhere, 0);
+        if !who.is_visits && requests::is_far(&asked, &self.document) {
+            // It is recorded, and nobody loads it.
+            self.answers(false, &asked, Answer::Elsewhere, 0);
+            let solver = self.solver.as_mut().expect("it asks");
+            solver.frame_loads(asked.request, 0);
+            return Ok(None);
+        }
+        if asked.frame.is_some() && who.is_visits && !asked.address.starts_with("http") {
+            let opaque = zone.opaque();
+            let container = self.container(who, &asked).expect("it asks");
+            let came = container.has_itself(&asked, opaque);
+            let place = place.expect("the visit's own");
+            self.shows_far(who, (&asked, place), came, 0);
             return Ok(None);
         }
         let since = Instant::now().max(self.moment(asked.at));

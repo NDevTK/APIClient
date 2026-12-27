@@ -24,6 +24,7 @@ use crate::javascript;
 use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
+use crate::outside;
 use crate::remote;
 use crate::rendering;
 use crate::request::{self, Aim, Request, Use};
@@ -46,6 +47,7 @@ use renderer_idl::global;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
@@ -71,6 +73,8 @@ record! {
         comes: u32,
         /// Its container, or none for the page's own.
         pub element: Ref<Node>,
+        /// The navigable around one of another renderer, or none for the outermost.
+        outer: Ref<Frame>,
         /// That of its window, or none before something asked for it.
         pub realm: Ref<Realm>,
         /// Its WindowProxy, once there is one: that realm's global object, or a `remote::window`.
@@ -90,8 +94,16 @@ record! {
         pub ended: Ref<Node>,
         /// How many of the scripts for the end of the document had their turn.
         pub deferred: f64,
+        /// The size of its content box that who runs the page was told last, while its document is in another renderer.
+        told: [u32; 2],
     }
 }
+
+/// How many frames a page may have. One more is an element that shows nothing: Chrome 159.
+///
+/// Residual. Not covered: those below a frame whose document another renderer has. The next diff builds: the count of the page in what the zone
+/// says of its frames. Absence shows as: more than so many `iframe`s of a page with frames of other origins that show something.
+const MOST: u32 = 1000;
 
 /// The type of the document that comes, or that it shows.
 pub fn kind(store: &Store, mem: &Mem, frame: Ref<Frame>) -> String {
@@ -159,6 +171,48 @@ pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     })
 }
 
+/// What stands for a navigable around the page whose document another renderer has, in this one.
+pub fn outer(mem: &mut Mem, around: Ref<Frame>) -> Ref<Frame> {
+    let (r, new) = mem.make::<Frame>(0);
+    (new.is_far, new.outer) = (FAR, around);
+    r
+}
+
+/// Whether it is one of those.
+fn is_outer(mem: &Mem, frame: Ref<Frame>) -> bool {
+    let of = mem.get(frame);
+    of.is_far & FAR != 0 && of.element.is_none()
+}
+
+/// §7.3.1 "parent" of a navigable, or itself for the outermost, whichever renderer has it.
+pub fn parent(interpreter: &Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) -> Ref<Frame> {
+    let outer = || match is_outer(mem, frame) {
+        true => mem.get(frame).outer.some(),
+        false => outside::frame(interpreter, mem),
+    };
+    above(mem, frame).or_else(outer).unwrap_or(frame)
+}
+
+/// §7.3.1.2 "top-level traversable", whichever renderer has it.
+pub fn outermost(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Frame> {
+    let mut at = top(interpreter, mem);
+    loop {
+        match parent(interpreter, mem, at) {
+            next if next == at => return at,
+            next => at = next,
+        }
+    }
+}
+
+/// §7.2.4 "ancestor origins list" of what this frame shows, the innermost first.
+pub fn ancestors(interpreter: &Interpreter<'_>, mem: &Mem, of: Ref<Frame>) -> Vec<Value> {
+    let near = std::iter::successors(around(mem, of), |window| {
+        around(mem, mem.get(*window).frame)
+    });
+    let near = near.map(|window| window::origin_of(mem, window));
+    near.chain(outside::origins(interpreter, mem)).collect()
+}
+
 /// The window around a frame.
 fn around(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Window>> {
     let element = mem.get(frame).element.some()?;
@@ -192,7 +246,7 @@ pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     frames.iter(mem).map(at).collect()
 }
 
-/// §7.3.1.6 "document-tree child navigables" of a document, in the order of their elements.
+/// §7.3.1.5 "document-tree child navigables" of a document, in the order of their elements.
 fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
     let is_one = |frame: &Ref<Frame>| {
         let element = mem.get(*frame).element;
@@ -343,7 +397,7 @@ fn realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) ->
     let realm = mem.get(frame).realm;
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
-        let start = start(document);
+        let start = start(mem, document);
         let parser = Parser::new(mem, start);
         Parser::close(mem, parser);
         // Nothing but the three elements that every document has.
@@ -359,10 +413,10 @@ fn realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) ->
     realm
 }
 
-fn start(document: Ref<Node>) -> Start {
+fn start(mem: &Mem, document: Ref<Node>) -> Start {
     Start {
         document,
-        scripting: true,
+        scripting: node::runs_scripts(mem, document),
         keeps_mode: false,
         shadow_roots: true,
     }
@@ -397,10 +451,23 @@ fn begin(
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, (name, address), kind);
+        sandboxes(interpreter, mem, frame);
     });
     let proxy = mem.get(realm).global;
     let of = mem.edit(frame);
     (of.realm, of.proxy) = (realm, proxy);
+}
+
+/// §7.1.5 "sandboxed scripts browsing context flag" of the document that the frame shows now: by its container, or by what is around that.
+fn sandboxes(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    let element = mem.get(frame).element;
+    let words = attribute_of(interpreter, mem, element, "sandbox");
+    let words = words.map(|words| text::whole(interpreter.store, mem, words).to_string());
+    let is_kept = words.is_some_and(|words| !allows(&words, "allow-scripts"));
+    if is_kept || !node::runs_scripts(mem, mem.get(element).owner()) {
+        let document = window::document(interpreter, mem);
+        mem.edit(document).raise(node::flag::NO_SCRIPTS);
+    }
 }
 
 /// The name that its container gives it.
@@ -432,7 +499,7 @@ pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, re
     }
 }
 
-/// Lets go the frames whose container is gone: §7.3.1.5 "destroy a child navigable". Who runs the page calls it before it looks which is
+/// Lets go the frames whose container is gone: §7.3.1.6 "destroy a child navigable". Who runs the page calls it before it looks which is
 /// next.
 pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let site = window::site(interpreter, mem);
@@ -515,6 +582,10 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
         mem.edit(site).frames = others;
         forget(interpreter, mem, old);
     }
+    // The same as in Chrome 159, which counts those of other renderers too.
+    if mem.get(site).frames.len() >= MOST {
+        return false;
+    }
     let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
     (new.element, new.is_initial, new.shown) = (r, 1, shown);
@@ -591,7 +662,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
     process(interpreter, mem, frame, goal);
 }
 
-/// HTML §7.3.2.1 "an iframe srcdoc document": whether the document of the realm that runs is one.
+/// HTML §4.8.5 "an iframe srcdoc document": whether the document of the realm that runs is one.
 pub fn is_srcdoc(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let address = window::visited_value(interpreter, mem, "location.href");
     text::whole(interpreter.store, mem, address).to_string() == "about:srcdoc"
@@ -727,6 +798,12 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
         loading::takes(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
     }
+    let is_there = s.mem.get(frame).comes != 0;
+    let size = if is_there {
+        need!(far_size(s, frame))
+    } else {
+        [0; 2]
+    };
     goes_far(s.interpreter, s.mem, frame);
     let number = s.mem.get(frame).shown;
     if number == 0 {
@@ -745,7 +822,57 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     (of.element, of.number) = (element, number);
     s.mem.edit(frame).request = r;
     request::ask(s.interpreter, s.mem, r);
+    tells_size(s, frame, size);
     Next::Return(Value::UNDEFINED)
+}
+
+/// How large the content box of the frame's container is, which is in the document whose realm runs: that of an iframe without a size where it
+/// has no box.
+fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<[u32; 2], Next> {
+    let element = s.mem.get(frame).element;
+    let styled = boxes::ready_as_is(s)?;
+    let size = |view: Option<View<'_>>| {
+        let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
+        own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32))
+    };
+    let size = boxes::view(s.interpreter, s.mem, &styled, size);
+    Ok(size.unwrap_or([0; 2]))
+}
+
+fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, size: [u32; 2]) {
+    s.mem.edit(frame).told = size;
+    let number = s.mem.get(frame).shown;
+    visit::happened(s.interpreter, s.mem, || Happened::FrameSized(number, size));
+}
+
+/// The frames of the document whose realm runs that show one of another renderer.
+fn far(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
+    let document = window::document(interpreter, mem);
+    let is_one = |frame: &Ref<Frame>| {
+        let of = mem.get(*frame);
+        let is_far = of.is_far & FAR != 0 && of.shown != 0;
+        is_far && mem.get(of.element).owner() == document && is_alive(mem, *frame)
+    };
+    all(interpreter, mem).into_iter().filter(is_one).collect()
+}
+
+pub fn has_far(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    !far(interpreter, mem).is_empty()
+}
+
+/// Tells who runs the page of those whose content box has another size now.
+pub fn tells_sizes(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let mut changed = Vec::new();
+    for frame in far(s.interpreter, s.mem) {
+        let size = far_size(s, frame)?;
+        if size != s.mem.get(frame).told {
+            changed.push((frame, size));
+        }
+    }
+    for (frame, size) in changed {
+        tells_size(s, frame, size);
+    }
+    Ok(())
 }
 
 /// Queues that task among those of the window that runs, for a document of this renderer that has this number.
@@ -784,8 +911,8 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
     let own = current(interpreter, mem);
     match &name.to_ascii_lowercase()[..] {
         "" | "_self" => return Some(own),
-        "_parent" => return Some(above(mem, own).unwrap_or(own)),
-        "_top" => return Some(top(interpreter, mem)),
+        "_parent" => return Some(parent(interpreter, mem, own)),
+        "_top" => return Some(outermost(interpreter, mem)),
         "_blank" => return None,
         _ => {}
     }
@@ -796,12 +923,18 @@ pub fn chosen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> O
 }
 
 /// §7.4.2.2 "navigate" a frame by a request that was not sent: to another document than it shows.
+///
+/// Residual. Not covered: one whose container is in another renderer. The next diff builds: the message by which the zone judges that and does
+/// it. Absence shows as: a link with the target `_top` in an embedded page that does nothing.
 pub fn navigate(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     frame: Ref<Frame>,
     r: Ref<Request>,
 ) {
+    if is_outer(mem, frame) {
+        return;
+    }
     cancel(interpreter, mem, frame);
     delays(mem, frame);
     let around = around(mem, frame).expect("a frame that is alive has a window around it");
@@ -875,10 +1008,10 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     }
 }
 
-/// HTML §7.1.5 Sandboxing: whether documents have an origin that is no one else's by these words of `sandbox`.
-pub fn is_alone(sandbox: &str) -> bool {
+/// HTML §7.1.5 Sandboxing: whether these words of `sandbox` have this one.
+pub fn allows(sandbox: &str, word: &str) -> bool {
     let mut words = sandbox.split_ascii_whitespace();
-    !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
+    words.any(|of| of.eq_ignore_ascii_case(word))
 }
 
 /// Whether those of the container do.
@@ -886,7 +1019,7 @@ fn is_apart(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> boo
     let words = attribute_of(interpreter, mem, element, "sandbox");
     words.is_some_and(|words| {
         let words = text::whole(interpreter.store, mem, words).to_string();
-        is_alone(&words)
+        !allows(&words, "allow-same-origin")
     })
 }
 
@@ -898,8 +1031,7 @@ fn is_elsewhere(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>,
     tasks::queue(interpreter, mem, web(interpreter.store).frame_shows, given);
 }
 
-/// Content Security Policy §6.4.2.1 "frame-ancestors Navigation Response Check", or, where no policy has that directive, HTML §7.4.4 The
-/// `X-Frame-Options` header, for a document whose ancestors are all of its origin.
+/// Whether the document that came may not be shown in this frame, by its response, whose reports are sent.
 fn refuses(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -912,40 +1044,29 @@ fn refuses(
         let value = Headers::get(store, mem, headers, name)?;
         Some(text::whole(store, mem, value).to_string())
     };
-    let mut all = Vec::new();
-    for (name, is_enforced) in security_policy::HEADERS {
-        let header = get(name).unwrap_or_default();
-        let of = csp::split(&header).map(|text| (text.to_owned(), csp::Policy::parse(text)));
-        let of = of.filter_map(|(text, policy)| Some((is_enforced, text, policy?)));
-        all.extend(of.filter(|of| of.2.directive("frame-ancestors").is_some()));
-    }
-    let options = get("x-frame-options").unwrap_or_default();
-    if !all.iter().any(|of| of.0) {
-        let options = options.to_ascii_lowercase();
-        if options.split(',').any(|of| of.trim() == "deny") {
-            return true;
-        }
-    }
-    let above = std::iter::successors(above(mem, frame), |at| above(mem, *at));
-    let origin = |at: Ref<Frame>| {
-        let realm = mem.get(at).realm.some()?;
-        let origin = window::origin_of(mem, window::of_realm(mem, realm));
-        Url::parse(&text::whole(store, mem, origin).to_string(), None)
-    };
-    let around: Vec<Option<Url>> = above.map(origin).collect();
+    let [enforced, reported] = security_policy::HEADERS.map(|(name, _)| get(name));
+    let [enforced, reported, options] =
+        [enforced, reported, get("x-frame-options")].map(Option::unwrap_or_default);
+    let around = ancestors(interpreter, mem, frame);
+    let origin = |of: Value| Url::parse(&text::whole(store, mem, of).to_string(), None);
+    let around: Vec<Option<Url>> = around.into_iter().map(origin).collect();
     let (own, status, _) = body::parts(mem, r);
-    let own = text::whole(store, mem, own).to_string();
-    let own = Url::parse(&own, None);
-    all.retain(|(_, _, policy)| policy.blocks_ancestors(&around, own.as_ref()));
+    let own = Url::parse(&text::whole(store, mem, own).to_string(), None);
+    let stated = csp::Stated {
+        enforced: &enforced,
+        reported: &reported,
+        options: &options,
+    };
+    let framing = stated.framed(own.as_ref(), &around);
     if let Some(own) = &own {
-        for violated in &all {
+        for violated in &framing.violated {
             security_policy::reports_frame(interpreter, mem, violated, own, status);
         }
     }
-    all.iter().any(|of| of.0)
+    framing.refuses
 }
 
-/// §7.4.6 "load a document" of what came, in the realm around the frame.
+/// §7.4.5 "load a document" of what came, in the realm around the frame.
 ///
 /// Residual. Not covered: pictures, sound and video, which leave an empty document here. The next diff builds: the documents that §7.5.6
 /// makes for them. Absence shows as: a frame with a picture as its address that is empty.
@@ -1041,6 +1162,7 @@ fn comes_in(
     within(interpreter, mem, realm, |interpreter, mem| {
         let document = window::document(interpreter, mem);
         node::set_encoding(mem, document, encoding);
+        sandboxes(interpreter, mem, frame);
         if let Some(reply) = mem.get(frame).reply.some() {
             security_policy::of_reply(interpreter, mem, reply);
         }
@@ -1067,7 +1189,7 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 }
 
 /// The operands of `Machine::InRealm` that have the container of the frame whose realm runs say that its document is loaded, or none for the
-/// page's own: §7.4.6 "completely finish loading", step 2.
+/// page's own: §7.5.8 "completely finish loading", step 2.
 pub fn container(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[Value; 3]> {
     let frame = current(interpreter, mem);
     let realm = node::realm_of(mem, mem.get(around(mem, frame)?).document)?;

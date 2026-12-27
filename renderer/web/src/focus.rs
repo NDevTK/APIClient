@@ -224,7 +224,7 @@ impl States<'_> {
             "filter",
         ];
         // Chrome 159 makes no box for one whatever its style says.
-        if self.is_one(r, &["noscript"]) {
+        if self.is_one(r, &["noscript"]) && node::runs_scripts(self.mem, self.mem.get(r).owner()) {
             return Rendering::None;
         }
         let mut at = r;

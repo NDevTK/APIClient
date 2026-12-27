@@ -11,6 +11,7 @@ use crate::tasks;
 use crate::trusted_types::{self, Kind};
 use crate::window;
 use renderer_base::Text;
+use renderer_dom::node;
 use renderer_heap::{Mem, Ref, Value};
 
 use renderer_js::interpret::Interpreter;
@@ -76,6 +77,9 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
         // Trusted Types §4.2.1.1 "require-trusted-types-for Pre-Navigation check".
         0 => {
             s.set(RESULT, Value::UNDEFINED);
+            if !node::runs_scripts(s.mem, window::document(s.interpreter, s.mem)) {
+                return Next::Return(Value::UNDEFINED);
+            }
             let source = s.at(A);
             if !security_policy::requires_types(s.interpreter, s.mem) {
                 return s.give(GOT, source, JUDGED);

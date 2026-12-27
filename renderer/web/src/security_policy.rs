@@ -113,19 +113,28 @@ fn at(v: Value) -> Ref<Policy> {
         .expect("a list of policies")
 }
 
-/// The page's document came with these headers and this status.
-pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &str)], status: u32) {
+/// The page's document came with these headers and this status. `own`: the origin that 'self' is there, if that is not the document's.
+pub fn begin(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    (headers, own): (&[(bool, &str)], &str),
+    status: u32,
+) {
     let container = container(interpreter, mem);
     mem.edit(container).status = status;
-    state(interpreter, mem, headers);
+    let own = match own {
+        "" => own_of(interpreter, mem),
+        own => Value::name(interpreter.store.name(own).0),
+    };
+    state(interpreter, mem, headers, own);
 }
 
 /// The window's document has these too, one header after the other.
-fn state(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &str)]) {
+fn state(interpreter: &Interpreter<'_>, mem: &mut Mem, headers: &[(bool, &str)], own: Value) {
     for (is_enforced, header) in headers {
         let all = csp::split(header).filter(|text| Parsed::parse(text).is_some());
         for text in all {
-            add(interpreter, mem, text, (*is_enforced, false));
+            add(interpreter, mem, text, (*is_enforced, false), own);
         }
     }
 }
@@ -138,7 +147,8 @@ pub fn of_reply(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) 
     for (name, is_enforced) in HEADERS {
         if let Some(value) = Headers::get(interpreter.store, mem, headers, name) {
             let value = text::whole(interpreter.store, mem, value).to_string();
-            state(interpreter, mem, &[(is_enforced, &value)]);
+            let own = own_of(interpreter, mem);
+            state(interpreter, mem, &[(is_enforced, &value)], own);
         }
     }
 }
@@ -165,8 +175,8 @@ fn add(
     mem: &mut Mem,
     text: &str,
     (is_enforced, is_meta): (bool, bool),
+    own: Value,
 ) {
-    let own = own_of(interpreter, mem);
     let (r, new) = mem.make::<Policy>(0);
     (new.is_enforced, new.is_meta) = (is_enforced.into(), is_meta.into());
     new.text = Value::name(interpreter.store.name(text).0);
@@ -191,7 +201,8 @@ pub fn meta(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     }
     let content = get("content").unwrap_or_default();
     for text in csp::split(&content).filter(|text| Parsed::of_meta(text).is_some()) {
-        add(interpreter, mem, text, (true, true));
+        let own = own_of(interpreter, mem);
+        add(interpreter, mem, text, (true, true), own);
     }
 }
 
@@ -823,6 +834,18 @@ pub fn guards(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Vec<
         return Vec::new();
     }
     let asked = Asked::of(interpreter.store, mem, r);
+    let address = text::whole(interpreter.store, mem, mem.get(r).address).to_string();
+    if mem.get(r).purpose() == Use::Frame && !address.starts_with("http") {
+        // The document has them itself.
+        let all = list(mem, window).iter(mem).map(|of| mem.get(at(of)));
+        let text = |v| text::whole(interpreter.store, mem, v).to_string();
+        let all = all.map(|of| SourceGuard {
+            is_enforced: of.is_enforced != 0,
+            words: text(of.text),
+            own: text(of.own),
+        });
+        return all.collect();
+    }
     let all = guarding(interpreter, mem, window, &asked).into_iter();
     let all = all.map(|(r, parsed, directive)| {
         let load = asked.load(directive).expect("it has an address");

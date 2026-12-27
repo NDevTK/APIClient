@@ -1444,7 +1444,9 @@ impl Sent {
             Some(url.origin().to_string()).filter(|origin| origin != "null")
         };
         let own = origin(&self.address);
-        sandbox.is_some_and(frames::is_alone) || own.is_none() || own != origin(page)
+        sandbox.is_some_and(|of| !frames::allows(of, "allow-same-origin"))
+            || own.is_none()
+            || own != origin(page)
     }
 
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
