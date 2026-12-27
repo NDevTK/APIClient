@@ -694,6 +694,11 @@ fn a_pipe_ends_ahead_of_its_last_chunk_as_in_chrome() {
 }
 
 #[test]
+fn a_request_says_its_referrer_as_in_chrome() {
+    check("request_referrer");
+}
+
+#[test]
 fn a_worker_runs_beside_the_page_as_in_chrome() {
     check("worker");
     check("worker_module");

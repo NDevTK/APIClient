@@ -18,6 +18,7 @@ use crate::member::{Played, Thread, web};
 use crate::module;
 use crate::picture_document;
 use crate::player;
+use crate::referrer;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
@@ -89,6 +90,8 @@ record! {
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
         pub policy: Value,
+        /// §2.2.5 "referrer" of a Request object: an address, the empty text for "no-referrer", or a hole for "client".
+        pub referrer: Value,
         /// 1 once its body was read.
         pub is_used: u16,
         /// 1 for one of a module worker before that runs, which its owner asks for: HTML §8.1.4.2 "fetch a module worker script graph".
@@ -407,7 +410,7 @@ impl Request {
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
         (new.module, new.aim, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
-        (new.integrity, new.policy) = (empty, Value::HOLE);
+        (new.integrity, new.policy, new.referrer) = (empty, Value::HOLE, Value::HOLE);
         new.realm = interpreter.realm;
         new.document = document;
         r
@@ -452,13 +455,14 @@ impl Aim {
         let cells = mem.get(Row::at(mem.get(r).aim)).cells;
         let at = |i| cells.get(mem, i).expect("each part of an aim");
         let text = |v| text::whole(store, mem, v).to_string();
-        Aim {
+        let aim = Aim {
             replaces: at(0) == Value::TRUE,
             window: text(at(1)),
             is_alone: at(2) == Value::TRUE,
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
-        }
+        };
+        referrer::of_aim(mem, r, aim)
     }
 }
 
@@ -1299,6 +1303,7 @@ impl Sent {
         let (store, of) = (interpreter.store, mem.get(r));
         let text = |v| text::whole(store, mem, v).to_string();
         let how = of.how();
+        let empty = Value::name(renderer_js::store::Name::EMPTY.0);
         let by = match of.purpose() {
             Use::Says => None,
             _ => of.by.some().and_then(|by| mem.get(by).left()),
@@ -1330,7 +1335,8 @@ impl Sent {
             // What the browser had itself has an address of no server, which is no referrer.
             policy: match by.is_none() && !of.by.is_none() && of.purpose() != Use::Says {
                 true => "no-referrer",
-                false => policy_of(interpreter, mem, r),
+                false if of.referrer == empty => "no-referrer",
+                false => referrer::of(interpreter, mem, r),
             },
             says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
@@ -1366,30 +1372,6 @@ impl Sent {
             },
         }
     }
-}
-
-/// Referrer Policy §3 "referrer policy", but for the empty one.
-const POLICIES: [&str; 8] = [
-    "no-referrer",
-    "no-referrer-when-downgrade",
-    "same-origin",
-    "origin",
-    "strict-origin",
-    "origin-when-cross-origin",
-    "strict-origin-when-cross-origin",
-    "unsafe-url",
-];
-
-/// What is stated for the request itself, or by HTML §2.5.6 "referrer policy attribute" of its element: one of the policies, or nothing.
-fn policy_of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> &'static str {
-    let of = mem.get(r);
-    let given = match of.policy {
-        Value::HOLE => script::policy_attribute(interpreter, mem, of.element),
-        given => given,
-    };
-    let given = text::whole(interpreter.store, mem, given).to_string();
-    let is_one = |policy: &&str| policy.eq_ignore_ascii_case(&given);
-    POLICIES.into_iter().find(is_one).unwrap_or_default()
 }
 
 /// The same as the texts of the page.

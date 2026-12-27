@@ -1,0 +1,19 @@
+# Google Chrome for Testing 159.0.8154.112
+none about:client | ;
+empty  | ;
+own OWN | ;
+relative ORIGIN/b?c#d | ;
+another's about:client | ;
+client about:client | ;
+another about about:client | ;
+bad TypeError Failed to construct 'Request': Referrer 'http://:' is not a valid URL.
+policy  about:client | ;
+policy origin about:client | origin;
+policy unsafe-url about:client | unsafe-url;
+wrong policy TypeError Failed to construct 'Request': Failed to read the 'referrerPolicy' property from 'RequestInit': The provided value 'never' is not a valid enum value of type ReferrerPolicy.
+both ORIGIN/b | origin;
+clone ORIGIN/b | origin;
+of another ORIGIN/b | origin;
+of another, with nothing ORIGIN/b | origin;
+of another, anew about:client | ;
+of another, with undefined ORIGIN/b | origin;

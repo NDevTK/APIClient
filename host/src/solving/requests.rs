@@ -35,9 +35,6 @@ fn is_value(bytes: &[u8]) -> bool {
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
 /// which rule of Fetch the renderer broke that a page cannot break.
 ///
-/// Residual. Not covered: a referrer policy that a `<meta>` or the init of `fetch()` states. The next diff builds: both in the renderer, whose
-/// word for the policy this takes. Absence shows as: a `Referer` where the page asks for none.
-///
 /// `namer`: what names what is asked for, by the zone's own record. Chrome 159 has a sheet or a script that it imports by the document's policy
 /// where nothing states one, and a font or an image by the default one.
 ///
