@@ -18,7 +18,6 @@
     {"name": "twitch", "url": "https://www.twitch.tv/"},
     {"name": "bbc", "url": "https://www.bbc.com/"},
     {"name": "google-maps", "url": "https://maps.google.com/"},
-    {"name": "x", "url": "https://x.com/"},
     {"name": "whatsapp-web", "url": "https://web.whatsapp.com/"},
     {"name": "outlook", "url": "https://outlook.live.com/"}
   ]
