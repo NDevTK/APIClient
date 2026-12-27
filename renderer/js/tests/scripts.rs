@@ -141,6 +141,55 @@ fn codes_have_the_names_that_chrome_gives_them() {
 
 /// As `a_locale_says_what_chrome_says_of_it`.
 #[test]
+fn temporal_and_its_texts_are_those_of_chrome() {
+    let expected: Vec<&str> = include_str!("texts/temporal.txt").lines().collect();
+    check(include_str!("texts/temporal.js"), &expected);
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
+fn an_array_is_opened_and_closed_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/queues.txt").lines().collect();
+    check(include_str!("texts/queues.js"), &expected);
+}
+
+/// What a script takes of a path's work.
+fn work_of(source: &str) -> u64 {
+    let store = Store::new();
+    let (mut world, _) = begin(&store, source);
+    let mut interpreter = Interpreter::new(&store);
+    let mut charged = 0;
+    loop {
+        let mut work = Work::new(1 << 16);
+        let path = world.anchor();
+        let rest = interpreter.run(&mut world.mem, &mut world.stack, path, &mut work);
+        charged += work.charged();
+        match rest {
+            Rest::Quantum => {}
+            Rest::Full => world.collect(),
+            Rest::Missing(code) => renderer_js::make(&store, code, 1 << 20).expect("built"),
+            Rest::Done(_) => return charged,
+            rest => panic!("{rest:?}"),
+        }
+    }
+}
+
+/// A queue is emptied in as much work for each element however many it has.
+#[test]
+fn taking_the_first_element_costs_the_same_of_any_array() {
+    for take in ["q.shift()", "q.splice(0, 1)"] {
+        let of = |count: u32| {
+            work_of(&format!(
+                "var q = Array.from({{ length: {count} }}, (_, i) => i); while (q.length) {take};"
+            ))
+        };
+        let (few, many) = (of(4_000), of(8_000));
+        assert!(many < few * 21 / 10, "{take}: {few} and {many}");
+    }
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
 fn a_text_is_segmented_as_in_chrome() {
     let expected: Vec<&str> = include_str!("texts/segmenter.txt").lines().collect();
     check(include_str!("texts/segmenter.js"), &expected);
@@ -312,14 +361,29 @@ fn texts_are_joined_cut_and_compared() {
     );
 }
 
+/// What a page wrote itself is known, whatever text it is joined with: no path is asked for it.
+#[test]
+fn a_unit_that_the_page_wrote_is_known() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var h = unknown('location.hash', 'ab'), s = '/x' + h + '-z';
+        print(s[0] === '/', s.charCodeAt(1), s.at(-1), s.charAt(0), s.slice(0, 2), s.slice(-2), s.startsWith('/x'));",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    assert_eq!(interpreter.printed, ["true 120 z / /x -z true"]);
+}
+
 #[test]
 fn a_text_says_which_units_came_from_an_unknown() {
     let store = Store::new();
     let (mut world, _) = begin(
         &store,
         "var h = unknown('location.hash', '#name=world&x=1'), known = 'a long text that nobody else gave, ';
-        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known; s.charCodeAt(80);
-        out.charCodeAt(3); whole.charCodeAt(75);",
+        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known;
+        s.lastIndexOf('~~'); out.lastIndexOf('~~'); whole.lastIndexOf('~~');",
     );
     let mut interpreter = Interpreter::new(&store);
     let end = finish(&mut interpreter, &mut world, 1);

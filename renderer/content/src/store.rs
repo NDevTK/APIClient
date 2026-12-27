@@ -78,6 +78,8 @@ symbols! {
     own FIELDS = "fields",
     // The calls that an error was made in: `Trace`.
     own TRACE = "trace",
+    // An error that nothing of WebAssembly catches: a trap, or a stack that is too deep.
+    own UNCAUGHT = "uncaught",
 }
 
 macro_rules! known {
@@ -187,6 +189,9 @@ known! {
     SUBSTRING = "substring",
     SUBSTR = "substr",
     CHAR_AT = "charAt",
+    CODE_POINT_AT = "codePointAt",
+    FROM_CHAR_CODE = "fromCharCode",
+    FROM_CODE_POINT = "fromCodePoint",
     AT = "at",
     INDEX_OF = "indexOf",
     INCLUDES = "includes",

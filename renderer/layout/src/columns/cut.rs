@@ -296,6 +296,7 @@ impl Layouter {
                     height: line.height,
                     baseline: line.baseline - from,
                     span: line.span,
+                    ellipsis: line.ellipsis.clone(),
                     shown: line.shown,
                     is_rtl: line.is_rtl,
                     pieces: line

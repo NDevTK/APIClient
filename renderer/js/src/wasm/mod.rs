@@ -5,11 +5,13 @@ mod call;
 mod link;
 mod modules;
 mod run;
+mod thrown;
 
-pub use call::{Into, NATIVE, exported, give, give_to, reference, runs, shown};
+pub use call::{Into, NATIVE, exported, give, give_to, places, reference, runs, shown};
 pub use link::{held, instantiate, object_under};
 pub use modules::{Compiled, Made, Modules};
 use run::{Rest, run};
+pub use thrown::{Exception, Tag};
 
 use crate::bytes::Bytes;
 use crate::machine::{Early, Next, Step};
@@ -32,6 +34,7 @@ record! {
         pub tables: List<Value>,
         pub memories: List<Value>,
         pub globals: List<Value>,
+        pub tags: List<Value>,
         /// 1 for each element segment, and behind these for each data segment, that was dropped.
         pub dropped: List<u8>,
     }
@@ -91,6 +94,8 @@ record! {
         pub of: u16,
         pub is_mutable: u32,
         pub number: u64,
+        /// The upper half of a vector.
+        pub high: u64,
         pub reference: Value,
         pub object: Value,
     }
@@ -113,6 +118,8 @@ record! {
         /// Instructions that are no whole unit of work yet.
         pub spent: u32,
         gap2: u32,
+        /// What was thrown at the instruction before the next one and is not caught yet, or a hole.
+        pub thrown: Value,
         /// Where the registers of the running frame begin.
         pub base: [u32; 2],
     }
@@ -142,7 +149,7 @@ macro_rules! handles {
         }
     )* };
 }
-handles!(Instance Function Memory Table Global Activation);
+handles!(Instance Function Memory Table Global Activation Tag Exception);
 
 impl Function {
     /// The function of this number among those of an instance.
@@ -197,7 +204,7 @@ impl Activation {
         } = *mem.get(function);
         let registers = if instance.is_none() {
             let of = Function::signature(mem, store, function);
-            let count = |of: &[Type]| of.len() as u32;
+            let count = |of: &[Type]| of.iter().map(|of| of.width()).sum::<u32>();
             [count(&of.params).max(count(&of.results)); 2]
         } else {
             let of = store.compiled(mem.get(instance).module);
@@ -210,6 +217,7 @@ impl Activation {
         let (r, new) = mem.make::<Activation>(0);
         (new.function, new.instance) = (index, instance);
         (new.numbers, new.references) = (numbers, references);
+        new.thrown = Value::HOLE;
         r
     }
 }

@@ -9,10 +9,13 @@ mod module;
 mod numeric;
 mod op;
 mod reader;
+pub mod simd;
 mod types;
 
 pub use compiler::{Compiler, Step};
-pub use module::{Constant, Data, Element, Function, Init, Items, Kind, Mode, Module};
+pub use module::{
+    Catch, Caught, Constant, Data, Element, Function, Handler, Init, Items, Kind, Mode, Module,
+};
 pub use numeric::{Cell, Trap, demoted, max32, max64, min32, min64, promoted, quiet32, quiet64};
 pub use op::{Op, Row, What};
 pub use reader::Invalid;

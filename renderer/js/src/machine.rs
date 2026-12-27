@@ -291,6 +291,8 @@ machines! {
     Substr = reads::substr, 0;
     /// `reads::unit` of the text in the first cell at the place in the second.
     UnitOf = reads::unit, 0;
+    /// `reads::code` of the text in the first cell at the place in the second, of a character where the third is true.
+    CodeOf = reads::code, 2;
     /// `reads::split` of the text in the first cell at the text in the second, into as many pieces at most as the fifth says.
     Split = reads::split, 1;
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in
@@ -348,6 +350,8 @@ machines! {
     /// WebAssembly JavaScript Interface §5.6 ToWebAssemblyValue ( v, type ) of the first cell, for the type of the number in the second: into the
     /// `wasm::Global` in the third, or where that is an activation into its register in the fourth.
     GiveWasm = wasm::give, 0;
+    /// Makes the first cell what the `temporal::Take` in the second says, for the calendar in the third.
+    TakeTemporal = builtins::temporal::take, 4;
     /// `wasm::instantiate`.
     Instantiate = wasm::instantiate, 5;
 }

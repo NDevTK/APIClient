@@ -219,6 +219,9 @@ fn changes(
     (name, value): (QName, Option<Value>),
     is_judged: bool,
 ) {
+    if value.is_none() && attributes::get(mem, element, name).is_none() {
+        return;
+    }
     let before = control::before(interpreter.store, mem, element, name);
     let was_open =
         details::is_open(interpreter, mem, element) || dialog::is_open(interpreter, mem, element);
@@ -237,9 +240,7 @@ fn changes(
     if let Some(old) = old {
         shadow::renamed(interpreter.store, mem, element, name, [old, value]);
     }
-    if let Some((registry, old)) = reacts
-        && (old.is_some() || value.is_some())
-    {
+    if let Some((registry, old)) = reacts {
         let both = [old, value].map(|v| v.unwrap_or(Value::NULL));
         custom::attribute_changed(interpreter.store, mem, registry, element, name, both);
     }

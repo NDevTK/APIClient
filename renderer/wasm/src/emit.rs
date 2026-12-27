@@ -3,7 +3,7 @@
 //! An operand has a register of its own by its height, which it only takes where it has to: one that is a local or a constant is read
 //! from there. Whatever two ways of the code come to has every operand in its register.
 
-use crate::module::Function;
+use crate::module::{Catch, Caught, Function, Handler};
 use crate::op::{Op, Row, What};
 use crate::types::Type;
 
@@ -18,7 +18,9 @@ enum Is {
 #[derive(Clone, Copy, Debug)]
 struct Operand {
     row: Row,
-    /// Its own register.
+    /// Whether it is a vector, which has two registers.
+    is_wide: bool,
+    /// Its own register, or the first.
     slot: u16,
     is: Is,
 }
@@ -28,6 +30,8 @@ struct Operand {
 pub(crate) enum Fix {
     Op(usize),
     Table(usize, usize),
+    /// One of the catches of a handler.
+    Catch(usize, usize),
 }
 
 /// A place that branches go to: with so many operands below it, and so many that a branch brings.
@@ -47,18 +51,25 @@ pub(crate) struct TooMany;
 pub(crate) struct Emitter {
     ops: Vec<Op>,
     tables: Vec<Box<[u32]>>,
+    handlers: Vec<Handler>,
     stack: Vec<Operand>,
     /// The operands below this one are in their registers.
     settled: usize,
     /// The first register of each row that no operand has, and the most that there were.
     free: [u32; 2],
     most: [u32; 2],
-    /// The row and the register of each local, and the operands that may be read from it.
-    locals: Vec<(Row, u16)>,
+    /// The type and the register of each local, and the operands that may be read from it.
+    locals: Vec<(Type, u16)>,
     readers: Vec<Vec<usize>>,
     /// The instructions before this one stay as they are: a label may stand here.
     barrier: usize,
     params: [u16; 2],
+}
+
+impl Operand {
+    fn width(self) -> u32 {
+        1 + u32::from(self.is_wide)
+    }
 }
 
 fn row_of(of: Type) -> Row {
@@ -74,6 +85,7 @@ impl Emitter {
         let mut emitter = Emitter {
             ops: Vec::new(),
             tables: Vec::new(),
+            handlers: Vec::new(),
             stack: Vec::new(),
             settled: 0,
             free: [0; 2],
@@ -92,8 +104,8 @@ impl Emitter {
         let row = row_of(of);
         let free = &mut self.free[row as usize];
         // Past 2^16 `finish` refuses the function.
-        self.locals.push((row, *free as u16));
-        *free += 1;
+        self.locals.push((of, *free as u16));
+        *free += of.width();
         self.most[row as usize] = *free;
         self.readers.push(Vec::new());
     }
@@ -102,24 +114,30 @@ impl Emitter {
         self.ops.push(Op::new(what, at, k));
     }
 
-    fn push(&mut self, row: Row, is: Is) -> u16 {
+    fn push(&mut self, of: Type, is: Is) -> u16 {
+        let row = row_of(of);
         let free = &mut self.free[row as usize];
         let slot = *free as u16;
-        *free += 1;
+        *free += of.width();
         let most = &mut self.most[row as usize];
         *most = (*most).max(*free);
-        self.stack.push(Operand { row, slot, is });
+        self.stack.push(Operand {
+            row,
+            is_wide: of == Type::V128,
+            slot,
+            is,
+        });
         slot
     }
 
     /// The register that a result goes to.
     fn result(&mut self, of: Type) -> u16 {
-        self.push(row_of(of), Is::There)
+        self.push(of, Is::There)
     }
 
     fn pop(&mut self) -> Operand {
         let operand = self.stack.pop().expect("validation counted it");
-        self.free[operand.row as usize] -= 1;
+        self.free[operand.row as usize] -= operand.width();
         self.settled = self.settled.min(self.stack.len());
         operand
     }
@@ -127,6 +145,7 @@ impl Emitter {
     /// Writes an operand that is elsewhere into the register.
     fn bring(&mut self, operand: Operand, to: u16) {
         let what = match operand.row {
+            Row::Numbers if operand.is_wide => What::MoveVector,
             Row::Numbers => What::Move,
             Row::References => What::MoveReference,
         };
@@ -172,7 +191,30 @@ impl Emitter {
     }
 
     pub fn constant(&mut self, k: u64) {
-        self.push(Row::Numbers, Is::Constant(k));
+        self.push(Type::I64, Is::Constant(k));
+    }
+
+    pub fn constant_vector(&mut self, low: u64, high: u64) {
+        let to = self.result(Type::V128);
+        self.put(What::Constant, [to, 0, 0], low);
+        self.put(What::Constant, [to + 1, 0, 0], high);
+    }
+
+    /// An instruction that reads so many operands and writes this. A third one has its register above the number in `k`.
+    pub fn vector(&mut self, what: What, count: usize, result: Type, k: u64) {
+        let mut at = [0; 3];
+        for i in (0..count).rev() {
+            at[i] = self.read();
+        }
+        let to = self.result(result);
+        self.put(what, [to, at[0], at[1]], k | u64::from(at[2]) << 32);
+    }
+
+    /// `i8x16.shuffle`, by the bytes that name its lanes.
+    pub fn shuffle(&mut self, lanes: [u32; 4]) {
+        let table = self.tables.len() as u64;
+        self.tables.push(Box::new(lanes));
+        self.vector(What::VectorShuffle, 2, Type::V128, table);
     }
 
     pub fn drop(&mut self) {
@@ -182,21 +224,24 @@ impl Emitter {
     /// The last instruction where nothing goes to behind it and it is the one that made this operand.
     fn maker(&self, operand: Operand) -> Option<Op> {
         let last = self.ops.last().filter(|_| self.ops.len() > self.barrier)?;
-        let is_it = operand.is == Is::There
-            && last.a == operand.slot
-            && last.what.writes() == Some(operand.row);
+        let is_of_it = match operand.is_wide {
+            true => last.what.writes_vector(),
+            false => last.what.writes() == Some(operand.row),
+        };
+        let is_it = operand.is == Is::There && last.a == operand.slot && is_of_it;
         is_it.then_some(*last)
     }
 
     pub fn get_local(&mut self, index: u32) {
-        let (row, register) = self.locals[index as usize];
+        let (of, register) = self.locals[index as usize];
         self.readers[index as usize].push(self.stack.len());
-        self.push(row, Is::Local(register));
+        self.push(of, Is::Local(register));
     }
 
     /// `local.set`, or with `keeps` `local.tee`.
     pub fn set_local(&mut self, index: u32, keeps: bool) {
-        let (row, register) = self.locals[index as usize];
+        let (of, register) = self.locals[index as usize];
+        let row = row_of(of);
         let operand = self.pop();
         let maker = self.maker(operand);
         if maker.is_some() {
@@ -266,14 +311,118 @@ impl Emitter {
         let asked = self.read();
         let second = self.read();
         let first = self.pop();
-        let row = first.row;
+        let Operand { row, is_wide, .. } = first;
         let first = self.register(first);
         let what = match row {
+            Row::Numbers if is_wide => What::SelectVector,
             Row::Numbers => What::Select,
             Row::References => What::SelectReference,
         };
-        let to = self.push(row, Is::There);
+        let to = self.result(match row {
+            Row::Numbers if is_wide => Type::V128,
+            Row::Numbers => Type::I64,
+            Row::References => Type::EXTERN,
+        });
         self.put(what, [to, first, second], asked.into());
+    }
+
+    /// `throw`, whose values stand in their registers.
+    pub fn throw(&mut self, tag: u32, params: usize) {
+        let [numbers, references] = self.arguments(params);
+        self.put(What::Throw, [numbers, 0, references], tag.into());
+    }
+
+    /// `rethrow` of the exception in this register, and `throw_ref`.
+    pub fn throw_again(&mut self, exception: Option<u16>) {
+        let from = exception.unwrap_or_else(|| self.read());
+        self.put(What::ThrowReference, [0, from, 0], 0);
+    }
+
+    /// What is thrown from here on is this handler's, which stands in so many blocks: its number.
+    pub fn guard(&mut self, depth: u32) -> usize {
+        let from = self.here();
+        self.handlers.push(Handler {
+            from,
+            to: u32::MAX,
+            depth,
+            catches: Vec::new(),
+        });
+        self.handlers.len() - 1
+    }
+
+    /// The handler guards nothing from here on, if it did so far.
+    pub fn guards_no_more(&mut self, handler: usize) {
+        let here = self.here();
+        let to = &mut self.handlers[handler].to;
+        *to = (*to).min(here);
+    }
+
+    /// `catch` and `catch_all` of the block with the label, the values on the stack behind the exception, whose register it gives. `runs`: the
+    /// part before comes to its end.
+    pub fn catches(
+        &mut self,
+        label: &mut Label,
+        handler: usize,
+        (of, values): (Caught, &[Type]),
+        runs: bool,
+    ) -> u16 {
+        if runs {
+            self.jump(label);
+        }
+        self.guards_no_more(handler);
+        let to = self.here();
+        self.stands(label, &[]);
+        let exception = self.result(Type::EXN);
+        let at = self.free.map(|free| free as u16);
+        values.iter().for_each(|of| {
+            self.result(*of);
+        });
+        self.settled = self.stack.len();
+        self.handlers[handler].catches.push(Catch {
+            of,
+            to,
+            at,
+            exception: Some(exception),
+        });
+        exception
+    }
+
+    /// `delegate`, behind which its block ends.
+    pub fn delegates(&mut self, handler: usize, depth: u32) {
+        self.handlers[handler].catches.push(Catch {
+            of: Caught::Outside(depth),
+            to: 0,
+            at: [0; 2],
+            exception: None,
+        });
+    }
+
+    /// A catch of `try_table`, which goes to the label with the values, and with `keeps` with the exception behind them.
+    pub fn catches_to(
+        &mut self,
+        label: &mut Label,
+        handler: usize,
+        (of, values): (Caught, &[Type]),
+        keeps: bool,
+    ) {
+        let at = self.frees(label.height).map(|free| free as u16);
+        let references = values.iter().filter(|of| of.is_reference()).count();
+        let exception = keeps.then_some(at[1] + references as u16);
+        // A frame has room for them, whatever the label's own code takes.
+        let numbers = values.iter().filter(|of| !of.is_reference());
+        let numbers = numbers.map(|of| of.width()).sum::<u32>();
+        let ends = [numbers, references as u32 + u32::from(keeps)];
+        for ((most, at), end) in self.most.iter_mut().zip(at).zip(ends) {
+            *most = (*most).max(u32::from(at) + end);
+        }
+        self.handlers[handler].catches.push(Catch {
+            of,
+            to: 0,
+            at,
+            exception,
+        });
+        let nth = self.handlers[handler].catches.len() - 1;
+        self.goes(label, Fix::Catch(handler, nth));
     }
 
     pub fn trap(&mut self) {
@@ -332,6 +481,7 @@ impl Emitter {
                 *k = *k & !u64::from(u32::MAX) | u64::from(to);
             }
             Fix::Table(table, entry) => self.tables[table][entry] = to,
+            Fix::Catch(handler, at) => self.handlers[handler].catches[at].to = to,
         }
     }
 
@@ -348,7 +498,7 @@ impl Emitter {
             let operand = self.stack[at];
             let to = &mut free[operand.row as usize];
             let register = *to as u16;
-            *to += 1;
+            *to += operand.width();
             self.bring(operand, register);
         }
     }
@@ -454,7 +604,7 @@ impl Emitter {
         let condition = self.pop();
         let is_carried = self.is_carried(label);
         self.stack.push(condition);
-        self.free[condition.row as usize] += 1;
+        self.free[condition.row as usize] += condition.width();
         if is_carried {
             let at = self.branch(false, false);
             self.goes(label, Fix::Op(at));
@@ -550,7 +700,7 @@ impl Emitter {
     fn returns(&mut self, from: [u16; 2], results: &[Type]) {
         let [numbers, references] = [Row::Numbers, Row::References].map(|row| {
             let of = results.iter().filter(|of| row_of(**of) == row);
-            of.count() as u16
+            of.map(|of| of.width() as u16).sum::<u16>()
         });
         let at = [from[0], numbers, from[1]];
         self.put(What::Return, at, references.into());
@@ -563,12 +713,13 @@ impl Emitter {
             return Err(TooMany);
         };
         let mut locals = [0; 2];
-        for (row, register) in &self.locals {
-            locals[*row as usize] = register + 1;
+        for (of, register) in &self.locals {
+            locals[row_of(*of) as usize] = register + of.width() as u16;
         }
         Ok(Function {
             ops: self.ops.into(),
             tables: self.tables.into(),
+            handlers: self.handlers.into(),
             params: self.params,
             locals,
             registers: [numbers, references],

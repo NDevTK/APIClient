@@ -1,0 +1,35 @@
+<!-- lasts 2500 -->
+<script>/*print*/
+// What was in a frame whose document another took the place of is gone: its own timers and those of the frames in it stand still, and
+// their windows are closed.
+addEventListener("message", e => { heard.push(e.data); });
+window.heard = [];
+window.listens = (of, name) => {
+  of.addEventListener("pagehide", () => heard.push(`${name} hides`, of.document.visibilityState, of.closed));
+  of.document.addEventListener("visibilitychange", () => heard.push(`${name} changes`, of.closed));
+};
+const inside = `<script>let n = 0; const t = setInterval(() => { top.ticks.inner++; if (++n > 150) clearInterval(t); }, 10);<\/script>`.replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+window.ticks = { outer: 0, inner: 0 };
+</script>
+<body><script>
+const frame = document.createElement("iframe");
+frame.srcdoc = `<iframe srcdoc="${inside}"></iframe><script>let n = 0; const t = setInterval(() => { top.ticks.outer++; if (++n > 150) clearInterval(t); }, 10); top.listens(window, "outer");<\/script>`;
+document.body.append(frame);
+const wait = milliseconds => new Promise(done => setTimeout(done, milliseconds));
+(async () => {
+  await wait(500);
+  const old = frame.contentWindow[0], element = frame.contentDocument.querySelector("iframe");
+  print("before", ticks.outer > 5, ticks.inner > 5, old.closed, old.parent === frame.contentWindow, element.contentWindow === old);
+  listens(old, "inner");
+  frame.srcdoc = "another";
+  await wait(500);
+  const { outer, inner } = ticks;
+  await wait(200);
+  print("behind", outer === ticks.outer, inner === ticks.inner, heard);
+  print("windows", old.closed, old.parent, old.top, element.contentWindow, element.contentDocument, frame.contentWindow.length);
+  old.setTimeout(() => print("a timer of one that is gone"), 1);
+  await wait(50);
+  old.postMessage("nobody", "*");
+  print("reaches", old.document.readyState, old.document.defaultView, old.document.hasFocus());
+})();
+</script>

@@ -2,8 +2,11 @@
 //! Instantiation, in one machine.
 
 use super::call::{bits, reference as taken};
-use super::run::{number, reference};
-use super::{Activation, Compiled, Function, Global, Instance, Memory, Table, exported};
+use super::run::{number, reference, vector};
+use super::{
+    Activation, Compiled, Exception, Function, Global, Instance, Memory, Table, Tag, exported,
+    thrown,
+};
 use crate::bytes::Bytes;
 use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step};
 use crate::object::{Class, Object, ObjectValue, Row};
@@ -181,6 +184,14 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
                 let r = global(s.mem, v, wants.of, wants.is_mutable).map_err(named)?;
                 lists[2] = lists[2].push(s.mem, Global::value(r));
             }
+            External::Tag(kind) => {
+                let r = held(s.mem, v, Class::WasmTag);
+                let r = r.ok_or_else(|| named("tag import requires a WebAssembly.Tag"))?;
+                if s.mem.get(Tag::at(r)).signature != of.signatures[*kind as usize] {
+                    return Err(named("imported tag does not match the expected type"));
+                }
+                lists[3] = lists[3].push(s.mem, r);
+            }
         }
     }
     s.work
@@ -188,7 +199,8 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
     let own = module.functions.len() - functions.len();
     let functions = List::default().extend(s.mem, functions);
     let functions = functions.extend(s.mem, (0..own).map(|_| Value::HOLE));
-    let [mut tables, mut memories, mut globals, _] = lists;
+    let [mut tables, mut memories, mut globals, tags] = lists;
+    let tags = thrown::made(s.mem, of, tags);
     let dropped = List::of_defaults(s.mem, (module.elements.len() + module.data.len()) as u32);
     for limits in &module.memories[memories.len() as usize..] {
         let r = Memory::new(s.mem, *limits);
@@ -202,13 +214,17 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
     let (r, new) = s.mem.make::<Instance>(0);
     (new.module, new.realm) = (id, realm);
     (new.functions, new.memories, new.dropped) = (functions, memories, dropped);
-    new.globals = globals;
+    (new.globals, new.tags) = (globals, tags);
     let imported = globals.len() as usize;
     for (kind, init) in module.globals[imported..].iter().zip(&module.inits) {
         let global = Global::new(s.mem, kind.of, kind.is_mutable);
         if kind.of.is_reference() {
             let v = reference(s.mem, r, of, init);
             s.mem.edit(global).reference = v;
+        } else if kind.of == Type::V128 {
+            let [low, high] = vector(s.mem, globals, init);
+            let of = s.mem.edit(global);
+            (of.number, of.high) = (low, high);
         } else {
             let v = number(s.mem, globals, init);
             s.mem.edit(global).number = v;
@@ -384,6 +400,7 @@ fn exports(s: &mut Step<'_, '_>, index: usize) -> Next {
         tables,
         memories,
         globals,
+        tags,
         ..
     } = *s.mem.get(instance);
     let of = |list: List, mem: &Mem| list.get(mem, *k).expect("validation saw it");
@@ -396,6 +413,7 @@ fn exports(s: &mut Step<'_, '_>, index: usize) -> Next {
         Kind::Table => object_of(s, of(tables, s.mem), Class::WasmTable),
         Kind::Memory => object_of(s, of(memories, s.mem), Class::WasmMemory),
         Kind::Global => object_of(s, of(globals, s.mem), Class::WasmGlobal),
+        Kind::Tag => object_of(s, of(tags, s.mem), Class::WasmTag),
     };
     let key = Key::of(s.interpreter.store, s.interpreter.store.name(name));
     s.interpreter.define_own(s.mem, r, key, v, ENUMERABLE);
@@ -404,11 +422,12 @@ fn exports(s: &mut Step<'_, '_>, index: usize) -> Next {
     Next::More
 }
 
-/// The object that a script has for a memory, a table or a global.
+/// The object that a script has for a memory, a table, a global or a tag.
 fn object_of(s: &mut Step<'_, '_>, of: Value, class: Class) -> Value {
     let there = match class {
         Class::WasmTable => s.mem.get(Table::at(of)).object,
         Class::WasmMemory => s.mem.get(Memory::at(of)).object,
+        Class::WasmTag => s.mem.get(Tag::at(of)).object,
         _ => s.mem.get(Global::at(of)).object,
     };
     if there != Value::HOLE {
@@ -417,6 +436,7 @@ fn object_of(s: &mut Step<'_, '_>, of: Value, class: Class) -> Value {
     let above = match class {
         Class::WasmTable => Intrinsic::WasmTablePrototype,
         Class::WasmMemory => Intrinsic::WasmMemoryPrototype,
+        Class::WasmTag => Intrinsic::WasmTagPrototype,
         _ => Intrinsic::WasmGlobalPrototype,
     };
     let above = s.interpreter.intrinsic(s.mem, above);
@@ -430,6 +450,8 @@ pub fn object_under(s: &mut Step<'_, '_>, of: Value, class: Class, above: Ref<Ob
     match class {
         Class::WasmTable => s.mem.edit(Table::at(of)).object = new,
         Class::WasmMemory => s.mem.edit(Memory::at(of)).object = new,
+        Class::WasmTag => s.mem.edit(Tag::at(of)).object = new,
+        Class::WasmException => s.mem.edit(Exception::at(of)).object = new,
         _ => s.mem.edit(Global::at(of)).object = new,
     }
     new

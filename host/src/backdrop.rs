@@ -162,7 +162,7 @@ impl Known {
 }
 
 /// Where it stands in the window.
-fn placed(of: &Backdrop, [x, y]: [i64; 2]) -> Area {
+pub fn placed(of: &Backdrop, [x, y]: [i64; 2]) -> Area {
     let side = |v: u32, by: i64| i32::try_from(i64::from(v) + by).unwrap_or(i32::MAX);
     Area {
         left: side(of.area.left, x),

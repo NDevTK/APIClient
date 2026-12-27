@@ -78,6 +78,8 @@ pub struct Space {
     pub more: Point,
     /// The columns that it goes down through.
     pub page: Option<Page>,
+    /// How many lines are left for it and what is behind it: see `Clamp`.
+    pub clamp: Option<i32>,
 }
 
 impl Space {
@@ -103,6 +105,7 @@ impl Space {
             above: LayoutUnit::ZERO,
             more: [LayoutUnit::ZERO; 2],
             page: None,
+            clamp: None,
         }
     }
 }
@@ -209,6 +212,8 @@ pub(crate) struct Layout {
     state: Option<State>,
     /// The children that begin a column for what stands behind them.
     starts: Vec<usize>,
+    /// Its lines are as many as `-webkit-line-clamp` says, so that none is cut.
+    is_uncut: bool,
     /// It is finished but for the boxes that it holds, which are placed.
     fragment: Option<Fragment>,
     /// As in the fragment of it.
@@ -223,6 +228,7 @@ impl Layout {
             is_over: [false; 2],
             state: None,
             starts: Vec::new(),
+            is_uncut: false,
             fragment: None,
             grown: None,
         }
@@ -473,7 +479,7 @@ impl Run {
     /// The window without its scroll bars.
     pub fn room(&self) -> Point {
         let bars = self.bars();
-        [0, 1].map(|axis: usize| self.window.size[axis] - bars[axis])
+        [0, 1].map(|axis: usize| (self.window.size[axis] - bars[axis]).max(LayoutUnit::ZERO))
     }
 
     /// The same with its place in the window.
@@ -549,6 +555,7 @@ impl Run {
             above: LayoutUnit::ZERO,
             more: [LayoutUnit::ZERO; 2],
             page: None,
+            clamp: None,
         }
     }
 }
@@ -767,7 +774,13 @@ impl Layouter {
         }
         let Some(state) = &mut layout.state else {
             let place = run.stack.len();
-            match self.begun(run, contents, layout.id, layout.space, layout.is_over) {
+            match self.begun(
+                run,
+                contents,
+                layout.id,
+                layout.space,
+                (layout.is_over, layout.is_uncut),
+            ) {
                 Some(state) => {
                     layout.state = Some(state);
                     run.stack.push(Frame::Layout(layout));
@@ -931,6 +944,7 @@ impl Layouter {
                                 match state.turn(node, &kid, numbers, at[1], &layout.starts) {
                                     Turn::Place(top, end) => {
                                         state.place(node, done, &kid, [at[0], top], end);
+                                        state.count(&kid);
                                         state.placed(node, &kid, number, top);
                                     }
                                     Turn::Ask(page) => {
@@ -1048,6 +1062,7 @@ impl Layouter {
                         width: state.inner.width,
                         corner,
                         boxes: &state.boxes,
+                        ellipsis: node.style.ellipsis.as_ref(),
                     };
                     let (floats, lines) = (&mut state.floats, &mut state.lines);
                     let item = match breaker.step(faces, floats, lines, work) {
@@ -1068,6 +1083,15 @@ impl Layouter {
                         unreachable!("only a box asks for its place");
                     };
                     let own = contents.get(*id);
+                    // The lines before a block are known by now, and with them how many it has yet.
+                    let clamp = state.clamp_of(own);
+                    let is_block = matches!(inline.items[item], Item::Block(_));
+                    if is_block && fragment.clamp.map(|[given, _]| given) != clamp {
+                        let space = state.space_of(own);
+                        run.stack.push(Frame::Layout(layout));
+                        self.lay(run, *id, space);
+                        return;
+                    }
                     match state.stands(own, &fragment, Some(from), tried) {
                         Stands::There(at) => {
                             state.floats.take(&fragment.floats, at);
@@ -1094,6 +1118,9 @@ impl Layouter {
                     corner[1] += (height - broken.height).or_zero().half();
                 }
                 for line in &mut broken.lines {
+                    if let Some(ellipsis) = &mut line.ellipsis {
+                        ellipsis.left += corner[0];
+                    }
                     line.top += corner[1];
                     line.baseline += corner[1];
                     line.shown = line.shown.map(|ends| ends.map(|end| end + corner[0]));
@@ -1173,6 +1200,16 @@ impl Layouter {
                 state.finish(layout.space, broken.height, Some(broken.lines))
             }
         };
+        // Where nothing is behind the last line that is seen, none was to be cut.
+        let clamp = state.lines.clamp;
+        let is_cut = clamp.is_some_and(|clamp| clamp.end.is_some() && clamp.left == 0);
+        if node.style.clamp.is_some() && is_cut {
+            (layout.is_uncut, layout.state) = (true, None);
+            run.stack.push(Frame::Layout(layout));
+            return;
+        }
+        let given = layout.space.clamp;
+        fragment.clamp = given.map(|given| [given, clamp.map_or(given, |clamp| clamp.left)]);
         let style = state.style.clone();
         fragment.asks_height = style.asks_height();
         let asks = |id: &FragmentId| self.get(*id).asks_height;
@@ -1301,7 +1338,7 @@ impl Layouter {
         contents: &Contents,
         id: BoxId,
         space: Space,
-        is_over: [bool; 2],
+        (is_over, is_uncut): ([bool; 2], bool),
     ) -> Option<State> {
         let node = contents.get(id);
         let style = left(&node.style, space);
@@ -1379,6 +1416,12 @@ impl Layouter {
         let passes = !is_said
             && (style.is_anonymous
                 || space.is_quirky && !style.is_out_of_flow() && style.inner == Inner::Flow);
+        // As in Chrome 159 none are counted in columns.
+        let clamp = match style.clamp {
+            _ if style.columns.is_some() => None,
+            Some(lines) => (!is_uncut).then_some(lines as i32),
+            None => space.clamp.filter(|_| !is_context(style)),
+        };
         let mut state = State {
             style: own.clone(),
             width,
@@ -1402,6 +1445,7 @@ impl Layouter {
                 above: LayoutUnit::ZERO,
                 more: [LayoutUnit::ZERO; 2],
                 page: None,
+                clamp: None,
             },
             at: 0,
             down: edges[TOP],
@@ -1426,7 +1470,7 @@ impl Layouter {
             divides: node.text.divides,
             align: node.text.align,
             tried: None,
-            lines: Breaking::default(),
+            lines: Breaking::counting(clamp),
             loose: Vec::new(),
             held: Vec::new(),
             reach: Extent::default(),
@@ -1813,6 +1857,7 @@ fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
         floats: Vec::new(),
         cut: None,
         broke: Broke::default(),
+        clamp: None,
     }
 }
 
@@ -1912,8 +1957,26 @@ impl State {
             fits: style.is_floating() || style.is_marker || is_said && !is_stretched,
             sets,
             justify,
+            clamp: self.clamp_of(node),
             ..self.inner
         }
+    }
+
+    /// How many lines of `-webkit-line-clamp` are left for a child. None are counted in one that begins a context of its own.
+    fn clamp_of(&self, node: &BoxNode) -> Option<i32> {
+        let clamp = self.lines.clamp.filter(|_| !is_context(&node.style));
+        clamp.map(|clamp| clamp.left)
+    }
+
+    /// A child stands there as the last one so far, with the lines in it.
+    fn count(&mut self, kid: &Fragment) {
+        let Some(clamp) = &mut self.lines.clamp else {
+            return;
+        };
+        let left = kid.clamp.map_or(clamp.left, |[_, left]| left);
+        // Something without a line is behind the last one too.
+        let is_behind = (clamp.left, left) == (0, 0);
+        clamp.goes(if is_behind { -1 } else { left }, self.down);
     }
 
     /// The text of a field stands where it does, and the field is as high as it is by itself. `rows`: how high that is, where it is not
@@ -2154,10 +2217,11 @@ impl State {
         let at = shifted(style, [left, top], self.inner);
         let [first, last] = kid.baselines.map(|of| of.map(|baseline| top + baseline));
         // CSS 2 §10.8.1 has an inline-block go by its last line box, which Chrome 159 seeks in no table, and has at the lower margin edge of
-        // a block that scrolls.
+        // a block that scrolls. Of a flex or a grid container the first baseline counts.
         let last = match style.inner {
             Inner::Table => None,
-            Inner::Flow | Inner::FlowRoot if style.scrolls() => {
+            Inner::Flex | Inner::Grid => first,
+            Inner::Flow | Inner::FlowRoot if style.scrolls() && style.source.is_none() => {
                 Some(top + kid.size[1] + margin(style, BOTTOM, whole))
             }
             _ => last,
@@ -2500,7 +2564,20 @@ impl State {
             None => content + self.open.sum(),
         };
         let filled = self.floats.end().map_or(filled, |end| end.max(filled));
-        let mut end = match (style.contained[1], &lines) {
+        let cut = self.lines.clamp.and_then(|clamp| clamp.end);
+        let cut = cut.map(|end| match lines {
+            Some(_) => self.edges[TOP] + end,
+            None => end,
+        });
+        if cut.is_some() {
+            self.end = self.end.or(Some(filled));
+        }
+        let mut end = match (cut.or(style.contained[1]), &lines) {
+            // What stands behind the last line that is seen is nothing to the height.
+            _ if cut.is_some() => {
+                self.open = Strut::default();
+                cut.unwrap_or_default()
+            }
             (Some(height), _) => {
                 self.open = Strut::default();
                 self.edges[TOP] + height
@@ -2517,7 +2594,8 @@ impl State {
         }
         if is_context {
             // CSS 2 §10.6.7 "Auto" heights for block formatting context roots.
-            let floats = self.floats.end().filter(|_| style.contained[1].is_none());
+            let is_open = style.contained[1].is_none() && cut.is_none() && style.clamp.is_none();
+            let floats = self.floats.end().filter(|_| is_open);
             end = floats.map_or(end, |floats| floats.max(end));
         }
         let content = end + self.edges[BOTTOM] + self.bars[1];
@@ -2614,6 +2692,7 @@ impl State {
             seen: Vec::new(),
             cut: None,
             broke: std::mem::take(&mut self.broken.broke),
+            clamp: None,
             is_replaced: false,
             floats: if is_context {
                 Vec::new()

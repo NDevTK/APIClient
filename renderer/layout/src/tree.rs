@@ -21,7 +21,7 @@ use crate::lists;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
-    Size, Styled, TextStyle, word,
+    Size, Styled, TextStyle, ellipsis, word,
 };
 use crate::table::model::{Span, Table};
 use crate::unit::LayoutUnit;
@@ -35,8 +35,8 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
-use renderer_dom::raised;
 use renderer_dom::{Kind, QName, Space, Tree, flag, shadow};
+use renderer_dom::{focus, raised};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -438,6 +438,11 @@ impl Boxes {
         }
     }
 
+    /// The same, or none where the element has no such box in these.
+    pub fn find(&self, id: ShownId) -> Option<&Shown> {
+        self.rows.get(id.of)?.shown.get(id.part as usize)
+    }
+
     pub fn shown(&self, id: ShownId) -> &Shown {
         let row = self.rows.get(id.of).expect("it was made");
         &row.shown[id.part as usize]
@@ -736,6 +741,8 @@ struct Filled {
     marker: Option<(BoxId, ShownId)>,
     /// Its children are items, each of which is a block: css-flexbox-1 §4 and css-grid-2 §6.
     is_of_items: bool,
+    /// See `Flex::is_old`.
+    is_old: bool,
 }
 
 /// The element or the text that items are of, with its `Place::inner`.
@@ -1169,8 +1176,9 @@ impl Builder {
         let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
         let tag = source.store().text(name.local()).to_string();
-        // HTML §15.3.1 Hidden elements: with scripts, which every document here has. Chrome makes no box whatever `display` says.
-        let is_for_none = name == QName::html(Name::NOSCRIPT);
+        // HTML §15.3.1 Hidden elements. Chrome makes no box whatever `display` says.
+        let is_for_none = name == QName::html(Name::NOSCRIPT)
+            && node::runs_scripts(source.mem(), source.mem().get(r).owner());
         if styled.own.outer == Outer::None || is_for_none {
             return Poll::Ready(());
         }
@@ -1683,22 +1691,41 @@ impl Builder {
     ) {
         let shown = self.show(Some(style), r);
         let (mut own, mut text) = (shown, styled.text.clone());
+        // One that is written in shows its text as far as it goes, and so does its placeholder.
+        let is_whole = field.columns.is_some() && focus::is(source.mem(), r);
+        let mut sign = ellipsis(style).filter(|_| !is_whole);
         let placeholder = match units.is_empty() && field.columns.is_some() {
             true => fields::placeholder(source.store(), source.mem(), r),
             false => None,
         };
-        if let Some(placeholder) = placeholder
-            && let Some(style) = source.pseudo(r, Pseudo::Placeholder)
-        {
-            text = contents.styles.of(source.store(), &style).text;
-            (own, units) = (self.show(Some(&style), r), placeholder);
+        let mut held = None;
+        if let Some(placeholder) = placeholder {
+            held = source.pseudo(r, Pseudo::Placeholder);
+            if let Some(style) = &held {
+                text = contents.styles.of(source.store(), style).text;
+                sign = sign.and_then(|_| ellipsis(style));
+                (own, units) = (self.show(Some(style), r), placeholder);
+            }
         }
         if field.rows.is_none() {
             text = contents.styles.text(fields::in_line(&text));
         }
-        let inside = contents.styles.anonymous();
+        // What is written in goes under its padding, in a line of its own, and the label of a button does not.
+        let cuts = match field {
+            Field {
+                columns: Some(_),
+                rows: None,
+                ..
+            } => Overflow::Clip,
+            _ => Overflow::Visible,
+        };
+        let inside = contents.styles.own(BoxStyle {
+            ellipsis: sign,
+            overflow: [cuts; 2],
+            ..BoxStyle::anonymous()
+        });
         let new = self.lines_of(contents, inside, &text, &[&units], own);
-        self.put_field(contents, (new, field), styled, shown, r);
+        self.put_field(contents, (new, field), (styled, held), shown, r);
     }
 
     /// A select, which shows the first of the texts.
@@ -1709,7 +1736,10 @@ impl Builder {
         all: Vec<Vec<u16>>,
     ) {
         let shown = self.show(Some(style), r);
-        let inside = contents.styles.own(fields::of_choice());
+        let inside = contents.styles.own(BoxStyle {
+            ellipsis: ellipsis(style),
+            ..fields::of_choice(style)
+        });
         let text = contents.styles.text(fields::in_line(&styled.text));
         let (first, rest) = all.split_first().expect("the one that is shown");
         let rest: Vec<&[u16]> = rest.iter().map(Vec::as_slice).collect();
@@ -1722,7 +1752,7 @@ impl Builder {
             is_middle: true,
             ..Field::default()
         };
-        self.put_field(contents, (new, field), styled, shown, r);
+        self.put_field(contents, (new, field), (styled, None), shown, r);
     }
 
     /// The box in a field, with a line for each text at least, and what its items show.
@@ -1753,15 +1783,16 @@ impl Builder {
         (new, run.shown)
     }
 
+    /// `held`: the style of the placeholder, whose box it is where that is seen.
     fn put_field(
         &mut self,
         contents: &mut Contents,
         ((new, items), field): ((BoxId, Vec<Option<ShownId>>), Field),
-        styled: &Styled,
+        (styled, held): (&Styled, Option<Arc<Style>>),
         shown: ShownId,
         r: Ref<Node>,
     ) {
-        let inside = self.show(None, r);
+        let inside = self.show(held.as_ref(), r);
         self.set_kids(inside, items);
         self.set_kids(shown, vec![Some(inside)]);
         let content = Content::Blocks(vec![new]);
@@ -1969,8 +2000,23 @@ impl Builder {
         of: Ref<Node>,
     ) {
         self.made += 1;
+        let mut style = styled.own.clone();
+        // As in Chrome 159 a button that scrolls goes by its last line all the same, and a text area only where it does not.
+        let source = field.as_ref().map(|field| match field.rows {
+            None => style.source.or(Some(1)),
+            Some(_) => (!style.scrolls()).then_some(1),
+        });
+        if let Some(source) = source.filter(|source| *source != style.source) {
+            style = contents.styles.own(BoxStyle {
+                source,
+                ..(*style).clone()
+            });
+        }
+        if let Some(sign) = &style.ellipsis {
+            self.boxes.wants.text(&styled.text, sign);
+        }
         let new = contents.put(BoxNode {
-            style: styled.own.clone(),
+            style,
             text: styled.text.clone(),
             content,
             field,
@@ -2050,7 +2096,7 @@ impl Builder {
         let run = &mut filled.run;
         if !filled.is_of_items && is_out {
             run.put(Item::Aside(new), Some(shown), of);
-        } else if !filled.is_of_items && own.outer == Outer::Inline {
+        } else if (!filled.is_of_items || filled.is_old) && own.outer == Outer::Inline {
             run.lines.units.push(OBJECT);
             run.put(Item::Atomic(new), Some(shown), of);
             (run.is_filled, run.ends_with_space) = (true, false);
@@ -2118,7 +2164,15 @@ impl Builder {
                     self.scatter(run, filled, element);
                     return;
                 }
-                let style = contents.styles.anonymous();
+                let own = &filled.styled.own;
+                let style = match own.ellipsis.clone().filter(|_| !filled.is_of_items) {
+                    // As in Chrome 159 the lines among the blocks of a box are cut as its own are.
+                    Some(ellipsis) => contents.styles.own(BoxStyle {
+                        ellipsis: Some(ellipsis),
+                        ..BoxStyle::anonymous()
+                    }),
+                    None => contents.styles.anonymous(),
+                };
                 let lines = Inline {
                     is_behind: !filled.kids.is_empty() && !filled.is_of_items,
                     ..run.lines
@@ -2191,6 +2245,7 @@ impl Filled {
             run: Run::default(),
             marker: None,
             is_of_items: matches!(inside.inner, Inner::Flex | Inner::Grid),
+            is_old: inside.flex.as_ref().is_some_and(|flex| flex.is_old),
             inside: inside.clone(),
             legend: None,
         }

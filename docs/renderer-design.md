@@ -266,7 +266,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Cookies and storage | `Changed` | `SetCookie`, `Write` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font |
 | Input and the window | `Input`, with its moment on the page's clock: the window's sizes, the pointer, the wheel and the keys so far; editing command, display, visibility | `Resting`: how many inputs it had by then; the cursor, as what the page did; `Took` (which input, prevented or not), menu, dialog, an ask for the clipboard |
-| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, how many turns of the wheel it has, and where another may be for something in the page; `Moves`: when something that the person sees is another by an animation alone |
+| Frames | `Shown`: which frame the window shows, and which part of the page and of each box that scrolls is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, its layers and the boxes in it that scroll, how many turns of the wheel it has, and where another may be for something else in the page; `Moves`: when something that the person sees is another by an animation alone |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
 | Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone; `Retire` | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
@@ -285,9 +285,14 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
   tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
   page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
-  tiles, by layers: what goes by as the page is scrolled and what stands still in the window, from below. With one for each scroll area come its
-  transform, clip and opacity. The host composes them, with
-  a filter of what is below a layer where the frame names one (filter-effects-2 §2.1) and within a limit that it counts itself, and nothing more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
+  tiles, by layers from below, each with what moves it: the page, the window, or a box of the page that scrolls, which has a place, a part of it
+  that is seen, with round corners, and an offset. A layer of its own has what is fixed, what is in such a box, and an element whose transform or
+  opacity is animated; what else is painted goes with what is below it, unless something between them may lie over it. The host moves a layer by
+  whole pixels, cuts it, lets it be seen by its opacity, and filters what is below it where the frame says so (filter-effects-2 §2.1), and
+  nothing more: what turns, is scaled or stands in 3D the renderer draws into its tiles. So no list crosses the edge, no renderer's matrix is
+  used in the zone, and pictures and glyphs stay where they are used. Both limits of what it does are counted by the host itself, by a function
+  that the renderer has too, which draws a page beyond them with fewer layers. A hostile renderer draws what it likes in its own area, as it
+  could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
@@ -329,8 +334,8 @@ is in its world (section 3).
 - All renderers of a page's visit have one budget that the zone counts: their memory, against a share of the machine's. An idle one has
   about 20 MB of its own (measured, a page of one line, Linux, 27 December 2026). Where the next does not fit, the frame is not loaded: its
   container hears `load` as for a frame whose server failed, its place shows the browser's own sign for that, and the page's result names it.
-  Nothing of the page waits for room, so no page hangs by asking for many frames. A page has 1,000 navigables at the most, as in Chromium
-  (`kMaxNumberOfFrames`): beyond that a container has no window, which a page can see there too.
+  Nothing of the page waits for room, so no page hangs by asking for many frames. A page has 1,000 frames at the most: beyond that a
+  container has no window, as a page sees it in Chrome 159.
 
 **The zone's record of it.** It is made when the response is there, from the zone's own records and from nothing that the document's renderer
 says:
@@ -347,8 +352,9 @@ says:
 | permissions | the response's header, within what the container's record has and its element allows |
 | cookies, storage | keyed by the origin and the top-level site, as the followed Chromium's defaults have it |
 
-`frame-ancestors` is checked there against the origins of all ancestors, an `about:srcdoc` one by the origin of its record, before a byte goes
-to a renderer, and `X-Frame-Options` only where no enforced policy has that directive (CSP3 6.4.2). A document that is refused is an empty one
+Who puts a document in a renderer checks `frame-ancestors` against the origins of all ancestors before a byte of it goes to its parser, and
+`X-Frame-Options` only where no enforced policy has that directive (CSP3 6.4.2): the zone for one of another origin, and the renderer of the
+container for one of its own, which it may read anyway. The rule is one function (`csp::Stated`). A document that is refused is an empty one
 of an opaque origin, and its container hears `load`, as it does where the server fails or does not answer, and hears nothing of a 204
 (measured, Chrome 159). So it learns no more than there.
 
@@ -376,8 +382,12 @@ cluster.
 **Messages between them.** `Post` names the document that speaks, the navigable that is to hear, the target origin that the script gave, and
 the value as bytes, in the form in which the state of a history entry is kept. The zone puts the sender's origin on it from its record,
 compares the target origin with the record of the document that the navigable shows when it is delivered, and gives it as `Posted` with the
-number that the sender's window has on that channel. The receiver reads the bytes as input: what is no value is a `messageerror` there. A
-port that goes along is an entry in a table of the zone, with an end in each renderer.
+number that the sender's window has on that channel. The receiver reads the bytes as input: what is no value is a `messageerror` there.
+
+A port that goes along leaves its renderer, and the port at its other end, which stays, is an entry in a table of the zone from then on. The
+zone gives a port one owner at a time and a number on that one's channel. What is posted to a port waits in the zone until its owner starts it,
+so a port that goes on again takes what waits along at no cost. Of a started one the zone keeps what it sent until the owner says that it heard
+it: if the port goes on before that, the next owner has the rest, in its order and nothing twice.
 
 The zone holds so many bytes of `Post` for a receiver that does not read, and no more: past that it reads nothing further of the sender's
 channel until the receiver has read. The sender keeps what it has not sent in its own memory, against its own ceiling, and goes on. A
@@ -415,16 +425,24 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 **What the solver does with them.**
 
 - A visit's messages are part of its record. The solver's unforced path is given each `Posted` that the visit had, at its moment, as it is given
-  replies, and what it posts there itself is matched with what the visit posted and goes nowhere.
+  replies. A reply is owed to a path because the path asked for it, so a `Post` says how many of the receiver's messages the sender had read, for
+  each two documents: a path of the receiver that did not send all of these, or sent others, does not get the answer to them. What the path
+  posts itself goes nowhere where the visit posted the same. Another value, from a path that is only pinned, is a proposal.
 - A channel of a solver never speaks to one of a visit. The zone asserts it where it routes a `Post`: the sender's role is the receiver's.
-- A `Post` of a path that is not the visit's says what the path rests on: its `Way`, and which attacker's source stands at which place of the
-  value, as a request's does. The zone keeps it as a proposal to the solver of the receiver's cluster, for each document there that the target
-  origin allows. It reaches a fork of its own, whose `Way` is not better than the sender's: from a forced path it is forced, and nothing that
-  rests on it is a finding.
+- A `Post` of a path that is not the visit's has a number that the sender finds again, and says what the path rests on: whether it is forced,
+  and apart from that whether a text or an act of it is another than the visit's; the replies that were made up, the acts, and whether a source
+  is an address that no server was asked for, which a finding states as its steps in both documents. For each leaf of the value it says which
+  attacker's source stands from where to where, with the same runs that a record has (`records::Run`).
+- The zone keeps it as a proposal to the solver of the receiver's cluster, for each document there that the target origin allows. It enters as an
+  act does: at the first place at or behind its due point where the receiver's path stands, since no two processes promise an order between a
+  message and a timer. Only where no such place is left is the path made again up to one. The fork that it makes is forced where the sender's
+  is, and nothing that rests on it is then a finding.
 - Where the sender's path is not forced, the places that hold an attacker's text are unknowns of the receiver, with the sender's document and
-  source as their provenance. A text that the receiver's sink wants goes back as a candidate for the sender's source, and the sender's document
-  runs with it. Only what it then posts is delivered, and only a fire behind that is a finding. So a relay is proven by two runs, and nothing is
-  inverted (docs/spec/attacker-sources.md).
+  source as their provenance. A text that the receiver's sink wants goes back as a question, "this leaf of this post is that", and a post is a
+  place of the sender's path at which its solver may ask, as at a sink. The sender's document runs with the answer. Only what it then posts is
+  delivered, and only a fire behind that is a finding. So a relay is proven by two runs, and nothing is inverted
+  (docs/spec/attacker-sources.md).
+- A solver says a post once for each receiver and shape of its value, and again only where it rests on less. The zone counts all the same.
 - An attacker reaches such a document in two ways, and a finding in it says which: directly, by a page that frames or opens it itself, under
   the document's own refusals and with the cookies that it has there, which needs nothing of the container; or through a relay of its container.
 - Such a document is a document of Level 1 as any other, of its own site, with its solver begun behind that of the page that the person sees and
@@ -562,7 +580,6 @@ this list in the commit that brings it back.
 
 | What the person had | Its file there | Comes back with |
 |---|---|---|
-| Scrolling an area inside of a page ahead of the page's own frame | `scrolled.rs` | layers |
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
@@ -648,7 +665,7 @@ inside the trusted zone.
   charged.
 
 **Residual: a process that composes.** Not covered: the window's own thread lays a page's layers on each other and filters what is below
-them, so it does what a page asks of it, within `TILES` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
+them, so it does what a page asks of it, within `TILES`, `COVERED` and `FILTERED` (`messages/src/picture.rs`). The next diff builds: a sandboxed
 process that has the tiles and the frames of the renderers and takes over from the host where each layer is as the person scrolls, the
 filters and the laying, and hands the window one finished picture, beside which the host draws its own controls. Absence shows as: a
 toolbar that answers late while a page has many layers, and a blurred backdrop over a whole window that the renderer draws anew as

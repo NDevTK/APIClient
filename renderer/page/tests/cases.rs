@@ -18,8 +18,8 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, Heard, ImageFile, Images, Key, Keys,
-    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Heard, ImageFile, Images, Key,
+    Keys, Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,8 @@ fn kind_of(name: &str) -> String {
     let path = name.split('?').next().expect("a first part");
     let kind = match path.rsplit('.').next().expect("a last part") {
         "css" => "text/css",
-        "js" => "text/javascript",
+        // The tools that read each script of the tree leave out what is none by its name.
+        "js" | "wrong" => "text/javascript",
         "json" => "application/json",
         "png" => "image/png",
         "svg" => "image/svg+xml",
@@ -439,10 +440,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 }
                 if first <= until {
                     let (at, asked, sent) = open.remove(0);
-                    // No other server answers: its addresses are the names of no file.
+                    // No other server answers but far.test a classic script: the addresses of the others are the names of no file.
                     // The server asks nobody for a name and a password.
                     let asks = sent.address.replace("//user:word@", "//");
-                    let address = asks.strip_prefix(origin);
+                    let is_opaque =
+                        asked.purpose == Use::Async && asks.starts_with("http://far.test/");
+                    let address = asks
+                        .strip_prefix(origin)
+                        .or(asks.strip_prefix("http://far.test").filter(|_| is_opaque));
                     let address = address.filter(|address| address.starts_with('/'));
                     let is_own = address.is_some();
                     let address = address.unwrap_or("/of another server")[1..]
@@ -507,6 +512,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             let mut reply = good(url, &kind_of(&address), source);
                             reply.headers.extend(headers);
                             (reply.violates, reply.redirected) = (violates, led.is_some());
+                            if is_opaque {
+                                reply.kind = Filter::Opaque;
+                            }
                             Answer::Reply(reply)
                         }
                     };
@@ -744,6 +752,7 @@ fn check_in(name: &str, modes: &[(u32, bool)]) {
 #[test]
 fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
     check("pointer");
+    check("frame_acts");
 }
 
 #[test]
@@ -760,6 +769,26 @@ fn replies_are_read_as_they_come_as_in_chrome() {
 #[test]
 fn webassembly_is_as_in_chrome() {
     check("wasm");
+}
+
+#[test]
+fn each_instruction_on_vectors_does_what_it_does_in_chrome() {
+    check_in("wasm-vectors", &[MODES[0]]);
+}
+
+#[test]
+fn an_exception_goes_through_webassembly_as_in_chrome() {
+    check("wasm-exceptions");
+}
+
+#[test]
+fn no_instruction_catches_a_stack_that_is_too_deep_as_in_chrome() {
+    check_in("wasm-too-deep", &[MODES[0]]);
+}
+
+#[test]
+fn a_tag_and_an_exception_are_as_a_script_makes_them_in_chrome() {
+    check("wasm-tag");
 }
 
 #[test]
@@ -837,6 +866,11 @@ fn a_document_that_loads_with_a_fragment_stays_at_its_target() {
 #[test]
 fn errors_and_pictures_are_cloned_as_in_chrome() {
     check("clone-more");
+}
+
+#[test]
+fn no_script_runs_in_a_sandbox_that_allows_none() {
+    check("sandbox-scripts");
 }
 
 #[test]
@@ -942,6 +976,26 @@ fn a_box_out_of_the_flow_is_aligned_as_in_chrome() {
 #[test]
 fn cycles_and_cut_shorthands_are_those_of_chrome() {
     check("cut-shorthands");
+}
+
+#[test]
+fn sheets_are_disabled_and_titled_as_in_chrome() {
+    check("disabled-sheets");
+}
+
+#[test]
+fn the_sheet_of_a_link_holds_until_the_next_one_came() {
+    check("sheets-again");
+}
+
+#[test]
+fn a_button_stands_on_its_last_line_as_in_chrome() {
+    check("button-lines");
+}
+
+#[test]
+fn lines_are_cut_as_in_chrome() {
+    check("cut-lines");
 }
 
 #[test]
@@ -1098,6 +1152,31 @@ fn the_policies_of_headers_hold_as_in_chrome() {
 #[test]
 fn an_inline_script_stands_in_its_document_as_in_chrome() {
     check("inline-places");
+}
+
+#[test]
+fn errors_of_a_script_from_elsewhere_are_muted() {
+    check("muted");
+}
+
+#[test]
+fn an_inline_module_has_its_events() {
+    check("inline-modules");
+}
+
+#[test]
+fn a_sheet_is_a_module() {
+    check("css-modules");
+}
+
+#[test]
+fn an_error_is_copied_with_its_cause() {
+    check("clones-of-errors");
+}
+
+#[test]
+fn a_text_is_wrong_where_it_is_in_chrome() {
+    check("syntax-errors");
 }
 
 #[test]
@@ -1533,6 +1612,7 @@ fn a_channel_reaches_those_of_its_name() {
 fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
+    check("frame-replaced");
 }
 
 #[test]

@@ -16,10 +16,11 @@ use renderer_content::code::Compare;
 use renderer_heap::{Mem, Ref, Value, record};
 
 record! {
+    /// In the unknown that is a text itself it says which one is its length.
     pub struct Measure = 42 {
         gap: u16,
         plus: i32,
-        /// The text measured.
+        /// The text measured, or a hole in that text's own.
         of: Value,
         /// The text whose first place it is, -1 where it stands nowhere, or a hole for the length.
         sought: Value,
@@ -41,7 +42,7 @@ pub struct Measured {
 pub fn measured(mem: &Mem, v: Value) -> Option<Measured> {
     let r = as_unknown(v)?;
     let measure = mem.get(mem.get(r).measure.some()?);
-    Some(Measured {
+    (measure.of != Value::HOLE).then(|| Measured {
         root: measure.root.some().unwrap_or(r),
         plus: measure.plus,
         of: measure.of,
@@ -68,22 +69,47 @@ pub fn measure(mem: &mut Mem, v: Value, of: Value, sought: Option<Value>) {
 
 /// The length of a text, an unknown where units of it are from outside.
 pub fn length_of(store: &Store, mem: &mut Mem, text: Value) -> Value {
-    let length = Value::number(f64::from(text::len(store, mem, text)));
     let of = unknown::whole(store, mem, text);
-    if known(mem, of).is_some() {
+    length(store, mem, of)
+}
+
+/// The length of a text that the path may not know: one number, however often it is asked for, so that what the path learns of it
+/// holds wherever it is read.
+pub fn length(store: &Store, mem: &mut Mem, of: Value) -> Value {
+    let count = |mem: &Mem, text| Value::number(f64::from(text::len(store, mem, text)));
+    if let Some(text) = known(mem, of) {
+        return count(mem, text);
+    }
+    let r = as_unknown(of).expect("a text that is not known");
+    if let Some(own) = mem.get(r).measure.some() {
+        return Value::handle::<{ tag::UNKNOWN }, _>(mem.get(own).root);
+    }
+    let text = example(mem, of).filter(|text| text::is_text(*text));
+    let example = text.map_or(Value::HOLE, |text| count(mem, text));
+    let length = unknown::derived(mem, &[of], example);
+    let Some(text) = text else {
         return length;
-    }
-    let length = unknown::derived(mem, &[of], length);
+    };
     measure(mem, length, of, None);
-    if let (Some(r), Holds::ForEvery) = (as_unknown(length), unknown::holds(mem, of)) {
+    let root = as_unknown(length).expect("just made");
+    if unknown::holds(mem, of) == Holds::ForEvery {
         let units = text::len(store, mem, text);
-        let open: u32 = text::runs(store, mem, text, 0, units)
-            .iter()
-            .map(|run| run.len)
-            .sum();
-        unknown::at_least(mem, r, f64::from(units - open));
+        let runs = text::runs(store, mem, text, 0, units);
+        let open: u32 = runs.iter().map(|run| run.len).sum();
+        unknown::at_least(mem, root, f64::from(units - open));
     }
+    let (own, new) = mem.make::<Measure>(0);
+    (new.of, new.sought, new.root) = (Value::HOLE, Value::HOLE, root);
+    mem.edit(r).measure = own;
     length
+}
+
+/// Settles the length of a text that the path has settled.
+pub fn settles(mem: &mut Mem, r: Ref<Unknown>, length: u32) {
+    let own = mem.get(r).measure.some().map(|own| mem.get(own));
+    if let Some(own) = own.filter(|own| own.of == Value::HOLE) {
+        mem.edit(own.root).settled = Value::number(length.into());
+    }
 }
 
 /// Says of `v`, which is `a + by`, that it measures what `a` does.
@@ -104,7 +130,8 @@ pub fn added(mem: &mut Mem, v: Value, a: Value, by: i32) {
 /// The number, where the path has settled the root.
 pub fn settled(mem: &Mem, r: Ref<Unknown>) -> Option<Value> {
     let measure = mem.get(mem.get(r).measure.some()?);
-    let root = unknown::settled_number(mem, measure.root.some()?)?;
+    let root = measure.root.some().filter(|_| measure.of != Value::HOLE)?;
+    let root = unknown::settled_number(mem, root)?;
     Some(Value::number(root + f64::from(measure.plus)))
 }
 
@@ -292,6 +319,32 @@ fn place(store: &Store, mem: &Mem, of: Value, v: Value, negative: Negative) -> O
     Some(Place::AtHand(start + count))
 }
 
+/// What the page wrote itself in front of all that comes from outside, or behind it, if both places lie there.
+fn written(
+    store: &Store,
+    mem: &mut Mem,
+    (of, text, units): (Value, Value, &[u16]),
+    places: [Place; 2],
+) -> Option<Value> {
+    if unknown::holds(mem, of) != Holds::ForEvery || known(mem, of).is_some() {
+        return None;
+    }
+    let length = units.len() as u32;
+    let runs = text::runs(store, mem, text, 0, length);
+    let (first, last) = (runs.first()?, runs.last()?);
+    let (before, behind) = (first.at, length - last.at - last.len);
+    let is_written = |place: &Place| match (places[0], *place) {
+        (Place::Counted(Bound::Start(_)), Place::Counted(Bound::Start(at))) => at <= before,
+        (Place::Counted(Bound::End(_)), Place::Counted(Bound::End(left))) => left <= behind,
+        _ => false,
+    };
+    if !places.iter().all(is_written) {
+        return None;
+    }
+    let [from, to] = places.map(|place| place.before(units) as usize);
+    Some(text::of_units(mem, units.get(from..to).unwrap_or(&[])))
+}
+
 /// The units of the text `of` from one place to another, where one of the three is an unknown. `before_cut` was asked of both
 /// places.
 ///
@@ -311,6 +364,9 @@ pub fn cut(
         return unknown::without_example(store, mem, &of, Sort::Text);
     };
     let units: Vec<u16> = text::whole(store, mem, text).units().collect();
+    if let Some(v) = written(store, mem, (of, text, &units), [from, to]) {
+        return v;
+    }
     let at_hand = |place: Place| Place::AtHand(place.before(&units));
     let start = |place: Place| matches!(place, Place::Counted(Bound::Start(0)));
     let end = |place: Place| matches!(place, Place::Counted(Bound::End(0)));

@@ -1,18 +1,19 @@
 //! cssom-view-1 §5 "hit test": the boxes that a point lies in, by the order in which they are painted, of which the last is on top.
 //!
-//! One walk over a page's boxes lists where each stands. The list serves for every point until a box around others is scrolled, and the
-//! window's own scroll moves only what is fixed in it.
+//! One walk over a page's boxes lists where each stands. The list serves for every point as long as nothing but a scroll moves them.
 //!
 //! Residual. Not covered: the round corners by which a box cuts what is in it, a `clip-path` that names an element of SVG, and the areas of an
 //! image's map. The next diff builds: the shape of the first by shape.rs, as that of a box is. Absence shows as: what is in a round box found
 //! at the point beside its corner.
 
-use crate::fragment::{Line, Point, Shows};
-use crate::order::{ClipTo, Eye, Found, Order, PieceOf, Unit};
+use crate::fragment::{FragmentId, Line, Piece, Point, Shows};
+use crate::order::{ClipTo, Eye, Found, Lines, Order, PieceOf, Unit};
 use crate::place::Laid;
+use crate::scrolls::Scrolls;
 use crate::shape::{self, Cut, Edges, Shape};
-use crate::style::Position;
+use crate::store::BoxId;
 use crate::tree::{Content, ShownId};
+use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -20,7 +21,7 @@ use renderer_dom::node::Node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::Ref;
 use renderer_js::store::Name;
-use std::cell::RefCell;
+use std::sync::Arc;
 
 /// From a corner on the page, whose own is that of its first box as nothing is scrolled, to before the other, in the space of a transform.
 #[derive(Clone, Copy)]
@@ -70,14 +71,14 @@ pub struct Places {
     clips: Vec<(Area, Option<u32>)>,
     /// The same of each `clip-path`, whose number has the bit `SHAPE`, with the space that it is in.
     shapes: Vec<(Cut, Option<u32>, Option<u32>)>,
-    /// How far the window was scrolled, and what in it scrolls.
-    window: Point,
-    scrolled: Vec<(Ref<Node>, Point)>,
-    /// The space of what is fixed.
+    /// The space of what is fixed in the window, and what else a scroll moves.
     still: Option<u32>,
-    sticks: bool,
+    scrolls: Scrolls,
     /// What the walk cost, which each path pays that asks for it.
     work: u64,
+    /// What the page was laid out as, and the styles that said where each box is among the others.
+    of: Option<(BoxId, FragmentId)>,
+    styles: Vec<(ShownId, Option<Arc<Style>>)>,
 }
 
 /// See `Places::shapes`.
@@ -142,27 +143,10 @@ impl Places {
     }
 
     fn by(laid: Laid<'_>, order: impl FnOnce(Laid<'_>) -> Order) -> Places {
-        let document = laid.document();
-        let window = (laid.scrolled)(document);
-        let scrolled = RefCell::default();
-        let asks = |r: Ref<Node>| {
-            let by = (laid.scrolled)(r);
-            if r != document {
-                Vec::push(&mut scrolled.borrow_mut(), (r, by));
-            }
-            by
-        };
-        let laid = Laid {
-            scrolled: &asks,
-            ..laid
-        };
-        let mut places = Places {
-            window,
-            ..Places::default()
-        };
+        let mut places = Places::default();
         let (mut order, mut work) = (order(laid), Work::new(u32::MAX));
         while order.step(laid, &mut places, &mut work) {}
-        let found = order.found;
+        let mut found = order.found;
         places.still = found.still;
         places
             .spaces
@@ -181,30 +165,41 @@ impl Places {
             let area = Area::of(clip.of, corner, size);
             (area, clip.parent)
         }));
-        places.scrolled = scrolled.take();
+        places.scrolls = Scrolls::of(laid, &mut found);
+        places.of = laid.boxes.root.map(|root| (root, laid.run.fragment()));
         places.work = work.charged();
         places
     }
 
+    /// Whether it is that of these boxes as well, which others of the same layout were made for: a change of a colour moves none.
+    pub fn is_of(&self, laid: Laid<'_>) -> bool {
+        let alike = |a: &Option<Arc<Style>>, b: &Option<Arc<Style>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.is_placed_as(b),
+            (None, None) => true,
+            _ => false,
+        };
+        let is_kept = |(id, style): &(ShownId, Option<Arc<Style>>)| {
+            let now = laid.boxes.find(*id);
+            now.is_some_and(|now| alike(style, &now.style))
+        };
+        self.of.is_some()
+            && self.of == laid.boxes.root.map(|root| (root, laid.run.fragment()))
+            && self.styles.iter().all(is_kept)
+    }
+
     /// Makes it hold for the same boxes as they are scrolled now, unless what stands where has to be found again.
     pub fn follow(&mut self, laid: Laid<'_>) -> bool {
-        let is_kept = |(r, by): &(Ref<Node>, Point)| (laid.scrolled)(*r) == *by;
-        if !self.scrolled.iter().all(is_kept) {
-            return false;
-        }
+        let at = self.scrolls.at(laid.scrolled);
         let window = (laid.scrolled)(laid.document());
-        if window == self.window {
-            return true;
+        if self.scrolls.is_nested() {
+            return self.scrolls.is_at(&at, window);
         }
-        if self.sticks {
-            return false;
+        let [corner, _] = laid.outside(laid.document()).port;
+        let still = self.still.map(|still| (still, corner));
+        for (space, by) in self.scrolls.shifts(&at, window).chain(still) {
+            let by = Flat::shift(by.map(LayoutUnit::pixels));
+            self.spaces[space as usize].into = by.inverse();
         }
-        if let Some(still) = self.still {
-            let [corner, _] = laid.outside(laid.document()).port;
-            let by = Flat::shift(corner.map(|side| side.pixels()));
-            self.spaces[still as usize].into = by.inverse();
-        }
-        self.window = window;
         true
     }
 
@@ -318,7 +313,8 @@ impl Eye for Places {
     }
 
     fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
-        self.sticks |= unit.style(laid).position == Position::Sticky;
+        self.styles
+            .push((unit.shown, unit.shown(laid).style.clone()));
         // As in Chrome 159 an image is where it is painted, and a drawing where its background is, with its elements where they are.
         let content = &laid.contents.get(unit.of).content;
         if !matches!(content, Content::Replaced(..)) || is_drawing(laid, unit) {
@@ -361,10 +357,32 @@ impl Eye for Places {
         });
     }
 
+    /// It is of what it stands behind.
+    fn ellipsis(&mut self, laid: Laid<'_>, _: &Found, own: &Lines, line: &Line) {
+        let Some(ellipsis) = &line.ellipsis else {
+            return;
+        };
+        let piece = Piece {
+            at: [ellipsis.left, line.top],
+            size: [ellipsis.width, line.height],
+            ..line.pieces[ellipsis.behind as usize]
+        };
+        self.put_piece(laid, own.unit, &piece);
+    }
+
     fn piece(&mut self, laid: Laid<'_>, _: &Found, of: PieceOf<'_>, _: &mut Work) {
-        let (unit, piece) = (of.own.unit, of.piece);
+        self.put_piece(laid, of.own.unit, of.piece);
+    }
+}
+
+impl Places {
+    fn put_piece(&mut self, laid: Laid<'_>, unit: Unit, piece: &Piece) {
         let shown = unit.shown(laid).kids[piece.item as usize];
         let shown = shown.expect("what is seen says how");
+        if let Shows::Inline(_) = piece.shows {
+            let style = laid.boxes.shown(shown).style.clone();
+            self.styles.push((shown, style));
+        }
         let r = laid.boxes.shown(shown).of;
         let of_text = laid.mem.get(r).is_a(Kind::Text);
         self.all.push(Place {

@@ -21,7 +21,7 @@ use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
 use renderer_css::sheet::{Place, RuleKind, Sheet};
 use renderer_dom::node::{Changes, Node};
-use renderer_dom::{Kind, Tree, flag};
+use renderer_dom::{Kind, Tree, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -1098,31 +1098,55 @@ fn replace(call: &mut Call<'_, '_>, member: &str) -> Result<(), String> {
         }
     }
     let given = call.given(0);
+    replaced(call.interpreter, call.mem, this, given);
+    Ok(())
+}
+
+/// Has a sheet that a script made these rules, of which its imports are left out.
+fn replaced(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, given: Value) {
     for (at, v) in [
         (sheet::TEXT, given),
         (sheet::PIECES, Value::HOLE),
         (sheet::RULES, Value::HOLE),
     ] {
-        set(call.mem, this, at, v);
+        set(mem, r, at, v);
     }
-    // Its imports are left out.
-    let whole = text::whole(call.interpreter.store, call.mem, given);
-    let quirks = cell(call.mem, this, sheet::IS_QUIRKY) == Value::TRUE;
-    let read = sheets::parsed(call.interpreter, &whole, quirks);
+    let whole = text::whole(interpreter.store, mem, given);
+    let quirks = cell(mem, r, sheet::IS_QUIRKY) == Value::TRUE;
+    let read = sheets::parsed(interpreter, &whole, quirks);
     let imports: Vec<usize> = rule_text::kids(&read, None)
         .enumerate()
         .filter(|(_, at)| matches!(read.rules[*at as usize].kind, RuleKind::Import(_)))
         .map(|(nth, _)| nth)
         .collect();
     if !imports.is_empty() {
-        split(call.interpreter, call.mem, this);
-        let pieces = cell(call.mem, this, sheet::PIECES);
+        split(interpreter, mem, r);
+        let pieces = cell(mem, r, sheet::PIECES);
         for nth in imports.into_iter().rev() {
-            remove(call.mem, pieces, nth as u32);
+            remove(mem, pieces, nth as u32);
         }
     }
-    changed(call.mem, this);
-    Ok(())
+    changed(mem, r);
+}
+
+/// The sheet of a module, as a script makes one, and what its addresses are relative to.
+pub fn of_module(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    text: Value,
+    address: Value,
+) -> Ref<Object> {
+    let document = window::document(interpreter, mem);
+    let with = [
+        (sheet::CONSTRUCTOR, Value::object(document)),
+        (sheet::ADDRESS, address),
+        (sheet::OWNER, Value::NULL),
+        (sheet::TITLE, Value::NULL),
+    ];
+    let empty = Value::name(Name::EMPTY.0);
+    let r = make(interpreter, mem, empty, with);
+    replaced(interpreter, mem, r, text);
+    r
 }
 
 /// A new sheet with the text.
@@ -1260,7 +1284,8 @@ pub fn of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Val
         return Value::object(kept);
     }
     let store: &Store = interpreter.store;
-    let title = sheets::said(store, mem, r, "title");
+    let is_shadow = shadow::tree_of(mem, r).is_some();
+    let title = sheets::said(store, mem, r, "title").filter(|_| !is_shadow);
     let title = title.filter(|v| text::len(store, mem, *v) > 0);
     let quirks = mem.get(mem.get(r).owner()).has(flag::QUIRKS);
     let with = [
@@ -1345,6 +1370,29 @@ pub const LINK_STYLE: &[Built] = &[does("sheet", |call| {
         false => Value::NULL,
     })
 })];
+
+/// HTML §4.2.6 The style element, `disabled`: that of its sheet, if it has one.
+pub const STYLE: &[Built] = &[attribute(
+    "disabled",
+    |call| {
+        let this = call.this_node();
+        let is_there = is_connected(call.mem, this);
+        let own = sheets::own(call.interpreter, call.mem, this).filter(|_| is_there);
+        let kept = own.and_then(|[text, ..]| kept(call.store(), call.mem, this, text));
+        let is_disabled = kept.is_some_and(|r| is_disabled(call.mem, r));
+        Ok(Value::boolean(is_disabled))
+    },
+    |call| {
+        let (this, to) = (call.this_node(), call.given(0));
+        if is_connected(call.mem, this)
+            && let Some(sheet) = of(call.interpreter, call.mem, this).as_object()
+        {
+            set(call.mem, sheet, sheet::IS_DISABLED, to);
+            changed(call.mem, sheet);
+        }
+        Ok(Value::UNDEFINED)
+    },
+)];
 
 /// The members of DocumentOrShadowRoot that cssom-1 §6.2.3 adds, with the document or the root as `this`.
 pub const SCOPE: &[Built] = &[

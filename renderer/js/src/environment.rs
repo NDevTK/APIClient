@@ -7,8 +7,9 @@ use crate::builtins::tail;
 use crate::call::Args;
 use crate::interpret::{Interpreter, environment_of};
 use crate::machine::{A, B, C, D, Next, OWN, Step};
+use crate::modules::outermost;
 use crate::need;
-use crate::object::{Class, Object, ObjectValue};
+use crate::object::{Class, Environment, Object, ObjectValue};
 use crate::property::Key;
 use crate::spot::{self, Sort};
 use crate::store::{Name, PLAIN};
@@ -81,11 +82,12 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
         let around = Around::of(store, source, number(s, D));
         return read(s, text, Entry::Eval(around), OWN, 2);
     }
-    let code = match s.code_read(OWN) {
+    let around = environment_of(s.at(B));
+    let host = Environment::get(s.mem, outermost(s.mem, around), 0);
+    let code = match s.code_read(OWN, host, Value::UNDEFINED) {
         Ok(code) => code,
         Err(error) => return Next::Throw(error),
     };
-    let around = environment_of(s.at(B));
     let function = s.interpreter.closure(s.mem, code, around, Form::Plain);
     tail(Value::object(function), Value::UNDEFINED, Args::NONE)
 }

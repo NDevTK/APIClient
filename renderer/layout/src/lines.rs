@@ -5,6 +5,7 @@
 //! a hyphen where a word may be broken. Absence shows as: a paragraph with a ragged edge.
 
 use crate::breaks::opportunities;
+use crate::ellipsis::Room;
 use crate::floats::{Floats, Mark};
 use crate::fragment::{Fragment, FragmentId, Line, Piece, Point, Shows};
 use crate::lists;
@@ -82,18 +83,25 @@ pub trait Faces {
     /// The glyphs of a text that is one line, whose paragraph goes as the style says, and how wide it is.
     fn line(&mut self, style: &TextStyle, text: &[u16]) -> (Vec<Drawn>, f32) {
         let mut all = Vec::new();
-        let (mut pen, mut advances) = (0.0, Vec::new());
-        for units in visual::runs(text, style.is_rtl) {
-            advances.clear();
-            self.advances(style, text, units.clone(), &mut advances);
-            let glyphs = self.glyphs(style, text, units).into_iter();
-            all.extend(glyphs.map(|glyph| Drawn {
-                at: [glyph.at[0] + pen, glyph.at[1]],
-                ..glyph
-            }));
-            pen += advances.iter().sum::<f32>();
+        let mut pen = 0.0;
+        for (glyphs, width) in self.runs(style, text, style.is_rtl) {
+            all.extend(glyphs.into_iter().map(|glyph| glyph.moved(pen)));
+            pen += width;
         }
         (all, pen)
+    }
+
+    /// The parts of such a text that each go one way, from the left on, and how wide each is. `is_rtl`: the paragraph goes that way.
+    fn runs(&mut self, style: &TextStyle, text: &[u16], is_rtl: bool) -> Vec<(Vec<Drawn>, f32)> {
+        let mut advances = Vec::new();
+        let mut runs = Vec::new();
+        for units in visual::runs(text, is_rtl) {
+            advances.clear();
+            self.advances(style, text, units.clone(), &mut advances);
+            let glyphs = self.glyphs(style, text, units);
+            runs.push((glyphs, advances.iter().sum()));
+        }
+        runs
     }
 
     /// The first face that the style names, whose measures count for all of its text. None where there is no face at all.
@@ -125,6 +133,15 @@ pub struct Drawn {
     pub face: Arc<Face>,
     pub glyph: u16,
     pub at: [f32; 2],
+}
+
+impl Drawn {
+    pub fn moved(self, right: f32) -> Drawn {
+        Drawn {
+            at: [self.at[0] + right, self.at[1]],
+            ..self
+        }
+    }
 }
 
 /// Above and below a baseline.
@@ -262,6 +279,11 @@ impl Measured {
             .map(|(_, metrics)| *metrics)
     }
 
+    /// Whether a letter begins there and is not of the one before it, of which it has its width.
+    pub(crate) fn has_width(&self, unit: u32) -> bool {
+        self.advances[unit as usize] > 0.0
+    }
+
     /// Each part that goes one way takes a whole number of the least units.
     pub(crate) fn width(&self, units: Range<u32>) -> LayoutUnit {
         let mut start = units.start;
@@ -370,9 +392,42 @@ pub struct Breaking {
     kept: Vec<(usize, Point)>,
     /// A block that stands next, and its place once that is known.
     block: Option<(usize, Option<Point>)>,
+    /// Set before the first line, where they are counted.
+    pub clamp: Option<Clamp>,
+}
+
+/// css-overflow-4 §5.4, as Chrome 159 has it: what is left of the lines that a box shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Clamp {
+    /// How many come yet. It is less than nothing where one came behind the last.
+    pub left: i32,
+    /// How far down the last one ends that is seen, by which the box is as high as it is.
+    pub end: Option<LayoutUnit>,
+}
+
+impl Clamp {
+    pub fn new(left: i32) -> Clamp {
+        Clamp { left, end: None }
+    }
+
+    /// Something ended there, behind which so many are left.
+    pub fn goes(&mut self, left: i32, end: LayoutUnit) {
+        self.left = left;
+        if left <= 0 && self.end.is_none() {
+            self.end = Some(end);
+        }
+    }
 }
 
 impl Breaking {
+    /// `left`: how many lines are seen, where they are counted.
+    pub fn counting(left: Option<i32>) -> Breaking {
+        Breaking {
+            clamp: left.map(Clamp::new),
+            ..Breaking::default()
+        }
+    }
+
     /// The block whose place was asked for.
     pub fn block(&self) -> Option<usize> {
         self.block.map(|(item, _)| item)
@@ -447,6 +502,8 @@ pub struct Breaker<'a> {
     pub corner: Point,
     /// Those of the boxes among the items, but for one that is out of the flow.
     pub boxes: &'a [Option<Boxed>],
+    /// As in `BoxStyle`.
+    pub ellipsis: Option<&'a Arc<[u16]>>,
 }
 
 impl Breaker<'_> {
@@ -454,8 +511,13 @@ impl Breaker<'_> {
         self.boxes[item].as_ref().expect("it is laid out first")
     }
 
+    pub(crate) fn margin_left(&self, item: usize) -> LayoutUnit {
+        let margin = self.boxed(item).style.margin[LEFT].as_ref();
+        margin.map_or(LayoutUnit::ZERO, |margin| margin.get(self.width))
+    }
+
     /// The width of a box in a line, with its margins.
-    fn wide(&self, item: usize) -> LayoutUnit {
+    pub(crate) fn wide(&self, item: usize) -> LayoutUnit {
         let Boxed {
             style, fragment, ..
         } = self.boxed(item);
@@ -600,6 +662,34 @@ impl Breaker<'_> {
             let Some(mut line) = line else {
                 continue;
             };
+            let block = raw.first().filter(|_| place.is_some());
+            let block = block.map(|raw| self.boxed(raw.item as usize));
+            let is_last = breaking.clamp.is_some_and(|clamp| clamp.left == 1);
+            let is_cut = is_last || self.ellipsis.is_some() && used > width + LayoutUnit::LEAST;
+            if is_cut && block.is_none() {
+                let shift =
+                    room[0] - self.corner[0] + aligned(self.style, line.is_rtl, width - used);
+                let start = match line.is_rtl {
+                    true => shift + used - indent,
+                    false => shift + indent,
+                };
+                let width = width - indent;
+                let room = Room {
+                    start,
+                    width,
+                    is_last,
+                };
+                let ellipsis = self.ellipsis(faces, &line, &room);
+                line.ellipsis = ellipsis.map(Box::new);
+            }
+            if let Some(clamp) = &mut breaking.clamp {
+                let left = match block {
+                    Some(own) => own.fragment.clamp.map_or(clamp.left, |[_, left]| left),
+                    None if height.is_zero() => clamp.left,
+                    None => clamp.left - 1,
+                };
+                clamp.goes(left, from + height);
+            }
             for (item, at) in placed {
                 let Boxed {
                     style, fragment, ..
@@ -1402,6 +1492,7 @@ impl<'a> Placing<'a, '_> {
             top: self.top,
             height: whole,
             baseline,
+            ellipsis: None,
             shown: (!hung.is_zero()).then_some([shift, shift + used]),
             is_rtl,
             pieces,
@@ -1438,6 +1529,7 @@ impl<'a> Placing<'a, '_> {
             top: self.top,
             height,
             baseline: self.top + height,
+            ellipsis: None,
             shown: None,
             is_rtl: false,
             pieces,

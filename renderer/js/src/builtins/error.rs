@@ -13,7 +13,7 @@ use crate::store::{HIDDEN, Name, PLAIN};
 use crate::text;
 use crate::trace::{self, Trace};
 use crate::unknown;
-use renderer_heap::{List, Value};
+use renderer_heap::{List, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
     steps(Global, "Error", 1, 3, construct).constructor(ErrorConstructor, ErrorPrototype),
@@ -187,6 +187,14 @@ fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next
     }
 }
 
+/// Gives an object a `stack` of the calls below this one, and goes on at the stage.
+pub fn captures(s: &mut Step<'_, '_>, r: Ref<Object>, below: Value, then: i32) -> Next {
+    s.interpreter.give_trace(s.mem, r, Value::HOLE);
+    let of = Trace::of(s.interpreter, s.mem, r).expect("just given");
+    s.enter(then);
+    Next::Trace { of, below }
+}
+
 /// `Error.captureStackTrace ( object, constructor )`: gives any object a `stack`, of the calls below the function's.
 fn capture(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
@@ -203,15 +211,12 @@ fn capture(s: &mut Step<'_, '_>) -> Next {
     if s.mem.get(r).has(flag::FIXED) && s.interpreter.own(s.mem, r, key).is_none() {
         return s.type_error("Cannot define property stack, object is not extensible");
     }
-    s.interpreter.give_trace(s.mem, r, Value::HOLE);
-    let of = Trace::of(s.interpreter, s.mem, r).expect("just given");
     // The call of this function is none of them.
     let below = match operate::is_callable(s.mem, s.at(B)) {
         true => s.at(B),
         false => s.at(CALLEE),
     };
-    s.enter(1);
-    Next::Trace { of, below }
+    captures(s, r, below, 1)
 }
 
 /// What `stack` is: what `Error.prepareStackTrace` makes of the calls, or else a line for each below what the error says, which is found

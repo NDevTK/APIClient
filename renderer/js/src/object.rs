@@ -190,12 +190,23 @@ classes! {
     /// A `Row` of a call as `trace::Call` has it.
     CallSite = 1,
     /// WebAssembly JavaScript Interface §5: the number of a module in the store, the `wasm::Instance` and the object of its exports, and what
-    /// a memory, a table or a global is.
+    /// a memory, a table, a global, a tag or an exception is.
     WasmModule = 1,
     WasmInstance = 2,
     WasmMemory = 1,
     WasmTable = 1,
     WasmGlobal = 1,
+    WasmTag = 1,
+    WasmException = 1,
+    /// Temporal: what `temporal::state::Is` is made of.
+    TemporalInstant = 2,
+    TemporalDate = 2,
+    TemporalTime = 1,
+    TemporalDateTime = 3,
+    TemporalZonedDateTime = 4,
+    TemporalDuration = 10,
+    TemporalYearMonth = 2,
+    TemporalMonthDay = 2,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,

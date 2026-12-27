@@ -348,8 +348,8 @@ fn a_length_is_solved() {
         ("abcda", "abcd"),
     ];
     assert_eq!(free, expected);
-    // That the length of a long text is nothing is proven.
-    assert_eq!((counts.solved, counts.proven, given), (3, 1, 0));
+    // Whether a text of more than three units has any is not asked.
+    assert_eq!((counts.solved, counts.proven, given), (3, 0, 0));
 }
 
 /// The parameters of an address, read as pages do without a library.
@@ -757,6 +757,46 @@ fn no_path_through_a_split_is_missing() {
     assert!(given == 0, "{given}");
 }
 
+/// The codes of units, what a page computes of them, and the texts it makes of them again.
+#[test]
+fn no_path_over_the_codes_of_units_is_missing() {
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts(3)
+        .into_iter()
+        .map(|text| vec![("h".to_string(), text)]);
+    let texts: Vec<_> = texts.collect();
+    let mut given = 0;
+    for _ in 0..60 {
+        let example = chance.pick(&["", "a", "ab", "abc", "ca"]);
+        let source = chance.script(
+            &format!("h = unknown('h', '{example}')"),
+            &[
+                "h",
+                "h.charAt(1)",
+                "String.fromCharCode(h.charCodeAt(0))",
+                "String.fromCharCode(97, h.charCodeAt(1))",
+            ],
+            &[
+                "(h.charCodeAt(0) - 96)",
+                "(h.charCodeAt(1) - 96)",
+                "(99 - h.codePointAt(0))",
+                "(h.charCodeAt(0) & 3)",
+                "(-h.charCodeAt(2) + 99)",
+                "(~h.charCodeAt(0) + 99)",
+                "((h.charCodeAt(h.length - 1) | 32) % 97)",
+                "(h.charCodeAt(0) >> 1)",
+                "+(h.charCodeAt(0) === 98)",
+                "(String(h.charCodeAt(0)) === '97' ? 1 : 2)",
+                "h.charCodeAt(-1)",
+                "h.length",
+            ],
+        );
+        given += only_given(&source, &texts).0;
+    }
+    println!("{given} of {} pages", 60 * texts.len());
+    assert!(given == 0, "{given}");
+}
+
 /// Texts that are decoded, or that spell none, at which the script throws.
 #[test]
 fn no_path_through_a_decoding_is_missing() {
@@ -1117,6 +1157,20 @@ fn the_members_of_json_are_sought() {
         print(o !== null && typeof o === 'object' && 'a' in o);",
         &[("", "false"), ("{\"a\":null}", "true"), ("{}", "false")],
     );
+}
+
+/// An address whose origin the path took for a text that is shorter than what it was made of, or for none that an address has.
+#[test]
+fn an_address_is_read_whatever_its_origin_was_said_to_be() {
+    for said in ["null", "", "a:", "https://longer.than.it.was.test:81"] {
+        let source = format!(
+            "var u = new URL(unknown('at', 'https://a.test/p')), is = u.origin === '{said}' ? 'true' : 'false';
+            print(is, [u.protocol, u.host, u.port, u.username, u.origin, u.href].length);"
+        );
+        let ends = explore_for(&source, 1000, 500).0;
+        let is = |is: &str| ends.iter().any(|end| end.printed == [format!("{is} 6")]);
+        assert!(is("true") && is("false"), "{said:?}");
+    }
 }
 
 /// One whose scheme and host are from outside too: what is asked of its host is sought in the text.
@@ -1577,6 +1631,8 @@ const DONE: &[&str] = &[
     "t[1]",
     "t.charCodeAt(1)",
     "t.codePointAt(0)",
+    "String.fromCharCode(t.charCodeAt(0), 98, t.charCodeAt(1) ^ 1)",
+    "[...t].map(c => String.fromCodePoint(c.codePointAt(0))).join('')",
     "t.concat(t, 'x')",
     "'01234 6789'.repeat(12) + t + t",
     "t.slice(1)",

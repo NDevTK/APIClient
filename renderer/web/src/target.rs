@@ -807,8 +807,8 @@ fn finish(mem: &mut Mem, object: Ref<Object>, clears: bool) {
 
 /// HTML §8.1.4.6 "report an exception", the one in `A`: `reported` with what is said of it, which is little where the script is of another origin.
 ///
-/// Residual. Not covered: the SyntaxError of a text that a timer or `eval` was given has no place. The next diff builds: `Step::code_read`
-/// that knows who evaluates it. Absence shows as: an empty `filename` where Chrome has that of the script, with line 1 and column 1.
+/// Residual. Not covered: `reportError()` that a script calls whose "muted errors" are true. The next diff builds: the page's own call as an
+/// operand of it (`Next::Caller`). Absence shows as: an error of such a script with its message and its place.
 pub fn report(s: &mut Step<'_, '_>) -> Next {
     /// What the message says of the value.
     const TEXT: usize = OWN;
@@ -839,6 +839,17 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
                 .as_ref()
                 .is_some_and(|(_, host)| module::is_muted(s.mem, *host));
             let place = place.filter(|_| !is_muted).map(|(place, _)| place);
+            // A text without an address is the document's to Chrome 159, with its own lines.
+            let address = match &place {
+                None => String::new(),
+                Some(place) => match place.address.as_deref() {
+                    None | Some("") => {
+                        let shown = window::shown(s.interpreter, s.mem);
+                        text::whole(s.interpreter.store, s.mem, shown).to_string()
+                    }
+                    Some(address) => address.to_owned(),
+                },
+            };
             let place = place.unwrap_or_default();
             let message = match is_muted {
                 true => "Script error.".to_owned(),
@@ -846,7 +857,7 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
             };
             let parts = [
                 text::of_str(s.mem, &message),
-                text::of_str(s.mem, &place.address.unwrap_or_default()),
+                text::of_str(s.mem, &address),
                 Value::number(place.line.into()),
                 Value::number(place.column.into()),
                 if is_muted { Value::NULL } else { error },
@@ -993,7 +1004,10 @@ pub fn rejections(s: &mut Step<'_, '_>) -> Next {
         }
         return s.give(AT, Value::int(at as i32 + 1), 0);
     }
-    if !is_late && !promise::is_unhandled(s.mem, r) {
+    // Those of a script whose "muted errors" are true are told to nobody.
+    let made_by = s.interpreter.made_by(s.mem, promise::result(s.mem, r));
+    let is_muted = made_by.is_some_and(|by| module::is_muted(s.mem, by));
+    if is_muted || !is_late && !promise::is_unhandled(s.mem, r) {
         return s.give(AT, Value::int(at as i32 + 1), 0);
     }
     let (kind, flags) = match is_late {

@@ -27,6 +27,7 @@ use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
@@ -95,7 +96,8 @@ record! {
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
         pub policy: Value,
-        /// §2.2.5 "referrer" of a Request object: an address, the empty text for "no-referrer", or a hole for "client".
+        /// §2.2.5 "referrer" of a Request object: an address, the empty text for "no-referrer", or a hole for "client". Of a
+        /// frame's, once it is answered, `Reply::referrer`.
         pub referrer: Value,
         /// 1 once its body was read.
         pub is_used: u16,
@@ -143,10 +145,11 @@ pub enum Use {
     Style,
     BlockingStyle,
     RenderBlockingStyle,
-    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
+    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON, of plain text or of a sheet.
     Module,
     JsonModule,
     TextModule,
+    StyleModule,
     /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
     Navigation,
     /// The same for the place of a document in a frame, which is the request's element.
@@ -233,7 +236,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 33] = [
+const USES: [Use; 34] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -246,6 +249,7 @@ const USES: [Use; 33] = [
     Use::Module,
     Use::JsonModule,
     Use::TextModule,
+    Use::StyleModule,
     Use::Navigation,
     Use::Frame,
     Use::FrameLoads,
@@ -296,6 +300,7 @@ impl Use {
             Use::Image | Use::Backdrop => 2,
             Use::Module => 3,
             Use::JsonModule => 8,
+            Use::StyleModule => 9,
             Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => 4,
             Use::Fetch | Use::Exchange => 5,
             Use::Font => 6,
@@ -456,6 +461,9 @@ pub struct Aim {
     pub policy: String,
     /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
     pub download: Option<String>,
+    /// The number of the window that gets the document, where its container is in another renderer (`others`), and else 0. Of what a frame asks for
+    /// it is `FrameOf::goes`.
+    pub other: u32,
 }
 
 impl Aim {
@@ -467,6 +475,7 @@ impl Aim {
             Value::boolean(self.is_alone),
             text(&self.policy),
             self.download.as_deref().map_or(Value::NULL, text),
+            Value::number(self.other.into()),
         ];
         let cells = List::default().extend(mem, cells);
         let aim = Row::value(Row::of(mem, cells));
@@ -483,6 +492,7 @@ impl Aim {
             is_alone: at(2) == Value::TRUE,
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
+            other: at(5).as_number().expect("the number of a window") as u32,
         };
         referrer::of_aim(mem, r, aim)
     }
@@ -504,6 +514,8 @@ pub struct Reply {
     pub violates: Vec<u32>,
     /// Nobody sent it: a path has it to see what the page does with one.
     pub is_made: bool,
+    /// `document.referrer` of the document of a frame that it brings, if who runs the page says that.
+    pub referrer: Option<String>,
 }
 
 impl Reply {
@@ -773,6 +785,10 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
             answer => Some(answer),
         },
         None if is_blocked => Some(Value::NULL),
+        None if is_at_once(interpreter, mem, r) => {
+            mem.edit(r).is_here = 1;
+            None
+        }
         None => here(interpreter, mem, r),
     };
     let purpose = mem.get(r).purpose();
@@ -800,6 +816,30 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let waits = u32::from(is_heard(mem, r) && !is_joined);
     let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether `at_once` gives the answer: the sheet of a link that is in its address is there for the script that made the link.
+fn is_at_once(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    let is_sheet = matches!(
+        of.purpose(),
+        Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle
+    );
+    is_sheet && {
+        let address = text::whole(interpreter.store, mem, of.address);
+        address.units().take(5).eq("data:".encode_utf16())
+    }
+}
+
+/// Gives the element of a request that was just sent the sheet that is in its address. False for any other.
+pub fn at_once(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    if mem.get(r).is_here != 1 || !is_at_once(interpreter, mem, r) {
+        return false;
+    }
+    let answer = here(interpreter, mem, r).expect("the browser answers it");
+    let id = mem.get(r).id;
+    self::answer(interpreter, mem, id, answer);
+    true
 }
 
 /// The owner of its worker asks for it, whose document has this number.
@@ -1015,14 +1055,23 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     }
 }
 
-/// Who runs the page names it so: a document that it brings has that number.
-pub fn numbered(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, number: u32) {
+/// Who runs the page names it so: a document that it brings has that number, and this referrer.
+pub fn numbered(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    id: u32,
+    number: u32,
+    referrer: Option<&str>,
+) {
     let all = mem.get(window::site(interpreter, mem)).requests;
     let me = all.get(mem, id - 1);
     let me = me.expect("an answer names a request that was made");
     let of = mem.edit(request(me));
     if of.purpose() != Use::FrameLoads {
         of.number = number;
+    }
+    if let Some(referrer) = referrer.filter(|_| of.purpose() == Use::Frame) {
+        of.referrer = Value::name(interpreter.store.name(referrer).0);
     }
 }
 
@@ -1202,7 +1251,7 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             exchange::answered(interpreter, mem, r);
         }
-        Use::Module | Use::JsonModule | Use::TextModule => {
+        Use::Module | Use::JsonModule | Use::TextModule | Use::StyleModule => {
             mem.edit(r).answer = answer;
             module::answered(interpreter, mem, r, answer);
         }
@@ -1376,14 +1425,16 @@ pub struct Sent {
 /// What the container of a frame and its navigation say of the document that comes: HTML §7.4.2.2 "navigate".
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct FrameOf {
+    /// The number of its window: see `others`.
+    pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
     /// The attributes `sandbox`, if it has one, and `allow`.
     pub sandbox: Option<String>,
     pub allow: String,
-    /// The referrer policy that the element or the link states, or nothing.
-    pub policy: String,
     pub replaces: bool,
+    /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
+    pub goes: u32,
 }
 
 impl FrameOf {
@@ -1394,12 +1445,14 @@ impl FrameOf {
             Some(text::whole(store, mem, v).to_string())
         };
         let aim = Aim::of(store, mem, r);
+        let frame = frames::of_element(interpreter, mem, element);
         FrameOf {
+            window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
             sandbox: attribute("sandbox"),
             allow: attribute("allow").unwrap_or_default(),
-            policy: aim.policy,
             replaces: aim.replaces,
+            goes: aim.other,
         }
     }
 }
@@ -1441,7 +1494,7 @@ impl Sent {
             Some(url.origin().to_string()).filter(|origin| origin != "null")
         };
         let own = origin(&self.address);
-        sandbox.is_some_and(frames::is_alone) || own.is_none() || own != origin(page)
+        Flags::of(sandbox).is_alone() || own.is_none() || own != origin(page)
     }
 
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
@@ -1510,9 +1563,11 @@ impl Sent {
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
                 Use::Drawing => Destination::Drawing,
-                Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle | Use::Import => {
-                    Destination::Style
-                }
+                Use::Style
+                | Use::BlockingStyle
+                | Use::RenderBlockingStyle
+                | Use::Import
+                | Use::StyleModule => Destination::Style,
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,

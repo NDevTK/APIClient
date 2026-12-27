@@ -158,7 +158,7 @@ impl Step<'_, '_> {
         host: Value,
         shown: Value,
     ) -> Result<Ref<Object>, Value> {
-        let (code, form) = (self.placed(from, host, shown)?, Form::Plain);
+        let (code, form) = (self.code_read(from, host, shown)?, Form::Plain);
         let root = self.interpreter.root(self.mem, host, Value::HOLE, shown);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
@@ -170,30 +170,28 @@ impl Step<'_, '_> {
 
     /// The code of the module, or the SyntaxError of a text that is none.
     pub fn module_read(&mut self, from: usize, host: Value, shown: Value) -> Result<u32, Value> {
-        self.placed(from, host, shown)
+        self.code_read(from, host, shown)
     }
 
-    /// `code_read` whose SyntaxError knows its place in the text of this [[HostDefined]] and address.
-    fn placed(&mut self, from: usize, host: Value, shown: Value) -> Result<u32, Value> {
-        self.code_read(from).inspect_err(|error| {
-            let cells = self.mem.get(self.row(from)).cells;
-            let [line, column] = [1, 2].map(|i| cells.get(self.mem, i).expect("its place"));
-            let place = List::default().extend(self.mem, [host, shown, line, column]);
-            let place = Row::value(Row::of(self.mem, place));
-            self.interpreter.place(self.mem, *error, place);
-        })
-    }
-
-    pub fn code_read(&mut self, from: usize) -> Result<u32, Value> {
-        match self.at(from).as_int() {
-            Some(code) => Ok(code as u32),
-            None => {
-                let why = self.mem.get(self.row(from)).cells.get(self.mem, 0);
-                let why = self.show(why.expect("what is wrong"));
-                let prototype = Intrinsic::SyntaxErrorPrototype;
-                Err(self.interpreter.error(self.mem, prototype, &why))
-            }
+    /// The number of the code that was read, or the SyntaxError of a text that is none, which knows its place in the text of this
+    /// [[HostDefined]] and address: undefined for one that a script evaluates.
+    pub fn code_read(&mut self, from: usize, host: Value, shown: Value) -> Result<u32, Value> {
+        if let Some(code) = self.at(from).as_int() {
+            return Ok(code as u32);
         }
+        let cells = self.mem.get(self.row(from)).cells;
+        let [why, line, column] = [0, 1, 2].map(|i| {
+            cells
+                .get(self.mem, i)
+                .expect("what is wrong, and its place")
+        });
+        let why = self.show(why);
+        let prototype = Intrinsic::SyntaxErrorPrototype;
+        let error = self.interpreter.error(self.mem, prototype, &why);
+        let place = List::default().extend(self.mem, [host, shown, line, column]);
+        let place = Row::value(Row::of(self.mem, place));
+        self.interpreter.place(self.mem, error, place);
+        Err(error)
     }
 
     /// The function that was read, in the scopes of these objects, the outermost first, or the SyntaxError of a text that is none.
@@ -205,7 +203,10 @@ impl Step<'_, '_> {
         shown: Value,
     ) -> Result<Ref<Object>, Value> {
         // The function is the only one of the text's top level.
-        let (code, form) = (self.code_read(from)? + 1, Form::Normal);
+        let (code, form) = (
+            self.code_read(from, Value::UNDEFINED, shown)? + 1,
+            Form::Normal,
+        );
         let mut around = self
             .interpreter
             .root(self.mem, Value::UNDEFINED, Value::HOLE, shown);
@@ -233,7 +234,8 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             Next::Caller { into: BY }
         }
         _ => {
-            let code = match s.code_read(OWN) {
+            let host = host_by(s, BY);
+            let code = match s.code_read(OWN, host, Value::UNDEFINED) {
                 Ok(code) => code,
                 Err(error) => return Next::Throw(error),
             };
@@ -248,14 +250,17 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
 /// What a text stands in that the page's own call in the cell, as `Next::Caller` puts it, has evaluated: it has the [[HostDefined]] of that
 /// call's text, and null where no call of the page evaluates it.
 fn root_by(s: &mut Step<'_, '_>, by: usize) -> Ref<Environment> {
-    let by = s.at(by);
-    let mut host = Value::NULL;
-    if by != Value::UNDEFINED {
-        let calls = s.mem.get(Row::at(by)).cells;
-        let caller = trace::Call::at(s.mem, calls, 0).expect("a call");
-        host = s.interpreter.host_of(s.mem, caller.callee);
+    let host = host_by(s, by);
+    s.interpreter.root(s.mem, host, Value::HOLE, s.at(by))
+}
+
+fn host_by(s: &Step<'_, '_>, by: usize) -> Value {
+    if s.at(by) == Value::UNDEFINED {
+        return Value::NULL;
     }
-    s.interpreter.root(s.mem, host, Value::HOLE, by)
+    let calls = s.mem.get(Row::at(s.at(by))).cells;
+    let caller = trace::Call::at(s.mem, calls, 0).expect("a call");
+    s.interpreter.host_of(s.mem, caller.callee)
 }
 
 /// §20.2.1.1.1 CreateDynamicFunction ( constructor, newTarget, kind, parameterArgs, bodyArg ).
@@ -329,7 +334,7 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             )
         }
         -4 => {
-            if let Err(error) = s.code_read(END) {
+            if let Err(error) = s.code_read(END, Value::UNDEFINED, Value::UNDEFINED) {
                 return Next::Throw(error);
             }
             match s.at(NEW_TARGET) {
@@ -397,7 +402,7 @@ pub fn list_of(s: &mut Step<'_, '_>) -> Next {
         1 => s.convert(Unary::Length, B, 2),
         2 => {
             if s.number(B) > f64::from(crate::call::MOST_ARGUMENTS) {
-                return s.range_error("Maximum call stack size exceeded");
+                return Next::Throw(s.interpreter.too_deep(s.mem));
             }
             let out = Row::of(s.mem, List::default());
             s.set(C, Row::value(out));

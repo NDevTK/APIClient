@@ -1,0 +1,9 @@
+<!doctype html><style>* { margin: 0 } body { font: 10px/1 Ahem; overflow: hidden } input, textarea, select { position: absolute; width: 58px; height: 16px; box-sizing: border-box; appearance: none; border: 1px solid #357; border-radius: 0; font: 10px/1 Ahem; outline: none; caret-color: #0000; resize: none; color: #225; background: #eee; padding: 1px 2px } ::placeholder { color: #a50 } .on { text-overflow: ellipsis }</style><body>
+<script>
+const long = "value='ab cdefgh'", held = "placeholder='abcd efgh'";
+const all = [`<input ${long}>`, `<input class=on ${long}>`, `<input class=on value=abc>`, `<input class=on ${held}>`, `<input class="on no" ${held}>`, `<input class=yes ${held}>`, `<input class=on type=password ${long}>`, `<input class=on dir=rtl ${long}>`, `<input class=on style='text-align:right' ${long}>`,
+  `<input class=on type=submit ${long}>`, `<input type=submit ${long}>`, `<input style='text-overflow:"--"' ${long}>`, `<select class=on><option>ab cdefgh</select>`, `<select><option>ab cdefgh</select>`, `<input ${held}>`, `<textarea class=on style='white-space:pre;overflow:hidden'>ab cdefgh</textarea>`, `<input class=on id=was ${long}>`, `<input class=on id=is ${long}>`];
+document.head.append(Object.assign(document.createElement("style"), { textContent: ".no::placeholder { text-overflow: clip } .yes::placeholder { text-overflow: ellipsis; opacity: .5 }" }));
+all.forEach((e, i) => { document.body.insertAdjacentHTML("beforeend", e); document.body.lastChild.style.left = i % 3 * 62 + 4 + "px"; document.body.lastChild.style.top = (i / 3 | 0) * 20 + 4 + "px"; });
+was.focus(); is.focus(); is.setSelectionRange(0, 0);
+</script>

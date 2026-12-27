@@ -12,6 +12,7 @@ use super::{
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, attribute, does, next_type_error, steps, type_error, web};
+use crate::outside;
 use crate::{blob, clone, platform};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -122,7 +123,7 @@ fn may_change(mem: &Mem, r: Ref<StoreHandle>) -> Result<Ref<Transaction>, Why> {
 }
 
 /// A DOMStringList of the names in a `Row`.
-fn string_list(call: &mut Call<'_, '_>, names: Value) -> Result<Value, Stop> {
+pub fn string_list(call: &mut Call<'_, '_>, names: Value) -> Result<Value, Stop> {
     let home = Home::DOMStringList;
     Ok(Value::object(platform::make(
         call.interpreter,
@@ -165,6 +166,10 @@ pub const FACTORY: &[Built] = &[
         let (name, version) = (call.given(0), call.given(1));
         if version.as_number() == Some(0.0) {
             return Err(type_error(call, "The version provided must not be 0."));
+        }
+        if !outside::has_origin(call.interpreter, call.mem) {
+            let why = "access to the Indexed Database API is denied in this context.";
+            return Err(exception::throw(call, "SecurityError", why));
         }
         Ok(open::ask(
             call.interpreter,

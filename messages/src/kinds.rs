@@ -10,7 +10,7 @@ use crate::requests::{
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
-use crate::visit::Input;
+use crate::visit::{Input, Size};
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
@@ -122,7 +122,8 @@ choice! {
         } = 12,
         /// The document that this request of a frame asks for is of this renderer, and has this number once all of its answer came. It runs
         /// in the page of the document that asked, with the paths of that, and is no page of its own: it rests and ends with that one.
-        FrameIs { request: Request, document: Document, } = 13,
+        /// `referrer`: its `document.referrer`, as far as the redirects behind the request left that.
+        FrameIs { request: Request, document: Document, referrer: Str<8192>, } = 13,
         /// The document that this request led to in another renderer is loaded, so many milliseconds behind the request's end.
         FrameLoaded { request: Request, took: u32, } = 14,
         /// The next bytes of the `visit::Content` of a document, which is a page of the browser's own, and whether they are the last. It has
@@ -138,6 +139,13 @@ choice! {
         Socket { request: Request, took: u32, hears: Hears, } = 16,
         /// This came of the answer to a request that is wanted as it comes, so many milliseconds behind the asking.
         Stream { request: Request, took: u32, comes: Comes, } = 17,
+        /// The next bytes of a `windows::Posted` for the document, and whether they are the last, as `Content` has them.
+        Posted {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 19,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,
@@ -220,13 +228,14 @@ choice! {
         } = 5,
         /// Content Security Policy Level 3 §4.1.2: what a policy of who asks still has to say of the addresses that redirects lead to. The
         /// zone follows none that a guard which is enforced does not match, and tells of one that does not by its place among these. It can
-        /// only narrow what the zone lets through.
+        /// only narrow what the zone lets through. Of the document of a frame whose address no server is asked for, a whole policy of who
+        /// navigates, which that document has too: HTML §7.1.7 "determine navigation params policy container".
         AskGuard {
             request: Request,
             is_enforced: bool,
             /// The "self-origin" of the policy, serialized.
             own: Str<{ ToRenderer::HEADER_NAME }>,
-            /// The value of its directive.
+            /// The value of its directive, or the policy.
             words: Str<{ ToRenderer::BODY }>,
         } = 16,
         AskHeader {
@@ -262,6 +271,9 @@ choice! {
         } = 11,
         /// No frame of the visit shows any more what this request led to in another renderer.
         FrameGone { document: Document, request: Request, } = 12,
+        /// The frame of the visit that shows what this request led to in another renderer has a content box of this size from now on. The first
+        /// comes behind the word that it is there, and before that the document does not begin.
+        FrameSized { document: Document, request: Request, size: Size, } = 17,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
         /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it

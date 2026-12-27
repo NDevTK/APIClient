@@ -11,6 +11,7 @@ pub enum Kind {
     Table,
     Memory,
     Global,
+    Tag,
 }
 
 impl Kind {
@@ -21,6 +22,7 @@ impl Kind {
             Kind::Table => "table",
             Kind::Memory => "memory",
             Kind::Global => "global",
+            Kind::Tag => "tag",
         }
     }
 }
@@ -32,6 +34,7 @@ impl External {
             External::Table(_) => Kind::Table,
             External::Memory(_) => Kind::Memory,
             External::Global(_) => Kind::Global,
+            External::Tag(_) => Kind::Tag,
         }
     }
 }
@@ -41,6 +44,8 @@ impl External {
 pub enum Constant {
     /// A number as it lies in a cell.
     Number(u64),
+    /// A vector: its lower half and its upper one.
+    Vector(u64, u64),
     Global(u32),
     Null,
     Function(u32),
@@ -98,12 +103,43 @@ pub struct Data {
     pub bytes: Range<usize>,
 }
 
+/// What a block of a function does with an exception that is thrown between two of its instructions, the second not among them.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Handler {
+    pub from: u32,
+    pub to: u32,
+    /// In how many blocks it stands: of two that an instruction is in, the one in more is asked first.
+    pub depth: u32,
+    pub catches: Vec<Catch>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Catch {
+    pub of: Caught,
+    /// Where the function goes on.
+    pub to: u32,
+    /// The first registers of each row that the values of the tag go to, and the one of the exception itself, if one does.
+    pub at: [u16; 2],
+    pub exception: Option<u16>,
+}
+
+/// Which exceptions one catches.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Caught {
+    /// Those of the tag of this number.
+    Tag(u32),
+    All,
+    /// None, and of the blocks around it only those that stand in so many or fewer are asked: `delegate`.
+    Outside(u32),
+}
+
 /// A function of the module's own, ready to run.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Function {
     pub ops: Box<[Op]>,
     /// Where each `BranchTable` goes on.
     pub tables: Box<[Box<[u32]>]>,
+    pub handlers: Box<[Handler]>,
     /// How many of its registers are parameters, locals with these, and all: of numbers and of references.
     pub params: [u16; 2],
     pub locals: [u16; 2],
@@ -124,6 +160,8 @@ pub struct Module {
     pub globals: Vec<GlobalType>,
     /// Those of the globals that are not imported.
     pub inits: Vec<Init>,
+    /// The type of each tag, whose parameters are the values of an exception of it.
+    pub tags: Vec<u32>,
     pub elements: Vec<Element>,
     pub data: Vec<Data>,
     pub start: Option<u32>,
@@ -136,6 +174,10 @@ impl Module {
     pub fn imported(&self, kind: Kind) -> usize {
         let of = self.imports.iter().filter(|import| import.2.kind() == kind);
         of.count()
+    }
+
+    pub fn tag(&self, index: u32) -> &Signature {
+        &self.types[self.tags[index as usize] as usize]
     }
 
     pub fn signature(&self, function: u32) -> &Signature {
