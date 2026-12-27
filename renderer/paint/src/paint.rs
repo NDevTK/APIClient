@@ -22,7 +22,7 @@ use crate::svg::{self, Canvas};
 use crate::table;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::image::{Pixels, Source};
-use raster::list::{self, Item, List, Paint, Shape};
+use raster::list::{self, Item, List, Paint, Shape, pen_scale};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Rect, Rule};
@@ -217,6 +217,16 @@ impl Canvas for Drawing {
             transform,
             ..within
         }
+    }
+
+    fn scale(&self, within: Space) -> f32 {
+        let own = |at: Option<u32>| at.filter(|at| at & OWN != 0).map(|at| (at & !OWN) as usize);
+        let all =
+            std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
+        let matrix = all.fold(Matrix::IDENTITY, |inner, at| {
+            self.transforms[at].matrix.after(&inner)
+        });
+        pen_scale(&matrix)
     }
 
     fn clipped(&mut self, within: Space, clip: Option<u32>, shape: Shape) -> Option<u32> {
@@ -514,7 +524,7 @@ impl Eye for Hand<'_> {
 
     fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
         let place_in = (unit.space, unit.clip);
-        for (shape, color) in table::rules(laid, unit, &mut self.drawing.painted.gaps) {
+        for (shape, color) in table::rules(laid, unit) {
             self.drawing.put(place_in, shape, color);
         }
     }
@@ -1012,7 +1022,7 @@ impl Drawing {
             self.put(place_in, shape, color);
         }
         if own.columns.is_some() {
-            for (shape, color) in columns::rules(laid, unit, style, &mut self.painted.gaps) {
+            for (shape, color) in columns::rules(laid, unit, style) {
                 self.put(place_in, shape, color);
             }
         }
@@ -1153,7 +1163,7 @@ impl Drawing {
         // Collapsed ones are the table's to paint.
         let borders = match border {
             Some(_) => border::Borders::default(),
-            None => border::Borders::of(style, ends, &mut self.painted.gaps),
+            None => border::Borders::of(style, ends),
         };
         let ground = background(style).filter(|_| !is_canvas && !area.rect.is_empty());
         let whole = Ground {
@@ -1193,15 +1203,31 @@ impl Drawing {
         {
             self.put_with(clip, shape, paint);
         }
-        let drawn = borders.shapes(area, &mut self.painted.gaps);
+        let drawn = borders.shapes(area);
         let (space, within) = clip;
-        let within = match drawn.clip {
-            Some(shape) => self.clipped(space, within, shape),
-            None => within,
-        };
-        for (shape, color) in drawn.shapes {
-            self.put((space, within), shape, color);
+        let within = self.cut_to(space, within, drawn.clips);
+        // The layer of a group is around those of the groups before it.
+        let mut spaces = vec![space; drawn.groups.len()];
+        let mut around = space;
+        for (at, group) in drawn.groups.iter().enumerate().rev() {
+            if let Some(opacity) = group.layer {
+                around = self.faded(around, within, opacity);
+                self.isolate(around.group);
+            }
+            spaces[at] = around;
         }
+        for (space, group) in spaces.into_iter().zip(drawn.groups) {
+            for fill in group.fills {
+                let within = self.cut_to(space, within, fill.clips);
+                self.put((space, within), fill.shape, fill.color);
+            }
+        }
+    }
+
+    /// The clip that is all of these in the one that is there.
+    fn cut_to(&mut self, space: Space, within: Option<u32>, clips: Vec<Shape>) -> Option<u32> {
+        let all = clips.into_iter();
+        all.fold(within, |within, shape| self.clipped(space, within, shape))
     }
 
     fn paint_piece(

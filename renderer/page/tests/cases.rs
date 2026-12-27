@@ -1234,6 +1234,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 }
 
 #[test]
+fn documents_without_a_window_are_as_in_chrome() {
+    check("unshown-documents");
+}
+
+#[test]
 fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
     check("prefixed");
 }
@@ -1403,4 +1408,9 @@ fn what_takes_no_part_in_a_table_is_a_box_as_in_chrome() {
 #[test]
 fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
     check("odd-values");
+}
+
+#[test]
+fn a_box_before_the_content_is_laid_out_as_in_chrome() {
+    check("pseudo-boxes");
 }

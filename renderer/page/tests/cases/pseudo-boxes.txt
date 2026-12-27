@@ -1,0 +1,76 @@
+# Google Chrome for Testing 159.0.8154.112
+table table block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table table block table inline-block | div 0,0,300,31 | b 0,10,7,11 | i 0,10,7,9 | u 0,31,10,10
+table none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none table table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+table table flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+inline-table inline-table block inline inline-block | div 0,0,300,11 | b 20,1,7,10 | i 20,0,7,9 | u 0,11,10,10
+inline-table inline-table block inline-table inline-block | div 0,0,300,11 | b 20,0,7,11 | i 20,0,7,9 | u 0,11,10,10
+inline-table none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none inline-table table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+inline-table inline-table flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-row-group table-row-group block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table-row-group table-row-group block table-row-group inline-block | div 0,0,300,31 | b 0,10,40,11 | i 0,10,7,9 | u 0,31,10,10
+table-row-group none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none table-row-group table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+table-row-group table-row-group flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-header-group table-header-group block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table-header-group table-header-group block table-header-group inline-block | div 0,0,300,31 | b 0,10,40,11 | i 0,10,7,9 | u 0,31,10,10
+table-header-group none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none table-header-group table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+table-header-group table-header-group flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-footer-group table-footer-group block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table-footer-group table-footer-group block table-footer-group inline-block | div 0,0,300,31 | b 0,0,40,11 | i 0,0,7,9 | u 0,31,10,10
+table-footer-group none table table-row-group table-cell | div 0,0,300,19 | b 0,0,300,9 | i 0,0,300,9 | u 0,19,10,10
+none table-footer-group table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+table-footer-group table-footer-group flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-row table-row block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table-row table-row block table-row inline-block | div 0,0,300,31 | b 0,10,40,11 | i 0,10,7,9 | u 0,31,10,10
+table-row none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none table-row table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+table-row table-row flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-cell table-cell block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table-cell table-cell block table-cell inline-block | div 0,0,300,11 | b 20,0,7,11 | i 20,0,7,9 | u 0,11,10,10
+table-cell none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none table-cell table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+table-cell table-cell flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-caption table-caption block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+table-caption table-caption block table-caption inline-block | div 0,0,300,31 | b 0,10,40,11 | i 0,10,7,9 | u 0,31,10,10
+table-caption none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none table-caption table-row table-cell block | div 0,0,47,10 | b 0,0,7,10 | i 0,1,7,9 | u 0,10,10,10
+table-caption table-caption flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-column table-column block inline inline-block | div 0,0,300,11 | b 0,1,7,10 | i 0,0,7,9 | u 0,11,10,10
+table-column table-column block table-column inline-block | div 0,0,300,0 | b 0,0,0,0 | i 0,0,0,0 | u 0,0,10,10
+table-column none table table-row-group table-cell | div 0,0,300,9 | b 0,0,300,9 | i 0,0,300,9 | u 0,9,10,10
+none table-column table-row table-cell block | div 0,0,7,9 | b 0,0,7,9 | i 0,0,7,9 | u 0,9,10,10
+table-column table-column flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+table-column-group table-column-group block inline inline-block | div 0,0,300,11 | b 0,1,7,10 | i 0,0,7,9 | u 0,11,10,10
+table-column-group table-column-group block table-column-group inline-block | div 0,0,300,0 | b 0,0,0,0 | i 0,0,0,0 | u 0,0,10,10
+table-column-group none table table-row-group table-cell | div 0,0,300,9 | b 0,0,300,9 | i 0,0,300,9 | u 0,9,10,10
+none table-column-group table-row table-cell block | div 0,0,7,9 | b 0,0,7,9 | i 0,0,7,9 | u 0,9,10,10
+table-column-group table-column-group flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+block block block inline inline-block | div 0,0,300,31 | b 0,11,7,10 | i 0,10,7,9 | u 0,31,10,10
+block block block block inline-block | div 0,0,300,31 | b 0,10,300,11 | i 0,10,7,9 | u 0,31,10,10
+block none table table-row-group table-cell | div 0,0,300,19 | b 0,10,300,9 | i 0,10,300,9 | u 0,19,10,10
+none block table-row table-cell block | div 0,0,47,11 | b 0,0,7,11 | i 0,0,7,9 | u 0,11,10,10
+block block flex block block | div 0,0,300,10 | b 20,0,7,10 | i 20,0,7,9 | u 0,10,10,10
+none none block inline inline-block | div 0,0,300,11 | b 0,1,7,10 | i 0,0,7,9 | u 0,11,10,10
+none none block none inline-block | div 0,0,300,0 | b 0,0,0,0 | i 0,0,0,0 | u 0,0,10,10
+none none table table-row-group table-cell | div 0,0,300,9 | b 0,0,300,9 | i 0,0,300,9 | u 0,9,10,10
+none none table-row table-cell block | div 0,0,7,9 | b 0,0,7,9 | i 0,0,7,9 | u 0,9,10,10
+none none flex block block | div 0,0,300,9 | b 0,0,7,9 | i 0,0,7,9 | u 0,9,10,10
+table-footer-group table-header-group table table-row-group table-row | div 0,0,300,29 | b 0,10,300,9 | i 0,10,300,9 | u 0,29,10,10
+table-cell table-cell table-row-group table-row table-cell | div 0,0,40,29 | b 0,10,40,9 | i 0,10,40,9 | u 0,29,10,10
+flex | div 0,0,300,59 | i 0,48,7,9 | u 0,59,10,10
+inline-flex | div 0,0,300,48 | i 68,18,7,9 | u 0,48,10,10
+grid | div 0,0,300,59 | i 0,48,7,9 | u 0,59,10,10
+inline-grid | div 0,0,300,48 | i 68,18,7,9 | u 0,48,10,10
+block | div 0,0,300,59 | i 0,48,7,9 | u 0,59,10,10
+flow-root | div 0,0,300,59 | i 0,48,7,9 | u 0,59,10,10
+table | div 0,0,300,59 | i 0,48,7,9 | u 0,59,10,10
+inline-table | div 0,0,300,48 | i 68,3,7,9 | u 0,48,10,10
+table-cell | div 0,0,300,59 | i 0,48,7,9 | u 0,59,10,10
+inline-block | div 0,0,300,48 | i 68,3,7,9 | u 0,48,10,10
+changed | div 0,0,300,30 | p 0,10,300,10
+higher | div 0,0,300,53 | p 0,10,300,33
+a cell | div 0,0,300,53 | p 0,10,300,33

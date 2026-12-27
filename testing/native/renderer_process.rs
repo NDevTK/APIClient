@@ -449,6 +449,47 @@ fn two_documents_are_solved_beside_each_other() {
 }
 
 /// A document larger than one message crosses in pieces, cut inside of a character too.
+/// A frame that is sent elsewhere gives up the request before, whose answer crosses that: the document that it names in another renderer hears
+/// that no frame shows it, and the page goes on.
+fn a_frame_that_is_given_up_is_nobody_s() {
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
+    let page = b"<!doctype html><iframe src='http://far.test/a'></iframe>
+        <script>document.querySelector('iframe').src = 'http://far.test/b'; setTimeout(() => {}, 1e5)</script>";
+    heard.commit(1, "http://a.test/", "", page);
+    let (mut asked, mut gone, mut is_cancelled) = (Vec::new(), Vec::new(), false);
+    let mut is_over = false;
+    loop {
+        match heard.next() {
+            Event::Asked(of) => asked.push(of),
+            Event::Said(ToHost::Cancel { request }) => {
+                assert_eq!(request, asked[0].request, "the first is given up");
+                is_cancelled = true;
+            }
+            Event::Said(ToHost::FrameGone { request, .. }) => gone.push(request),
+            // At rest, so that what the first answer comes to stands alone.
+            Event::Said(ToHost::Resting { .. }) if is_cancelled && asked.len() == 2 => {
+                for of in std::mem::take(&mut asked) {
+                    heard.renderer.answer(&of, Answer::Elsewhere, 5);
+                    let (request, took) = (of.request, 0);
+                    let loaded = ToRenderer::FrameLoaded { request, took };
+                    heard.renderer.say(&loaded);
+                }
+                is_over = true;
+            }
+            event if heard.gives_font(&event) => {}
+            event if heard.gives_time(&event) => {}
+            Event::Broke(broken) => panic!("{broken:?}"),
+            Event::Ended(exit) => panic!("it ended: {exit:?}"),
+            _ => {}
+        }
+        if is_over && !gone.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(gone, [Request(1)]);
+    heard.end();
+}
+
 fn a_long_document_is_whole() {
     let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     let long = "\u{20AC}".repeat(ToRenderer::BODY);
@@ -1271,6 +1312,7 @@ fn main() {
     rows_are_as_stated();
     two_documents_are_solved_beside_each_other();
     a_long_document_is_whole();
+    a_frame_that_is_given_up_is_nobody_s();
     requests_are_asked_and_answered();
     each_destination_crosses();
     a_size_waits_for_its_font();

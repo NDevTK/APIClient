@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<style>body { font: 10px/10px Ahem; margin: 0 } div { width: 300px } .t::before { content: "ab"; } .t::after { content: "cdef" } i { display: inline-block; width: 7px; height: 9px }
+.box::before { content: "abc"; gap: 5px; padding: 3px; border: 1px solid; width: 60px; height: 40px; align-items: center; justify-content: end; grid-template-columns: 1fr 20px; column-count: 2 }</style><style id=s></style>
+<div id=o></div>
+<script>/*print*/
+// The boxes before and behind the content that are parts of a table, seen by where the content and what follows stand.
+const kinds = ["table", "inline-table", "table-row-group", "table-header-group", "table-footer-group", "table-row", "table-cell", "table-caption", "table-column", "table-column-group", "block", "none"];
+const round = value => Math.round(value * 100) / 100;
+const show = name => {
+  const all = [...o.querySelectorAll("*")].map(e => { const r = e.getBoundingClientRect(); return e.localName + " " + [r.left, r.top, r.width, r.height].map(round); });
+  print(name, "|", all.join(" | "));
+};
+const make = (before, after, own, kid, kids) => {
+  s.textContent = `.t::before { display: ${before} } .t::after { display: ${after} } .t { display: ${own} } b { display: ${kid} } i { display: ${kids} !important }`;
+  o.innerHTML = `<div class=t><b><i></i></b></div><u>x</u>`;
+  show([before, after, own, kid, kids].join(" "));
+};
+for (const kind of kinds) { make(kind, kind, "block", "inline", "inline-block"); make(kind, kind, "block", kind, "inline-block"); make(kind, "none", "table", "table-row-group", "table-cell"); make("none", kind, "table-row", "table-cell", "block"); make(kind, kind, "flex", "block", "block"); }
+make("table-footer-group", "table-header-group", "table", "table-row-group", "table-row");
+make("table-cell", "table-cell", "table-row-group", "table-row", "table-cell");
+// A box before the content that lays out its text in a way of its own.
+for (const kind of ["flex", "inline-flex", "grid", "inline-grid", "block", "flow-root", "table", "inline-table", "table-cell", "inline-block"]) { s.textContent = `.box::before { display: ${kind} }`; o.innerHTML = `<div class=box><i></i></div><u>x</u>`; show(kind); }
+// A child that is looked for is found behind the boxes that are made around one before it.
+const parts = before => { s.textContent = `.t::before { display: ${before} } .t::after { display: table-cell }`; };
+parts("table-row"); o.innerHTML = `<div class=t><p id=p style="margin:0">a</p></div>`; p.textContent = "a b"; show("changed"); p.style.height = "33px"; show("higher"); parts("table-cell"); show("a cell");
+</script>
