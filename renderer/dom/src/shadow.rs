@@ -10,7 +10,7 @@ use crate::name::QName;
 use crate::node::{self, Changes, Kind, Node, Tree};
 use crate::observe;
 use renderer_content::store::Name;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::map::Map;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::store::Store;
@@ -259,7 +259,7 @@ pub fn assigned(store: &Store, mem: &Mem, slot: Ref<Node>) -> Vec<Ref<Node>> {
             .collect();
     }
     if has(mem, root, flag::MANUAL) {
-        let manual = node::slot(mem, slot).map_or(List::default(), |of| of.manual);
+        let manual = node::slot(mem, slot).map_or(Cells::default(), |of| *of.manual);
         let all = (0..manual.len()).filter_map(|i| manual.get(mem, i));
         let all = all.map(node::of_value);
         return all.filter(|r| mem.get(*r).parent() == host).collect();
@@ -611,7 +611,7 @@ pub fn assign(store: &Store, mem: &mut Mem, slot: Ref<Node>, given: &[Ref<Node>]
             if assigned_slot(store, mem, *r) == Some(other) && !changed.contains(&other) {
                 changed.push(other);
             }
-            let held = node::slot_mut(mem, other).manual;
+            let held = *node::slot_mut(mem, other).manual;
             let left = (0..held.len()).filter_map(|i| held.get(mem, i));
             let left: Vec<Value> = left.filter(|v| *v != Value::object(*r)).collect();
             let left = List::default().extend(mem, left);

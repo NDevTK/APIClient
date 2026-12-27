@@ -11,7 +11,7 @@ use crate::request::{self, Request};
 use crate::streams::{self, Do, task};
 use crate::target::{self, Listener, Listeners};
 use crate::tasks;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop, promise};
 use renderer_js::interpret::Interpreter;
@@ -70,7 +70,7 @@ pub fn removes(mem: &mut Mem, signal: Value, list: Ref<Listeners>, listener: Ref
             Value::handle::<{ tag::STATE }, _>(list),
             Value::handle::<{ tag::STATE }, _>(listener),
         ];
-        let removes = mem.get(signal).removes.extend(mem, pair);
+        let removes = std::mem::take(&mut mem.edit(signal).removes).extend(mem, pair);
         mem.edit(signal).removes = removes;
     }
 }
@@ -78,7 +78,7 @@ pub fn removes(mem: &mut Mem, signal: Value, list: Ref<Listeners>, listener: Ref
 /// Has the signal do these tasks when it is aborted.
 pub fn does_then(mem: &mut Mem, signal: Ref<Object>, tasks: Value) {
     let signal = of(mem, signal);
-    let does = mem.get(signal).does.push(mem, tasks);
+    let does = std::mem::take(&mut mem.edit(signal).does).push(mem, tasks);
     mem.edit(signal).does = does;
 }
 
@@ -114,7 +114,7 @@ pub fn is_answered(mem: &mut Mem, r: Ref<Request>) {
 
 pub fn does_not(mem: &mut Mem, signal: Ref<Object>, tasks: Value) {
     let signal = of(mem, signal);
-    let does = cells(mem, mem.get(signal).does).into_iter();
+    let does = cells(mem, *mem.get(signal).does).into_iter();
     let does: Vec<Value> = does.filter(|of| *of != tasks).collect();
     let does = List::default().extend(mem, does);
     mem.edit(signal).does = does;
@@ -209,12 +209,12 @@ pub fn time_out(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).abort, given)
 }
 
-fn cells(mem: &Mem, list: List<Value>) -> Vec<Value> {
+fn cells(mem: &Mem, list: Cells<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
 fn any(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let given = call.mem.get(Row::at(call.given(0))).cells;
+    let given = *call.mem.get(Row::at(call.given(0))).cells;
     let signals = cells(call.mem, given);
     Ok(dependent(call.interpreter, call.mem, &signals))
 }
@@ -235,7 +235,7 @@ pub fn dependent(interpreter: &mut Interpreter<'_>, mem: &mut Mem, signals: &[Va
         if of.depends == 0 {
             sources.push(*signal);
         } else {
-            sources.extend(cells(mem, of.sources));
+            sources.extend(cells(mem, *of.sources));
         }
     }
     for (i, source) in sources.iter().enumerate() {
@@ -243,7 +243,7 @@ pub fn dependent(interpreter: &mut Interpreter<'_>, mem: &mut Mem, signals: &[Va
             continue;
         }
         let r = state(mem, *source);
-        let dependents = mem.get(r).dependents.push(mem, new);
+        let dependents = std::mem::take(&mut mem.edit(r).dependents).push(mem, new);
         mem.edit(r).dependents = dependents;
     }
     let sources = List::default().extend(mem, sources);
@@ -258,9 +258,9 @@ pub fn lets_go(mem: &mut Mem, signal: Value) {
     let Some(r) = signal.as_object().map(|r| of(mem, r)) else {
         return;
     };
-    for source in cells(mem, mem.get(r).sources) {
+    for source in cells(mem, *mem.get(r).sources) {
         let source = state(mem, source);
-        let left = cells(mem, mem.get(source).dependents).into_iter();
+        let left = cells(mem, *mem.get(source).dependents).into_iter();
         let left: Vec<Value> = left.filter(|of| *of != signal).collect();
         let left = List::default().extend(mem, left);
         mem.edit(source).dependents = left;
@@ -283,7 +283,7 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
         let reason = reason(s.interpreter, s.mem, given);
         s.mem.edit(signal).reason = reason;
         let mut all = vec![s.at(A)];
-        for dependent in cells(s.mem, s.mem.get(signal).dependents) {
+        for dependent in cells(s.mem, *s.mem.get(signal).dependents) {
             let r = of(s.mem, dependent.as_object().expect("a signal"));
             if s.mem.get(r).reason == Value::HOLE {
                 s.mem.edit(r).reason = reason;
@@ -296,12 +296,12 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
         s.set_number(DONE, 0.0);
     }
     // "Run the abort steps" of the next.
-    let (all, done) = (s.mem.get(s.row(ALL)).cells, s.number(DONE));
+    let (all, done) = (*s.mem.get(s.row(ALL)).cells, s.number(DONE));
     let Some(object) = all.get(s.mem, done as u32) else {
         return Next::Return(Value::UNDEFINED);
     };
     let signal = of(s.mem, object.as_object().expect("a signal"));
-    let does = s.mem.get(signal).does;
+    let does = *s.mem.get(signal).does;
     if let Some(tasks) = does.get(s.mem, 0) {
         does_not(s.mem, object.as_object().expect("a signal"), tasks);
         if let Some(r) = tasks
@@ -334,7 +334,7 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
         return s.run(streams, [tasks, Value::UNDEFINED, Value::FALSE], GOT, 1);
     }
     s.set_number(DONE, done + 1.0);
-    let removes = cells(s.mem, s.mem.get(signal).removes);
+    let removes = cells(s.mem, *s.mem.get(signal).removes);
     s.mem.edit(signal).removes = List::default();
     for pair in removes.as_chunks::<2>().0 {
         let list = pair[0].as_handle::<{ tag::STATE }, _>();

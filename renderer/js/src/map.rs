@@ -5,7 +5,7 @@
 use crate::store::{Name, Store};
 use crate::unknown::as_unknown;
 use renderer_base::NumberHasher;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use std::hash::{Hash, Hasher};
 
 record! {
@@ -80,7 +80,7 @@ impl Map {
 
     /// The entry at a position, none where one was deleted.
     pub fn entry(mem: &Mem, r: Ref<Map>, position: u32) -> Option<Entry> {
-        let entries = mem.get(r).entries;
+        let entries = *mem.get(r).entries;
         let at = |i| entries.get(mem, position * EACH + i).unwrap_or_default();
         (at(0) != Value::HOLE).then(|| Entry {
             key: at(0),
@@ -96,7 +96,7 @@ impl Map {
         r: Ref<Map>,
         key: Value,
     ) -> Option<u32> {
-        let (entries, index) = (mem.get(r).entries, mem.get(r).index);
+        let (entries, index) = (*mem.get(r).entries, *mem.get(r).index);
         if index.is_empty() {
             return (0..entries.len() / EACH).find(|i| entries.get(mem, i * EACH) == Some(key));
         }
@@ -126,7 +126,7 @@ impl Map {
     }
 
     pub fn set(mem: &mut Mem, r: Ref<Map>, position: u32, value: Value, beside: Value) {
-        let entries = mem.get(r).entries;
+        let entries = *mem.get(r).entries;
         entries.set(mem, position * EACH + 1, value);
         entries.set(mem, position * EACH + 2, beside);
     }
@@ -141,7 +141,7 @@ impl Map {
         beside: Value,
     ) -> u32 {
         let store = store.into();
-        let mut entries = mem.get(r).entries;
+        let mut entries = std::mem::take(&mut mem.edit(r).entries);
         let position = entries.len() / EACH;
         for v in [key, value, beside] {
             entries = entries.push(mem, v);
@@ -151,7 +151,7 @@ impl Map {
         map.entries = entries;
         map.count += 1;
         map.unknown |= u16::from(is_unknown);
-        let index = map.index;
+        let index = *map.index;
         if index.is_empty() && position < SHORT {
             return position;
         }
@@ -164,7 +164,7 @@ impl Map {
         position
     }
 
-    fn note(store: Names<'_>, mem: &mut Mem, index: List<u32>, key: Value, position: u32) {
+    fn note(store: Names<'_>, mem: &mut Mem, index: Cells<u32>, key: Value, position: u32) {
         let mask = index.len() - 1;
         let mut at = hash(store, key) & mask;
         while !matches!(index.get(mem, at), Some(0 | GONE)) {
@@ -177,12 +177,12 @@ impl Map {
     /// have paid for.
     fn rebuild(store: Names<'_>, mem: &mut Mem, r: Ref<Map>) {
         let map = mem.get(r);
-        let (count, end, old) = (map.count, map.end(), map.entries);
+        let (count, end, old) = (map.count, map.end(), *map.entries);
         let places = ((count + 1) * 2).next_power_of_two().max(16);
         let index = List::of_defaults(mem, places);
-        let mut entries = old;
+        let mut new = None;
         if count < end {
-            entries = List::with_room(mem, count * EACH);
+            let mut entries = List::with_room(mem, count * EACH);
             for at in (0..end * EACH).step_by(EACH as usize) {
                 if old.get(mem, at) != Some(Value::HOLE) {
                     for i in 0..EACH {
@@ -191,18 +191,23 @@ impl Map {
                     }
                 }
             }
+            new = Some(entries);
         }
+        let entries = new.as_ref().map_or(old, |new| **new);
         for position in 0..count {
             let key = entries.get(mem, position * EACH).unwrap_or_default();
-            Map::note(store, mem, index, key, position);
+            Map::note(store, mem, *index, key, position);
         }
         let map = mem.edit(r);
-        (map.entries, map.index) = (entries, index);
+        map.index = index;
+        if let Some(entries) = new {
+            map.entries = entries;
+        }
     }
 
     /// Takes the entry at a position out. The positions of the others stay until the next addition.
     pub fn remove<'a>(store: impl Into<Names<'a>>, mem: &mut Mem, r: Ref<Map>, position: u32) {
-        let (entries, index) = (mem.get(r).entries, mem.get(r).index);
+        let (entries, index) = (*mem.get(r).entries, *mem.get(r).index);
         let key = entries.get(mem, position * EACH).unwrap_or_default();
         debug_assert!(key != Value::HOLE, "an entry is taken out once");
         if !index.is_empty() {
@@ -249,7 +254,7 @@ impl Map {
 
     /// The position of the first entry whose number is greater than `after`: entries stand in the order of their numbers.
     pub fn behind(mem: &Mem, r: Ref<Map>, after: f64) -> u32 {
-        let entries = mem.get(r).entries;
+        let entries = *mem.get(r).entries;
         let number = |position: u32| {
             let v = entries.get(mem, position * EACH + 2).unwrap_or_default();
             v.as_number()

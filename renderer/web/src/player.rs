@@ -22,7 +22,7 @@ use crate::tree::is_connected;
 use crate::window;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -544,7 +544,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
 fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
     let content = mem.get(of).content;
-    let facts = mem.get(Row::at(mem.get(content).answer)).cells;
+    let facts = *mem.get(Row::at(mem.get(content).answer)).cells;
     let duration = facts.get(mem, request::LENGTH).and_then(Value::as_number);
     let start = std::mem::take(&mut mem.edit(of).start);
     let now = tasks::now(interpreter, mem);
@@ -684,7 +684,7 @@ fn stands(interpreter: &Interpreter<'_>, mem: &mut Mem, of: Ref<Player>) {
     (new.position, new.since) = (to, now);
     new.beat += 1;
     if moves {
-        let played = mem.get(of).played;
+        let played = *mem.get(of).played;
         let played = joined(played.iter(mem).filter_map(Value::as_number), from, to);
         let played = List::default().extend(mem, played.into_iter().map(Value::number));
         mem.edit(of).played = played;
@@ -792,7 +792,7 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
             return s.run_last(web(s.interpreter.store).fire, given);
         }
         Does::Settles => {
-            let all = s.mem.get(s.row(D)).cells;
+            let all = *s.mem.get(s.row(D)).cells;
             let error = all.get(s.mem, 0).expect("an error or none");
             if s.stage() == 0 {
                 s.set(AT, Value::int(1));
@@ -1053,7 +1053,7 @@ pub const MEMBERS: &[Built] = &[
             return Err(refuse(call, "NotSupportedError", why));
         }
         let promise = call.interpreter.new_promise(call.mem);
-        let promises = call.mem.get(of).promises.push(call.mem, promise);
+        let promises = std::mem::take(&mut call.mem.edit(of).promises).push(call.mem, promise);
         call.mem.edit(of).promises = promises;
         plays(call.interpreter, call.mem, r);
         Ok(promise)
@@ -1140,9 +1140,9 @@ pub const DOCUMENT: &[Built] = &[
     does("pictureInPictureElement", |_| Ok(Value::NULL)),
 ];
 
-fn state(call: &Call<'_, '_>) -> List<Value> {
+fn state(call: &Call<'_, '_>) -> Cells<Value> {
     let state = platform::state(call.mem, call.this_node());
-    call.mem.get(Row::at(state)).cells
+    *call.mem.get(Row::at(state)).cells
 }
 
 /// §4.8.11.1 Error codes.

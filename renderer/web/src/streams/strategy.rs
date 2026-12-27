@@ -4,7 +4,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, web};
 use crate::platform;
 use renderer_dom::node::{constructor_home, prototype_home};
-use renderer_heap::{List, Mem, Value};
+use renderer_heap::{Cells, List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Native, Role, Run, Stop, Tables};
 use renderer_js::convert::Unary;
@@ -98,7 +98,7 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
         s.set(OUT, out);
         return s.give(AT, Value::int(0), READ);
     }
-    let out = s.mem.get(s.row(OUT)).cells;
+    let out = *s.mem.get(s.row(OUT)).cells;
     let at = s.at(AT).as_int().expect("a place") as usize;
     let Some(reads) = all.get(at) else {
         return Next::Return(s.at(OUT));
@@ -119,7 +119,7 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
     let got = s.at(GOT);
     if stage == FIELDS {
         // §4.2.3 UnderlyingSource, whose members come in the order of their names.
-        let fields = s.mem.get(Row::at(got)).cells;
+        let fields = *s.mem.get(Row::at(got)).cells;
         for (i, cell) in [(0, CHUNK), (1, FIRST + 1), (2, FIRST), (3, START)] {
             out.set(s.mem, cell, fields.get(s.mem, i).unwrap_or(Value::HOLE));
         }
@@ -187,7 +187,7 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// A strategy of what `settings` gave: its high water mark, and its size or a hole for the one that is always 1.
-pub fn strategy(mem: &Mem, settings: List<Value>, i: u32, otherwise: f64) -> (f64, Value) {
+pub fn strategy(mem: &Mem, settings: Cells<Value>, i: u32, otherwise: f64) -> (f64, Value) {
     let cell = |i| settings.get(mem, i).unwrap_or(Value::HOLE);
     let most = cell(STRATEGIES + i * 2).as_number();
     (most.unwrap_or(otherwise), cell(STRATEGIES + i * 2 + 1))

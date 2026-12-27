@@ -65,12 +65,12 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
             Err(next) => next,
         };
     }
-    let open = s.mem.get(s.row(OPEN)).cells;
+    let open = *s.mem.get(s.row(OPEN)).cells;
     let Some(last) = open.len().checked_sub(1) else {
         return Next::Return(s.at(MADE));
     };
     let frame = open.get(s.mem, last).expect("inside the list");
-    let cells = s.mem.get(Row::at(frame)).cells;
+    let cells = *s.mem.get(Row::at(frame)).cells;
     let cell = |mem: &Mem, i| cells.get(mem, i).expect("each cell of a filling");
     let (old, new) = (cell(s.mem, OLD), cell(s.mem, NEW));
     let r = new.as_object().expect("a copy is an object");
@@ -96,7 +96,7 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::Keys, [old, wanted], NOW, KEYS)
         }
         FILL => {
-            let items = s.mem.get(Row::at(items)).cells;
+            let items = *s.mem.get(Row::at(items)).cells;
             let Some(item) = items.get(s.mem, place) else {
                 return close(s, OPEN);
             };
@@ -170,15 +170,15 @@ pub fn clone(s: &mut Step<'_, '_>) -> Next {
 }
 
 fn item_of(mem: &Mem, items: Value, i: u32) -> Value {
-    let items = mem.get(Row::at(items)).cells;
+    let items = *mem.get(Row::at(items)).cells;
     items.get(mem, i).expect("the item whose turn it was")
 }
 
 /// The innermost object is filled.
 fn close(s: &mut Step<'_, '_>, open: usize) -> Next {
     let r = s.row(open);
-    let list = s.mem.get(r).cells;
-    let rest = list.cut(s.mem, list.len() - 1);
+    let list = *s.mem.get(r).cells;
+    let rest = std::mem::take(&mut s.mem.edit(r).cells).cut(s.mem, list.len() - 1);
     s.mem.edit(r).cells = rest;
     s.work.charge(1);
     Next::More
@@ -360,7 +360,7 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             )
         }
         Class::Platform if platform::interface_of(store, s.mem, r) == Some(Home::FileList) => {
-            let files = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
+            let files = *s.mem.get(Row::at(platform::state(s.mem, r))).cells;
             let mut all = Vec::new();
             for file in Vec::from_iter(files.iter(s.mem)) {
                 if let Some(known) = Map::get(store, s.mem, seen, file) {

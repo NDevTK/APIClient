@@ -64,7 +64,7 @@ use streams::Streams;
 use windows::{Goes, Windows};
 
 /// The page's own document in each of its renderers.
-const DOCUMENT: Document = Document(1);
+pub const DOCUMENT: Document = Document(1);
 
 /// The work that a page is given at once, in the solver's units.
 ///
@@ -306,6 +306,8 @@ struct Visited {
     acts_size: usize,
     /// When the person last pressed something in it.
     pressed: Option<Instant>,
+    /// The press that it opened a window by.
+    opened: Option<Instant>,
     /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
     goes_itself: bool,
     is_left_so: bool,
@@ -589,13 +591,14 @@ impl Worker {
         });
     }
 
-    /// `page`: the zone's record of the page's own document. The number of the document that it brings, where it is one.
+    /// `page`: the zone's record of the page's own document. `root`: the outermost document that the one that asks is in. The number of the
+    /// document that it brings, where it is one.
     fn answer(
         &mut self,
         asked: &Asked,
         answer: Answer,
         took: u32,
-        page: &DocumentRecord,
+        (page, root): (&DocumentRecord, Document),
     ) -> Option<Document> {
         self.open -= 1;
         if self.state == State::Ends {
@@ -614,12 +617,19 @@ impl Worker {
         let document = self.renderer.answer(asked, answer, took);
         if let Some(document) = document {
             let by = self.record(asked.document, page);
-            let frame = asked.frame.as_ref().map_or(0, |of| of.sandbox);
+            // A frame's own document may ask, whose flags are not those of the next one.
+            let sandbox = match &asked.frame {
+                Some(frame) => {
+                    let around = self.record(root, page).sandbox;
+                    around.with(Flags::held(frame.sandbox))
+                }
+                None => by.sandbox,
+            };
             let record = DocumentRecord {
                 url: address,
                 referrer_policy: policy,
                 is_worker: asked.destination == Destination::Worker,
-                sandbox: by.sandbox.with(Flags::held(frame)).with(stated),
+                sandbox: sandbox.with(stated),
                 ..by.clone()
             };
             self.frames.insert(document, record);
@@ -959,6 +969,7 @@ impl Solving {
             acts: VecDeque::new(),
             acts_size: 0,
             pressed: None,
+            opened: None,
             goes_itself: false,
             is_left_so: false,
             frames: VecDeque::new(),
@@ -977,6 +988,20 @@ impl Solving {
         };
         self.pages.insert(id, new);
         Ok(id)
+    }
+
+    /// The page opens a window: whether an act of the person is behind that, which is so for one (Chrome's PopupBlocker and
+    /// UserActivationState::ConsumeIfActive).
+    pub fn opens_window(&mut self, page: PageId) -> bool {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return false;
+        };
+        let pressed = page.pressed;
+        let is_new = pressed.is_some_and(|at| at.elapsed() < ACTIVE) && page.opened != pressed;
+        if is_new {
+            page.opened = pressed;
+        }
+        is_new
     }
 
     /// The page asked for another in its place.
@@ -1125,6 +1150,7 @@ impl Solving {
             if let Some(visit) = page.visit.as_ref().filter(|_| is_there) {
                 return Some(Picture {
                     of,
+                    top: page.top,
                     within,
                     memory: visit.renderer.memory().clone(),
                     frame: frame.into(),
@@ -1162,7 +1188,24 @@ impl Solving {
         self.person_at(id, (window, DOCUMENT), input)
     }
 
-    /// The same to a document of the page, in the window that has it.
+    /// The page has such a window from now on, and what is in its frames is seen where that is.
+    pub fn window(&mut self, id: PageId, window: Window) {
+        let is_hidden = window.is_hidden;
+        self.has(id, Input::Window { window });
+        let mut others = Vec::new();
+        for (of, page) in self.pages.iter_mut().filter(|(_, page)| page.top == id) {
+            for (document, shown) in &mut page.roots {
+                if std::mem::replace(&mut shown.sizes.is_hidden, is_hidden) != is_hidden {
+                    others.push((*of, *document, shown.sizes.clone()));
+                }
+            }
+        }
+        for (of, document, window) in others {
+            self.tells(of, document, Input::Window { window });
+        }
+    }
+
+    /// As `person`, to a document of the page in the window that has it.
     fn person_at(&mut self, id: PageId, (window, of): (Navigable, Document), input: Input) -> bool {
         let is_press = match &input {
             Input::Pointer { pointer } => matches!(pointer.act, OfPointer::Press { .. }),
@@ -2058,6 +2101,7 @@ impl Visited {
         Some(Container {
             page: who.page,
             record: visit.record(asked.document, &self.document),
+            sandbox: visit.record(among.root, &self.document).sandbox,
             around: self.roots.get(&among.root).map(|of| &of.around),
             origins: among.origins.clone(),
             is_cross_site: visit.record(among.root, &self.document).is_cross_site,
@@ -2129,10 +2173,12 @@ impl Visited {
                 Answer::Elsewhere => "is elsewhere",
             };
         }
-        let root = self.inner.get(&asked.document).copied();
-        let root = root.unwrap_or(asked.document);
+        let root = match is_visits {
+            true => self.outer_of(asked.document),
+            false => DOCUMENT,
+        };
         if let Some(worker) = self.worker(is_visits)
-            && let Some(document) = worker.answer(asked, answer, took, &page)
+            && let Some(document) = worker.answer(asked, answer, took, (&page, root))
             && is_visits
         {
             self.inner.insert(document, root);

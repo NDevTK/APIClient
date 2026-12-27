@@ -155,7 +155,7 @@ fn go(
         s.enter(1);
     }
     let at = s.stage() as usize - 1;
-    let cells = s.mem.get(s.row(GOT)).cells;
+    let cells = *s.mem.get(s.row(GOT)).cells;
     if let Some(before) = at.checked_sub(1) {
         cells.set(s.mem, before as u32, s.frame[NOW]);
     }

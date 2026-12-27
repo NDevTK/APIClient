@@ -4,6 +4,7 @@ use crate::event::{self, flag};
 use crate::frames;
 use crate::member::web;
 use crate::target::{OUTSIDE, OVERRIDES};
+use crate::visibility;
 use crate::window;
 
 use renderer_heap::{List, Value};
@@ -66,13 +67,12 @@ pub fn hide(s: &mut Step<'_, '_>) -> Next {
             s.run(dispatch, given, OWN, 1)
         }
         1 => {
+            if visibility::is_hidden(s.interpreter, s.mem) {
+                return s.to(2);
+            }
             let window = window::window(s.interpreter, s.mem);
             s.mem.edit(window).is_hidden = 1;
-            let (kind, flags) = ("visibilitychange", flag::BUBBLES);
-            let event = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
-            let document = Value::object(s.mem.get(window).document);
-            let given = [Value::object(event), document, Value::int(OUTSIDE)];
-            s.run(dispatch, given, OWN, 2)
+            visibility::tells(s, 2)
         }
         2 => {
             let document = window::document(s.interpreter, s.mem);
@@ -87,12 +87,12 @@ pub fn hide(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let rest = s.row(REST);
-            let cells = s.mem.get(rest).cells;
+            let cells = *s.mem.get(rest).cells;
             let Some(last) = cells.len().checked_sub(1) else {
                 return Next::Return(Value::UNDEFINED);
             };
             let realm = cells.get(s.mem, last).expect("one of them");
-            let cells = cells.cut(s.mem, last);
+            let cells = std::mem::take(&mut s.mem.edit(rest).cells).cut(s.mem, last);
             s.mem.edit(rest).cells = cells;
             let hide = Value::int(web(s.interpreter.store).hide.number());
             s.run(Machine::InRealm, [realm, hide], OWN, 3)

@@ -1,9 +1,9 @@
 //! A picture that is as another but for some of its transforms and how much some of its groups show: Chrome's compositor changes these two of a
 //! property tree without another paint.
 
-use super::{Item, List, Node, Picture};
+use super::{List, Node, Picture, Run};
 use crate::matrix::Matrix;
-use crate::path::{Path, Rect};
+use crate::path::Rect;
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::{Mutex, PoisonError};
@@ -26,7 +26,7 @@ impl Moves {
         self.opacities.extend(later.opacities);
     }
 
-    /// The list with these in it. Its items stay the other's.
+    /// The list with these in it. Its runs stay the other's.
     pub fn of(&self, list: &List) -> List {
         let mut list = list.clone();
         for (at, matrix) in &self.matrices {
@@ -39,15 +39,13 @@ impl Moves {
     }
 }
 
-/// The rectangle around each item in the picture, or none where all of that may be in it.
+/// The rectangle around each run in the picture, or none where all of that may be in it.
 pub fn all_bounds(list: &List) -> Vec<Option<Rect>> {
-    list.items.iter().map(|of| bounds(list, of)).collect()
+    list.runs.iter().map(|of| bounds(list, of)).collect()
 }
 
-/// The rectangle around an item in the picture.
-fn bounds(list: &List, item: &Item) -> Option<Rect> {
-    let matrix = list.matrix(item.transform);
-    Path::rect(item.shape.bounds()?).mapped(&matrix).bounds()
+fn bounds(list: &List, run: &Run) -> Option<Rect> {
+    run.part.around(&list.matrix(run.place.transform))
 }
 
 impl<L: Deref<Target = List>> Picture<L> {
@@ -61,9 +59,9 @@ impl<L: Deref<Target = List>> Picture<L> {
         }
         let is_in = |of: Node| of.is_some_and(|of| is_moved[of as usize]);
         let mut around = self.bounds.clone();
-        for (own, item) in around.iter_mut().zip(&list.items) {
-            if is_in(item.transform) {
-                *own = bounds(&list, item);
+        for (own, run) in around.iter_mut().zip(&list.runs) {
+            if is_in(run.place.transform) {
+                *own = bounds(&list, run);
             }
         }
         let has_other_clips = list.clips.iter().any(|clip| is_in(clip.transform));

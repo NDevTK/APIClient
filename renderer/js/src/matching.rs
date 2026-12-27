@@ -57,12 +57,12 @@ impl Space for InWorld<'_> {
 
     #[inline]
     fn push(&mut self, word: u32) {
-        self.words = self.words.push(self.mem, word);
+        self.words = std::mem::take(&mut self.words).push(self.mem, word);
     }
 
     #[inline]
     fn cut(&mut self, length: usize) {
-        self.words = self.words.cut(self.mem, length as u32);
+        self.words = std::mem::take(&mut self.words).cut(self.mem, length as u32);
     }
 }
 
@@ -83,10 +83,11 @@ pub fn step(
     v: Value,
     work: &mut Work,
 ) -> Outcome {
+    let words = std::mem::take(&mut mem.edit(matching).words);
     let mut space = InWorld {
         text: text::view(store, mem, v),
         length: text::len(store, mem, v),
-        words: mem.get(matching).words,
+        words,
         mem,
     };
     let mut matcher = space.mem.get(matching).matcher();

@@ -179,6 +179,8 @@ pub struct Web {
     pub frame: Machine,
     /// `window::resizes`.
     pub resizes: Machine,
+    /// `visibility::changes`.
+    pub visibility: Machine,
     /// Those of `canvas::offscreen`.
     pub canvas_commits: Machine,
     pub placeholder: Machine,
@@ -227,6 +229,8 @@ pub struct Web {
     /// Those of `focus`, and what of `view` and `tree` goes with them.
     pub area: Machine,
     pub refocus: Machine,
+    pub choice_tells: Machine,
+    pub choice_shows: Machine,
     pub attends: Machine,
     pub loses_focus: Machine,
     pub gets_focus: Machine,
@@ -418,6 +422,8 @@ pub struct Thread {
     pub player: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
+    /// The key under which a select keeps what the person's acts on it left.
+    pub choice: Name,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
     /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
@@ -1003,6 +1009,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let keyframe = machine(&mut tables, "keyframe", 5, animation::argument::read_one);
     let keyframes = machine(&mut tables, "keyframes", 4, animation::argument::read);
     let resizes = machine(&mut tables, "window resizes", 0, window::resizes);
+    let visibility = machine(&mut tables, "visibility", 1, crate::visibility::changes);
     let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
@@ -1132,6 +1139,13 @@ pub fn tables(is_asked: bool) -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let choice_tells = machine(&mut tables, "choice_tells", 2, crate::select_type::tells);
+    let choice_shows = machine(
+        &mut tables,
+        "choice_shows",
+        1,
+        crate::select_type::shows_end,
+    );
     let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
@@ -1338,6 +1352,7 @@ pub fn tables(is_asked: bool) -> Tables {
         keyframe,
         keyframes,
         resizes,
+        visibility,
         canvas_commits,
         placeholder,
         comes_near,
@@ -1371,6 +1386,8 @@ pub fn tables(is_asked: bool) -> Tables {
         slots_change,
         area,
         refocus,
+        choice_tells,
+        choice_shows,
         attends,
         loses_focus,
         gets_focus,
@@ -1510,6 +1527,7 @@ pub fn tables(is_asked: bool) -> Tables {
             drawing: platform::own_name(store, "drawing"),
             player: platform::own_name(store, "player"),
             scrolled: platform::own_name(store, "scrolled"),
+            choice: platform::own_name(store, "choice"),
             canvas: platform::own_name(store, "canvas"),
             canvases: canvas::Canvases::default(),
             policies: RefCell::default(),

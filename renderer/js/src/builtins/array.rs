@@ -854,7 +854,7 @@ pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
                 return s.element(s.frame[B], at, NOW, 4);
             }
             let row = s.row(WAITING);
-            let list = s.mem.get(row).cells;
+            let list = *s.mem.get(row).cells;
             let Some(last) = list.len().checked_sub(3) else {
                 return Next::Return(Value::UNDEFINED);
             };
@@ -862,7 +862,7 @@ pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
                 let v = list.get(s.mem, last + i as u32).expect("three values");
                 s.set(cell, v);
             }
-            let list = list.cut(s.mem, last);
+            let list = std::mem::take(&mut s.mem.edit(row).cells).cut(s.mem, last);
             s.mem.edit(row).cells = list;
             Next::More
         }
@@ -926,7 +926,7 @@ fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Early<Option<bool>> {
     else {
         return Ok(None);
     };
-    let list = elements.list;
+    let list = *elements.list;
     let texts = (0..list.len()).map(|i| list.get(s.mem, i).filter(|v| text::is_text(*v)));
     match texts.collect::<Option<Vec<Value>>>() {
         Some(texts) => reads::is_one_of(s, v, &texts).map(Some),
@@ -1023,13 +1023,13 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
     const TEXT: usize = OWN + 2;
     let joining = s.mem.get(s.interpreter.path).joining;
     let leave = |s: &mut Step<'_, '_>| {
-        let cells = s.mem.get(joining).cells;
-        let cells = cells.cut(s.mem, cells.len() - 1);
+        let cells = *s.mem.get(joining).cells;
+        let cells = std::mem::take(&mut s.mem.edit(joining).cells).cut(s.mem, cells.len() - 1);
         s.mem.edit(joining).cells = cells;
     };
     match s.stage() {
         0 => {
-            let cells = s.mem.get(joining).cells;
+            let cells = *s.mem.get(joining).cells;
             s.work.charge(1 + u64::from(cells.len()));
             if (0..cells.len()).any(|i| cells.get(s.mem, i) == Some(s.at(A))) {
                 return Next::Return(Value::name(Name::EMPTY.0));
@@ -1189,25 +1189,26 @@ fn push_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
         return None;
     }
     let of = array_elements(call.mem.get(r));
-    let mut list = call.mem.get(of).list;
-    list.len().checked_add(call.arguments.len() as u32)?;
+    let count = call.mem.get(of).list.len();
+    let count = count.checked_add(call.arguments.len() as u32)?;
+    let mut list = std::mem::take(&mut call.mem.edit(of).list);
     for v in call.arguments {
         list = list.push(call.mem, *v);
     }
     let elements = call.mem.edit(of);
-    (elements.list, elements.length) = (list, list.len());
-    Some(Value::number(f64::from(list.len())))
+    (elements.list, elements.length) = (list, count);
+    Some(Value::number(f64::from(count)))
 }
 
 fn pop_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
     let r = plain_array(call.mem, call.this)?;
     let of = array_elements(call.mem.get(r));
-    let list = call.mem.get(of).list;
+    let list = *call.mem.get(of).list;
     let Some(last) = list.len().checked_sub(1) else {
         return Some(Value::UNDEFINED);
     };
     let v = list.get(call.mem, last).filter(|v| *v != Value::HOLE)?;
-    let list = list.cut(call.mem, last);
+    let list = std::mem::take(&mut call.mem.edit(of).list).cut(call.mem, last);
     let elements = call.mem.edit(of);
     (elements.list, elements.length) = (list, last);
     Some(v)
@@ -1217,11 +1218,11 @@ fn pop_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
 fn shift_quickly(call: &mut super::Call<'_, '_>) -> Option<Value> {
     let r = plain_array(call.mem, call.this).filter(|r| !above_has_indices(call.mem, *r))?;
     let of = array_elements(call.mem.get(r));
-    let list = call.mem.get(of).list;
+    let list = *call.mem.get(of).list;
     let first = list.get(call.mem, 0).filter(|v| *v != Value::HOLE);
-    let list = list.without_first(call.mem, 1);
+    let list = std::mem::take(&mut call.mem.edit(of).list).without_first(call.mem, 1);
     let elements = call.mem.edit(of);
-    (elements.list, elements.length) = (list, list.len());
+    (elements.length, elements.list) = (list.len(), list);
     Some(first.unwrap_or(Value::UNDEFINED))
 }
 
@@ -1238,7 +1239,7 @@ fn replaced_at_once(
         return false;
     };
     let of = array_elements(s.mem.get(r));
-    let list = s.mem.get(of).list;
+    let list = *s.mem.get(of).list;
     if f64::from(list.len()) != length || length + items.len() as f64 > f64::from(u32::MAX) {
         return false;
     }
@@ -1264,6 +1265,7 @@ fn replaced_at_once(
         (elements.list, elements.length) = (taken, gone);
     }
     let (count, behind) = (items.len() as u32, list.len() - start - gone);
+    let list = std::mem::take(&mut s.mem.edit(of).list);
     let list = match count.cmp(&gone) {
         Ordering::Less => list.closed(s.mem, start, gone - count),
         Ordering::Equal => list,
@@ -1279,7 +1281,7 @@ fn replaced_at_once(
     s.work
         .charge(1 + u64::from(moved + gone) / 8 + u64::from(count));
     let elements = s.mem.edit(of);
-    (elements.list, elements.length) = (list, list.len());
+    (elements.length, elements.list) = (list.len(), list);
     true
 }
 
@@ -1529,7 +1531,7 @@ fn sort(s: &mut Step<'_, '_>) -> Next {
             }
             s.set_number(AT, at + 1.0);
             s.work.charge(1);
-            let sorted = s.mem.get(s.row(VALUES)).cells;
+            let sorted = *s.mem.get(s.row(VALUES)).cells;
             match sorted.get(s.mem, at as u32) {
                 Some(v) => {
                     let key = s.key_at(at);
@@ -1790,7 +1792,8 @@ fn to_sorted(s: &mut Step<'_, '_>) -> Next {
             s.to(3)
         }
         _ => {
-            let list = s.mem.get(s.row(VALUES)).cells;
+            let row = s.row(VALUES);
+            let list = std::mem::take(&mut s.mem.edit(row).cells);
             Next::Return(s.array(list))
         }
     }
@@ -1927,7 +1930,7 @@ pub fn sort_row(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             // Undefined values go behind the others, and are compared with nothing.
-            let values = s.mem.get(s.row(A)).cells;
+            let values = *s.mem.get(s.row(A)).cells;
             let mut some = Vec::new();
             let mut none = 0;
             for i in 0..values.len() {
@@ -2004,7 +2007,7 @@ pub fn sort_row(s: &mut Step<'_, '_>) -> Next {
                 if left < middle && right < end {
                     let (a, b) = (place(s, FROM, left as u32), place(s, FROM, right as u32));
                     let of = if compares { A } else { TEXTS };
-                    let list = s.mem.get(s.row(of)).cells;
+                    let list = *s.mem.get(s.row(of)).cells;
                     let (x, y) = (list.get(s.mem, a), list.get(s.mem, b));
                     let (x, y) = (x.expect("a value"), y.expect("a value"));
                     if compares {
@@ -2027,9 +2030,9 @@ pub fn sort_row(s: &mut Step<'_, '_>) -> Next {
         }
         // The values in the order of the places.
         _ => {
-            let (count, places) = (s.number(COUNT) as u32, s.mem.get(s.row(FROM)).cells);
+            let (count, places) = (s.number(COUNT) as u32, *s.mem.get(s.row(FROM)).cells);
             let row = s.row(A);
-            let values = s.mem.get(row).cells;
+            let values = *s.mem.get(row).cells;
             let mut sorted = List::with_room(s.mem, values.len());
             for i in 0..values.len() {
                 let from = if i < count {

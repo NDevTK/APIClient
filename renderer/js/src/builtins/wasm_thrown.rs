@@ -71,10 +71,8 @@ pub fn construct_tag(s: &mut Step<'_, '_>) -> Next {
                 return wrong(s, NAME, &why);
             };
             let types = s.object(TYPES);
-            let list = s.interpreter.list_of(s.mem, types);
-            let list = list.push(s.mem, Value::int(of.number().into()));
-            let types = s.array(list);
-            s.set(TYPES, types);
+            let of = Value::int(of.number().into());
+            s.interpreter.push(s.mem, types, of);
             s.set_number(INDEX, index + 1.0);
             s.to(4)
         }
@@ -221,12 +219,8 @@ pub fn argument_of(s: &mut Step<'_, '_>) -> Next {
         return s.convert(Unary::Number, B, 1);
     }
     let index = need!(enforce(s, B, NAME, "Index"));
-    let Exception {
-        tag: of,
-        numbers,
-        references,
-        ..
-    } = *s.mem.get(r);
+    let of = s.mem.get(r);
+    let (numbers, references, of) = (*of.numbers, *of.references, of.tag);
     if !Tag::is(s.mem, of, Tag::at(tag)) {
         let why = "First argument does not match the exception tag";
         return wrong(s, NAME, why);

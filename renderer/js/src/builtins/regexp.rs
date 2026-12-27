@@ -19,7 +19,7 @@ use crate::store::{Name, PLAIN, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::Text;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_regexp::{Flags, Outcome, Program};
 
 pub const NATIVES: &[Native] = &[
@@ -656,7 +656,7 @@ pub fn group(
             Sort::Text,
         ));
     }
-    let cells = s.mem.get(Row::at(bounds)).cells;
+    let cells = *s.mem.get(Row::at(bounds)).cells;
     let found = Found {
         cells,
         text,
@@ -673,14 +673,14 @@ pub fn group(
 /// A match as the engine's own `exec` found it, whose text and pattern stand behind the bounds.
 #[derive(Clone, Copy)]
 struct Found {
-    cells: List,
+    cells: Cells,
     text: Value,
     pattern: u32,
 }
 
 impl Found {
     fn of(mem: &Mem, v: Value) -> Found {
-        let cells = mem.get(Row::at(v)).cells;
+        let cells = *mem.get(Row::at(v)).cells;
         let last = |i| cells.get(mem, cells.len() - i).expect("a match");
         Found {
             cells,
@@ -1143,7 +1143,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.to(11)
         }
         11 => {
-            let results = s.mem.get(s.row(RESULTS)).cells;
+            let results = *s.mem.get(s.row(RESULTS)).cells;
             let i = s.number(I) as u32;
             let Some(found) = results.get(s.mem, i) else {
                 let v = s.at(A);
@@ -1243,7 +1243,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.give(NAMED, Value::object(named), 22)
         }
         22 => {
-            let names = s.mem.get(s.row(NAMES)).cells;
+            let names = *s.mem.get(s.row(NAMES)).cells;
             match names.get(s.mem, s.number(GROUP) as u32) {
                 Some(name) => {
                     let key = s.interpreter.key(s.mem, name);
@@ -1286,7 +1286,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
                 return s.give(DONE, Value::HOLE, 11);
             }
             let place = s.number(PLACE);
-            let groups = s.mem.get(s.row(GROUPS)).cells;
+            let groups = *s.mem.get(s.row(GROUPS)).cells;
             let matched = groups.get(s.mem, 0).expect("the match itself");
             let end = place + f64::from(length_of(s, matched));
             s.set_number(DONE, end.min(f64::from(length_of(s, v))));
@@ -1334,7 +1334,7 @@ fn names_in(s: &Step<'_, '_>, with: Value) -> Vec<Value> {
 }
 
 fn cells_of(mem: &Mem, row: Value) -> Vec<Value> {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     (0..cells.len()).filter_map(|i| cells.get(mem, i)).collect()
 }
 
@@ -1348,7 +1348,7 @@ fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
         return Ok(with);
     }
     let of: Vec<Value> = {
-        let captures = s.mem.get(Row::at(groups)).cells;
+        let captures = *s.mem.get(Row::at(groups)).cells;
         let captures = (0..captures.len()).filter_map(|i| captures.get(s.mem, i));
         [with, this].into_iter().chain(captures).collect()
     };
@@ -1362,7 +1362,7 @@ fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
     let known = |mem: &Mem, v| unknown::example(mem, v).expect("just asked");
     let captures: Vec<Value> = of[2..].iter().map(|v| known(s.mem, *v)).collect();
     let named: Vec<Value> = {
-        let values = s.mem.get(Row::at(values)).cells;
+        let values = *s.mem.get(Row::at(values)).cells;
         let values = (0..values.len()).filter_map(|i| values.get(s.mem, i));
         values.map(|v| known(s.mem, v)).collect()
     };
@@ -1480,7 +1480,7 @@ fn split(s: &mut Step<'_, '_>) -> Next {
             Next::Return(s.at(OUT))
         }
         8 => {
-            let cells = s.mem.get(s.row(FOUND)).cells;
+            let cells = *s.mem.get(s.row(FOUND)).cells;
             let at = |i| cells.get(s.mem, i).and_then(Value::as_int).expect("bounds") as u32;
             let (begin, end) = (at(0), at(1));
             let from = s.number(FROM);

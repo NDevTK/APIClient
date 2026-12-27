@@ -67,7 +67,7 @@ pub(super) fn tell(
     let due = told.into_iter().chain(due).reduce(f64::max);
     set(mem, animation, of::TOLD, resolved(due));
     let told = row(mem, [event, at, resolved(due), animation]);
-    let events = mem.get(frames).events.push(mem, told);
+    let events = std::mem::take(&mut mem.edit(frames).events).push(mem, told);
     mem.edit(frames).events = events;
     rendering::ask(interpreter, mem);
 }
@@ -112,7 +112,7 @@ pub(crate) fn origin_time(mem: &Mem, animation: Value, time: f64) -> Option<f64>
 pub fn finish_all(s: &mut Step<'_, '_>) -> Next {
     let frames = rendering::of(s.interpreter, s.mem);
     let waiting = std::mem::take(&mut s.mem.edit(frames).finishing);
-    for animation in all(s.mem, waiting) {
+    for animation in all(s.mem, *waiting) {
         finishes(s.interpreter, s.mem, animation);
     }
     Next::Return(Value::UNDEFINED)
@@ -185,7 +185,7 @@ pub(super) fn bring(
 /// Has the finish notification steps run, now or as a microtask that is queued once.
 fn notify(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value, is_at_once: bool) {
     let frames = rendering::of(interpreter, mem);
-    let mut waiting = all(mem, mem.get(frames).finishing);
+    let mut waiting = all(mem, *mem.get(frames).finishing);
     let is_empty = waiting.is_empty();
     let own = waiting.iter().position(|of| *of == animation);
     match (own, is_at_once) {

@@ -236,7 +236,7 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
                     },
                 );
             }
-            "move" => {
+            "move" | "drag" => {
                 let at = [number(words[1]), number(words[2])];
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
                 (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
@@ -1000,6 +1000,28 @@ fn the_sheet_of_a_link_holds_until_the_next_one_came() {
 }
 
 #[test]
+fn a_field_of_files_has_the_parts_that_it_has_in_chrome() {
+    check("file-fields");
+}
+
+#[test]
+fn a_list_box_has_the_rows_that_it_has_in_chrome() {
+    check("list-boxes");
+}
+
+#[test]
+fn a_select_is_chosen_in_as_in_chrome() {
+    check("select-keys");
+    check("list-acts");
+    check("disabled-press");
+}
+
+#[test]
+fn grid_columns_have_their_shares_as_in_chrome() {
+    check("grid-shares");
+}
+
+#[test]
 fn a_button_stands_on_its_last_line_as_in_chrome() {
     check("button-lines");
 }
@@ -1017,6 +1039,7 @@ fn lines_have_hyphens_as_in_chrome() {
 #[test]
 fn lines_have_tabs_as_in_chrome() {
     check("tabs");
+    check("tabs-more");
 }
 
 #[test]

@@ -401,11 +401,11 @@ pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<
         Use::Async => of.scripts += 1,
         Use::Ordered => {
             of.scripts += 1;
-            let ordered = of.ordered.push(mem, me);
+            let ordered = std::mem::take(&mut of.ordered).push(mem, me);
             mem.edit(all).ordered = ordered;
         }
         Use::Deferred => {
-            let deferred = of.deferred.push(mem, me);
+            let deferred = std::mem::take(&mut of.deferred).push(mem, me);
             mem.edit(all).deferred = deferred;
         }
         Use::Image | Use::Backdrop | Use::Drawing => of.images += 1,
@@ -438,7 +438,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
             tasks::queue(interpreter, mem, execute, given);
         }
         Use::Ordered => {
-            let ordered = mem.get(all).ordered;
+            let ordered = *mem.get(all).ordered;
             let of = |i| ordered.get(mem, i).expect("inside the list");
             let answered = |i: &u32| mem.get(request(of(*i))).answer != Value::HOLE;
             let count = (0..ordered.len()).take_while(answered).count() as u32;

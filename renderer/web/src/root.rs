@@ -157,7 +157,7 @@ pub fn is_of_site(interpreter: &Interpreter<'_>, mem: &Mem, address: &str) -> bo
 
 /// §7.2.4 `location.ancestorOrigins` of the outermost document of this tree.
 pub fn origins(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Value> {
-    let origins = mem.get(of(interpreter, mem).origins).cells;
+    let origins = *mem.get(of(interpreter, mem).origins).cells;
     origins.iter(mem).collect()
 }
 

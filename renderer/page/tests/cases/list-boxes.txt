@@ -1,0 +1,81 @@
+# Google Chrome for Testing 159.0.8154.112
+<select multiple><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 100.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple></select> 0,0,17,62 mark 17,46,16.02,16 row 62 inside 0 60 0 60
+in it
+<select size=2><option>one<option selected>second<option disabled>3</select> 0,0,100.97,36 mark 100.97,20,16.02,16 row 36 inside 84 34 84 51
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select size=1 multiple><option>one<option selected>second<option disabled>3</select> 0,0,156,18 mark 156,0,16.02,16 row 18 inside 154 16 154 16
+in it option 0,-168,0,0 option 0,-168,0,0 option 0,-168,0,0
+<select size=10><option>one<option selected>second<option disabled>3</select> 0,0,100.97,172 mark 100.97,156,16.02,16 row 172 inside 84 170 84 170
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select size=3><optgroup label="first one"><option>a<option>b</optgroup><option>c<optgroup label=x><option label=label>text</select> 0,0,140.95,53 mark 140.95,37,16.02,16 row 53 inside 124 51 124 102
+in it optgroup 1,1,123.95,51 option 1,18,123.95,17 option 1,35,123.95,17 option 1,52,123.95,17 optgroup 1,69,123.95,34 option 1,86,123.95,17
+<select multiple disabled><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 100.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="width: 200px"><option>one<option selected>second<option disabled>3</select> 0,0,200,70 mark 200,54,16.02,16 row 70 inside 183 68 183 68
+in it option 1,1,183,17 option 1,18,183,17 option 1,35,183,17
+<select multiple style="height: 40px"><option>one<option selected>second<option disabled>3</select> 0,0,100.97,40 mark 100.97,24,16.02,16 row 40 inside 84 38 84 51
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="height: auto; width: 100%"><option>one<option selected>second<option disabled>3</select> 0,0,700,70 mark 0,70,16.02,16 row 86 inside 683 68 683 68
+in it option 1,1,683,17 option 1,18,683,17 option 1,35,683,17
+<select multiple class=padded><option>one<option selected>second<option disabled>3</select> 0,0,116.97,98 mark 116.97,82,16.02,16 row 98 inside 100 96 100 96
+in it option 1,1,99.97,24 option 1,25,99.97,24 option 1,49,99.97,24
+<select multiple class=big><option>one<option selected>second<option disabled>3</select> 0,0,141,102 mark 141,86,16.02,16 row 102 inside 124 100 124 100
+in it option 1,1,124,25 option 1,26,124,25 option 1,51,124,25
+<select multiple class=flat><option>one<option selected>second<option disabled>3</select> 0,0,108.97,78 mark 108.97,62,16.02,16 row 78 inside 94 78 94 78
+in it option 5,5,83.97,17 option 5,22,83.97,17 option 5,39,83.97,17
+<select multiple style="appearance: none"><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 100.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="font-size: 20px"><option>one<option selected>second<option disabled>3</select> 0,0,141,102 mark 141,86,16.02,16 row 102 inside 124 100 124 100
+in it option 1,1,124,25 option 1,26,124,25 option 1,51,124,25
+<select multiple style="overflow: hidden"><option>one<option selected>second<option disabled>3</select> 0,0,85.97,70 mark 85.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="overflow: visible"><option>one<option selected>second<option disabled>3</select> 0,0,85.97,70 mark 85.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="display: block"><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 0,70,16.02,16 row 86 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="display: flex"><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 0,70,16.02,16 row 86 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple dir=rtl><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 100.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 16,1,83.97,17 option 16,18,83.97,17 option 16,35,83.97,17
+<select multiple><div>text</div><option>one<option selected>second<option disabled>3<hr><option hidden>hidden<option style="display: none">none<option>last</select> 0,0,100.97,70 mark 100.97,54,16.02,16 row 70 inside 84 68 84 89
+in it div 1,1,83.97,14 option 1,15,83.97,17 option 1,32,83.97,17 option 1,49,83.97,17 hr 1,72.66,83.97,0 option 0,-1509,0,0 option 0,-1509,0,0 option 1,72.66,83.97,17
+<select multiple><option></option><option>   a   b  </option><option label="">x</select> 0,0,60.98,70 mark 60.98,54,16.02,16 row 70 inside 44 68 44 68
+in it option 1,1,43.98,17 option 1,18,43.98,17 option 1,35,43.98,17
+<select multiple size=5 style="padding: 3px 7px; border: 2px solid"><option>one<option selected>second<option disabled>3</select> 0,0,116.97,95 mark 116.97,79,16.02,16 row 95 inside 98 91 98 91
+in it option 9,5,83.97,17 option 9,22,83.97,17 option 9,39,83.97,17
+<select multiple style="max-width: 40px"><option>one<option selected>second<option disabled>3</select> 0,0,40,70 mark 40,54,16.02,16 row 70 inside 23 68 82 68
+in it option 1,1,23,17 option 1,18,23,17 option 1,35,23,17
+<select multiple style="line-height: 50px"><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 100.97,54,16.02,16 row 70 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+<select multiple style="text-transform: uppercase; letter-spacing: 2px"><option>one<option selected>second<option disabled>3</select> 0,0,112.97,70 mark 112.97,54,16.02,16 row 70 inside 96 68 96 68
+in it option 1,1,95.97,17 option 1,18,95.97,17 option 1,35,95.97,17
+<select multiple style="vertical-align: baseline"><option>one<option selected>second<option disabled>3</select> 0,0,100.97,70 mark 100.97,57,16.02,16 row 73 inside 84 68 84 68
+in it option 1,1,83.97,17 option 1,18,83.97,17 option 1,35,83.97,17
+select display inline-block; overflow-x hidden; overflow-y scroll; vertical-align text-bottom; white-space nowrap; background-color rgb(255, 255, 255); color rgb(0, 0, 0); border 1px solid rgb(118, 118, 118); border-radius 2px; padding 0px; min-height 0px; line-height normal; font-weight 400; appearance auto; box-sizing border-box; cursor default; align-items flow-start;
+option display block; overflow-x visible; overflow-y visible; vertical-align baseline; white-space nowrap; background-color rgba(0, 0, 0, 0); color rgb(0, 0, 0); border 0px none rgb(0, 0, 0); border-radius 0px; padding 0px 2px 1px; min-height 16px; line-height normal; font-weight 400; appearance none; box-sizing content-box; cursor default; align-items normal;
+option display block; overflow-x visible; overflow-y visible; vertical-align baseline; white-space nowrap; background-color rgb(206, 206, 206); color rgb(16, 16, 16); border 0px none rgb(16, 16, 16); border-radius 0px; padding 0px 2px 1px; min-height 16px; line-height normal; font-weight 400; appearance none; box-sizing content-box; cursor default; align-items normal;
+option display block; overflow-x visible; overflow-y visible; vertical-align baseline; white-space nowrap; background-color rgba(0, 0, 0, 0); color rgb(128, 128, 128); border 0px none rgb(128, 128, 128); border-radius 0px; padding 0px 2px 1px; min-height 16px; line-height normal; font-weight 400; appearance none; box-sizing content-box; cursor default; align-items normal;
+option display block; overflow-x visible; overflow-y visible; vertical-align baseline; white-space nowrap; background-color rgb(206, 206, 206); color rgb(128, 128, 128); border 0px none rgb(128, 128, 128); border-radius 0px; padding 0px 2px 1px; min-height 16px; line-height normal; font-weight 400; appearance none; box-sizing content-box; cursor default; align-items normal;
+optgroup display block; overflow-x visible; overflow-y visible; vertical-align baseline; white-space nowrap; background-color rgba(0, 0, 0, 0); color rgb(0, 0, 0); border 0px none rgb(0, 0, 0); border-radius 0px; padding 0px; min-height 0px; line-height normal; font-weight 700; appearance none; box-sizing content-box; cursor default; align-items normal;
+102 18 clip rgba(0, 0, 0, 0) 1
+101 53 scroll rgb(206, 206, 206) 1
+101 70 scroll rgb(206, 206, 206) 1
+156 18 clip rgba(0, 0, 0, 0) 1
+156 18 clip rgba(0, 0, 0, 0) 0
+208 87 scroll rgb(206, 206, 206) 0
+button auto 20 normal
+with a ground 66 60px
+submit auto 20 normal
+with a ground 66 60px
+submit none 66 60px
+with a ground 66 60px
+reset auto 20 normal
+with a ground 66 60px
+auto 18 normal
+with a ground 18 normal
+none 62 60px
+with a ground 62 60px
+0
+17

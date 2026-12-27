@@ -294,7 +294,7 @@ fn add_stop(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     };
     let this = s.object(B);
     let state = platform::state(s.mem, this);
-    let cells = s.mem.get(Row::at(state)).cells;
+    let cells = *s.mem.get(Row::at(state)).cells;
     let mut cells: Vec<Value> = cells.iter(s.mem).skip(1).collect();
     s.work.charge(cells.len() as u64);
     let first = gradient::STOPS as usize - 1;

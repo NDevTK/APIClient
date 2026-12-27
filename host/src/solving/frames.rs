@@ -111,6 +111,8 @@ pub struct Container<'a> {
     pub page: PageId,
     /// The document that asks, which is of the origin of the one that has the container.
     pub record: &'a DocumentRecord,
+    /// What a sandbox forbids the outermost document that this one is in. What is between that and the frame is in what the renderer says.
+    pub sandbox: Flags,
     /// What is around the outermost document of the page that this one is in, where a frame shows that.
     pub around: Option<&'a Around>,
     /// The origins of that document and of those around it, the innermost first.
@@ -170,7 +172,7 @@ impl Container<'_> {
             request,
             window: frame.window,
             origins: self.origins.clone(),
-            sandbox: own.with(self.record.sandbox),
+            sandbox: own.with(self.sandbox),
             name: frame.name.to_string(),
             own: String::new(),
         }

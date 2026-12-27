@@ -243,7 +243,7 @@ fn shown(s: &mut Step<'_, '_>) -> Next {
         },
         1 if operate::is_callable(s.mem, s.at(NOW)) => {
             let above = s.interpreter.intrinsic(s.mem, CallSitePrototype);
-            let calls = s.mem.get(trace).calls;
+            let calls = *s.mem.get(trace).calls;
             s.work.charge(u64::from(calls.len()));
             let mut sites = List::default();
             for i in 0..s.mem.get(trace).count() {
@@ -297,7 +297,7 @@ fn shown(s: &mut Step<'_, '_>) -> Next {
             s.give(NAME, of, 8)
         }
         _ => {
-            let calls = s.mem.get(trace).calls;
+            let calls = *s.mem.get(trace).calls;
             let mut lines = String::new();
             for i in 0..s.mem.get(trace).count() {
                 let call = trace::Call::at(s.mem, calls, i).expect("a call of the trace");

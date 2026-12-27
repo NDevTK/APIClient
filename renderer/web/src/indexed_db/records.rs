@@ -51,7 +51,7 @@ impl Records {
 
     /// The record at a place, or none behind the last.
     pub fn get(mem: &Mem, r: Ref<Records>, at: Place) -> Option<Entry> {
-        let cells = mem.get(Records::piece(mem, r, at.0)?).cells;
+        let cells = *mem.get(Records::piece(mem, r, at.0)?).cells;
         let cell = |i| cells.get(mem, at.1 * EACH + i);
         Some(Entry {
             key: cell(0)?,
@@ -145,36 +145,38 @@ impl Records {
             }
         };
         let row = Records::piece(mem, r, piece).expect("the piece it belongs to");
-        let list = shifted(mem, mem.get(row).cells, at * EACH, &cells);
-        mem.edit(row).cells = list;
+        let list = std::mem::take(&mut mem.edit(row).cells);
+        let mut list = shifted(mem, list, at * EACH, &cells);
         let length = list.len() / EACH;
         if length > MOST {
             let half = length / 2 * EACH;
             let behind: Vec<Value> = list.iter(mem).skip(half as usize).collect();
-            let list = list.cut(mem, half);
-            mem.edit(row).cells = list;
+            list = list.cut(mem, half);
             let behind = List::default().extend(mem, behind);
             let behind = Row::value(Row::of(mem, behind));
-            let pieces = shifted(mem, mem.get(r).pieces, piece + 1, &[behind]);
-            mem.edit(r).pieces = pieces;
+            let pieces = std::mem::take(&mut mem.edit(r).pieces);
+            mem.edit(r).pieces = shifted(mem, pieces, piece + 1, &[behind]);
         }
+        mem.edit(row).cells = list;
     }
 
     /// Gives a record another value and other keys in the indexes.
     pub fn replace(mem: &mut Mem, r: Ref<Records>, at: Place, entry: Entry) {
         let piece = Records::piece(mem, r, at.0).expect("the piece of a record");
-        let cells = mem.get(piece).cells;
+        let cells = *mem.get(piece).cells;
         cells.set(mem, at.1 * EACH + 1, entry.beside);
         cells.set(mem, at.1 * EACH + 2, entry.value);
     }
 
     pub fn remove(mem: &mut Mem, r: Ref<Records>, at: Place) {
         let row = Records::piece(mem, r, at.0).expect("the piece of a record");
-        let list = without(mem, mem.get(row).cells, at.1 * EACH, EACH);
+        let list = std::mem::take(&mut mem.edit(row).cells);
+        let list = without(mem, list, at.1 * EACH, EACH);
+        let is_empty = list.is_empty();
         mem.edit(row).cells = list;
-        if list.is_empty() {
-            let pieces = without(mem, mem.get(r).pieces, at.0, 1);
-            mem.edit(r).pieces = pieces;
+        if is_empty {
+            let pieces = std::mem::take(&mut mem.edit(r).pieces);
+            mem.edit(r).pieces = without(mem, pieces, at.0, 1);
         }
     }
 }
@@ -209,5 +211,6 @@ fn without(mem: &mut Mem, list: List<Value>, at: u32, count: u32) -> List<Value>
     for (i, value) in (at..).zip(behind) {
         list.set(mem, i, value);
     }
-    list.cut(mem, list.len() - count)
+    let left = list.len() - count;
+    list.cut(mem, left)
 }

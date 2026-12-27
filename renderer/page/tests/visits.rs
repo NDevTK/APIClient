@@ -354,6 +354,7 @@ fn what_leaves_the_page_is_told() {
             "one/y",
             Aim {
                 is_alone: true,
+                is_behind: true,
                 ..window("_blank")
             },
         ),

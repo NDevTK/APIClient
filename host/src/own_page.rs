@@ -157,6 +157,7 @@ fn window([width, height]: [u32; 2]) -> Window {
         whole: size.clone(),
         screen: size,
         owner: Owner::NONE,
+        is_hidden: false,
     }
 }
 

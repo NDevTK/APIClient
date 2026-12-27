@@ -480,7 +480,7 @@ fn query(s: &mut Step<'_, '_>) -> Next {
 }
 
 fn part_of_state(call: &Call<'_, '_>, i: u32) -> Result<Value, Stop> {
-    let cells = call
+    let cells = *call
         .mem
         .get(Row::at(platform::state(call.mem, call.this_node())))
         .cells;
@@ -527,7 +527,7 @@ pub fn hints(interpreter: &Interpreter<'_>, mem: &mut Mem, of: &crate::visit::Hi
 
 fn hint(call: &Call<'_, '_>, i: u32) -> Value {
     let window = window::window(call.interpreter, call.mem);
-    let cells = call.mem.get(Row::at(call.mem.get(window).hints)).cells;
+    let cells = *call.mem.get(Row::at(call.mem.get(window).hints)).cells;
     cells.get(call.mem, i).expect("a hint of the visit")
 }
 
@@ -563,7 +563,7 @@ pub const HINTS: &[Built] = &[
         Ok(object(call.interpreter, call.mem, all))
     }),
     does("getHighEntropyValues", |call| {
-        let names = call.mem.get(Row::at(call.given(0))).cells;
+        let names = *call.mem.get(Row::at(call.given(0))).cells;
         let names = (0..names.len()).filter_map(|i| names.get(call.mem, i));
         let text = |v| text::whole(call.interpreter.store, call.mem, v).to_string();
         let names: Vec<String> = names.map(text).collect();

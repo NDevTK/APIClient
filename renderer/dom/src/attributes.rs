@@ -3,7 +3,7 @@
 use crate::name::QName;
 use crate::node::{self, Changes, Node, Tree};
 use crate::observe;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::object::ObjectValue;
 use renderer_js::object::Row;
 use renderer_js::property;
@@ -25,7 +25,7 @@ record! {
 impl Attributes {
     /// The attributes `pairs`, names and values by turns, and behind them those of `more`; none if there is none. `shared`
     /// says that the record gets another holder than its element.
-    pub fn of(mem: &mut Mem, pairs: &[Value], more: List, shared: bool) -> Ref<Attributes> {
+    pub fn of(mem: &mut Mem, pairs: &[Value], more: Cells, shared: bool) -> Ref<Attributes> {
         debug_assert!(
             pairs.len().is_multiple_of(2) && more.len().is_multiple_of(2),
             "a name without a value"
@@ -52,7 +52,7 @@ impl Attributes {
     fn many(
         mem: &mut Mem,
         pairs: &[Value],
-        more: List,
+        more: Cells,
         count: u32,
         shared: bool,
     ) -> Ref<Attributes> {
@@ -85,7 +85,7 @@ impl Attributes {
         let (name, value) = if attributes.count as usize <= DIRECT {
             (attributes.row[at as usize], attributes.row[at as usize + 1])
         } else {
-            let all = mem.get(Row::at(attributes.row[0])).cells;
+            let all = *mem.get(Row::at(attributes.row[0])).cells;
             (all.get(mem, at)?, all.get(mem, at + 1)?)
         };
         let name = QName::of_value(name).expect("an attribute's name stands before its value");
@@ -104,7 +104,7 @@ impl Attributes {
     pub fn with(mem: &mut Mem, r: Ref<Attributes>, name: QName, value: Value) -> Ref<Attributes> {
         let mut pairs = Self::pairs(mem, r);
         pairs.extend([name.value(), value]);
-        Self::of(mem, &pairs, List::default(), false)
+        Self::of(mem, &pairs, Cells::default(), false)
     }
 
     /// The place of the attribute `name`.
@@ -119,13 +119,13 @@ impl Attributes {
         if of.shared != 0 {
             let mut pairs = Self::pairs(mem, r);
             pairs[at as usize * 2 + 1] = value;
-            return Self::of(mem, &pairs, List::default(), false);
+            return Self::of(mem, &pairs, Cells::default(), false);
         }
         let at = at * 2 + 1;
         if of.count as usize <= DIRECT {
             mem.edit(r).row[at as usize] = value;
         } else {
-            let all = mem.get(Row::at(of.row[0])).cells;
+            let all = *mem.get(Row::at(of.row[0])).cells;
             all.set(mem, at, value);
         }
         r
@@ -135,7 +135,7 @@ impl Attributes {
     pub fn without(mem: &mut Mem, r: Ref<Attributes>, at: u32) -> Ref<Attributes> {
         let mut pairs = Self::pairs(mem, r);
         pairs.drain(at as usize * 2..at as usize * 2 + 2);
-        Self::of(mem, &pairs, List::default(), false)
+        Self::of(mem, &pairs, Cells::default(), false)
     }
 
     fn pairs(mem: &Mem, r: Ref<Attributes>) -> Vec<Value> {
@@ -207,8 +207,9 @@ pub fn attach(mem: &mut Mem, element: Ref<Node>, new: Ref<Node>) {
         "an attribute has one node"
     );
     node::set_attribute_element(mem, new, element);
-    let nodes = node::attribute_nodes(mem, element).push(mem, Value::object(new));
-    node::set_attribute_nodes(mem, element, nodes);
+    let nodes = std::mem::take(node::attribute_nodes_mut(mem, element));
+    let nodes = nodes.push(mem, Value::object(new));
+    *node::attribute_nodes_mut(mem, element) = nodes;
 }
 
 /// A node stands for no attribute any more, and keeps the value.
@@ -224,7 +225,7 @@ fn leave(mem: &mut Mem, element: Ref<Node>, r: Ref<Node>) {
     let all = (0..nodes.len()).filter_map(|i| nodes.get(mem, i));
     let left: Vec<Value> = all.filter(|v| *v != Value::object(r)).collect();
     let left = List::default().extend(mem, left);
-    node::set_attribute_nodes(mem, element, left);
+    *node::attribute_nodes_mut(mem, element) = left;
 }
 
 /// The value of an attribute's node: that of its element, if it has one.
@@ -250,7 +251,7 @@ pub fn animated_key(store: &Store) -> Name {
 /// SMIL Animation 3 §3.5 "presentation value": what an animation has an attribute without a namespace be, if one does.
 pub fn animated(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Option<Value> {
     let all = property::kept(store, mem, element, animated_key(store))?;
-    let all = mem.get(Row::at(all)).cells;
+    let all = *mem.get(Row::at(all)).cells;
     let at = (0..all.len()).step_by(2);
     let mut found = at.filter(|at| all.get(mem, *at) == Some(Value::name(name.0)));
     found.next().and_then(|at| all.get(mem, at + 1))

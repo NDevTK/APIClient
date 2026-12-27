@@ -71,7 +71,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
     let at = s.at(AT).as_int().unwrap_or(0) as u32;
     let push = |s: &mut Step<'_, '_>, keys: &[Value]| {
         let out = s.row(OUT);
-        let cells = s.mem.get(out).cells.extend(s.mem, keys.iter().copied());
+        let cells = std::mem::take(&mut s.mem.edit(out).cells).extend(s.mem, keys.iter().copied());
         s.mem.edit(out).cells = cells;
         s.work.charge(1 + keys.len() as u64);
     };
@@ -177,7 +177,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
                 push(s, &keys);
                 return s.to(3);
             }
-            let list = s.mem.get(of).list;
+            let list = *s.mem.get(of).list;
             let to = list.len().min(at + PIECE);
             let keys: Vec<_> = (at..to)
                 .filter(|i| {
@@ -242,7 +242,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         }
         // The members that another text has there. Those that the path was given before are among the names already.
         7 => {
-            let out = s.mem.get(s.row(OUT)).cells;
+            let out = *s.mem.get(s.row(OUT)).cells;
             let known: Vec<Value> = (0..out.len()).filter_map(|i| out.get(s.mem, i)).collect();
             let given = spot::further(s.interpreter, s.mem, r, &known).map_err(Next::Ask);
             let mut keys: Vec<Value> = need!(given);
@@ -252,7 +252,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         }
         // The keys a proxy's handler gave: those of the kind asked for, and whether each is enumerable.
         10 => {
-            let all = s.mem.get(s.row(ALL_OF_PROXY)).cells;
+            let all = *s.mem.get(s.row(ALL_OF_PROXY)).cells;
             let Some(key) = all.get(s.mem, at) else {
                 return Next::Return(s.at(OUT));
             };
@@ -271,7 +271,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             Next::More
         }
         _ => {
-            let all = s.mem.get(s.row(ALL_OF_PROXY)).cells;
+            let all = *s.mem.get(s.row(ALL_OF_PROXY)).cells;
             let key = all.get(s.mem, at).expect("just read");
             let own = s.at(NOW);
             if own != Value::UNDEFINED && descriptor_of(s.mem, own).enumerable == Some(true) {
@@ -316,7 +316,7 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
                 s.mem.edit(out).cells = std::mem::take(&mut s.mem.edit(keys).cells);
                 return s.to(3);
             }
-            let keys = s.mem.get(keys).cells;
+            let keys = *s.mem.get(keys).cells;
             let (level, mut at) = (s.object(LEVEL), s.number(AT) as u32);
             let end = keys.len().min(at + PIECE);
             while at < end {
@@ -389,7 +389,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::Keys, given, KEYS, 1)
         }
         1 => {
-            let (keys, from) = (s.mem.get(s.row(KEYS)).cells, s.object(B));
+            let (keys, from) = (*s.mem.get(s.row(KEYS)).cells, s.object(B));
             let mut at = s.number(AT) as u32;
             let end = at + PIECE;
             while let Some(kept) = keys.get(s.mem, at) {
@@ -400,7 +400,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
                 s.work.charge(1);
                 at += 1;
                 if s.at(C) != Value::HOLE {
-                    let left_out = s.mem.get(s.row(C)).cells;
+                    let left_out = *s.mem.get(s.row(C)).cells;
                     if (0..left_out.len()).any(|i| left_out.get(s.mem, i) == Some(kept)) {
                         continue;
                     }

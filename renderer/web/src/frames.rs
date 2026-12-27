@@ -28,7 +28,7 @@ use crate::member::{Built, attribute, does, web};
 use crate::others;
 use crate::remote;
 use crate::rendering;
-use crate::request::{self, Aim, Request, Use};
+use crate::request::{self, Aim, How, Request, Use};
 use crate::root;
 use crate::scheme;
 use crate::script;
@@ -326,7 +326,7 @@ pub fn is_alive(mem: &Mem, frame: Ref<Frame>) -> bool {
 
 /// All frames of the page, but for its own, in the order they were made.
 pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
-    let frames = mem.get(window::site(interpreter, mem)).frames;
+    let frames = *mem.get(window::site(interpreter, mem)).frames;
     frames.iter(mem).map(at).collect()
 }
 
@@ -355,7 +355,7 @@ pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> V
 
 /// The frame of a container that shows one.
 pub fn of_element(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
-    let frames = mem.get(window::site(interpreter, mem)).frames;
+    let frames = *mem.get(window::site(interpreter, mem)).frames;
     let found = frames.iter(mem).map(at);
     let mut found = found.filter(|frame| mem.get(*frame).element == r);
     found.next().filter(|frame| is_alive(mem, *frame))
@@ -542,6 +542,11 @@ fn begin(
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, (name, address), kind);
+        let is_hidden = mem.get(mem.get(around).extent).is_hidden;
+        let own = window::window(interpreter, mem);
+        mem.edit(own).is_hidden = is_hidden;
+        let extent = mem.get(own).extent;
+        mem.edit(extent).is_hidden = is_hidden;
         sandboxes(interpreter, mem, frame);
     });
     let proxy = mem.get(realm).global;
@@ -603,7 +608,7 @@ pub fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<
 
 /// Nobody waits any more for what a realm asked for.
 pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
-    let requests = mem.get(window::site(interpreter, mem)).requests;
+    let requests = *mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
         if mem.get(r).realm == realm {
@@ -702,7 +707,7 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) ->
     let shown = number(interpreter, mem);
     let (frame, new) = mem.make::<Frame>(0);
     (new.element, new.is_initial, new.shown) = (r, 1, shown);
-    let frames = mem.get(site).frames.push(mem, value(frame));
+    let frames = std::mem::take(&mut mem.edit(site).frames).push(mem, value(frame));
     mem.edit(site).frames = frames;
     if given(interpreter, mem, frame).is_alone() {
         // No script sees into the `about:blank` that it begins with.
@@ -1207,7 +1212,7 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     let how = request::How {
         mode: request::How::NAVIGATE,
         credentials: 2,
-        cache: 0,
+        cache: mem.get(r).how().cache,
         redirect: 0,
     };
     Request::set_how(mem, r, how);
@@ -1472,6 +1477,12 @@ pub fn reload(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         return process(interpreter, mem, frame, Goal::Text(text));
     }
     let r = history::request(interpreter, mem, address, &Aim::default());
+    // §7.4.5 Populating a session history entry has Fetch's "reload-navigation flag" set, of which Chrome 159 makes this mode.
+    let how = How {
+        cache: How::NO_CACHE,
+        ..mem.get(r).how()
+    };
+    Request::set_how(mem, r, how);
     navigate(interpreter, mem, frame, r);
 }
 

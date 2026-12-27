@@ -184,7 +184,7 @@ impl Spot {
     /// The member that an object or an array of the text lacks: undefined there, and the same unknown at each read.
     pub fn lacks(mem: &mut Mem, object: Ref<Object>, key: Key) -> Option<Value> {
         let r = Spot::with(mem, object, key)?;
-        let (lacks, key) = (mem.get(r).lacks, key.kept());
+        let (lacks, key) = (*mem.get(r).lacks, key.kept());
         // The last word on a key is what stands.
         let mut known = (0..lacks.len()).step_by(2).rev();
         if let Some(at) = known.find(|at| lacks.get(mem, *at) == Some(key)) {
@@ -192,7 +192,9 @@ impl Spot {
         }
         let member = Spot::member(mem, r, key);
         let v = held(mem, member, Value::UNDEFINED);
-        let lacks = lacks.push(mem, key).push(mem, v);
+        let lacks = std::mem::take(&mut mem.edit(r).lacks)
+            .push(mem, key)
+            .push(mem, v);
         mem.edit(r).lacks = lacks;
         Some(v)
     }
@@ -204,9 +206,7 @@ impl Spot {
         if mem.get(object).is(Class::Json)
             && let Some(r) = Spot::with(mem, object, key)
         {
-            let lacks = mem
-                .get(r)
-                .lacks
+            let lacks = std::mem::take(&mut mem.edit(r).lacks)
                 .push(mem, key.kept())
                 .push(mem, Value::UNDEFINED);
             mem.edit(r).lacks = lacks;
@@ -261,7 +261,7 @@ pub fn further(
         .expect("an object of JSON has its place");
     let store = interpreter.store;
     let mut read: Vec<Value> = Vec::new();
-    let lacks = mem.get(place).lacks;
+    let lacks = *mem.get(place).lacks;
     for at in (0..lacks.len()).step_by(2) {
         let kept = lacks.get(mem, at).expect("a key");
         let key = Key::from_kept(kept);
@@ -272,7 +272,7 @@ pub fn further(
     }
     while mem.get(place).is_whole == 0 {
         let of = mem.get(place);
-        let (further, count) = (of.further, of.length);
+        let (further, count) = (*of.further, of.length);
         let member = match further.get(mem, 2 * count + 1) {
             Some(member) => member,
             None => {
@@ -281,6 +281,7 @@ pub fn further(
                 let name = other_name(store, mem, place, &names);
                 let at = Spot::member(mem, place, name);
                 let member = held(mem, at, Value::UNDEFINED);
+                let further = std::mem::take(&mut mem.edit(place).further);
                 mem.edit(place).further = further.push(mem, name).push(mem, member);
                 member
             }

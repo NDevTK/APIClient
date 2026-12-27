@@ -7,7 +7,7 @@ use crate::{exception, platform, sheets};
 use renderer_base::Text;
 use renderer_css::supports;
 use renderer_css::transform::Matrix;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::bytes::{Element, Window};
@@ -30,8 +30,8 @@ pub const PLANE: [[usize; 2]; 6] = [[0, 0], [0, 1], [1, 0], [1, 1], [3, 0], [3, 
 /// The cell that says whether it is of the plane, behind the sixteen elements.
 const IS_PLANE: u32 = 16;
 
-fn cells(mem: &Mem, r: Ref<Object>) -> List {
-    mem.get(Row::at(platform::state(mem, r))).cells
+fn cells(mem: &Mem, r: Ref<Object>) -> Cells {
+    *mem.get(Row::at(platform::state(mem, r))).cells
 }
 
 fn number_at(mem: &Mem, r: Ref<Object>, at: u32) -> f64 {
@@ -122,7 +122,7 @@ pub fn fixed(given: &[Value]) -> Result<Whole, &'static str> {
 }
 
 fn given(call: &mut Call<'_, '_>, i: usize) -> Result<Whole, Stop> {
-    let fields = call.mem.get(Row::at(call.given(i))).cells;
+    let fields = *call.mem.get(Row::at(call.given(i))).cells;
     let fields: Vec<Value> = fields.iter(call.mem).collect();
     let mut known = Vec::with_capacity(fields.len());
     for v in fields {
@@ -381,7 +381,7 @@ fn new<const IS_MUTABLE: bool>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     } else if text::is_text(given) || renderer_js::unknown::as_unknown(given).is_some() {
         parsed(call, given)?
     } else {
-        let all = call.mem.get(Row::at(given)).cells;
+        let all = *call.mem.get(Row::at(given)).cells;
         let all: Vec<Value> = all.iter(call.mem).collect();
         let mut numbers = Vec::with_capacity(all.len());
         for v in all {

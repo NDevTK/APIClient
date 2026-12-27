@@ -1,5 +1,5 @@
-//! The title of a page in a script that the toolbar's own faces lack, or that goes from the right: a document of one line that stands on
-//! the tab (docs/spec/host.md), since the host reads no font of the machine.
+//! The titles of pages in a script that the toolbar's own faces lack, or that goes from the right: a document of a line for each, which the
+//! window lays on its tab (docs/spec/host.md), since the host reads no font of the machine.
 
 use apiclient_sandbox::pump::Pump;
 use unicode::bidi::strong;
@@ -11,11 +11,19 @@ const DOCUMENT: &str = include_str!("title_page/title.html");
 
 pub struct TitlePage {
     pub own: OwnPage,
-    /// The line as it was given last, and one that waits until that was drawn.
+    /// The lines as they were given last, and those that wait until that was drawn.
     given: String,
     late: Option<String>,
-    /// The page that had such a title last.
-    of: Option<PageId>,
+    /// The pages that had such a title last.
+    of: Vec<PageId>,
+}
+
+/// One of them.
+pub struct Line {
+    pub title: String,
+    /// It is that of the tab before the person, whose ground is another.
+    pub is_front: bool,
+    pub of: Option<PageId>,
 }
 
 impl Default for TitlePage {
@@ -28,7 +36,7 @@ impl Default for TitlePage {
             }),
             given: String::new(),
             late: None,
-            of: None,
+            of: Vec::new(),
         }
     }
 }
@@ -40,31 +48,32 @@ impl TitlePage {
         self.given.clear();
     }
 
-    /// A title of this page needs none of it. Its process stays for the next one of the page that it was started for, and else it ends.
-    /// Whether it did.
-    pub fn is_idle(&mut self, solving: &mut Solving, page: Option<PageId>) -> bool {
-        if page == self.of {
+    /// No title of these pages, which are those of all tabs, needs it. Its process stays while one that had such a title is there, and else it
+    /// ends. Whether it did.
+    pub fn is_idle(&mut self, solving: &mut Solving, pages: &[PageId]) -> bool {
+        if self.of.iter().any(|of| pages.contains(of)) {
             return false;
         }
-        (self.of, self.late) = (None, None);
+        (self.of, self.late) = (Vec::new(), None);
         self.given.clear();
         self.own.leaves(solving)
     }
 
-    /// Has it show a title of this page in letters of this size, in an area of so many pixels. Whether it can.
+    /// Has it show these titles in letters of this size, one below the other, each in so many pixels. Whether it can.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
-        (page, title): (Option<PageId>, &str),
+        lines: &[Line],
         letters: f32,
-        size: [u32; 2],
+        [wide, high]: [u32; 2],
     ) -> bool {
-        if !self.own.stands((pump, solving), size) {
+        let whole = high.saturating_mul(u32::try_from(lines.len()).unwrap_or(u32::MAX));
+        if !self.own.stands((pump, solving), [wide, whole]) {
             return false;
         }
-        self.of = page;
-        let line = line(title, letters, size[1]);
-        self.late = (line != self.given).then_some(line);
+        self.of = lines.iter().filter_map(|of| of.of).collect();
+        let all: String = lines.iter().map(|of| line(of, letters, high)).collect();
+        self.late = (all != self.given).then_some(all);
         self.goes_on(solving);
         true
     }
@@ -79,11 +88,13 @@ impl TitlePage {
 }
 
 /// UAX #9 P2 and P3: a text has the direction of its first strong character.
-fn line(title: &str, letters: f32, height: u32) -> String {
+fn line(of: &Line, letters: f32, height: u32) -> String {
+    let title = &of.title;
+    let class = if of.is_front { "" } else { " class=behind" };
     let first = title.chars().find_map(|c| strong(c.into()));
     let direction = if first == Some(true) { "rtl" } else { "ltr" };
     format!(
-        "<div dir={direction} style='font-size:{letters}px;line-height:{height}px'>{}</div>",
+        "<div{class} dir={direction} style='font-size:{letters}px;line-height:{height}px'>{}</div>",
         Plain(title)
     )
 }
@@ -94,7 +105,15 @@ mod tests {
 
     #[test]
     fn a_title_is_text_in_its_own_direction() {
-        let of = |title| line(title, 12.5, 30);
+        let of = |title: &str| {
+            let title = title.to_owned();
+            let own = Line {
+                title,
+                is_front: true,
+                of: None,
+            };
+            line(&own, 12.5, 30)
+        };
         assert_eq!(
             of("3 <\u{645}>"),
             "<div dir=rtl style='font-size:12.5px;line-height:30px'>3 &lt;\u{645}&gt;</div>"

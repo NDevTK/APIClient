@@ -138,6 +138,8 @@ pub struct Window {
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
     pub owner: Framing,
+    /// See `visibility`.
+    pub is_hidden: bool,
 }
 
 /// What a document in a frame has of its container: Blink's FrameOwnerProperties.
@@ -167,6 +169,7 @@ impl Default for Window {
             screen: [1920, 1080],
             prefers_dark: false,
             owner: Framing::NONE,
+            is_hidden: false,
         }
     }
 }

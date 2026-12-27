@@ -39,7 +39,7 @@ const SANITIZER: &str = "markup with a sanitizer";
 
 /// Whether the options of a member name one: a configuration of which nothing is given is none.
 fn has_sanitizer(mem: &Mem, given: Value) -> bool {
-    let cells = mem.get(Row::at(given)).cells;
+    let cells = *mem.get(Row::at(given)).cells;
     (0..cells.len()).any(|i| cells.get(mem, i) != Some(Value::HOLE))
 }
 
@@ -124,7 +124,7 @@ impl Gives {
 /// value, and none for anything else that a host is asked.
 pub fn asked(mem: &Mem, value: Value) -> Option<(Gives, Reads, Value)> {
     let row = value.as_handle::<{ tag::STATE }, Row>()?;
-    let cells = mem.get(row).cells;
+    let cells = *mem.get(row).cells;
     if cells.len() != 4 {
         return None;
     }

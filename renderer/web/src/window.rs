@@ -22,6 +22,7 @@ use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
+use crate::visibility;
 use crate::visit::{Browser, Framing, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
@@ -162,6 +163,9 @@ record! {
         pub framed: [u32; 2],
         /// See `Framing`, of one whose container is in another renderer: each one more, or 0.
         margins: [u32; 2],
+        /// 1 while the tab that it is in is behind another, whatever its document is.
+        pub is_hidden: u32,
+        gap: u32,
     }
 }
 
@@ -253,7 +257,7 @@ pub const MEMBERS: &[Built] = &[
         does: Act::Steps(1, read::<0>),
         sets: Some(Act::Now(|call| {
             let window = window(call.interpreter, call.mem);
-            let (held, value) = (call.mem.get(window).held, call.given(0));
+            let (held, value) = (*call.mem.get(window).held, call.given(0));
             held.set(call.mem, SOURCES.len() as u32, value);
             others::is_named(call.interpreter, call.mem, value);
             Ok(Value::UNDEFINED)
@@ -270,7 +274,7 @@ fn global(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 /// Reads a source, the first time on a path by asking for it.
 pub fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
     let window = window(s.interpreter, s.mem);
-    let (held, place) = (s.mem.get(window).held, (SOURCES.len() + SOURCE) as u32);
+    let (held, place) = (*s.mem.get(window).held, (SOURCES.len() + SOURCE) as u32);
     if s.stage() == 0 {
         let read = held.get(s.mem, place).expect("a place for each source");
         if read != Value::HOLE {
@@ -288,7 +292,7 @@ pub fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
 pub fn href(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let window = window(s.interpreter, s.mem);
-    let (address, held) = (s.mem.get(window).address, s.mem.get(window).held);
+    let (address, held) = (s.mem.get(window).address, *s.mem.get(window).held);
     if let Some(address) = url_record::at(address) {
         return Next::Return(need!(url_record::href(s, address)));
     }
@@ -327,7 +331,7 @@ const PARTS: [(usize, Written); 3] = [
 
 /// What the read of a source is given: its name, and what it holds.
 fn source(s: &Step<'_, '_>, place: usize) -> [Value; 2] {
-    let held = s.mem.get(window(s.interpreter, s.mem)).held;
+    let held = *s.mem.get(window(s.interpreter, s.mem)).held;
     let text = held.get(s.mem, place as u32);
     let name = s.store().name(SOURCES[place].0);
     [Value::name(name.0), text.expect("a text for each source")]
@@ -341,7 +345,7 @@ pub fn address_with(s: &Step<'_, '_>, whole: Value) -> Option<Ref<Address>> {
 
 /// A part that the visit's address says on every path: its place in `SOURCES`.
 pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let held = call.mem.get(window(call.interpreter, call.mem)).held;
+    let held = *call.mem.get(window(call.interpreter, call.mem)).held;
     Ok(held
         .get(call.mem, SOURCE as u32)
         .expect("a text for each source"))
@@ -401,6 +405,7 @@ pub fn open(
     let hints = browser::hints(interpreter, mem, &of.hints);
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(window);
+    new.is_hidden = sizes.is_hidden.into();
     new.browser = texts.map(|text| Value::name(interpreter.store.name(text).0));
     new.hints = hints;
     new.extent = extent;
@@ -411,17 +416,19 @@ pub fn open(
 pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>) -> Ref<Node> {
     let document = loading::document(interpreter, mem, loading::HTML);
     let of = mem.get(old);
-    let (held, past, site, extent) = (of.held, of.past, of.site, of.extent);
+    let (held, past, site, extent) = (*of.held, of.past, of.site, of.extent);
     let root = of.root;
     let (browser, hints, frame) = (of.browser, of.hints, of.frame);
     let container = of.container;
     let sizes = mem.get(extent).sizes();
     let tasks = tasks::new(interpreter, mem);
+    let held = held.copied(mem);
     let new = make(interpreter, mem, document, held, (tasks, past, site));
     let extent = Extent::new(mem, sizes);
     let new = mem.edit(new);
     (new.browser, new.hints, new.frame) = (browser, hints, frame);
     (new.extent, new.container, new.root) = (extent, container, root);
+    new.is_hidden = sizes.is_hidden.into();
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, loading::HTML);
     document
@@ -684,7 +691,7 @@ pub fn takes_address(interpreter: &Interpreter<'_>, mem: &mut Mem, by: Ref<Realm
     let own = window(interpreter, mem);
     mem.edit(own).creator = mem.get(of_realm(mem, by)).creator;
     let parts = text::whole(interpreter.store, mem, address).to_string();
-    let held = mem.get(own).held;
+    let held = *mem.get(own).held;
     for (name, part) in address::parts(&parts) {
         let place = SOURCES
             .iter()
@@ -756,7 +763,7 @@ pub fn principal_part(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> S
 /// What the window has for one of `SOURCES`.
 pub fn held_by(mem: &Mem, window: Ref<Window>, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);
-    let held = mem.get(window).held;
+    let held = *mem.get(window).held;
     let place = place.expect("one of the sources") as u32;
     held.get(mem, place).expect("a text for each source")
 }
@@ -798,7 +805,7 @@ pub fn referrer_by(
 pub fn set_referrer(interpreter: &Interpreter<'_>, mem: &mut Mem, referrer: Value) {
     let place = SOURCES.iter().position(|of| of.0 == "document.referrer");
     let place = place.expect("one of the sources");
-    let held = mem.get(window(interpreter, mem)).held;
+    let held = *mem.get(window(interpreter, mem)).held;
     for at in [place, SOURCES.len() + place] {
         held.set(mem, at as u32, referrer);
     }
@@ -806,7 +813,7 @@ pub fn set_referrer(interpreter: &Interpreter<'_>, mem: &mut Mem, referrer: Valu
 
 /// HTML §7.3.1 a navigable's "target name" as it is now, whoever gave it.
 pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
-    let held = mem.get(window(interpreter, mem)).held;
+    let held = *mem.get(window(interpreter, mem)).held;
     let given = held.get(mem, SOURCES.len() as u32);
     let given = given.and_then(|given| example(mem, given));
     match given.filter(|given| text::is_text(*given)) {
@@ -820,7 +827,7 @@ pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
 pub fn set_address(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) {
     let store: &Store = interpreter.store;
     let window = window(interpreter, mem);
-    let (document, held) = (mem.get(window).document, mem.get(window).held);
+    let (document, held) = (mem.get(window).document, *mem.get(window).held);
     node::set_address(mem, document, address);
     mem.edit(window).address = Value::HOLE;
     let whole = text::whole(store, mem, address).to_string();
@@ -882,10 +889,12 @@ impl Extent {
                 has_bars: self.scheme & scheme::BARE == 0,
                 margins: self.margins.map(|margin| margin.checked_sub(1)),
             },
+            is_hidden: self.is_hidden != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
+        self.is_hidden = of.is_hidden.into();
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
         self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
         self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
@@ -932,7 +941,7 @@ pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
 /// The task of a window that has other sizes from now on, which stand in `A` as numbers. The styles and the boxes are made again where
 /// they go by it, and the next frame tells the page (`rendering::frame`).
 pub fn resizes(s: &mut Step<'_, '_>) -> Next {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
     let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
     let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
@@ -947,7 +956,9 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
             has_bars: side(8) == Some(1.0),
             ..was.owner
         },
+        is_hidden: side(9) == Some(1.0),
     };
+    visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
     let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.owner);
     if look(&was) != look(&new) {
@@ -958,7 +969,9 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
 
 /// The window has this size from the beginning on: nothing was made that goes by it.
 pub fn begin_with(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
-    let extent = mem.get(window(interpreter, mem)).extent;
+    let own = window(interpreter, mem);
+    mem.edit(own).is_hidden = to.is_hidden.into();
+    let extent = mem.get(own).extent;
     mem.edit(extent).set(to);
 }
 
@@ -971,7 +984,13 @@ pub fn is_resized(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the page's window take these sizes, in a task of its own.
 pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
-    let schemes = [to.prefers_dark, to.owner.is_dark, to.owner.has_bars].map(u32::from);
+    let schemes = [
+        to.prefers_dark,
+        to.owner.is_dark,
+        to.owner.has_bars,
+        to.is_hidden,
+    ];
+    let schemes = schemes.map(u32::from);
     let sides = [to.view, to.outer, to.screen].into_iter().flatten();
     let sides = sides.chain(schemes);
     let sides = sides.map(|side| Value::number(side.into()));
