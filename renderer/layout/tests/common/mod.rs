@@ -26,7 +26,7 @@ use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
 use renderer_layout::store::Contents;
 use renderer_layout::style::PageFaces;
-use renderer_layout::tree::{Asking, Builder, Natural, Pictured, Source, root};
+use renderer_layout::tree::{Asking, Boxes, Builder, Natural, Pictured, Source, root};
 use renderer_layout::unit::LayoutUnit;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -129,24 +129,14 @@ pub fn laid_out<R>(
         .step(&mut source, &mut contents, &mut Work::new(piece))
         .is_pending()
     {}
-    let boxes = builder.finish();
+    let mut boxes = builder.finish();
     let built = begun.elapsed();
     let mut asking = Asking::default();
     while asking
         .step(&boxes, &contents, faces, &mut Work::new(piece))
         .is_pending()
     {}
-    let own = boxes.root.expect("the root has a box");
-    let window = Window {
-        size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
-        overflow: boxes.window,
-        ..Window::default()
-    };
-    let mut run = Run::new(own, window);
-    while layouter
-        .step(&mut run, &contents, faces, &mut Work::new(piece))
-        .is_pending()
-    {}
+    let run = source.lines(&mut boxes, (&mut contents, &mut layouter), faces, piece);
     let times = [built, begun.elapsed() - built];
     let source = RefCell::new(source);
     let style = |r: Ref<Node>| loop {
@@ -193,6 +183,58 @@ pub struct Styled<'a> {
 }
 
 impl Styled<'_> {
+    /// Lays out the boxes, with what is in each container for size queries once its size is known. No page here has one that is only
+    /// tried in a size, for which its content would be made again.
+    pub fn lines(
+        &mut self,
+        boxes: &mut Boxes,
+        (contents, layouter): (&mut Contents, &mut Layouter),
+        faces: &mut dyn Faces,
+        piece: u32,
+    ) -> Run {
+        let window = Window {
+            size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
+            overflow: boxes.window,
+            ..Window::default()
+        };
+        let mut run = Run::new(boxes.root.expect("the root has a box"), window);
+        let (store, mem) = (&self.page.store, &self.page.world.mem);
+        loop {
+            let work = &mut Work::new(piece);
+            if layouter.step(&mut run, contents, faces, work).is_ready() {
+                break;
+            }
+            let Some(asked) = run.asked() else { continue };
+            let size = asked.size.map(|side| side.map(LayoutUnit::pixels));
+            self.resolver.resize(asked.of, Some(size));
+            let none = Selectors::default();
+            let of = self.page.matching(&none, self.plain);
+            let work = &mut Work::new(u32::MAX);
+            let step = self.resolver.follow(&mut self.maker, self.rules, of, work);
+            assert!(step.is_ready(), "it rests with work left");
+            let told = self.resolver.take_told();
+            boxes.changed_in((store, mem), asked.of, told.as_deref());
+            let mut builder = Builder::inside(mem, boxes.clone(), asked.of, asked.id, asked.size);
+            while builder
+                .step(self, contents, &mut Work::new(piece))
+                .is_pending()
+            {}
+            let made = builder.made_box();
+            *boxes = builder.finish();
+            let mut asking = Asking::default();
+            while asking
+                .step(boxes, contents, faces, &mut Work::new(piece))
+                .is_pending()
+            {}
+            layouter.grow(asked, made);
+        }
+        for r in boxes.containers() {
+            let made = boxes.container(r).and_then(|(_, made)| made);
+            assert!(made.is_some(), "each is asked for as it has one size");
+        }
+        run
+    }
+
     fn style_in(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
         let none = Selectors::default();
         let of = self.page.matching(&none, self.plain);

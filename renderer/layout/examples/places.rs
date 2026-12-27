@@ -14,7 +14,7 @@ use renderer_css::selector::Selectors;
 use renderer_dom::{Node, QName, Tree, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
-use renderer_layout::flow::{Layouter, Run, Window};
+use renderer_layout::flow::Layouter;
 use renderer_layout::lines::{Drawn, Faces, Metrics, There};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{Family, Font, TextStyle};
@@ -234,19 +234,10 @@ fn changes(html: &str, css: &str, faces: &mut dyn Faces) {
                 .step(&mut source, &mut contents, &mut Work::new(u32::MAX))
                 .is_pending()
             {}
-            let made = builder.finish();
+            let mut made = builder.finish();
             times[1] += begun.elapsed();
             let begun = Instant::now();
-            let window = Window {
-                size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
-                overflow: made.window,
-                ..Window::default()
-            };
-            let mut run = Run::new(made.root.expect("the root has a box"), window);
-            while layouter
-                .step(&mut run, &contents, faces, &mut Work::new(u32::MAX))
-                .is_pending()
-            {}
+            source.lines(&mut made, (&mut contents, &mut layouter), faces, u32::MAX);
             times[2] += begun.elapsed();
             boxes = Some(made);
             (maker, resolver) = (source.maker, source.resolver);
