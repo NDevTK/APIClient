@@ -742,7 +742,7 @@ fn used_of(own: &Own<'_>) -> Used {
     }
     // CSS 2 §10.3.3: the margins of a block that are `auto` have what is left over.
     if style.outer == Outer::Block && !style.is_floating() && !style.is_out_of_flow() {
-        margin[LEFT] = left_of(style, whole[0], room[0], false);
+        margin[LEFT] = left_of(style, whole[0], room[0], (None, false));
         if style.margin[RIGHT].is_none() {
             margin[RIGHT] = (room[0] - whole[0] - margin[LEFT]).or_zero();
         }
@@ -1100,6 +1100,18 @@ impl<'a> View<'a> {
         self.laid.own(r)
     }
 
+    /// The corner and the size of what an element leaves of what is in it, from the corner of what the window shows: the padding box without
+    /// its scroll bars. None where it cuts nothing off.
+    pub fn port_of(&self, r: Ref<Node>) -> Option<(Own<'a>, Rect)> {
+        let (own, by) = self.laid.inside_of(r)?;
+        (own.style.overflow != [Overflow::Visible; 2]).then(|| {
+            let (at, border, size) = (self.rect(r), client_corner(&own), client_size(&own));
+            let at = [0, 1].map(|axis: usize| at[axis] + (by[axis] + border[axis]).pixels());
+            let port = [at[0], at[1], size[0].pixels(), size[1].pixels()];
+            (own, port)
+        })
+    }
+
     /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
     pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
         self.laid.rects(r, self.window().at)
@@ -1159,7 +1171,7 @@ impl<'a> View<'a> {
 
     /// The box of an element that scrolls.
     pub fn scroller(&self, r: Ref<Node>) -> Option<Port> {
-        let own = self.own(r)?;
+        let (own, _) = self.laid.inside_of(r)?;
         let (mut area, seen) = (own.fragment.area(own.style), own.fragment.port(own.style));
         let [start, size] = seen;
         for axis in 0..2 {

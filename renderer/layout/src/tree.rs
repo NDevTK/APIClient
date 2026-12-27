@@ -68,6 +68,8 @@ pub enum Content {
     Part(Vec<BoxId>),
     /// The strips of a multi-column container and what spans its columns, between them.
     Columns(Vec<BoxId>),
+    /// The rendered legend of a fieldset, if it has one, and its anonymous content box.
+    Fieldset(Vec<BoxId>),
     /// An inline formatting context: css-inline-3 §2.
     Lines(Arc<Inline>),
     /// The boxes are those of the `foreignObject`s of a drawing, which says where each stands: SVG 2 §12.4.
@@ -104,6 +106,7 @@ impl Content {
             | Content::Grid(kids)
             | Content::Part(kids)
             | Content::Columns(kids)
+            | Content::Fieldset(kids)
             | Content::Replaced(_, kids) => Some(kids),
             Content::Table(table) => Some(&table.kids),
             Content::Lines(_) | Content::Later(_) => None,
@@ -143,6 +146,9 @@ pub struct Missing {
     pub has_alt: bool,
     pub has_source: bool,
 }
+
+/// What a legend has for its number among the children until all are there.
+const LEGEND: u32 = u32::MAX;
 
 /// The sides of the sign that an image is missing.
 const SIGN: i32 = 16;
@@ -437,6 +443,14 @@ impl Boxes {
         &row.shown[id.part as usize]
     }
 
+    /// The same, but for an anonymous box that of the element that it was made for.
+    pub fn around(&self, id: ShownId) -> &Shown {
+        match self.shown(id) {
+            own if own.style.is_some() => own,
+            _ => self.shown(ShownId { part: 0, ..id }),
+        }
+    }
+
     /// What the items of the lines show that a node has its place in, one for each.
     pub(crate) fn shown_in_lines(&self, r: Ref<Node>) -> &[Option<ShownId>] {
         let place = self.places.get(r).expect("it stands in lines");
@@ -711,6 +725,10 @@ struct Drawing {
 /// A block container that is being filled.
 struct Filled {
     styled: Styled,
+    /// The style of the box that what is in it stands in: its own, but for a fieldset.
+    inside: One<BoxStyle>,
+    /// The rendered legend of a fieldset, which is none of `kids`.
+    legend: Option<(BoxId, ShownId)>,
     kids: Vec<BoxId>,
     shown: Vec<Option<ShownId>>,
     run: Run,
@@ -1087,6 +1105,15 @@ impl Builder {
         filled.expect("the root is one that is filled")
     }
 
+    /// The number of the element whose box that is, among those that are open.
+    fn filling(&self) -> usize {
+        let at = self
+            .stack
+            .iter()
+            .rposition(|open| matches!(open.how, How::Fills(_)));
+        at.expect("the root is one that is filled")
+    }
+
     fn run(&mut self) -> &mut Run {
         &mut self.filled().run
     }
@@ -1420,6 +1447,15 @@ impl Builder {
         }
         if is_top && styled.own.outer != Outer::None {
             contents.styles.on_top(&mut styled);
+        }
+        let name = source.mem().get(r).name();
+        if name == QName::html(Name::LEGEND) {
+            contents.styles.legend(&mut styled);
+        }
+        if name == QName::html(Name::FIELDSET)
+            && !matches!(styled.own.outer, Outer::None | Outer::Contents)
+        {
+            contents.styles.fieldset(&mut styled, style);
         }
         styled
     }
@@ -1871,6 +1907,9 @@ impl Builder {
                 }
                 (Content::Table(Arc::new(table)), filled.shown)
             }
+            false if filled.styled.own.inside.is_some() => {
+                (Content::Fieldset(filled.kids), filled.shown)
+            }
             false if filled.styled.own.columns.is_some() => {
                 (Content::Columns(filled.kids), filled.shown)
             }
@@ -1886,6 +1925,7 @@ impl Builder {
             Content::Blocks(kids)
             | Content::Part(kids)
             | Content::Columns(kids)
+            | Content::Fieldset(kids)
             | Content::Flex(kids)
             | Content::Grid(kids) => kids.len(),
             Content::Table(table) => table.kids.len(),
@@ -1994,8 +2034,21 @@ impl Builder {
         }
         let own = &styled.own;
         let filled = self.filled();
+        let is_out = own.is_out_of_flow() || own.is_floating();
+        let is_legend = own.is_legend && filled.styled.own.inside.is_some() && !is_out;
+        if is_legend && filled.legend.is_none() && filled.run.depth == 0 {
+            filled.legend = Some((new, shown));
+            let place = Place {
+                of: self.stack[self.filling()].element,
+                at: Some(Path::Kid(LEGEND)),
+                items: None,
+                inner: None,
+            };
+            self.boxes.place(of, place);
+            return;
+        }
         let run = &mut filled.run;
-        if !filled.is_of_items && (own.is_out_of_flow() || own.is_floating()) {
+        if !filled.is_of_items && is_out {
             run.put(Item::Aside(new), Some(shown), of);
         } else if !filled.is_of_items && own.outer == Outer::Inline {
             run.lines.units.push(OBJECT);
@@ -2021,9 +2074,7 @@ impl Builder {
 
     /// A block below what was there: the lines that were gathered are an anonymous one.
     fn put_kid(&mut self, contents: &mut Contents, new: BoxId, shown: ShownId, of: Ref<Node>) {
-        let mut open = self.stack.iter_mut().rev();
-        let at = open.position(|open| matches!(open.how, How::Fills(_)));
-        let at = self.stack.len() - 1 - at.expect("the root is one that is filled");
+        let at = self.filling();
         let element = self.stack[at].element;
         let How::Fills(mut filled) = std::mem::replace(&mut self.stack[at].how, How::Nothing)
         else {
@@ -2057,6 +2108,7 @@ impl Builder {
             && !filled.is_of_items
             && !fixup::has_parts_alone(&filled.styled.own)
             && filled.styled.own.columns.is_none()
+            && filled.styled.own.inside.is_none()
             && filled.run.is_lines();
         let run = match is_all {
             true => std::mem::take(&mut filled.run.of),
@@ -2121,10 +2173,11 @@ impl Builder {
 
 impl Filled {
     fn new(styled: &Styled, gaps: &mut BTreeSet<&'static str>) -> Filled {
-        let gap = match styled.own.inner {
+        let inside = styled.own.inside.as_ref().unwrap_or(&styled.own);
+        let gap = match inside.inner {
             Inner::Flow | Inner::FlowRoot | Inner::Flex | Inner::Table | Inner::Part(_) => None,
             Inner::Grid => {
-                let grid = styled.own.grid.as_ref();
+                let grid = inside.grid.as_ref();
                 let is_subgrid = grid.is_some_and(|grid| grid.is_subgrid);
                 is_subgrid.then_some("css-grid-2 §9 Subgrids")
             }
@@ -2137,7 +2190,9 @@ impl Filled {
             shown: Vec::new(),
             run: Run::default(),
             marker: None,
-            is_of_items: matches!(styled.own.inner, Inner::Flex | Inner::Grid),
+            is_of_items: matches!(inside.inner, Inner::Flex | Inner::Grid),
+            inside: inside.clone(),
+            legend: None,
         }
     }
 }

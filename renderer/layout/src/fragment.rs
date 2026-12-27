@@ -118,7 +118,10 @@ pub struct Fragment {
     /// The floats in it that what stands behind it is beside as well, of a box that begins no formatting context of its own.
     pub floats: Vec<Float>,
     /// Of a table: the part without its captions, which its borders are around. css-tables-3 §5.3.1.
+    /// Of a fieldset with a legend that is higher than its border: from the middle of the legend down.
     pub frame: Option<Area>,
+    /// Of a fieldset: where its legend stands, behind which its border is not painted. Nothing where it has none.
+    pub gap: Option<Area>,
     /// Of a table whose borders are collapsed: from where to where its columns go and its rows, from its corner.
     pub slots: Option<Arc<[Vec<[LayoutUnit; 2]>; 2]>>,
     /// Of a part of a table with cells: where those are that begin in it, which its background is seen in. §5.3.2.
@@ -171,6 +174,7 @@ impl Fragment {
             away: Vec::new(),
             floats: Vec::new(),
             frame: None,
+            gap: None,
             slots: None,
             seen: Vec::new(),
             drawn: None,

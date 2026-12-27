@@ -573,8 +573,8 @@ impl Layouter {
         // table's within its paddings.
         let in_cell = |sets: [Set; 2], above: LayoutUnit| Space {
             more: match sets[1] {
-                Set::Content => gaps[0] + gaps[0],
-                _ => ZERO,
+                Set::Content => [ZERO, gaps[0] + gaps[0]],
+                _ => [ZERO; 2],
             },
             ..within(state.inner.width - gaps[0] - gaps[0], sets, above)
         };
@@ -685,7 +685,7 @@ impl Layouter {
                     let fragment = fragment.expect("it is laid out");
                     let own = self.get(fragment);
                     let place = [
-                        left_of(style, own.size[0], own_width, is_rtl),
+                        left_of(style, own.size[0], own_width, (None, is_rtl)),
                         *top + own.before.sum(),
                     ];
                     *top = place[1] + own.size[1] + own.behind.sum();

@@ -614,6 +614,28 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// The box that scrolls or cuts off what is in an element, if one does, and its corner from that of the element's own, which it is but
+    /// for a fieldset: see `Content::Fieldset`.
+    pub fn inside_of(self, element: Ref<Node>) -> Option<(Own<'a>, Point)> {
+        let own = self.own(element)?;
+        let Content::Fieldset(kids) = self.content(own.id, own.fragment) else {
+            return Some((own, Point::default()));
+        };
+        let last = kids.len() - 1;
+        let (by, into) = own.fragment.kid_of(last as u32)?;
+        let fragment = self.layouter.get(into?);
+        let content = Own {
+            id: kids[last],
+            area: [moved(own.area[0], by), fragment.size],
+            style: &self.contents.get(kids[last]).style,
+            fragment,
+            around: inner(own.style, own.fragment),
+            by,
+            port: own.port,
+        };
+        Some((content, by))
+    }
+
     /// The box of the `::backdrop` of an element of the top layer.
     pub fn backdrop(self, element: Ref<Node>) -> Option<Own<'a>> {
         let root = self

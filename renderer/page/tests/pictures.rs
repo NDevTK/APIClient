@@ -237,6 +237,13 @@ fn ranges_and_progresses_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn a_fieldset_has_its_legend_in_its_border() {
+    let markup = include_str!("pictures/fieldsets.html");
+    // Two corners where sides of two shades meet.
+    check(markup, include_str!("pictures/fieldsets.txt"), 20);
+}
+
+#[test]
 fn a_dark_scheme_has_a_dark_ground() {
     let markup = include_str!("pictures/schemes.html");
     // See raster/src/scroll_bar.rs for the round ends of a thumb.
