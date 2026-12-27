@@ -11,6 +11,7 @@ use crate::object::{Class, Object, ObjectValue, function};
 use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
+use crate::spot::Sort;
 use crate::store::{CONFIGURABLE, Name, ShapeId, Store};
 use crate::unknown;
 use renderer_content::store as content;
@@ -95,6 +96,8 @@ pub struct Native {
     pub rest: To,
     /// Whether it finds units of `this`, a text, by their places: one in pieces is laid flat before.
     pub reads_units: bool,
+    /// The sort of every value it gives, where that is one.
+    pub gives: Option<Sort>,
     /// What the function reads with [`Call::data`] or [`Step::data`], where many share one `run`.
     pub data: u16,
     pub run: Run,
@@ -141,6 +144,7 @@ impl Native {
             takes: &[],
             rest: To::Any,
             reads_units: false,
+            gives: None,
             data: 0,
             run,
         }
@@ -173,6 +177,11 @@ impl Native {
 
     pub const fn reads_units(mut self) -> Native {
         self.reads_units = true;
+        self
+    }
+
+    pub const fn gives(mut self, sort: Sort) -> Native {
+        self.gives = Some(sort);
         self
     }
 

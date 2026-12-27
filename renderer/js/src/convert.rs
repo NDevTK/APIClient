@@ -1138,9 +1138,11 @@ impl Interpreter<'_> {
         if as_unknown(v).is_none() {
             return Ok(v);
         }
-        let sorts = [a, b].map(|v| unknown::sort(mem, v));
-        let is_number = |sort: &Option<Sort>| matches!(sort, Some(sort) if math != Math::Add || *sort != Sort::Text);
-        if sorts.iter().all(is_number) {
+        let adds = [a, b].into_iter().all(|v| match math {
+            Math::Add => unknown::sort(mem, v).is_some_and(|sort| sort != Sort::Text),
+            _ => unknown::is_no_bigint(mem, v),
+        });
+        if adds {
             unknown::always(mem, v, Sort::Number);
         }
         if let Some(by) = b.as_int().filter(|_| matches!(math, Math::Add | Math::Sub)) {

@@ -316,6 +316,12 @@ pub fn sort(mem: &Mem, v: Value) -> Option<Sort> {
     }
 }
 
+/// Whether an operator on the value gives a number for sure: it is of a primitive sort, or a source, which holds a text or null.
+pub fn is_no_bigint(mem: &Mem, v: Value) -> bool {
+    let is_source = as_unknown(v).is_some_and(|r| mem.get(r).source().is_some());
+    is_source || sort(mem, v).is_some()
+}
+
 /// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself. One that need not be a text is not its own text:
 /// the path may still settle it to be something else, and a text that was made of it before stays one.
 pub fn of_text(mem: &Mem, v: Value) -> Value {

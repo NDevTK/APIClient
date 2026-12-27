@@ -293,7 +293,7 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             need!(s.take_for(A, Sort::Members));
-            need!(s.take_sort(A, true, Assumed::ForIn));
+            need!(s.take_sort(A, false, Assumed::ForIn));
             let v = s.at(A);
             let out = Row::of(s.mem, List::default());
             s.set(OUT, Row::value(out));
@@ -370,7 +370,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             need!(s.take_for(B, Sort::Members));
-            need!(s.take_sort(B, true, Assumed::Copied));
+            need!(s.take_sort(B, false, Assumed::Copied));
             let from = s.at(B);
             if from == Value::UNDEFINED || from == Value::NULL {
                 return Next::Return(s.at(A));

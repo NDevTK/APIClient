@@ -1,0 +1,13 @@
+{
+  "about": "What a run of .github/workflows/wpt.yml covers: one area by its name, or paths given by hand. The nightly run takes the next of these each night, so each comes round in eight. An area is what one machine gets through in about an hour. What is in none of them, no page in wide use needs yet.",
+  "areas": {
+    "css": ["/css/", "/svg/"],
+    "dom": ["/dom/", "/domparsing/", "/domxpath/", "/shadow-dom/", "/custom-elements/", "/html/dom/", "/html/infrastructure/", "/html/syntax/", "/selection/"],
+    "html-semantics": ["/html/semantics/"],
+    "html-browsers": ["/html/browsers/", "/html/webappapis/", "/html/rendering/", "/html/interaction/", "/html/canvas/", "/html/editing/", "/html/user-activation/", "/html/cross-origin-opener-policy/"],
+    "network": ["/fetch/", "/xhr/", "/websockets/", "/eventsource/", "/cookies/", "/cors/", "/url/", "/beacon/", "/resource-timing/"],
+    "security": ["/content-security-policy/", "/mixed-content/", "/referrer-policy/", "/trusted-types/", "/permissions-policy/", "/upgrade-insecure-requests/", "/x-frame-options/", "/subresource-integrity/"],
+    "scripting": ["/encoding/", "/streams/", "/FileAPI/", "/IndexedDB/", "/webstorage/", "/webaudio/", "/WebCryptoAPI/", "/workers/", "/service-workers/", "/webmessaging/", "/web-locks/", "/compression/", "/hr-time/", "/performance-timeline/"],
+    "input": ["/editing/", "/pointerevents/", "/uievents/", "/focus/", "/close-watcher/", "/navigation-api/", "/intersection-observer/", "/resize-observer/", "/web-animations/", "/clipboard-apis/"]
+  }
+}
