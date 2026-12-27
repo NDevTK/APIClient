@@ -20,7 +20,7 @@ use crate::given::Given;
 use crate::history;
 use crate::image;
 use crate::javascript;
-use crate::loading::{self, Comes};
+use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::remote;
@@ -681,7 +681,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(Value::UNDEFINED);
             }
             let parser = s.mem.get(frame).parser;
-            return markup::tell_host(s, Gives::Srcdoc, parser, text, OWN, 2);
+            return markup::tell_host(s, Gives::Srcdoc, Reads::Html(parser), text, OWN, 2);
         }
         loading::feed(s.interpreter, s.mem, frame, text);
         return Next::Return(Value::UNDEFINED);
