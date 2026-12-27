@@ -9,7 +9,7 @@ const outline = e => { const o = getComputedStyle(e); return [o.outlineStyle, o.
 print("before", outline(a), "/", outline(b));
 for (const e of all) { e.className = "o"; print("outline", e.id, places() === before, outline(e)); e.className = "" }
 for (const e of [b, c, d]) { e.focus({ focusVisible: true }); print("focus", e.id, document.activeElement.id, places() === before, outline(e), "/", outline(a)) }
-d.style.colorScheme = "dark"; print("dark", outline(d)); d.blur(); print("blur", outline(d), places() === before);
+d.style.colorScheme = "dark"; print("dark", outline(d)); d.style.colorScheme = ""; d.blur(); print("blur", outline(d), places() === before);
 a.style.cssText = "outline: thick dashed"; print(a.style.outline, "/", outline(a)); a.style.cssText = "outline: 1.6px auto"; print(a.style.outline, "/", outline(a));
 a.style.cssText = "outline: hidden"; print(JSON.stringify(a.style.outline)); a.style.cssText = "outline: red"; print(a.style.outline, "/", outline(a)); a.style.cssText = "outline: 3px solid; outline-offset: -2.7px"; print(outline(a));
 for (const of of ["input", "checkbox", "radio", "select", "textarea", "iframe", "summary", "body"]) {

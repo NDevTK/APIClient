@@ -12,7 +12,7 @@ focus b b true auto 1px rgb(16, 16, 16) 0px / none 3px rgb(0, 0, 0) 0px
 focus c c true auto 1px rgb(16, 16, 16) 1px / none 3px rgb(0, 0, 0) 0px
 focus d d true auto 1px rgb(16, 16, 16) 0px / none 3px rgb(0, 0, 0) 0px
 dark auto 1px rgb(238, 238, 238) 0px
-blur none 3px rgb(255, 255, 255) 0px true
+blur none 3px rgb(0, 0, 0) 0px true
 thick dashed / dashed 5px rgb(0, 0, 0) 0px
 1.6px auto / auto 1px rgb(0, 0, 0) 0px
 ""
