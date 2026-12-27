@@ -13,6 +13,9 @@ use crate::{
     svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
+use renderer_base::Text;
+use renderer_base::hash::Seeded;
+use renderer_css::easing::Curve;
 use renderer_dom::custom::Registry;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -28,6 +31,7 @@ use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
+use std::collections::HashMap;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -169,6 +173,7 @@ pub struct Web {
     pub fire: Machine,
     pub becomes: Machine,
     pub content_loaded: Machine,
+    pub shows: Machine,
     pub execute: Machine,
     pub loaded: Machine,
     pub frame_shows: Machine,
@@ -252,6 +257,9 @@ pub struct Web {
     pub player: Machine,
     /// `image::updates`.
     pub image_updates: Machine,
+    /// Those of `own_page`.
+    pub fill: Machine,
+    pub nears: Machine,
     /// `image::decode`.
     pub decode: Machine,
     /// `selection::tell`.
@@ -305,8 +313,14 @@ pub struct Web {
     pub parse_xml: Machine,
     pub serialize: Machine,
     pub rejects: u32,
-    /// `history::traverse`.
+    /// `history::traverse` and `history::tells`, and those of `navigation`.
     pub traverse: Machine,
+    pub entered: Machine,
+    pub goes: Machine,
+    pub commits: Machine,
+    pub arrives: Machine,
+    pub finishes: Machine,
+    pub aborts: Machine,
     /// `forward`.
     forward: Machine,
     /// Those of `storage`, and the numbers of the functions that begin them.
@@ -333,6 +347,8 @@ pub struct Thread {
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
+    /// The curves of easing functions by their texts.
+    pub curves: HashMap<Text, Curve, Seeded>,
     pub html: Html,
     /// What the sounds of a page are made with.
     pub audio: crate::audio::Made,
@@ -370,16 +386,22 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
 
 /// Who decodes the images of a page, of which the same bytes are the same at any time.
 pub trait Images {
-    /// An image by its file and whether that is an SVG, or none for bytes that are none.
-    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile>;
+    /// An image by its file, or none for bytes that are none. `drawn`: the fragment of its address, of an SVG.
+    fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile>;
+    /// What another fragment names in the SVG that this image is of.
+    fn part(&self, image: u32, fragment: &str) -> Option<ImageFile>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
 }
 
 /// One that has sizes only.
-impl<F: Fn(Vec<u8>, bool) -> Option<ImageFile>> Images for F {
-    fn read(&self, file: Vec<u8>, is_svg: bool) -> Option<ImageFile> {
-        self(file, is_svg)
+impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
+    fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile> {
+        self(file, drawn)
+    }
+
+    fn part(&self, _: u32, _: &str) -> Option<ImageFile> {
+        None
     }
 
     fn pixels(&self, _: u32) -> Option<Pixels> {
@@ -861,6 +883,7 @@ pub fn tables() -> Tables {
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
     let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
+    let shows = machine(&mut tables, "shows", 0, tasks::shows);
     let execute = machine(&mut tables, "execute", 2, script::execute);
     let loaded = machine(&mut tables, "loaded", 1, script::loaded);
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
@@ -905,7 +928,13 @@ pub fn tables() -> Tables {
     let keep = machine(&mut tables, "keep", 4, crate::kept::write);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
-    let traverse = machine(&mut tables, "traverse", 3, crate::history::traverse);
+    let traverse = machine(&mut tables, "traverse", 0, crate::history::traverse);
+    let entered = machine(&mut tables, "entered", 1, crate::history::tells);
+    let goes = machine(&mut tables, "goes", 2, crate::navigation::goes);
+    let commits = machine(&mut tables, "commits", 7, crate::navigation::commits);
+    let arrives = machine(&mut tables, "arrives", 0, crate::navigation::arrives);
+    let finishes = machine(&mut tables, "finishes", 1, crate::navigation::finishes);
+    let aborts = machine(&mut tables, "aborts", 2, crate::navigation::aborts);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
     let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
@@ -1018,6 +1047,8 @@ pub fn tables() -> Tables {
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
     let player = machine(&mut tables, "player", 2, crate::player::run);
+    let fill = machine(&mut tables, "fill", 1, crate::own_page::fill);
+    let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
@@ -1129,6 +1160,7 @@ pub fn tables() -> Tables {
         fire,
         becomes,
         content_loaded,
+        shows,
         execute,
         loaded,
         frame_shows,
@@ -1161,6 +1193,8 @@ pub fn tables() -> Tables {
         clone_node,
         player,
         image_updates,
+        fill,
+        nears,
         decode,
         normalize,
         hashes,
@@ -1232,6 +1266,12 @@ pub fn tables() -> Tables {
         serialize,
         rejects,
         traverse,
+        entered,
+        goes,
+        commits,
+        arrives,
+        finishes,
+        aborts,
         forward,
         read_named,
         write_named,
@@ -1246,6 +1286,7 @@ pub fn tables() -> Tables {
             threw: Vec::new(),
             missed: Vec::new(),
             listens: Vec::new(),
+            curves: HashMap::default(),
             notes: false,
             happened: Vec::new(),
             html: Html::new(store),

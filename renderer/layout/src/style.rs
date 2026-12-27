@@ -2,14 +2,17 @@
 //! goes by these and not by its style (docs/renderer-design.md §15).
 
 use crate::counters::{self, Says};
+use crate::fragment::{Extent, Point};
 use crate::grid::style::{Grid, GridLine, Lines};
 use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
+use renderer_css::containers;
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::{Computed, Style};
+use renderer_css::transform;
 use renderer_css::value::Item;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -204,6 +207,58 @@ pub const RIGHT: usize = 1;
 pub const BOTTOM: usize = 2;
 pub const LEFT: usize = 3;
 
+/// css-transforms-2 §3.1 Current Transformation Matrix in the plane, of a box of any size: what it does to a point is a sum of parts that
+/// go by the size.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Moves {
+    /// Where the unit vectors go.
+    turns: [[Float; 2]; 2],
+    /// Where the corner goes, and how much further with each pixel of the width and of the height.
+    shifts: [[Float; 2]; 3],
+}
+
+impl Moves {
+    fn of(style: &Style) -> Option<Moves> {
+        let of = |size| transform::of(style, size).map(|map| map.flat().0);
+        let [x, y, corner] = of([0.0; 2])?;
+        let further = |size| {
+            let [.., at] = of(size).expect("it has one in any size");
+            [0, 1].map(|axis: usize| Float::of(at[axis] - corner[axis]))
+        };
+        let of = |column: [f64; 3]| [column[0], column[1]].map(Float::of);
+        Some(Moves {
+            turns: [x, y].map(of),
+            shifts: [of(corner), further([1.0, 0.0]), further([0.0, 1.0])],
+        })
+    }
+
+    /// The rectangle around what this one becomes in a box of a size.
+    pub fn extent(&self, size: Point, of: Extent) -> Extent {
+        let ([width, height], from, to) = (
+            size.map(LayoutUnit::float),
+            of.from.map(LayoutUnit::float),
+            of.to.map(LayoutUnit::float),
+        );
+        let ends = [0, 1].map(|axis: usize| {
+            let [corner, by_width, by_height] = self.shifts.map(|shift| shift[axis].get());
+            let at = corner + by_width * width + by_height * height;
+            let sides = [0, 1].map(|side: usize| {
+                let by = self.turns[side][axis].get();
+                [by * from[side], by * to[side]]
+            });
+            let sum = |pick: fn(f32, f32) -> f32| {
+                let sides = sides.map(|[a, b]| pick(a, b));
+                LayoutUnit::of(at + sides[0] + sides[1])
+            };
+            [sum(f32::min), sum(f32::max)]
+        });
+        Extent {
+            from: ends.map(|[from, _]| from),
+            to: ends.map(|[_, to]| to),
+        }
+    }
+}
+
 /// The values that a box itself is laid out by.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct BoxStyle {
@@ -244,6 +299,8 @@ pub struct BoxStyle {
     pub is_anonymous: bool,
     /// css-contain-2 §3.1 Size Containment: how wide and how high its content is taken to be, whatever is in it.
     pub contained: [Option<LayoutUnit>; 2],
+    /// css-conditional-5 §5.1 `container-type`: the axes along which what is in it may ask for its size.
+    pub container: [bool; 2],
     /// §3.3 Layout Containment.
     pub is_alone: bool,
     /// css-contain-3 §4.1 `content-visibility: hidden`: nothing in it is painted or hit. It is laid out all the same, for who asks for a
@@ -251,6 +308,8 @@ pub struct BoxStyle {
     pub skips: bool,
     /// css-position-4 §3: it is in the top layer, so the window holds it.
     pub is_top: bool,
+    /// Its transform, by which it reaches further or less far for the boxes around it.
+    pub moves: Option<Moves>,
     /// How it lays out its items, of a flex container, and what it says as an item itself.
     pub flex: Option<Flex>,
     /// The same of a grid container.
@@ -770,8 +829,10 @@ impl BoxStyle {
             fills: false,
             is_anonymous: false,
             contained: contained(style),
+            container: containers::axes(style),
             is_alone: is_alone(style),
             is_top: false,
+            moves: Moves::of(style),
             skips: skips(style),
             flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
             grid: None,
@@ -881,9 +942,11 @@ impl BoxStyle {
             fills: false,
             is_anonymous: true,
             contained: [None; 2],
+            container: [false; 2],
             is_alone: false,
             is_top: false,
             skips: false,
+            moves: None,
             flex: None,
             grid: None,
             table: None,
@@ -953,6 +1016,9 @@ fn is_alone(style: &Style) -> bool {
 
 /// css-contain-2 §3.1 Size Containment and css-sizing-4 §5.2 `contain-intrinsic-size`.
 fn contained(style: &Style) -> [Option<LayoutUnit>; 2] {
+    if !containers::contains_size(style) {
+        return [None; 2];
+    }
     let is_all = skips(style)
         || has(style, "contain", &["size", "strict"])
         || has(style, "container-type", &["size"]);

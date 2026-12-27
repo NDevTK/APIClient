@@ -17,6 +17,11 @@ pub enum Input {
     Key(Typed),
     /// So many entries on in the session history.
     Goes(i32),
+    /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
+    Content {
+        markup: String,
+        seen: String,
+    },
 }
 
 /// A `Key` with its texts.
@@ -63,6 +68,7 @@ impl Input {
                 text: &of.text,
                 keys: of.keys,
             }),
+            Input::Content { markup, seen } => Changed::Content { markup, seen },
             Input::Goes(delta) => return Err(*delta),
         })
     }
@@ -70,8 +76,6 @@ impl Input {
 
 #[derive(Default)]
 pub(crate) struct Person {
-    /// How many milliseconds since the page began have gone by for the person.
-    clock: f64,
     /// The path while it waits, and when the page does something by itself, where that is known.
     asleep: Option<Waiting>,
     due: Option<f64>,
@@ -89,11 +93,13 @@ enum Next {
 }
 
 impl Explorer<'_> {
-    /// So much time has gone by for the person who has the visit before them, in milliseconds since the page began.
+    /// So much time has gone by outside of the page, in milliseconds since it began: what a person has the visit before them for, and how
+    /// long a request may have had no answer.
     pub fn clock(&mut self, at: f64) {
-        if let Some(person) = &mut self.person {
-            person.clock = person.clock.max(at);
-            self.wakes();
+        self.gone = self.gone.max(at);
+        match self.person {
+            Some(_) => self.wakes(),
+            None => self.wakes_late(),
         }
     }
 
@@ -132,8 +138,8 @@ impl Explorer<'_> {
         let all = all.map(|(at, next)| (at.max(now), next));
         let first = all.min_by(|a, b| a.0.total_cmp(&b.0));
         person.due = first.map(|(at, _)| at);
-        let Some((at, next)) = first.filter(|(at, _)| *at <= person.clock) else {
-            self.visit_at = person.due.map_or(person.clock, |due| due.min(person.clock));
+        let Some((at, next)) = first.filter(|(at, _)| *at <= self.gone) else {
+            self.visit_at = person.due.map_or(self.gone, |due| due.min(self.gone));
             return false;
         };
         match next {

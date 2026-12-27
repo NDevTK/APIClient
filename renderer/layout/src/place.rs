@@ -7,7 +7,7 @@ use crate::flow::{Layouter, Run};
 use crate::fragment::{Away, Fragment, Parts, Piece, Point, Shows};
 use crate::store::{BoxId, Contents};
 use crate::style::{self, BOTTOM, BoxStyle, Holds, LEFT, Outer, Position, RIGHT, TOP, TextStyle};
-use crate::tree::{self, Boxes, Content, Inline, Item, Path};
+use crate::tree::{self, Boxes, Content, Inline, InnerSize, Item, Path};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
@@ -224,6 +224,12 @@ impl<'a> Laid<'a> {
     pub fn document(self) -> Ref<Node> {
         let first = self.boxes.shown(self.boxes.first_shown).of;
         self.mem.get(first).owner()
+    }
+
+    /// What is in a box that has this fragment.
+    pub fn content(self, id: BoxId, fragment: &Fragment) -> &'a Content {
+        let grown = fragment.grown.map_or(id, |grown| grown.id);
+        &self.contents.get(grown).content
     }
 
     /// The border boxes of an element, one for each line that its inline box goes through, and none where it has no box: the rectangles
@@ -511,9 +517,10 @@ impl<'a> Laid<'a> {
                 continue;
             };
             let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
-            let (Parts::Lines(lines), Content::Lines(inline)) =
-                (&stand.fragment.parts, &self.contents.get(stand.id).content)
-            else {
+            let (Parts::Lines(lines), Content::Lines(inline)) = (
+                &stand.fragment.parts,
+                self.content(stand.id, stand.fragment),
+            ) else {
                 unreachable!("an item is of lines");
             };
             let pieces = lines.iter().flat_map(|line| &line.pieces);
@@ -670,7 +677,7 @@ impl<'a> Laid<'a> {
     ) -> Stand<'a> {
         let (Parts::Blocks(kids), Some(ids)) = (
             &stand.fragment.parts,
-            self.contents.get(stand.id).content.kids(),
+            self.content(stand.id, stand.fragment).kids(),
         ) else {
             unreachable!("a child is among blocks");
         };
@@ -732,6 +739,13 @@ impl<'a> Laid<'a> {
             depth,
         }
     }
+}
+
+/// The box of an element that is a container for size queries, and the size that this has, unless it is none by now.
+pub fn container(laid: Laid<'_>, r: Ref<Node>) -> Option<(BoxId, InnerSize)> {
+    let (id, _) = laid.boxes.container(r)?;
+    let grown = laid.own(r)?.fragment.grown?;
+    Some((id, grown.size))
 }
 
 /// A box on the way from the root.

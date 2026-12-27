@@ -139,6 +139,7 @@ impl Drawing {
             parent: None,
             opacity: 1.0,
             begins_below: false,
+            is_light: false,
             mode: look.mode,
             clip: look.clip,
         });

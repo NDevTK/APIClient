@@ -1,10 +1,12 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
+use crate::containers;
 use crate::counter_style::CounterStyles;
 use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
+use crate::media::container::Queries;
 use crate::memo::Memo;
 use crate::motion;
 use crate::pseudo::{Element, State};
@@ -166,6 +168,17 @@ pub struct Placed {
     pub rule: u32,
     pub origin: Origin,
     pub layer: u16,
+    /// The `@container` rule that it stands in, by its place in `Rules::conditions` and one more, or 0.
+    pub within: u32,
+}
+
+/// A `@container` rule that others stand in: by the number of its sheet and by its place there.
+#[derive(Clone, Copy, Debug)]
+struct Condition {
+    sheet: u32,
+    queries: u32,
+    /// As in `Placed`.
+    within: u32,
 }
 
 /// css-cascade-5 §6.4 Cascade Layers while the rules are read: a tree whose names stand in the order in which they come first.
@@ -250,6 +263,7 @@ impl Layers {
 pub struct Rules {
     sheets: Vec<Used>,
     rules: Vec<Placed>,
+    conditions: Vec<Condition>,
     /// Those of one key in a row.
     entries: Vec<Entry>,
     keys: HashMap<Key, Range<u32>, Seeded>,
@@ -276,6 +290,8 @@ pub struct Rules {
     /// names each.
     pub names_images: bool,
     images: OnceLock<HashMap<String, u32, Seeded>>,
+    /// Some value may be relative to a container.
+    pub(crate) has_container_units: bool,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
 }
@@ -445,10 +461,10 @@ impl Wants {
 impl Rules {
     /// The style rules of the sheets, each with whose it is, on the machine.
     ///
-    /// Residual. Not covered: rules in `@container`, `@scope` and `@starting-style`, and those for a pseudo-element that is in a state
-    /// or belongs to another, which are left out. The next diffs build: the containers with layout, a scope's root with its proximity,
-    /// the style before the first one, and the styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands
-    /// unstyled there, and `::-webkit-scrollbar-thumb:hover` changes nothing.
+    /// Residual. Not covered: rules in `@scope` and `@starting-style`, and those for a pseudo-element that is in a state or belongs to
+    /// another, which are left out. The next diffs build: a scope's root with its proximity, the style before the first one, and the
+    /// styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there, and
+    /// `::-webkit-scrollbar-thumb:hover` changes nothing.
     pub fn new(sheets: Vec<Used>, machine: &Machine) -> Rules {
         let mut rules = Rules::default();
         let mut keyed = Keyed::default();
@@ -470,12 +486,17 @@ impl Rules {
             let asked = sheet.selectors.attributes.iter().map(|of| of.lower);
             rules.asked.extend(asked);
             let mut at = range.start;
+            // The conditions that the rule stands in, each with the index behind it.
+            let mut within: Vec<(u32, u32)> = Vec::new();
             layers.enter(&used.layers);
             rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
             let is_url = |item: &Item| matches!(item, Item::Url(_));
             rules.names_images |= sheet.values.items.iter().any(is_url);
+            rules.has_container_units |= containers::has_unit(&sheet.values);
             while let Some(rule) = sheet.rules.get(at as usize).filter(|_| at < range.end) {
                 layers.around.retain(|(behind, _)| at < *behind);
+                within.retain(|(behind, _)| at < *behind);
+                let around = within.last().map_or(0, |(_, own)| *own);
                 let goes_in = match &rule.kind {
                     RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {
                         let order = rules.rules.len() as u32;
@@ -484,6 +505,7 @@ impl Rules {
                             rule: at,
                             origin: *origin,
                             layer: layers.around.last().map_or(NO_LAYER, |(_, node)| *node),
+                            within: around,
                         });
                         if !rule.declarations.is_empty() {
                             rules.put(&sheet.selectors, &lists, *list, order, &mut keyed);
@@ -492,6 +514,15 @@ impl Rules {
                     }
                     RuleKind::Media(media) => sheet.media[*media as usize].matches(machine),
                     RuleKind::Supports(_, holds) => *holds,
+                    RuleKind::Container(queries) => {
+                        rules.conditions.push(Condition {
+                            sheet: number as u32,
+                            queries: *queries,
+                            within: around,
+                        });
+                        within.push((rule.behind, rules.conditions.len() as u32));
+                        true
+                    }
                     RuleKind::Layer(name) => {
                         let name = name.map(|name| &sheet.layers[name as usize][..]);
                         let node = layers.node(name);
@@ -638,6 +669,21 @@ impl Rules {
     /// The rule that has the number, if there are so many.
     pub fn get(&self, rule: u32) -> Option<Placed> {
         self.rules.get(rule as usize).copied()
+    }
+
+    /// Whether some rule stands in `@container`.
+    pub fn asks_containers(&self) -> bool {
+        !self.conditions.is_empty()
+    }
+
+    /// The conditions of the `@container` rules around a rule, the innermost first.
+    pub(crate) fn conditions(&self, of: Placed) -> impl Iterator<Item = &Queries> {
+        let get = |within: u32| Some(self.conditions[within.checked_sub(1)? as usize]);
+        let all = std::iter::successors(get(of.within), move |own| get(own.within));
+        all.map(|own| {
+            let sheet = &self.sheets[own.sheet as usize].sheet;
+            &sheet.containers[own.queries as usize]
+        })
     }
 
     pub(crate) fn asked_around(&self) -> &HashSet<Name, Seeded> {

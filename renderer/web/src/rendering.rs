@@ -64,6 +64,8 @@ record! {
         pub begun: f64,
         /// See `animation::clock`.
         pub clock: f64,
+        /// One more than that where the progress of each animation was noted last, or 0.
+        pub ticked: f64,
         /// The MediaQueryLists that something listens at: see `media::heeds`.
         pub queries: Ref<Map>,
         /// HTML §2.5.7 "lazy load intersection observer": the `Request`s of the images and frames that are asked for where they come near.
@@ -413,7 +415,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
         }
         // Web Animations §4.4 "update animations and send events".
-        MOVES => match animation::update_all(s.interpreter, s.mem) {
+        MOVES => match animation::update_all(s.interpreter, s.mem, s.work) {
             true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
             false => s.to(CALLS),
         },

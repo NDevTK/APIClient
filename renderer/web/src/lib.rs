@@ -74,15 +74,18 @@ pub mod locks;
 pub mod markup;
 pub mod matrix;
 pub mod media;
+mod media_session;
 pub mod member;
 pub mod mime;
 pub mod module;
 pub mod moment;
 pub mod mouse;
 pub mod named;
+mod navigation;
 pub mod node;
 pub mod notification;
 pub mod observer;
+pub mod own_page;
 pub mod parent;
 pub mod performance;
 pub mod person;
@@ -177,6 +180,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<canvas::Act>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
+    Kind::of::<history::Stay>(),
+    Kind::of::<navigation::Api>(),
+    Kind::of::<navigation::Trip>(),
     Kind::of::<url_record::Address>(),
     Kind::of::<url::Of>(),
     Kind::of::<search_params::Params>(),
@@ -286,8 +292,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CryptoKey, &[subtle::KEY]),
-    (Home::CSSConditionRule, &[]),
-    (Home::CSSContainerRule, &[]),
+    (Home::CSSConditionRule, &[stylesheet::CONDITION]),
+    (Home::CSSContainerRule, &[stylesheet::CONTAINER]),
     (Home::Animation, &[animation::members::ANIMATION]),
     (Home::AnimationEffect, &[animation::effects::TIMED]),
     (Home::AnimationEvent, &[event::NEW_ONE]),
@@ -495,7 +501,17 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
     (Home::NamedNodeMap, &[attr::MAP]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR]),
+    (Home::ChapterInformation, &[media_session::CHAPTER]),
+    (Home::MediaMetadata, &[media_session::METADATA]),
+    (Home::MediaSession, &[media_session::SESSION]),
+    (Home::NavigateEvent, &[event::NEW_ONE, navigation::EVENT]),
+    (Home::Navigation, &[navigation::NAVIGATION]),
+    (Home::NavigationActivation, &[navigation::ACTIVATION]),
+    (Home::NavigationDestination, &[navigation::DESTINATION]),
+    (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
+    (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
+    (Home::NavigationTransition, &[navigation::TRANSITION]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),
@@ -617,6 +633,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        navigation::WINDOW,
                 ambient::VIEWS,
         focus::WINDOW,
         view::WINDOW,

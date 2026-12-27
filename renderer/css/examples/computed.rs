@@ -28,6 +28,7 @@ fn main() {
         around,
         root,
         attribute: &|_| None,
+        containers: &|| [None; 2],
         place: &|| (1, 1),
         kind: Kind::Plain,
     };

@@ -96,3 +96,36 @@ a comment load 5 6 5 6 5 6
 a script load 5 5 5 5 5 5
 base64 load 7 6 7 6 7 6
 a parameter load 7 6 7 6 7 6
+a view  load 40 20 40 20 40 20
+a box  load 300 150 90 45 90 45
+a view # load 40 20 40 20 40 20
+a box # load 300 150 90 45 90 45
+a view #v load 40 20 40 20 40 20
+a box #v load 300 150 90 540 90 540
+a view #w load 40 20 40 20 40 20
+a box #w load 300 150 90 45 90 45
+a view #g load 40 20 40 20 40 20
+a box #g load 300 150 90 45 90 45
+a view #a%20b load 40 20 40 20 40 20
+a box #a%20b load 300 150 90 45 90 45
+a view #none load 40 20 40 20 40 20
+a box #none load 300 150 90 45 90 45
+a view #svgView(viewBox(0,0,10,2)) load 40 20 40 20 40 20
+a box #svgView(viewBox(0,0,10,2)) load 300 150 90 18 90 18
+a view #svgView(viewBox(0 0 10 2);preserveAspectRatio(none)) load 40 20 40 20 40 20
+a box #svgView(viewBox(0 0 10 2);preserveAspectRatio(none)) load 300 150 90 18 90 18
+a view #svgView(viewBox(0,0,10)) load 40 20 40 20 40 20
+a box #svgView(viewBox(0,0,10)) load 300 150 90 45 90 45
+a view #svgView(viewBox(0,0,-10,2)) load 40 20 40 20 40 20
+a box #svgView(viewBox(0,0,-10,2)) load 300 150 90 45 90 45
+a view #svgView(other(1)) load 40 20 40 20 40 20
+a box #svgView(other(1)) load 300 150 90 45 90 45
+a view #svgView(viewBox(0,0,10,2) load 40 20 40 20 40 20
+a box #svgView(viewBox(0,0,10,2) load 300 150 90 45 90 45
+a view #svgView( zoomAndPan(disable) ; viewBox(0,0,10,2) )rest load 40 20 40 20 40 20
+a box #svgView( zoomAndPan(disable) ; viewBox(0,0,10,2) )rest load 300 150 90 18 90 18
+a view #xywh=0,0,5,30 load 40 20 40 20 40 20
+a box #xywh=0,0,5,30 load 300 150 90 45 90 45
+at once #v load 277 150 90 540 90 540
+at once #g load 277 150 90 49 90 48.75
+at once  load 277 150 90 49 90 48.75

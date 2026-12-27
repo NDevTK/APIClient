@@ -11,7 +11,6 @@ use crate::given::Given;
 use crate::headers::Headers;
 use crate::history;
 use crate::member::{Built, next_type_error, steps, web};
-use crate::request;
 use crate::state::States;
 use crate::tasks;
 use crate::tree::is_connected;
@@ -251,7 +250,17 @@ fn plan(s: &mut Step<'_, '_>, to: usize, list: usize, written: usize) -> Result<
     let before = node::control(s.mem, form).map_or(Value::HOLE, |held| held.value);
     tasks::cancel(s.mem, before, 0);
     let machine = web(store).depart;
-    let task = tasks::queue(s.interpreter, s.mem, machine, [request::value(r)]);
+    let source = match s.at(B).as_object() {
+        Some(_) => s.at(B),
+        None => Value::object(form),
+    };
+    let posted = if is_posted(s) {
+        Value::object(list)
+    } else {
+        Value::NULL
+    };
+    let given = history::departure(s.mem, r, [source, posted]);
+    let task = tasks::queue(s.interpreter, s.mem, machine, given);
     node::control_mut(s.mem, form).value = task;
     Ok(())
 }

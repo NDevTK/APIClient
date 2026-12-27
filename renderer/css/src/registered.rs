@@ -1,8 +1,5 @@
 //! css-properties-values-api-1 §2 Registered Custom Properties and §5 Syntax Strings: what `@property` says of a custom property, and
 //! what a value of one comes to.
-//!
-//! Residual. Not covered: a value whose units are of the element's own font, which goes by the font around. The next diff builds the
-//! order of §2.4 between such values and `font-size`. Absence shows as: a registered length in `em` on an element with a size of its own.
 
 use crate::compute::{Computing, Context, Environment};
 use crate::grammar::Grammar;
@@ -120,6 +117,45 @@ impl Syntax {
 
     pub fn is_any(&self) -> bool {
         self.0.is_none()
+    }
+
+    /// §2.1 "computationally independent": the value comes to the same whatever is around it. As in Chrome 159 a gradient and a transform
+    /// function by itself are not asked.
+    pub fn is_independent(&self, store: &Store, value: &Text) -> bool {
+        const ASKED: [&str; 3] = ["length", "length-percentage", "transform-list"];
+        let is_asked = |of: &Component| matches!(of, Component::Type(at, _) if ASKED.contains(&TYPES[usize::from(*at)].0));
+        if !self.0.iter().flatten().any(is_asked) {
+            return true;
+        }
+        let environment = Environment::default();
+        let here = Context::outside(&environment);
+        let other = Context {
+            size: here.size * 3.0,
+            line: here.line * 5.0,
+            root_size: here.root_size * 7.0,
+            root_line: here.root_line * 11.0,
+            place: &|| (5, 7),
+            containers: &|| [Some(13.0), Some(17.0)],
+            ..here
+        };
+        self.computed(store, &here, value) == self.computed(store, &other, value)
+    }
+
+    /// Whether what a value comes to goes by the size of the element's own font, and by the height of its lines.
+    pub fn asks_font(&self, store: &Store, context: &Context<'_>, value: &Text) -> [bool; 2] {
+        // Few values have such a unit: a digit stands before it.
+        let units: Vec<u16> = value.units().collect();
+        let is_one = |pair: &[u16]| {
+            let [digit, letter] = [pair[0], pair[1]].map(|unit| u8::try_from(unit).unwrap_or(0));
+            digit.is_ascii_digit() && b"ecil".contains(&letter.to_ascii_lowercase())
+        };
+        if self.is_any() || !units.windows(2).any(is_one) {
+            return [false; 2];
+        }
+        let own = self.computed(store, context, value);
+        let (size, line) = (context.size * 3.0 + 1.0, context.line * 3.0 + 1.0);
+        let others = [Context { size, ..*context }, Context { line, ..*context }];
+        others.map(|other| self.computed(store, &other, value) != own)
     }
 
     /// Whether a value is of the syntax.

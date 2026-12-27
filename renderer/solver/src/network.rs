@@ -81,8 +81,11 @@ struct Entry {
     sent: Rc<Sent>,
     before: u32,
     came: Option<Came>,
-    /// The paths that rest until it is answered, or for good where it was not sent.
-    waiting: Vec<Waiting>,
+    /// How much time had gone by outside of the page when it was asked.
+    asked: f64,
+    /// The paths that rest until it is answered, or for good where it was not sent, each with the moment until which it does: see
+    /// [`Then::Rests`].
+    waiting: Vec<(Option<f64>, Waiting)>,
 }
 
 /// The requests that are equal, by how many equal ones their paths had asked before.
@@ -138,8 +141,10 @@ pub(crate) enum Then {
     Goes,
     /// An answer comes to it, or did before.
     Gives,
-    /// It rests until the request at this place is answered.
-    Rests(u32),
+    /// It rests until the request at this place is answered, or until as much time has gone by outside of the page that what it does next
+    /// comes before any answer: HTML §8.1.7.3 has the event loop go on while a fetch is out, and one may never end. In milliseconds since
+    /// the page began, by [`Explorer::clock`]; none where nothing else is due.
+    Rests(u32, Option<f64>),
 }
 
 impl Network {
@@ -149,7 +154,7 @@ impl Network {
         way: &mut Way,
         marks: Marks,
         sent: Sent,
-        at: Option<(f64, usize)>,
+        (at, gone): (Option<(f64, usize)>, f64),
     ) -> Option<u32> {
         let sent = Rc::new(sent);
         let next = u32::try_from(self.equal.len()).expect("requests that are in memory");
@@ -183,6 +188,7 @@ impl Network {
             sent: sent.clone(),
             before,
             came: None,
+            asked: gone,
             waiting: Vec::new(),
         });
         self.asks.push(Ask {
@@ -211,7 +217,7 @@ impl Explorer<'_> {
         let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
         let waiting = std::mem::take(&mut of.waiting);
         self.wakes();
-        for path in waiting {
+        for (_, path) in waiting {
             self.goes_on(path.into());
         }
         if !is_answered {
@@ -223,7 +229,7 @@ impl Explorer<'_> {
             if !marks.are_of(of.marks) || !matches!(of.came, Some(Came::Unsent)) {
                 continue;
             }
-            for mut path in std::mem::take(&mut of.waiting) {
+            for (_, mut path) in std::mem::take(&mut of.waiting) {
                 path.stand.way.requests.finds(other, number);
                 self.goes_on(path.into());
             }
@@ -263,11 +269,11 @@ impl Explorer<'_> {
             &mut here.way,
             marks,
             sent,
-            asks.then_some((since, self.did.len())),
+            (asks.then_some((since, self.did.len())), self.gone),
         );
         if asks && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
-            self.record(here, asked, entry);
+            here.brings |= self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
             if is_sheet {
@@ -334,7 +340,7 @@ impl Explorer<'_> {
                 let sent = self.pages.sent(&self.world, asked);
                 if leaves(&sent) && !here.is_made_again() {
                     self.assumes(here);
-                    self.record(here, asked, None);
+                    here.brings |= self.record(here, asked, None);
                 }
                 Left::To {
                     sent: Box::new(sent),
@@ -374,8 +380,20 @@ impl Explorer<'_> {
         }
         let next = self.next_answer(here);
         let of = &here.way.requests;
-        if let Some(open) = of.open.iter().find(|open| self.awaits_at(open.entry)) {
-            return Then::Rests(open.entry);
+        // An answer that is not there yet took at least as long as it was not.
+        let late = |open: &Open| {
+            let asked = self.network.entries[open.entry as usize].asked;
+            (open.at + self.gone - asked, open.entry)
+        };
+        let out = of.open.iter().filter(|open| self.awaits_at(open.entry));
+        let first = out.map(late).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((until, entry)) = first {
+            let moments = [next.map(|next| next.at), passes.map(|passes| now + passes)];
+            let moment = moments.into_iter().flatten().min_by(f64::total_cmp);
+            if moment.is_none_or(|moment| moment > until) {
+                let more = moment.map(|moment| self.gone + moment - until);
+                return Then::Rests(entry, more);
+            }
         }
         match (next, passes) {
             (Some(next), passes) => {
@@ -388,7 +406,7 @@ impl Explorer<'_> {
             (None, Some(_)) => Then::Goes,
             (None, None) => {
                 let last = of.unsent.iter().next();
-                Then::Rests(last.expect("it waits for one of its requests").entry)
+                Then::Rests(last.expect("it waits for one of its requests").entry, None)
             }
         }
     }
@@ -455,8 +473,29 @@ impl Explorer<'_> {
     }
 
     /// Lets a path rest until the request at this place is answered.
-    pub(crate) fn rest_for(&mut self, entry: u32, path: Waiting) {
-        self.network.entries[entry as usize].waiting.push(path);
+    pub(crate) fn rest_for(&mut self, entry: u32, until: Option<f64>, path: Waiting) {
+        let waiting = &mut self.network.entries[entry as usize].waiting;
+        waiting.push((until, path));
+    }
+
+    /// Lets the paths go on whose next step comes before any answer, by the time that has gone by.
+    pub(crate) fn wakes_late(&mut self) {
+        let gone = self.gone;
+        let is_due = |(until, _): &mut (Option<f64>, Waiting)| until.is_some_and(|at| at <= gone);
+        let entries = self.network.entries.iter_mut();
+        let due = entries.flat_map(|of| of.waiting.extract_if(.., is_due));
+        let due: Vec<Waiting> = due.map(|(_, path)| path).collect();
+        for path in due {
+            self.goes_on(path.into());
+        }
+    }
+
+    /// When the first of them does.
+    pub(crate) fn goes_on_at(&self) -> Option<f64> {
+        let waiting = self.network.entries.iter().flat_map(|of| &of.waiting);
+        waiting
+            .filter_map(|(until, _)| *until)
+            .min_by(f64::total_cmp)
     }
 
     /// Whether a path rests for an answer that is to come.
@@ -474,7 +513,7 @@ impl Network {
             .iter_mut()
             .partition(|of| matches!(of.came, Some(Came::Unsent)));
         let all = unsent.into_iter().chain(open);
-        all.flat_map(|of| of.waiting.iter_mut())
+        all.flat_map(|of| of.waiting.iter_mut().map(|(_, path)| path))
     }
 }
 

@@ -235,3 +235,42 @@ fn what_a_proof_runs_is_not_the_visit() {
         |(_, did): &&(f64, Did)| matches!(did, Did::Here(of) if of.what == Happened::Loaded);
     assert_eq!(explorer.did.iter().filter(is_load).count(), 1);
 }
+
+/// HTML §8.1.7.3: a request without an answer holds neither a timer nor what somebody does. The page's clock goes no further than the time
+/// that has gone by, so the answer comes where it would have come.
+#[test]
+fn a_request_without_an_answer_holds_nothing() {
+    let store = renderer_page::store();
+    let markup = "<!doctype html><button onclick=\"print('click')\">b</button><script>
+        fetch('long').then(() => print('answer'));
+        for (const at of [20, 400, 900]) setTimeout(print, at, at);</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    let rests = |explorer: &mut Explorer<'_>| loop {
+        match explorer.turn(5000) {
+            Waits::New => {}
+            waits => break waits,
+        }
+    };
+    let Waits::Time(at) = rests(&mut explorer) else {
+        panic!("a timer is due");
+    };
+    assert_eq!(at.floor(), 20.0);
+    assert_eq!(
+        explorer.arms()[1],
+        [1, 1],
+        "the button was clicked meanwhile"
+    );
+    let ask = explorer.asks().pop().expect("the page asked");
+    explorer.clock(500.0);
+    let Waits::Time(at) = rests(&mut explorer) else {
+        panic!("the last timer is due");
+    };
+    assert_eq!(at.floor(), 900.0);
+    explorer.came(ask.number, reply(200, "", 600.0));
+    explorer.clock(1000.0);
+    while !matches!(rests(&mut explorer), Waits::Nothing | Waits::Again(_)) {}
+    let printed = explorer.ended.iter().filter(|end| end.is_visits);
+    let printed: Vec<_> = printed.map(|end| end.printed.join(" ")).collect();
+    assert_eq!(printed, ["20 400 answer 900"]);
+}

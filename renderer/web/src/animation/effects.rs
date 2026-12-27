@@ -294,13 +294,14 @@ fn get_timing(call: &mut Call<'_, '_>, computes: bool) -> Result<Value, Stop> {
             time = super::time(call.interpreter, call.mem, animation);
             at = super::at(call.interpreter, call.mem, animation, &timing);
         }
+        let progress = super::progress(call.interpreter, call.mem, this, &at);
         let number = |of: Option<f64>| of.map_or(Value::NULL, Value::number);
         for (of, v) in [
             ("activeDuration", Value::number(timing.active())),
             ("currentIteration", number(at.iteration)),
             ("endTime", Value::number(timing.end())),
             ("localTime", number(time)),
-            ("progress", number(at.progress)),
+            ("progress", number(progress)),
         ] {
             members.push((name(call, of), v));
         }
@@ -377,7 +378,7 @@ pub(super) fn computed(
     target: Ref<Node>,
 ) -> Vec<Value> {
     let store = interpreter.store;
-    let styled = super::css::settled(interpreter, mem);
+    let styled = super::css::settled_for(interpreter, mem, target);
     let mut made = Vec::new();
     for keyframe in items(mem, cell(mem, of, effect::KEYFRAMES)) {
         let mut own: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
@@ -535,7 +536,7 @@ fn commit_all(
     names: &[String],
 ) -> Result<(), Stop> {
     let store = interpreter.store;
-    let styled = super::css::settled(interpreter, mem);
+    let styled = super::css::settled_for(interpreter, mem, target);
     let style = styled.whole_style(&Answers::new(store, mem), target, None);
     for name in names {
         let units: Vec<u16> = name.encode_utf16().collect();

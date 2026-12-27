@@ -1,14 +1,14 @@
 //! A style sheet as a content: what its text says, and nothing of the document that uses it. Its rules stand in one row in the order of
 //! the text, each before what it holds.
 //!
-//! Residual. Not covered: container conditions, and the descriptors but for those of `@property`, which stand here as places in the text. The next diffs build: conditions over a container, with layout, which knows its
-//! size; the fonts' descriptors with the fonts. Absence shows as: a rule in `@container` never holds, and a `@font-face` without a
-//! `src` is kept.
+//! Residual. Not covered: the descriptors but for those of `@property`, which stand here as places in the text. The next diff builds: the
+//! fonts' descriptors with the fonts. Absence shows as: a `@font-face` without a `src` is kept.
 
 use crate::block::{Declaration, Of, ValueReader};
 use crate::compute::{Context, Environment};
 use crate::counter_style::CounterStyle;
 use crate::media::Media;
+use crate::media::container::Queries;
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
 use crate::registered::{Registered, Syntax};
 use crate::selector::{ListId, Namespaces, Selectors, Simple};
@@ -35,6 +35,7 @@ pub struct Sheet {
     pub values: Values,
     pub descriptors: Vec<Descriptor>,
     pub media: Vec<Media>,
+    pub containers: Vec<Queries>,
     pub imports: Vec<Import>,
     pub faces: Vec<FontFace>,
     pub registered: Vec<Registered>,
@@ -99,7 +100,8 @@ pub enum RuleKind {
     Media(u32),
     /// The text of its condition, and whether that holds, which it does for every document.
     Supports(Place, bool),
-    Container(Place),
+    /// By its index in `containers`.
+    Container(u32),
     /// Its name, or none.
     Layer(Option<u32>),
     /// `@layer a, b;`: its names.
@@ -288,7 +290,11 @@ fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
             if !syntax.is_any() {
                 let environment = Environment::default();
                 let context = Context::outside(&environment);
-                initial = Some(syntax.computed(store, &context, &initial?)?);
+                let said = initial?;
+                if !syntax.is_independent(store, &said) {
+                    return None;
+                }
+                initial = Some(syntax.computed(store, &context, &said)?);
             }
             Some(Registered {
                 name: *name,
@@ -821,7 +827,13 @@ impl<U: Unit> Grammar<U> for Making<'_> {
             }
             "supports" if groups => supports::condition(self.store, text, prelude.clone())
                 .map(|holds| (RuleKind::Supports(at, holds), rules)),
-            "container" if groups && !prelude.is_empty() => Some((RuleKind::Container(at), rules)),
+            "container" if groups => {
+                Queries::read(self.store, text, prelude.clone()).map(|queries| {
+                    self.maker.sheet.containers.push(queries);
+                    let last = self.maker.sheet.containers.len() as u32 - 1;
+                    (RuleKind::Container(last), rules)
+                })
+            }
             "layer" if groups && context.holds != Holds::Function => {
                 if prelude.is_empty() {
                     Some((RuleKind::Layer(None), rules))

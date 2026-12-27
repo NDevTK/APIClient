@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:200px;position:relative}p{margin:0}i{font:inherit}.c{container-type:inline-size}.s{container-type:size}</style><body><div id=r></div>
+<script>/*print*/
+const num = (n) => +n.toFixed(3);
+const all = (e, b, out) => {
+  for (const k of e.children) {
+    if (k.localName === "style") continue;
+    const q = k.getBoundingClientRect(); out.push(k.localName + " " + [q.x - b.x, q.y - b.y, q.width, q.height].map(num).join(",")); all(k, b, out);
+  }
+  return out;
+};
+const put = (css, kids, sheet) => {
+  const d = document.createElement("div"); d.className = "g"; d.style.cssText = css; d.innerHTML = `<style>${sheet}</style>` + kids; r.append(d); return d;
+};
+const t = (css, kids, sheet) => {
+  const d = put(css, kids, sheet), b = d.getBoundingClientRect(); print(css, "|", kids, "|", sheet, "=>", num(b.height), "|", all(d, b, []).join("; ")); d.remove();
+};
+// The condition: css-conditional-5 §5.4 and §6.1. Each that holds adds a pixel of a power of two to a height.
+const q = (css, ...conditions) => {
+  const rules = conditions.map((one, at) => `@container ${one}{b{--w${at}:${2 ** at}px}}`).join("");
+  const sum = conditions.map((_, at) => `var(--w${at},0px)`).join(" + ");
+  const d = put("", `<div class=o style="${css}"><b style="display:block;height:calc(${sum})"></b></div>`, rules);
+  const n = d.querySelector("b").getBoundingClientRect().height; print(css, conditions.map((one, at) => one + " " + !!(n & 2 ** at)).join("; ")); d.remove();
+};
+const inline = "container-type:inline-size;width:150px;height:50px", size = "container-type:size;width:150px;height:50px";
+for (const css of [inline, size, "width:150px;height:50px"]) {
+  q(css, "(width > 100px)", "(width: 150px)", "(min-width: 150px)", "(max-width:149.9px)", "(100px < width <= 150px)", "(inline-size>=150px)", "(height > 10px)", "(block-size: 50px)");
+  q(css, "(orientation: landscape)", "(aspect-ratio: 3/1)", "(aspect-ratio > 1)", "(width)", "not (width < 100px)", "(width > 100px) and (height > 10px)", "(width > 100px) or (height > 10px)", "(width > 10em)");
+  q(css, "(width > 1px) or (foo: bar)", "(width > 1px) or foo()", "not (foo)", "((width > 1px) and (width < 200px))", "(width > 1000px), (width > 1px)", "(foo), (width > 1px)", "(width > calc(10px * 3))", "(width > 50%)");
+}
+q(inline + ";border:5px solid;padding:10px;box-sizing:border-box", "(width: 120px)", "(width: 150px)", "(width: 130px)");
+q(inline + ";font-size:20px", "(width > 10em)", "(width > 7em)", "(width > 9rem)", "(width > 100vw)", "(width > 1vw)");
+q(inline + ";container-name:a b", "a (width > 1px)", "b (width > 1px)", "c (width > 1px)", "A (width > 1px)", "a", "c", "a, c", "not (width < 1px)");
+for (const display of ["inline", "inline-block", "table", "table-cell", "flex", "grid", "contents", "none", "flow-root", "list-item"])
+  q(`container-type:inline-size;display:${display};width:150px`, "(width > 1px)", "(width = 150px)", "(width = 200px)", "(width < 1px)");
+// Which container it is: the nearest that has the axes and the name.
+const nest = (inner, sheet) => `<div style="container:a/size;width:120px;height:40px"><div style="${inner}"><p>x</p></div></div>`;
+t("", nest("container-type:inline-size;width:60px"), "p{width:5px}@container (width > 100px){p{width:10px}}@container (width < 100px){p{width:20px}}@container (height > 1px){p{height:30px}}@container a (width > 100px){p{margin-left:7px}}");
+t("", nest("container:a/inline-size;width:60px"), "@container a (width > 100px){p{width:10px}}@container a (height > 1px){p{height:30px}}@container a (width < 100px) and (height > 1px){p{margin-left:7px}}");
+t("", nest("container-type:inline-size;width:60px"), "@container (width < 100px){@container a (height > 10px){p{width:10px}@media (width > 1px){p{height:3px}}}}@container (width < 100px){@container a (height > 100px){p{width:11px}}}");
+t("", "<div class=c style=width:80px><p>x</p></div><p>x</p>", "@container (width > 1px){p{width:10px}div{width:9px}}");
+for (const css of ["display:inline-block", "display:table", "display:inline", "display:contents", "display:none"]) t("", `<div class=c><p class=c style="${css};width:50px"><i>x</i></p></div>`, "i{display:inline-block;width:20cqw}@container (width = 200px){i{height:20px}}@container (width = 50px){i{height:30px}}");
+// The size is that of layout.
+for (const css of ["display:flex", "display:grid;grid-template-columns:1fr 2fr", "display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr))", ""])
+  t(css, "<div class=c style=flex:1><p>xx</p></div><div class=c style=flex:2><p>xx</p><p>xx</p></div>", "@container (width > 120px){p{height:20px}}@container (width < 70px){p{height:30px;width:50%}}");
+t("display:flex", "<div class=c><p>xx</p></div><div>x</div>", "@container (width < 1px){p{height:20px}}"); t("", "<div class=c style=float:left><p>xx</p></div>", "@container (width < 1px){p{height:20px}}"); t("", "<div class=c style=position:absolute;left:10px;right:20px><p>xx</p></div>", "@container (width = 170px){p{height:20px}}");
+t("", "<div class=s><p>xx</p></div>", "@container (height < 1px){p{height:20px}}"); t("", "<div class=s style=min-height:30px><p>xx</p></div>", "@container (height = 30px){p{height:20px}}"); t("", "<div class=s style='min-height:30px;height:10px'><p>x</p></div><div class=s style=contain-intrinsic-height:25px><p>x</p></div>", "p{height:50cqh}@container (height = 0px){p{width:9px}}"); t("height:90px", "<div class=s style=height:50%><p>xx</p></div>", "@container (height = 45px){p{height:20px}}");
+t("display:flex;height:70px", "<div class=s style=width:50px><p>xx</p></div>", "@container (height = 70px){p{height:20px}}"); t("display:flex;height:70px;flex-direction:column", "<div class=s style=flex:1><p>xx</p></div><div class=s style=flex:2><p>x</p></div>", "@container (height > 40px){p{height:20px}}"); t("", "<div class=s style=aspect-ratio:2><p>xx</p></div>", "@container (height = 100px){p{height:20px}}");
+// Neither a table nor its parts, nor an inline box has a size without its content, and what is in none has no more than its height to stand by.
+for (const css of ["display:table", "display:table-cell", "display:inline"]) t("", `<div class=s style=${css}><p>xx</p></div>`, "@container (width > 1px){p{height:20px}}"); t("", "<div style=display:table-cell><div class=s style=width:20px><p style=height:7px></p><p>x</p><p>x</p></div></div>", "");
+t("display:flex;align-items:baseline", "<p>x</p><div class=c style=width:20px><p style=height:7px></p><p>x</p></div><div class=s style=width:20px><p style=height:9px></p><p>x</p></div>", "");
+// Containers in containers, which the outer one sizes.
+t("", "<div class=c><p class=c style=width:50%><i style=display:block>x</i></p><p class=c><i style=display:block>x</i></p></div>", "@container (width = 200px){p{padding:0 5px}}@container (width = 100px){i{height:20px}}@container (width = 190px){i{height:30px}}");
+t("", "<div class=c><p><i style=display:block>x</i></p></div>", "@container (width > 100px){p{container-type:inline-size;width:44px}}@container (width = 44px){i{height:20px}}");
+t("", "<div class=c><div><p>xx</p></div></div>", "@container (width > 100px){div{display:flex}p{display:none}div::after{content:'xx';width:40px}}");
+// The margins stay in it, a float too, and what is positioned finds no box in it.
+t("", "<div class=c><p style=margin:10px>xx</p></div>", ""); t("", "<div class=c><p style=float:left;height:30px>xx</p></div>", ""); t("", "<div style=height:20px></div><div class=c><p style=position:absolute;top:0;left:3px>xx</p></div>", ""); t("", "<p style=float:left;width:50px;height:30px></p><div class=c><p>x</p></div>", "@container (width = 150px){p{height:9px}}");
+// What stands at a point, in the containers of a grid.
+{
+  const d = put("display:grid;grid-template-columns:1fr 1fr", "<div class=c><p>xx</p><p id=two>x</p></div><div class=s style=height:30px><p></p><p style=position:absolute;left:150px>x</p></div>", "@container (width = 100px){p{height:15px}}"), b = d.getBoundingClientRect();
+  const at = (x, y) => { const e = document.elementFromPoint(b.x + x, b.y + y); return e.localName + "." + e.className + "#" + e.id + "@" + [...e.parentNode.children].indexOf(e); };
+  print(at(5, 5), at(5, 20), at(105, 5), at(105, 20), at(155, 20)); const range = document.caretRangeFromPoint(b.x + 9, b.y + 5); print(range.startContainer.data, range.startOffset); d.remove();
+}
+{ const d = put("", "<div style='display:table;border:3px solid;padding:2px'>xx</div>", ""), k = d.children[1]; print(k.clientWidth, k.clientHeight, k.clientLeft, k.offsetWidth); d.remove(); }
+// Container units: §7.
+for (const type of ["inline-size", "size", "normal"])
+  t("", `<div style="container-type:${type};width:80px;height:40px"><p>x</p></div>`, "p{width:50cqw;height:10cqh;margin-left:10cqi;padding:0 10cqmin;border:0 solid;border-width:0 2cqmax 0 1cqb}");
+t("container-type:size;height:50px", "<div class=c style=width:20cqw><p>x</p></div>", "div{height:10cqw}p{width:50cqi;height:50cqb}p::before{content:'';display:block;width:50cqw}"); t("", "<div class=c><p class=c style=width:40px><i style=display:inline-block>x</i></p></div>", "p{font-size:5cqw}i::before{content:'';display:inline-block;width:50cqw}i{width:1em}");
+t("", "<div class=c><p>x</p></div>", "@container (width > 50cqw){p{height:5px}}@container (width > calc(5cqw + 1em)){p{width:5px}}");
+// What a pseudo-element asks is its own element.
+t("", "<div class=c style=width:90px><p class=c style=width:30px>x</p></div>", "@container (width = 30px){p::before{content:'';display:block;height:7px}}@container (width = 90px){p::after{content:'';display:block;height:11px}}");
+// A change of the size, of a name, and of the page around it, with the computed styles and the transitions that begin by them.
+{
+  const d = put("", "<div class=c><p>xx</p></div>", "p{height:5px;transition:margin-left 1s linear}@container (width < 100px){p{height:9px;color:red;margin-left:10px}}@container n (width < 100px){p{width:4px}}");
+  const x = d.children[1], y = x.firstChild;
+  const see = (name) => print(name, getComputedStyle(y).height, getComputedStyle(y).color, y.offsetHeight, y.offsetWidth, x.offsetHeight, y.getAnimations().length);
+  see("wide"); x.style.width = "60px"; see("narrow"); x.style.containerName = "n"; see("named"); x.style.width = "61px"; see("alike"); x.append(document.createElement("p")); see("one more"); print(x.offsetHeight); d.style.width = "50px"; x.style.width = "";
+  see("by what is around"); y.textContent = "x"; see("a text"); x.style.containerType = "normal"; see("none"); x.style.containerType = "size"; see("size"); x.style.display = "none"; see("gone"); x.style.display = ""; see("back"); x.remove(); print(getComputedStyle(y).height); d.remove();
+}
+{
+  const d = put("", "<div class=c><p><i>xx</i></p></div>", "p{width:50cqw;font-size:10cqw}i{display:block;width:2em}"), x = d.children[1], y = x.firstChild, z = y.firstChild;
+  const see = () => print(getComputedStyle(y).width, getComputedStyle(z).fontSize, getComputedStyle(z).width);
+  see(); d.style.width = "100px"; see(); x.style.containerType = "normal"; print(getComputedStyle(y).width === innerWidth / 2 + "px"); d.remove();
+}
+// The shadow tree: the containers are those of the flat tree.
+{
+  const d = put("", "<div class=c style=width:70px><p>xx</p></div>", "@container (width = 40px){p{height:20px}}@container (width = 70px){p{height:30px}}"), x = d.children[1], y = x.firstChild;
+  x.attachShadow({mode: "open"}).innerHTML = "<style>div{container-type:inline-size;width:40px}@container (width = 40px){::slotted(p){width:7px}}@container (width = 70px){div{height:33px}}</style><div><slot></slot></div>";
+  print(y.offsetHeight, y.offsetWidth, x.offsetHeight); d.remove();
+}
+// CSSOM: css-conditional-5 §8.
+{
+  const s = document.createElement("style"); document.head.append(s);
+  for (const text of ["(width>100px)", "a", "a (WIDTH > 1PX)", "a   not (height<1px)", "(min-width:10em) and (orientation:portrait)", "(foo)", "a, (width>1px)", "none (width>1px)", "and", "(width)", "", "style(--a:b)", "a style( --a : b ) and (width > 1px)", "scroll-state(stuck: top)", "(1px<width<2px)", "a b (width > 1px)", "(width > 1px) (width > 2px)", "a, b,"]) {
+    s.textContent = `@container ${text} { p { width: 1px } }`; const one = s.sheet.cssRules[0];
+    print(text, "=>", !one ? "none" : [one.constructor.name, one.conditionText, one.containerName, one.containerQuery, one.cssText.replace(/\s+/g, " ")].join(" | "));
+  }
+  s.textContent = "@media screen and (WIDTH>1px){}@supports (color:red)  or  (a:b){}"; for (const one of s.sheet.cssRules) print(one.constructor.name, one.conditionText);
+  s.remove();
+}
+</script>

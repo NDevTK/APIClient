@@ -1056,6 +1056,7 @@ impl<'a> Placing<'a, '_> {
                         shows: Shows::Box(*id),
                     });
                     return Some(Line {
+                        span: [LayoutUnit::ZERO; 2],
                         top: self.top,
                         height,
                         baseline: self.top + height,
@@ -1113,6 +1114,7 @@ impl<'a> Placing<'a, '_> {
         });
         let pieces: Vec<Piece> = pieces.collect();
         (is_there || !pieces.is_empty()).then_some(Line {
+            span: [LayoutUnit::ZERO; 2],
             top: self.top,
             height: whole,
             baseline,

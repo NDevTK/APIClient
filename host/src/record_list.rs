@@ -1,8 +1,7 @@
 //! The solver panel's Findings and API lists as the zone keeps them: the record store's rows of each folded from the feed
-//! as they land, in sections a person can fold, passed through the text filter, sorted, and scrolled through a window of
-//! row slots, with the selected row's detail (record_detail.rs) in the list's place. An unproven search stands under the
-//! proven findings, in a section that says it is no verdict. The panel shows the rows the last view handed it; an intent
-//! is validated against those rows, so a click names the row the person saw in its slot.
+//! as they land, in sections a person can fold, passed through the text filter and sorted, with the selected row's detail
+//! (record_detail.rs) in the list's place. An unproven search stands under the proven findings, in a section that says it is no
+//! verdict. An intent is validated against the rows that the panel showed, so a click names the row that the person saw.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -15,8 +14,8 @@ use url::Url;
 
 use crate::fetch::site_host;
 use crate::panel_state::{
-    self, Detail, Heading, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Section, Site,
-    Sort, Tab,
+    self, Detail, Heading, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Site, Sort,
+    Tab,
 };
 use crate::person_send::Speaker;
 use crate::poc_steps;
@@ -57,27 +56,6 @@ impl Tally {
     }
 }
 
-/// Where a pager moved the view it showed: the list's first row, or the detail's first line.
-pub enum Paged {
-    List(usize),
-    Detail(usize),
-}
-
-/// The view of the panel that showed `seen` in `room` moved by `by` rows or lines, at most to the one that ends
-/// with the last; None where it stands there already.
-pub fn moved(seen: &PanelState, room: Room, by: isize) -> Option<Paged> {
-    let (first, total, n) = match &seen.detail {
-        Some(d) => (d.first, d.total, room.lines()),
-        None => (seen.first, seen.total, room.slots),
-    };
-    let last = total.saturating_sub(n).max(first);
-    let to = first.saturating_add_signed(by).min(last);
-    (to != first).then_some(match seen.detail {
-        Some(_) => Paged::Detail(to),
-        None => Paged::List(to),
-    })
-}
-
 #[derive(Debug)]
 pub struct RecordList {
     /// Which tab's rows it holds: Findings or Api.
@@ -102,13 +80,11 @@ pub struct RecordList {
     folded: [BTreeSet<Heading>; 2],
     /// Each heading that stood over a row.
     tallies: BTreeMap<Heading, Tally>,
-    first: usize,
     selected: Option<RowKey>,
     /// The one of a selected endpoint's requests whose detail is shown.
     member: Option<RowKey>,
-    /// Whether the selected row's detail is shown in place of the list, and its first line in view.
+    /// Whether the selected row's detail is shown in place of the list.
     detail: bool,
-    detail_first: usize,
     /// The copy of the shown record the person asked for, and what the last one did.
     copy: Option<CopyForm>,
     said: String,
@@ -133,7 +109,6 @@ fn all_of(section: Section) -> Heading {
 
 /// The heading `h`, which holds `n` rows the filter passes, all of which say `common`.
 fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
-    let arrow = if folded { '\u{25b8}' } else { '\u{25be}' };
     let (name, sub) = panel_state::section_words(h.section);
     let (name, sub) = match &h.site {
         Site::Own => (name.to_owned(), sub),
@@ -144,15 +119,18 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
         ),
     };
     RowView {
+        fields: Vec::new(),
+        attacks: Vec::new(),
         key: RowRef::Section(h.clone()),
-        lead: String::new(),
-        main: format!("{arrow} {name} ({n})"),
+        lead: n.to_string(),
+        main: name,
+        mark: None,
         sub: if common.is_empty() {
             sub.to_owned()
         } else {
             format!("each {}", common.join(" \u{B7} "))
         },
-        tone: RowTone::Heading,
+        tone: RowTone::Heading { folded },
     }
 }
 
@@ -183,11 +161,9 @@ impl RecordList {
                 BTreeSet::new(),
             ],
             tallies: BTreeMap::new(),
-            first: 0,
             selected: None,
             member: None,
             detail: false,
-            detail_first: 0,
             copy: None,
             said: String::new(),
             form: None,
@@ -261,7 +237,6 @@ impl RecordList {
             let t = self.tallies.get_mut(&p.0).expect("a held row is tallied");
             t.list(&self.records[&p.3].said, true);
         }
-        self.first = 0;
     }
 
     pub fn filter(&mut self, words: &Words) {
@@ -352,8 +327,6 @@ impl RecordList {
             self.selected = of.first().cloned().map(RowKey::Group);
         }
         self.seen = feed.revision();
-        // A shrinking list keeps its last page in view.
-        self.first = self.first.min(self.total().saturating_sub(1));
         any
     }
 
@@ -418,46 +391,17 @@ impl RecordList {
         self.tallies.iter().filter(|(_, t)| t.passed > 0)
     }
 
-    /// How many rows the list shows, each section's heading and the rows of those not folded.
-    fn total(&self) -> usize {
-        self.headings()
-            .map(|(s, t)| {
-                1 + if self.folds().contains(s) {
-                    0
-                } else {
-                    t.passed
-                }
-            })
-            .sum()
-    }
-
-    /// The rows in `slots` slots from the one at `first`.
-    fn rows(&self, first: usize, slots: usize) -> Vec<RowView> {
+    /// Its rows, each section's heading before those of its rows that are not folded.
+    fn rows(&self) -> Vec<RowView> {
         let mut rows = Vec::new();
-        // The list's position of the section's heading.
-        let mut at = 0;
         let mut places = self.list.iter().peekable();
         for (s, t) in self.headings() {
             let folded = self.folds().contains(s);
             let said = |p: &Place| &self.records[&p.3].said;
             let one = said(places.peek().expect("a section lists its rows"));
             let common = t.common(one);
-            if at >= first && rows.len() < slots {
-                rows.push(heading(s, t.passed, &common, folded));
-            }
-            // A step past a row that is not shown reads no record of it.
-            let above = if folded {
-                t.passed
-            } else {
-                first.saturating_sub(at + 1).min(t.passed)
-            };
-            if above > 0 {
-                places.nth(above - 1);
-            }
-            for p in places
-                .by_ref()
-                .take((t.passed - above).min(slots - rows.len()))
-            {
+            rows.push(heading(s, t.passed, &common, folded));
+            for p in places.by_ref().take(t.passed).filter(|_| !folded) {
                 let own = said(p).iter().map(String::as_str);
                 let own: Vec<&str> = own.filter(|x| !common.contains(x)).collect();
                 rows.push(RowView {
@@ -465,19 +409,15 @@ impl RecordList {
                     ..self.records[&p.3].view.clone()
                 });
             }
-            if rows.len() == slots {
-                break;
-            }
-            at += 1 + if folded { 0 } else { t.passed };
         }
         rows
     }
 
     /// The other requests to the endpoint the request `shown` stands in, each a line that shows it.
-    fn members(&self, shown: &RowKey, feed: &Feed, columns: usize) -> Vec<DetailLine> {
+    fn members(&self, shown: &RowKey, feed: &Feed) -> Vec<DetailLine> {
         let of = self.selected.as_ref().and_then(|k| self.records.get(k));
         let members = of.map_or(&[][..], |r| &r.members[..]);
-        let mut l = Lines::new(columns);
+        let mut l = Lines::default();
         if let Some(at) = members.iter().position(|m| m == shown)
             && members.len() > 1
         {
@@ -488,37 +428,38 @@ impl RecordList {
                     Some(Row::Observed(o)) => ("the page's", record_row::observed(o)),
                     _ => unreachable!("an endpoint's requests are records and what the page sent"),
                 };
-                let mut what = vec![row.view.main];
-                what.extend(row.said.into_iter().filter(|s| s != "sent by this page"));
+                let address = match feed.get(m) {
+                    Some(Row::Observed(o)) => record_detail::observed_address(o),
+                    _ => row.view.main,
+                };
+                let mut what = vec![address];
+                what.extend(row.view.mark.as_ref().map(record_row::marked));
+                what.extend(row.view.attacks.into_iter().map(|of| of.said));
+                what.extend(row.said);
                 l.link(by, &what.join(" \u{B7} "), Act::Member(k));
             }
         }
         l.0
     }
 
-    /// The selected row's detail from `feed`, the window of it from its offset that `room` holds.
-    fn detail(&self, feed: &Feed, room: Room, speakers: &[Speaker]) -> Option<Detail> {
+    /// The selected row's detail from `feed`.
+    fn detail(&self, feed: &Feed, speakers: &[Speaker]) -> Option<Detail> {
         if !self.detail {
             return None;
         }
-        let (n, columns) = (room.lines(), room.columns);
         let key = self.shown().expect("a detail is shown of the selected row");
         let row = feed.get(key);
         let lines = match &self.form {
             None => {
-                let mut l = self.members(key, feed, columns);
-                let own = row.map(|r| record_detail::lines(r, self.engine_record, columns));
+                let mut l = self.members(key, feed);
+                let own = row.map(|r| record_detail::lines(r, self.engine_record));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
-                l.splice(
-                    0..0,
-                    of.map(|r| record_detail::guesses(r, columns))
-                        .unwrap_or_default(),
-                );
+                l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
                 l
             }
             Some(form) => {
-                let mut l = Lines::new(columns);
+                let mut l = Lines::default();
                 form.lines(&mut l, speakers);
                 l.0
             }
@@ -529,12 +470,9 @@ impl RecordList {
         {
             title = format!("{title} {}", record_row::operation(o));
         }
-        let first = self.detail_first.min(lines.len().saturating_sub(1));
         Some(Detail {
             title,
-            total: lines.len(),
-            lines: lines.into_iter().skip(first).take(n).collect(),
-            first,
+            lines,
             gone: row.is_none(),
             grant: None,
             send: match (&self.form, row) {
@@ -562,10 +500,9 @@ impl RecordList {
         })
     }
 
-    /// The panel's state with `slots` row slots, a selected row's detail read from `feed`.
-    pub fn view(&self, room: Room, feed: &Feed, speakers: &[Speaker]) -> PanelState {
-        let rows = self.rows(self.first, room.slots);
-        let total = self.total();
+    /// The panel's state, with a selected row's detail read from `feed`.
+    pub fn view(&self, feed: &Feed, speakers: &[Speaker]) -> PanelState {
+        let rows = self.rows();
         let selected = self.selected.as_ref().and_then(|key| {
             rows.iter()
                 .position(|v| matches!(&v.key, RowRef::Row(k) if k == key))
@@ -574,9 +511,7 @@ impl RecordList {
             sort: (self.tab == Tab::Api).then_some(self.sort),
             attacker: (self.tab == Tab::Api).then_some(self.attacker),
             selected,
-            first: self.first,
-            total,
-            detail: self.detail(feed, room, speakers),
+            detail: self.detail(feed, speakers),
             ..PanelState::of(self.tab, rows)
         }
     }
@@ -655,7 +590,6 @@ impl RecordList {
         };
         if form.is_some() {
             self.form = form;
-            self.detail_first = 0;
         }
     }
 
@@ -671,14 +605,6 @@ impl RecordList {
             None => "not copied: the record is gone".to_owned(),
         };
         true
-    }
-
-    /// The view moved to start where `to` says.
-    pub fn show_from(&mut self, to: Paged) {
-        match to {
-            Paged::List(first) => self.first = first.min(self.total().saturating_sub(1)),
-            Paged::Detail(first) => self.detail_first = first,
-        }
     }
 
     /// The person's `intent` on the panel that showed `seen`, validated against it: an intent
@@ -728,7 +654,6 @@ impl RecordList {
             }
             PanelIntent::List if self.form.is_some() => {
                 self.form = None;
-                self.detail_first = 0;
             }
             PanelIntent::List => self.detail = false,
             PanelIntent::Send => {
@@ -762,7 +687,6 @@ impl RecordList {
                             return Err("the endpoint no longer has that request".to_owned());
                         };
                         self.member = Some(m.clone());
-                        self.detail_first = 0;
                     }
                     _ => return Err(format!("the line in slot {k} does nothing")),
                 }
@@ -781,13 +705,11 @@ impl RecordList {
                         if !folds.remove(s) {
                             folds.insert(s.clone());
                         }
-                        self.first = self.first.min(self.total().saturating_sub(1));
                     }
                     RowRef::Row(key) if self.records.contains_key(key) => {
                         self.selected = Some(key.clone());
                         self.member = self.records[key].members.first().cloned();
                         self.detail = true;
-                        self.detail_first = 0;
                     }
                     RowRef::Row(_) => {
                         return Err("the row the slot showed is no longer in the store".to_owned());
@@ -797,13 +719,9 @@ impl RecordList {
                     }
                 }
             }
-            PanelIntent::Tab(_)
-            | PanelIntent::Filter
-            | PanelIntent::FilterClear
-            | PanelIntent::PageUp
-            | PanelIntent::PageDown => {
+            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
                 unreachable!(
-                    "the panel's close, tabs, filter and pagers are the session's PanelView's to answer"
+                    "the panel's tabs and its filter are the session's PanelView's to answer"
                 )
             }
         }
@@ -814,7 +732,7 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_state::room;
+    use crate::panel_state::Field;
     use apiclient_view::endpoint::{
         Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
     };
@@ -945,8 +863,24 @@ mod tests {
         }))
     }
 
-    fn mains(s: &PanelState) -> Vec<&str> {
-        s.rows.iter().map(|r| r.main.as_str()).collect()
+    /// The rows, a heading with its sign and its count.
+    fn parts(row: &RowView) -> Vec<String> {
+        let said = |field: &Field| {
+            let value = field.example.as_deref().unwrap_or("?");
+            format!("{} {} = {value}", field.part, field.name)
+        };
+        row.fields.iter().map(said).collect()
+    }
+
+    fn mains(s: &PanelState) -> Vec<String> {
+        let main = |r: &RowView| match r.tone {
+            RowTone::Heading { folded } => {
+                let sign = if folded { "\u{25b8}" } else { "\u{25be}" };
+                format!("{sign} {} ({})", r.main, r.lead)
+            }
+            _ => r.main.clone(),
+        };
+        s.rows.iter().map(main).collect()
     }
 
     /// A finding row, a request finding where `request` states the request that left.
@@ -989,9 +923,9 @@ mod tests {
         feed.upsert(finding_row(2, None, false));
         put(&mut feed, api(3, "/a"));
         l.fold(&feed);
-        let v = l.view(room(10), &feed, &[]);
+        let v = l.view(&feed, &[]);
         assert_eq!(v.rows.len(), 3, "{:?}", mains(&v));
-        assert!(v.rows[0].main.ends_with("Proven (2)"));
+        assert_eq!((&v.rows[0].main[..], &v.rows[0].lead[..]), ("Proven", "2"));
         assert!(!v.rows[1].sub.contains("the server was not asked"));
         assert!(v.rows[2].sub.starts_with("the server was not asked"));
         assert_eq!(l.count(Section::Proven), (2, 2));
@@ -1012,7 +946,7 @@ mod tests {
             body: vec![],
             victim_act: false,
         });
-        a.part.part = PartKind::Shaped;
+        (a.part.part, a.class) = (PartKind::Shaped, RecordClass::SecurityApi);
         put(&mut feed, Row::Api(a));
         let Row::Api(mut a) = api(3, "/sent") else {
             unreachable!()
@@ -1021,32 +955,39 @@ mod tests {
             part: PartKind::Triggered,
             victim_act: None,
         };
-        a.safe_method = false;
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, 200)
+        (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
         for line in [
-            " an attacker can make the page send this",
+            " An attacker can trigger this",
             "method GET may change something on the server",
         ] {
             assert!(said.iter().any(|s| s == line), "{line} in {said:?}");
         }
         put(&mut feed, Row::Api(a));
         assert!(l.fold(&feed));
-        let v = l.view(room(10), &feed, &[]);
+        let v = l.view(&feed, &[]);
         assert_eq!((v.attacker, v.rows.len()), (Some(false), 4));
         l.act(PanelIntent::Attacker, &v).unwrap();
-        let v = l.view(room(10), &feed, &[]);
+        let v = l.view(&feed, &[]);
         assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
         assert!(v.rows[1].main.contains("/chosen"));
-        assert!(
-            v.rows[2]
-                .sub
-                .starts_with("an attacker can make the page send this")
-        );
+        let said = |k: usize| {
+            let all = v.rows[k].attacks.iter();
+            all.map(|of| (of.said.clone(), of.is_relevant))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(2), [("An attacker can trigger this".to_owned(), true)]);
+        let through = "through the text after # in the page's address";
+        let shapes = format!("An attacker can shape its address, {through}");
+        assert_eq!(said(1), [(shapes, true)]);
+        l.filter(&Words::of("after shape"));
+        assert_eq!(l.view(&feed, &[]).rows.len(), 2);
+        l.filter(&Words::default());
         l.act(PanelIntent::Attacker, &v).unwrap();
-        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 4);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 4);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
@@ -1059,13 +1000,13 @@ mod tests {
         }
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/a", "/b", "/c"]);
         l.act(PanelIntent::Sort, &shown).unwrap();
         put(&mut feed, api(1, "/z"));
         gone(&mut feed, api(2, "/a"));
         l.fold(&feed);
-        assert_eq!(mains(&l.view(room(9), &feed, &[]))[1..], ["/z", "/b"]);
+        assert_eq!(mains(&l.view(&feed, &[]))[1..], ["/z", "/b"]);
     }
 
     /// The filter reads a row's words and the engine's, and a section it empties has no heading; a folded section shows
@@ -1087,22 +1028,22 @@ mod tests {
             ("nothing-like-it", &[]),
         ] {
             l.filter(&Words::of(words));
-            let v = l.view(room(9), &feed, &[]);
+            let v = l.view(&feed, &[]);
             assert_eq!(mains(&v).get(1..).unwrap_or_default(), left, "{words}");
         }
-        assert_eq!(l.view(room(9), &feed, &[]).total, 0);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 0);
         l.filter(&Words::default());
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         l.act(PanelIntent::Row(0), &shown).unwrap();
-        assert_eq!(l.view(room(9), &feed, &[]).total, 1);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 1);
         l.filter(&Words::of("users"));
         assert_eq!(
-            l.view(room(9), &feed, &[]).total,
+            l.view(&feed, &[]).rows.len(),
             2,
             "a filter looks into a folded section"
         );
         l.filter(&Words::default());
-        assert_eq!(l.view(room(9), &feed, &[]).total, 1, "which stays folded");
+        assert_eq!(l.view(&feed, &[]).rows.len(), 1, "which stays folded");
     }
 
     /// What the page itself sent stands beside the solver's requests with its own words, the documents and the files it
@@ -1115,20 +1056,18 @@ mod tests {
         feed.upsert(sent(RequestKind::Page, "home"));
         feed.upsert(sent(RequestKind::Asset, "app.js"));
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(
             mains(&shown)[1..],
             [
                 "/orders",
-                "/orders?q=b%20c",
+                "/orders",
                 "\u{25b8} Pages (1)",
                 "\u{25b8} Files (1)"
             ]
         );
-        assert_eq!(
-            shown.rows[2].sub,
-            "sent by this page \u{B7} 3 times \u{B7} answered 200"
-        );
+        assert_eq!(shown.rows[1].sub, "3 times");
+        assert_eq!(parts(&shown.rows[1]), ["query q = b%20c"]);
         assert_eq!(l.count(Section::Requests), (2, 2));
         let Row::Observed(mut users) = sent(RequestKind::Call, "users/7") else {
             unreachable!()
@@ -1151,11 +1090,8 @@ mod tests {
         users.requests[0].params[0].examples.truncate(1);
         let one = record_detail::observed_address(&users);
         assert_eq!(one, "/users/b%20c?q=b%20c", "and here one");
-        l.act(PanelIntent::Row(2), &shown).unwrap();
-        let d = l
-            .view(room(99), &feed, &[])
-            .detail
-            .expect("the detail is shown");
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let d = l.view(&feed, &[]).detail.expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.send),
             ("GET /orders?q=b%20c", Some("Send\u{2026}"))
@@ -1211,24 +1147,21 @@ mod tests {
             feed.upsert(api(d, address));
         }
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
-        assert_eq!(mains(&shown)[1..], ["/orders?q"], "a row over them all");
+        let shown = l.view(&feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/orders"], "a row over them all");
+        assert_eq!(parts(&shown.rows[1]), ["query q = b%20c"]);
         assert_eq!(l.count(Section::Requests), (1, 1));
         assert_eq!(
-            shown.rows[1].sub,
-            "sent by this page \u{B7} 3 times \u{B7} answered 200 \u{B7} with cookies \u{B7} 3 requests",
+            shown.rows[1].sub, "3 times \u{B7} with cookies \u{B7} 3 requests",
             "the two records that read the same are one of its requests"
         );
         l.act(PanelIntent::Row(1), &shown).unwrap();
-        let shown = l.view(room(99), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!(d.title, "GET /orders?q=b%20c");
         assert_eq!(d.lines[0].label, "Request 1 of 3 here");
         l.act(PanelIntent::Line(2), &shown).unwrap();
-        let d = l
-            .view(room(99), &feed, &[])
-            .detail
-            .expect("the detail is shown");
+        let d = l.view(&feed, &[]).detail.expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.lines[1].label.as_str()),
             ("GET /orders/", "the page's")
@@ -1240,18 +1173,15 @@ mod tests {
         page.group = None;
         feed.upsert(Row::Observed(page));
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(
             shown.detail.as_ref().expect("still shown").title,
             "GET /orders/"
         );
         l.act(PanelIntent::List, &shown).unwrap();
-        let shown = l.view(room(9), &feed, &[]);
-        assert_eq!(
-            mains(&shown)[1..],
-            ["/orders", "/orders/", "/orders?q=b%20c"]
-        );
-        assert_eq!(shown.selected, Some(2), "the row that holds the request");
+        let shown = l.view(&feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/orders", "/orders", "/orders/"]);
+        assert_eq!(shown.selected, Some(3), "the row that holds the request");
         assert_eq!(l.count(Section::Requests), (3, 3));
     }
 
@@ -1273,7 +1203,7 @@ mod tests {
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
-        let shown = l.view(room(99), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(
             mains(&shown),
             [
@@ -1288,10 +1218,10 @@ mod tests {
         );
         assert_eq!(l.count(Section::Requests), (4, 4));
         l.act(PanelIntent::Row(4), &shown).unwrap();
-        assert_eq!(l.view(room(99), &feed, &[]).total, 5);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 5);
         assert!(!l.on_page("https://a.test/other"));
         assert!(l.on_page("https://b.test/"));
-        let shown = l.view(room(99), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(
             mains(&shown)[1..3],
             ["https://b.test/4", "\u{25be} Requests to a.test (1)"]
@@ -1331,7 +1261,7 @@ mod tests {
         feed.upsert(Row::Group(Box::new(cart.clone())));
         feed.upsert(Row::Group(Box::new(user)));
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(
             mains(&shown)[1..],
             ["/gql GetCart", "/gql query 01234567\u{2026}"]
@@ -1339,7 +1269,7 @@ mod tests {
         l.act(PanelIntent::Row(1), &shown).unwrap();
         feed.remove(&RowKey::Group(cart.key));
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         let d = shown.detail.as_ref().expect("the request is still shown");
         assert_eq!(d.title, "GET /gql query 01234567\u{2026}");
         // What changes in the record reaches the row that is left.
@@ -1348,13 +1278,9 @@ mod tests {
         feed.upsert(Row::Api(again));
         l.fold(&feed);
         l.act(PanelIntent::List, &shown).unwrap();
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
-        assert!(
-            shown.rows[1]
-                .sub
-                .starts_with("behind a check this visit did not pass")
-        );
+        assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::Checked));
     }
 
     /// A part of an address taken for a value by its looks says so and is split with a click, which asks the zone and goes
@@ -1401,10 +1327,10 @@ mod tests {
         feed.upsert(Row::Api(a));
         feed.upsert(Row::Group(Box::new(g.clone())));
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/y/2024/7 Wins"]);
         l.act(PanelIntent::Row(1), &shown).unwrap();
-        let shown = l.view(room(99), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         let d = shown.detail.as_ref().expect("the detail is shown");
         assert_eq!(d.title, "GET /y/2024/7 Wins");
         assert!(
@@ -1429,10 +1355,10 @@ mod tests {
         g.split = vec![1];
         feed.upsert(Row::Group(Box::new(g)));
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert!(shown.detail.is_none(), "the list shows what the split made");
         l.act(PanelIntent::Row(1), &shown).unwrap();
-        let shown = l.view(room(99), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         let d = shown.detail.as_ref().expect("the detail is shown");
         assert!(matches!(acts(d)[..], [(_, Some(Act::Split(1, false)))]));
     }
@@ -1456,7 +1382,7 @@ mod tests {
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(
             mains(&shown),
             [
@@ -1469,45 +1395,31 @@ mod tests {
         );
         assert_eq!(l.count(Section::Requests), (1, 1));
         l.act(PanelIntent::Row(4), &shown).unwrap();
-        assert_eq!(l.view(room(9), &feed, &[]).total, 7);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 7);
         l.filter(&Words::of("home"));
-        let shown = l.view(room(9), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert_eq!(mains(&shown), ["\u{25be} Pages (1)", "/home"]);
         l.act(PanelIntent::Row(0), &shown).unwrap();
-        assert_eq!(l.view(room(9), &feed, &[]).total, 1);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 1);
         l.filter(&Words::default());
-        assert_eq!(l.view(room(9), &feed, &[]).total, 7);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 7);
         l.filter(&Words::of("home"));
-        assert_eq!(l.view(room(9), &feed, &[]).total, 2);
+        assert_eq!(l.view(&feed, &[]).rows.len(), 2);
     }
 
-    /// A window onto a list is the rows it stands over, and what a section's rows all say follows the filter and the feed.
+    /// What a section's rows all say stands once, in its heading, and follows the filter and the feed.
     #[test]
-    fn a_window_is_the_rows_it_stands_over() {
+    fn a_heading_says_what_all_its_rows_say() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
         for d in 0..20 {
             feed.upsert(finding_row(d, None, d >= 10));
         }
         l.fold(&feed);
-        for folded in [false, true] {
-            l.first = 0;
-            let whole = l.view(room(99), &feed, &[]).rows;
-            assert_eq!(whole.len(), l.total());
-            for first in 0..whole.len() {
-                l.first = first;
-                let seen = l.view(room(7), &feed, &[]);
-                let to = first + seen.rows.len();
-                assert_eq!(seen.rows, whole[first..to], "{first}");
-                // The view the pager stops at, and none before it, ends with the last row.
-                assert_eq!(to == whole.len(), first + 7 >= whole.len(), "{first}");
-            }
-            if !folded {
-                l.folded[0].insert(all_of(Section::Proven));
-            }
-        }
+        assert_eq!(l.view(&feed, &[]).rows.len(), 21);
+        l.folded[0].insert(all_of(Section::Proven));
+        assert_eq!(l.view(&feed, &[]).rows.len(), 1);
         l.folded[0].clear();
-        l.first = 0;
-        let sub = |l: &RecordList, k: usize| l.view(room(99), &feed, &[]).rows[k].sub.clone();
+        let sub = |l: &RecordList, k: usize| l.view(&feed, &[]).rows[k].sub.clone();
         let link = "through innerHTML \u{B7} proven in several steps";
         assert_eq!(sub(&l, 0), format!("each {link}"));
         assert_eq!(sub(&l, 1), "");
@@ -1519,71 +1431,52 @@ mod tests {
         }
         l.fold(&feed);
         assert_eq!(l.count(Section::Proven), (1, 1));
-        assert_eq!(
-            l.view(room(99), &feed, &[]).rows[1].sub,
-            link,
-            "one row says its own"
-        );
+        assert_eq!(l.view(&feed, &[]).rows[1].sub, link, "one row says its own");
     }
 
-    /// What the panel did not offer is refused, and the pager moves by what it showed.
     #[test]
-    fn intents_against_what_was_shown() {
+    fn what_the_panel_did_not_offer_is_refused() {
         let (mut feed, mut l) = (Feed::default(), api_list());
-        for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
-            put(&mut feed, api(d, a));
-        }
+        put(&mut feed, api(1, "/c"));
         l.fold(&feed);
-        let shown = l.view(room(2), &feed, &[]);
-        assert!(moved(&shown, room(2), -2).is_none());
+        let shown = l.view(&feed, &[]);
         assert!(
             l.act(PanelIntent::Row(2), &shown).is_err(),
-            "slot 2 showed nothing"
+            "there is no such row"
         );
         assert!(l.act(PanelIntent::List, &shown).is_err());
         assert!(l.act(PanelIntent::Send, &shown).is_err());
-        l.show_from(moved(&shown, room(2), 9).expect("rows stand below"));
-        let shown = l.view(room(2), &feed, &[]);
-        assert_eq!(
-            (mains(&shown), shown.first, shown.total),
-            (vec!["/b", "/c"], 2, 4)
-        );
-        assert!(moved(&shown, room(2), 2).is_none());
     }
 
-    /// A slot opens its record's detail in place of the list; the engine's record opens below it, the detail pages,
-    /// refuses the list's intents, says when its record has gone, and goes back to the list with the record still selected.
+    /// A row opens its record's detail in place of the list; the engine's record opens below it, and the detail refuses the list's intents, says when its record has gone, and goes back to the list with the record still selected.
     #[test]
     fn a_records_detail() {
         let (mut feed, mut l) = (Feed::default(), api_list());
         put(&mut feed, api(1, "/s"));
         l.fold(&feed);
-        let shown = l.view(room(2), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         l.act(PanelIntent::Row(1), &shown).unwrap();
-        let shown = l.view(room(2), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
-        assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
-        let last = l.view(room(40), &feed, &[]).detail.unwrap().lines.len() - 1;
-        let whole = l.view(room(40), &feed, &[]);
+        assert_eq!((d.title.as_str(), d.gone), ("GET /s", false));
+        let last = l.view(&feed, &[]).detail.unwrap().lines.len() - 1;
+        let whole = l.view(&feed, &[]);
         assert!(
             whole.detail.as_ref().unwrap().lines[last]
                 .label
                 .contains("Engine record")
         );
         l.act(PanelIntent::Line(last), &whole).unwrap();
-        let shown = l.view(room(2), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
-        assert!(d.total > d.lines.len(), "the small area pages the detail");
+        assert!(d.lines.len() > last + 1, "the engine's record is open");
         assert!(l.act(PanelIntent::Sort, &shown).is_err());
-        assert!(moved(&shown, room(2), -1).is_none());
-        l.show_from(moved(&shown, room(2), 1).expect("lines stand below"));
-        assert_eq!(l.view(room(2), &feed, &[]).detail.unwrap().first, 1);
         gone(&mut feed, api(1, "/s"));
         l.fold(&feed);
-        let shown = l.view(room(2), &feed, &[]);
+        let shown = l.view(&feed, &[]);
         assert!(shown.detail.as_ref().unwrap().gone);
         l.act(PanelIntent::List, &shown).unwrap();
-        assert_eq!(l.view(room(2), &feed, &[]).detail, None);
+        assert_eq!(l.view(&feed, &[]).detail, None);
     }
 
     /// A request finding says where the request goes and what chose it.
@@ -1597,7 +1490,7 @@ mod tests {
         };
         feed.upsert(finding_row(1, Some(left), false));
         l.fold(&feed);
-        let row = &l.view(room(10), &feed, &[]).rows[1];
+        let row = &l.view(&feed, &[]).rows[1];
         assert!(row.main.contains("the text after # in the page's address"));
         assert!(row.sub.starts_with("POST https://attacker.test/x"));
     }

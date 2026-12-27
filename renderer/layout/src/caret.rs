@@ -64,7 +64,7 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
             shown: shown.kids[kid].expect("a box says what it shows"),
             point: [0, 1].map(|axis: usize| at.point[axis] - by[axis].pixels()),
         };
-        match (&laid.contents.get(at.of).content, &fragment.parts) {
+        match (laid.content(at.of, fragment), &fragment.parts) {
             (content, Parts::Blocks(parts)) if content.kids().is_some() => {
                 let boxes = content.kids().expect("it was asked");
                 let kids = boxes.iter().zip(parts).enumerate();
