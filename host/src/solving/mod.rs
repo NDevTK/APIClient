@@ -7,6 +7,7 @@
 
 mod again;
 mod frames;
+mod pickers;
 mod ports;
 mod posted;
 mod replay;
@@ -53,6 +54,7 @@ use crate::page_view::{self, Picture, Sees};
 
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
+use pickers::Picker;
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
@@ -410,6 +412,7 @@ pub struct Solving {
     /// The number of the last act of the pointer, and the last ones that pages were given, which they may say are for their frames.
     acts_at: u32,
     hand: VecDeque<Passing>,
+    picker: Option<Picker>,
 }
 
 /// An act of the pointer that a page was given.
@@ -1086,6 +1089,7 @@ impl Solving {
 
     /// The documents that a frame showed when this was asked last, and shows no more.
     pub fn lost(&mut self) -> Vec<Root> {
+        self.sweeps_picker();
         std::mem::take(&mut self.lost)
     }
 
@@ -1113,6 +1117,8 @@ impl Solving {
     }
 
     fn picture_of(&mut self, id: PageId, now: Instant) -> Option<Picture> {
+        let picker = self.picker.as_ref().filter(|own| own.is_of(id));
+        let picker = picker.and_then(Picker::document);
         let page = self.pages.get_mut(&id)?;
         while page.moment(page.frames.front()?.1.at) <= now {
             let (document, frame) = page.frames.pop_front().expect("just seen");
@@ -1127,12 +1133,14 @@ impl Solving {
                 Some((container, window))
             });
             let of = (id, document);
-            let is_there = of == (page.top, DOCUMENT) || within.is_some();
+            let is_picker = picker == Some(document);
+            let is_there = of == (page.top, DOCUMENT) || within.is_some() || is_picker;
             if let Some(visit) = page.visit.as_ref().filter(|_| is_there) {
                 return Some(Picture {
                     of,
                     top: page.top,
                     within,
+                    is_picker,
                     memory: visit.renderer.memory().clone(),
                     frame: frame.into(),
                 });
@@ -1159,6 +1167,9 @@ impl Solving {
         if let Input::Pointer { pointer } = &mut input {
             self.acts_at += 1;
             pointer.number = self.acts_at;
+        }
+        if let (Input::Key { .. }, Some((id, picker))) = (&input, self.picker_with_keys(id)) {
+            return self.tells(id, picker, input);
         }
         // The keys go to the document that has the focus.
         let (id, window) = match &input {
