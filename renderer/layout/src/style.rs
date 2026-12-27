@@ -331,6 +331,11 @@ pub struct BoxStyle {
     /// `align-content`, for what is in it as one where it is a block or a cell, and whether that is so where it is higher than the box.
     /// None for `normal`.
     pub standing: Option<(Standing, bool)>,
+    /// css-overflow-4 §4: what stands at the end of a line that goes over the edge of the box, or nothing for the sign of the font. None where
+    /// it is clipped alone.
+    pub ellipsis: Option<Arc<[u16]>>,
+    /// `-webkit-line-clamp`, where the lines are counted.
+    pub clamp: Option<u32>,
     /// Of a `fieldset`: that of its anonymous content box, which has the values that are not the fieldset's own.
     pub inside: Option<One<BoxStyle>>,
     /// It is of a `legend`: see `fieldset`.
@@ -392,6 +397,8 @@ pub type Aligned = (Align, bool);
 /// css-flexbox-1 §5 and §8, and css-align-3 §8 Gaps Between Boxes.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Flex {
+    /// It is a `-webkit-box`, in which all that is inline between two blocks is one item.
+    pub is_old: bool,
     pub is_column: bool,
     pub is_reversed: bool,
     pub wraps: bool,
@@ -890,6 +897,28 @@ fn standing(style: &Style, inner: Inner) -> Option<(Standing, bool)> {
     Some((standing, is_unsafe(style, "align-content")))
 }
 
+/// `text-overflow`. As in Chrome 159 the ends of lines in a text of its own are one space.
+pub fn ellipsis(style: &Style) -> Option<Arc<[u16]>> {
+    let value = style.named("text-overflow");
+    let text = match value.items() {
+        [Item::String(text)] => &value.values().texts[*text as usize],
+        _ if words(value).contains(&"ellipsis") => return Some(Arc::new([])),
+        _ => return None,
+    };
+    let is_end = |unit: &u16| matches!(unit, 0xA..=0xC | 0x85 | 0x2028 | 0x2029);
+    let mut units: Vec<u16> = Vec::new();
+    let mut was_end = false;
+    for unit in text.units() {
+        if !is_end(&unit) {
+            units.push(unit);
+        } else if !was_end {
+            units.push(0x20);
+        }
+        was_end = is_end(&unit);
+    }
+    Some(units.into())
+}
+
 impl BoxStyle {
     pub fn of(style: &Style) -> BoxStyle {
         let display = words(style.named("display"));
@@ -968,6 +997,11 @@ impl BoxStyle {
             is_legend: false,
             align: vertical_align(own("vertical-align")),
             standing: standing(style, inner),
+            ellipsis: ellipsis(style).filter(|_| overflow != ["visible"; 2]),
+            clamp: style.is_clamped.then(|| {
+                let lines = style.named("-webkit-line-clamp").number();
+                lines.map_or(1, |(lines, _)| lines as u32)
+            }),
             source: match word(style, "baseline-source") {
                 "first" => Some(0),
                 "last" => Some(1),
@@ -1097,6 +1131,8 @@ impl BoxStyle {
             is_legend: false,
             align: VerticalAlign::Baseline,
             standing: None,
+            ellipsis: None,
+            clamp: None,
             source: Some(1),
         }
     }
@@ -1264,6 +1300,7 @@ impl Flex {
         let gap = |name: &str| length(style.named(name)).unwrap_or(Length::ZERO);
         let wrap = word(style, "flex-wrap");
         Flex {
+            is_old,
             is_column: direction.starts_with("column"),
             is_reversed: direction.ends_with("reverse"),
             wraps: !is_old && wrap != "nowrap",

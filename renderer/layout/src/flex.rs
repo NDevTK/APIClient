@@ -676,6 +676,7 @@ impl Layouter {
                 above: LayoutUnit::ZERO,
                 more: [LayoutUnit::ZERO; 2],
                 page: None,
+                clamp: None,
                 is_item: true,
                 justify: None,
                 sets: [Set::To(width), Set::Own],

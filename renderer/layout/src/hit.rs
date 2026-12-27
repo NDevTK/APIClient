@@ -7,8 +7,8 @@
 //! image's map. The next diff builds: the shape of the first by shape.rs, as that of a box is. Absence shows as: what is in a round box found
 //! at the point beside its corner.
 
-use crate::fragment::{Line, Point, Shows};
-use crate::order::{ClipTo, Eye, Found, Order, PieceOf, Unit};
+use crate::fragment::{Line, Piece, Point, Shows};
+use crate::order::{ClipTo, Eye, Found, Lines, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::shape::{self, Cut, Edges, Shape};
 use crate::style::Position;
@@ -361,8 +361,26 @@ impl Eye for Places {
         });
     }
 
+    /// It is of what it stands behind.
+    fn ellipsis(&mut self, laid: Laid<'_>, _: &Found, own: &Lines, line: &Line) {
+        let Some(ellipsis) = &line.ellipsis else {
+            return;
+        };
+        let piece = Piece {
+            at: [ellipsis.left, line.top],
+            size: [ellipsis.width, line.height],
+            ..line.pieces[ellipsis.behind as usize]
+        };
+        self.put_piece(laid, own.unit, &piece);
+    }
+
     fn piece(&mut self, laid: Laid<'_>, _: &Found, of: PieceOf<'_>, _: &mut Work) {
-        let (unit, piece) = (of.own.unit, of.piece);
+        self.put_piece(laid, of.own.unit, of.piece);
+    }
+}
+
+impl Places {
+    fn put_piece(&mut self, laid: Laid<'_>, unit: Unit, piece: &Piece) {
         let shown = unit.shown(laid).kids[piece.item as usize];
         let shown = shown.expect("what is seen says how");
         let r = laid.boxes.shown(shown).of;
