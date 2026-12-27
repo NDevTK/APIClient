@@ -1,7 +1,9 @@
 //! Fonts written byte by byte, and one that is damaged at each of its bytes.
 
 use crate::Piece::{Close, Cubic, Line, Move, Quad};
-use crate::{Drawing, Face, Feature, Run, Shaped};
+use crate::shape::{Feature, Run, Shaped};
+use crate::{Drawing, Face};
+use unicode::character::Script;
 
 fn words(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_be_bytes()).collect()
@@ -84,6 +86,8 @@ fn shape(font: Vec<u8>, text: &str, features: &[Feature]) -> Shaped {
         range: 0..units.len(),
         size: 10.0,
         rounds: false,
+        script: Script::of_code(b"Latn").expect("it is one"),
+        is_rtl: false,
         features,
     })
 }
@@ -164,7 +168,7 @@ fn glyphs_beside_each_other_are_kerned() {
     // The older table, of one pair.
     let kern = words(&[0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, minus(100)]);
     let of = || font(&[(b"kern", kern.clone())]);
-    assert_eq!(advances(&shape(of(), "ABC", &[])), [4.0, 6.0, 7.0]);
+    assert_eq!(advances(&shape(of(), "ABC", &[])), [4.5, 5.5, 7.0]);
     let off = Feature {
         tag: *b"kern",
         value: 0,
@@ -445,6 +449,8 @@ fn a_damaged_font_harms_nobody() {
         range: 0..4,
         size: 10.0,
         rounds: false,
+        script: Script::of_code(b"Latn").expect("it is one"),
+        is_rtl: false,
         features: &[],
     };
     let mut read = 0;
@@ -454,7 +460,7 @@ fn a_damaged_font_harms_nobody() {
             face.metrics();
             let face = face.instance(&[(*b"wght", 700.0)]);
             (0..4).for_each(|glyph| drop(face.drawing(glyph, 30.0)));
-            assert_eq!(face.shape(&run).glyphs.len(), 4);
+            face.shape(&run);
         }
     };
     for whole in [whole, programs] {

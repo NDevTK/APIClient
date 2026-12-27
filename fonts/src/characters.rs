@@ -44,6 +44,53 @@ pub fn glyph(table: Bytes<'_>, c: u32) -> Option<u16> {
     (glyph != 0).then_some(glyph)
 }
 
+/// What a font has for a character with a variation selector behind it.
+pub enum Selected {
+    /// The glyph that the character has without one.
+    Same,
+    Other(u16),
+}
+
+/// Format 14: Unicode variation sequences. None where the font has nothing of both.
+pub fn selected(cmap: Bytes<'_>, c: u32, selector: u32) -> Option<Selected> {
+    let count = usize::from(cmap.u16(2)?);
+    let row = (0..count).map(|i| 4 + 8 * i).find(|at| {
+        let place = cmap.u32(at + 4).map(|place| place as usize);
+        (cmap.u16(*at), cmap.u16(at + 2)) == (Some(0), Some(5))
+            && place.and_then(|place| cmap.u16(place)) == Some(14)
+    })?;
+    let table = cmap.from(cmap.u32(row + 4)? as usize)?;
+    let three = |of: Bytes<'_>, at: usize| {
+        let [a, b, c] = *of.0.get(at..)?.first_chunk()?;
+        Some(u32::from_be_bytes([0, a, b, c]))
+    };
+    let find = |of: Bytes<'_>, from: usize, count: u32, wide: usize, wanted: u32| {
+        let (mut low, mut high) = (0, count as usize);
+        // The last row that does not begin behind it.
+        while low < high {
+            let middle = usize::midpoint(low, high);
+            if three(of, from + wide * middle)? <= wanted {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Some(from + wide * low.checked_sub(1)?)
+    };
+    let own = find(table, 10, table.u32(6)?, 11, selector)?;
+    (three(table, own)? == selector).then_some(())?;
+    if let Some(ranges) = table.at_u32(own + 3)
+        && let Some(at) = find(ranges, 4, ranges.u32(0)?, 4, c)
+        && c - three(ranges, at)? <= u32::from(ranges.u8(at + 3)?)
+    {
+        return Some(Selected::Same);
+    }
+    let others = table.at_u32(own + 7)?;
+    let at = find(others, 4, others.u32(0)?, 5, c)?;
+    (three(others, at)? == c).then_some(())?;
+    Some(Selected::Other(others.u16(at + 3)?))
+}
+
 /// Format 4: Segment mapping to delta values.
 fn segmented(table: Bytes<'_>, c: u16) -> Option<u16> {
     let count = usize::from(table.u16(6)? / 2);

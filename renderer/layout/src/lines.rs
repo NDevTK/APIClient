@@ -48,7 +48,8 @@ pub trait Faces {
     /// Asked of each text before it is measured, or with none for the metrics alone. What is not there is asked for.
     fn there(&mut self, style: &TextStyle, units: &[u16]) -> There;
     fn metrics(&mut self, style: &TextStyle) -> Metrics;
-    /// How wide each of the units is, a character's whole width with its first one, put behind what is there.
+    /// How wide each of the units is, a character's whole width with its first one, put behind what is there. Characters that are one glyph
+    /// share its width evenly.
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>);
     /// The glyphs of a range of a text, each where `advances` has it.
     fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn>;

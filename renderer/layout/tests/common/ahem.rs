@@ -1,6 +1,7 @@
 //! The face of the tests, for every family.
 
-use fonts::{Face, Run, Shaped};
+use fonts::Face;
+use fonts::shape::{Run, Script, Shaped};
 use renderer_layout::lines::{Drawn, Faces, Metrics, There};
 use renderer_layout::style::TextStyle;
 use renderer_layout::unit::LayoutUnit;
@@ -22,6 +23,8 @@ impl Ahem {
             range,
             size: style.font.size.get(),
             rounds: false,
+            script: Script::of_code(b"Latn").expect("a script"),
+            is_rtl: false,
             features: &[],
         })
     }
