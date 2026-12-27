@@ -109,7 +109,7 @@ fn main() {
                 println!("Missed {what}");
                 None
             }
-            Rest::MayLeave(_) | Rest::Left => {
+            Rest::Left => {
                 panic!("the document was given whole, and nobody asked the page to go")
             }
             Rest::Done => break,

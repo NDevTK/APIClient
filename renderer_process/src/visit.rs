@@ -157,6 +157,7 @@ fn sizes(of: &Sizes) -> Window {
 pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
+        Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
@@ -425,6 +426,7 @@ fn happened(of: Happened) -> Option<Did> {
             said: shown(said),
             first: shown(first),
         },
+        Happened::MayLeave(asks) => Did::MayLeave { asks },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
         },

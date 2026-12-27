@@ -93,7 +93,7 @@ pub enum Act {
     NewTab,
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
-    /// Answers the page's dialog, by OK or not.
+    /// Answers the dialog over the page, by OK or not.
     Answers(bool),
 }
 
@@ -282,7 +282,7 @@ impl Screen {
         self.dialog.is_some()
     }
 
-    /// Draws the page's dialog over what is there.
+    /// Draws the dialog over what is there.
     pub fn paint_dialog(&self, target: &mut [u32], page: Place) {
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
@@ -403,7 +403,8 @@ mod tests {
                 dialog: Some(page_dialog::Shown {
                     title: "a.test says".to_owned(),
                     said: "one\ntwo".to_owned(),
-                    is_alert: false,
+                    ok: "OK",
+                    may_cancel: true,
                     field: Some(TextEdit::of_all("three")),
                 }),
                 ..shown()

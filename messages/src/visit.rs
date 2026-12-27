@@ -251,6 +251,9 @@ choice! {
         PickerRefused { picker: u32, } = 16,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
+        /// came of it.
+        AsksToLeave = 18,
     }
 }
 
@@ -394,6 +397,8 @@ choice! {
         /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
         /// what is in the field of a prompt at first.
         Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
+        /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
+        MayLeave { asks: bool, } = 22,
     }
 }
 
