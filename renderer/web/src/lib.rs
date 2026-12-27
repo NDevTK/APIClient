@@ -91,6 +91,7 @@ pub mod own_page;
 pub mod parent;
 pub mod performance;
 pub mod person;
+pub mod picture_document;
 pub mod platform;
 mod player;
 pub mod plugins;

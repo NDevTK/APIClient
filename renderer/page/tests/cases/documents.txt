@@ -39,3 +39,9 @@ code.js text/javascript CSS1Compat HTMLDocument "" complete body null true
    "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">let a = 1 &lt; 2;</pre></body></html>"
 look.css text/css CSS1Compat HTMLDocument "" complete body null true
    "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">a { color: red }</pre></body></html>"
+dot.png image/png CSS1Compat HTMLDocument "dot.png (5×5)" complete body null true
+   "<html style=\"height: 100%;\"><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"><title>dot.png (5×5)</title></head><body style=\"margin: 0px; height: 100%;\"><img style=\"display: block;-webkit-user-select: none;\" src=\"/documents/dot.png\"></body></html>"
+   5 true {"x":0,"y":0,"width":5,"height":5,"top":0,"right":5,"bottom":5,"left":0} 0
+broken.png image/png CSS1Compat HTMLDocument "" complete body null true
+   "<html style=\"height: 100%;\"><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"></head><body style=\"margin: 0px; height: 100%;\"><img style=\"display: block;-webkit-user-select: none;\" src=\"/documents/broken.png\"></body></html>"
+   0 true {"x":0,"y":0,"width":300,"height":16,"top":0,"right":300,"bottom":16,"left":0} 0

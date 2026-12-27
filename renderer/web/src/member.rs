@@ -316,6 +316,7 @@ pub struct Web {
     pub events: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub zooms: Machine,
     pub parse_xml: Machine,
     pub parse_xml_fragment: Machine,
     pub serialize_xml: Machine,
@@ -938,6 +939,7 @@ pub fn tables() -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let zooms = machine(&mut tables, "zooms", 2, crate::picture_document::click);
     let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let parse_xml_fragment = machine(&mut tables, "parse_xml", 1, crate::xml_markup::parse);
     let serialize_xml = machine(
@@ -1304,6 +1306,7 @@ pub fn tables() -> Tables {
         events,
         extract,
         parse_document,
+        zooms,
         parse_xml,
         parse_xml_fragment,
         serialize_xml,

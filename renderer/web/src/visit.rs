@@ -26,6 +26,8 @@ pub struct Visit<'a> {
     pub sources: &'a [(&'a str, &'a str)],
     /// The essence of the type that its bytes are of, one that `loading::Comes` has a document for, or nothing for `text/html`.
     pub kind: &'a str,
+    /// The bytes that came where that is a picture, whose document has no text.
+    pub file: &'a [u8],
     /// A set-cookie-string for each cookie that a script may see, the first created first.
     pub cookies: &'a [&'a str],
     /// The items of `localStorage` and of `sessionStorage`.

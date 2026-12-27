@@ -155,6 +155,7 @@ dependencies = [
  "apiclient-sandbox",
  "fonts",
  "media",
+ "mime_sniff",
  "raster",
  "renderer-base",
  "renderer-faces",
