@@ -136,7 +136,7 @@ mod draw {
             });
             let mut gaps = painted.gaps;
             gaps.extend(laid.boxes.gaps.iter().copied());
-            (tile.pixels, gaps)
+            (tile.take(), gaps)
         })
     }
 
@@ -148,7 +148,6 @@ mod draw {
 mod faces;
 
 use faces::Machine;
-use std::io::Write;
 
 thread_local! {
     static CASE: std::cell::Cell<(usize, i32, usize, i32)> = const { std::cell::Cell::new((1, 1, 0, 1)) };

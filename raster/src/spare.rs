@@ -1,5 +1,5 @@
-//! Memory for the pixels of tiles that is used again. The system has to find and clear each page of new memory where it is written first,
-//! which took longer than what was drawn there. What is kept has no more meaning: whoever takes it gets it cleared.
+//! Memory for the pixels of tiles that is used again: the system has to find and clear each page of new memory where it is written first,
+//! which takes longer than most of what is drawn there. What is kept has no more meaning, and whoever takes it gets it cleared.
 
 use crate::tile::Pixel;
 use std::cell::RefCell;
@@ -68,7 +68,9 @@ mod tests {
         give(full(5000));
         assert_eq!(SPARE.with_borrow(|spare| spare.all.len()), 0);
         keep(20_000);
-        [9000, 5000, 100, 30_000, 8000].map(|count| give(full(count)));
+        for count in [9000, 5000, 100, 30_000, 8000] {
+            give(full(count));
+        }
         let kept =
             || SPARE.with_borrow(|spare| spare.all.iter().map(Vec::capacity).collect::<Vec<_>>());
         assert_eq!(kept(), [5000, 8000]);
