@@ -888,7 +888,9 @@ impl Builder {
         let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
         let tag = source.store().text(name.local()).to_string();
-        if styled.own.outer == Outer::None {
+        // HTML §15.3.1 Hidden elements: with scripts, which every document here has. Chrome makes no box whatever `display` says.
+        let is_for_none = name == QName::html(Name::NOSCRIPT);
+        if styled.own.outer == Outer::None || is_for_none {
             return Poll::Ready(());
         }
         let is_replaced = is_replaced(name, &tag) && styled.own.outer != Outer::Contents;
