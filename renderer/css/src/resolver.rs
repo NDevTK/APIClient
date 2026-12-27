@@ -246,6 +246,13 @@ impl Resolver {
         }
     }
 
+    /// Whether a rule is about a pseudo-element of an element that has its own style.
+    pub fn has_pseudo(&self, element: Ref<Node>, name: Element) -> bool {
+        let entry = self.entries.get(element).expect("the element's style");
+        let all = entry.pseudo.iter().flat_map(|all| all.iter());
+        all.into_iter().any(|found| found.pseudo == Some((name, 0)))
+    }
+
     /// The style of a pseudo-element of an element that has its own.
     pub fn pseudo(
         &self,
@@ -253,6 +260,20 @@ impl Resolver {
         rules: &Scopes,
         of: Matching<'_>,
         element: Ref<Node>,
+        name: (Element, u32),
+    ) -> Arc<Style> {
+        let around = self.entries.get(element);
+        let around = &around.expect("the element's style is made first").style;
+        self.pseudo_in(maker, rules, of, (element, around), name)
+    }
+
+    /// The same of one that inherits from another style than the element's, as `::first-letter` from where its text is.
+    pub fn pseudo_in(
+        &self,
+        maker: &mut Maker,
+        rules: &Scopes,
+        of: Matching<'_>,
+        (element, around): (Ref<Node>, &Arc<Style>),
         name: (Element, u32),
     ) -> Arc<Style> {
         let entry = self
@@ -269,13 +290,19 @@ impl Resolver {
         let asked = Cell::new(false);
         let own = self.holding(maker, rules, of, (element, true), &own, &asked);
         let asked = Cell::new(false);
+        let kind = match name.0 {
+            Element::Before | Element::After => ElementKind::Generated,
+            Element::Backdrop => ElementKind::Backdrop,
+            Element::FirstLetter => ElementKind::Letter,
+            _ => ElementKind::Plain,
+        };
         let key = Key {
-            around: Arc::as_ptr(&entry.style) as usize,
+            around: Arc::as_ptr(around) as usize,
             rules: places(rules, &own),
             hints: 0,
             own: 0,
             over: Vec::new(),
-            kind: ElementKind::Generated,
+            kind,
             pseudo: Some(name),
         };
         if let Some(shared) = maker.shared.get(&key) {
@@ -284,7 +311,7 @@ impl Resolver {
         let declared = declared(rules, &own);
         let root = self.root_style(of.mem, element);
         let on = On {
-            around: Some(&entry.style),
+            around: Some(around),
             root: root.as_deref(),
             attribute: &|name| {
                 asked.set(true);
@@ -295,22 +322,12 @@ impl Resolver {
                 asked.set(true);
                 self.sizes(of, element, true)
             },
-            kind: match name.0 {
-                Element::Before | Element::After => ElementKind::Generated,
-                Element::Backdrop => ElementKind::Backdrop,
-                _ => ElementKind::Plain,
-            },
+            kind,
             is_past: false,
         };
         let style = Arc::new(maker.styles.make(of.store, &on, &declared));
         if !asked.get() {
-            maker.keep(
-                key,
-                &style,
-                Some(&entry.style),
-                Vec::new(),
-                held(rules, &own),
-            );
+            maker.keep(key, &style, Some(around), Vec::new(), held(rules, &own));
         }
         style
     }

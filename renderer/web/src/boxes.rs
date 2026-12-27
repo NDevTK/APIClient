@@ -406,6 +406,14 @@ impl Source for Sized<'_> {
         }
     }
 
+    fn has_letter(&mut self, element: Ref<Node>) -> bool {
+        self.styled.has_letter(element)
+    }
+
+    fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        self.styled.letter(self.answers, element, around)
+    }
+
     fn natural(&mut self, element: Ref<Node>) -> Natural {
         let (store, mem) = (self.store(), self.mem());
         let size = match image::may_show(mem, element) {

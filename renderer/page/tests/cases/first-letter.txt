@@ -1,0 +1,202 @@
+# Google Chrome for Testing 159.0.8154.112
+<div class=d>Tab</div> => T'ab| 19
+<div class=d><span>Tab</span></div> => T'ab| 19
+<div class=d><span></span><b>Tab</b></div> => T'ab| 19
+<div class=d>(<b>Tab</b></div> => ('|Tab| 19
+<div class=d>T<b>)ab</b></div> => T'|)ab| 19
+<div class=d> <b> Tab</b></div> =>  | 'T'ab| 19
+<div class=d><br>Tab</div> => Tab| 20
+<div class='d pre'>\nTab</div> => \nTab| 20
+<div class='d pre'> \nTab</div> =>  \nTab| 20
+<div class=d><span style=display:inline-block>Tab</span>x</div> => Tab|x| 10
+<div class=d><span style=display:inline-block></span>Tab</div> => Tab| 10
+<div class=d><span style=float:left>Tab</span>xyz</div> => Tab|x'yz| 19
+<div class=d><span style=position:absolute>Tab</span>xyz</div> => Tab|x'yz| 19
+<div class=d><span style=display:none>Tab</span>xyz</div> => Tab|x'yz| 19
+<div class=d><span style=display:contents>Tab</span>xyz</div> => T'ab|xyz| 19
+<div class=d><div>Tab</div>xyz</div> => T'ab|xyz| 29
+<div class=d><div></div>xyz</div> => xyz| 10
+<div class=d><div></div><div>xyz</div></div> => xyz| 10
+<div class=d><div class='d i'>Tab</div>xyz</div> => T"ab|xyz| 41
+<div class=d><div class='d i'></div>xyz</div> => xyz| 10
+<div class=d><div class='d i'><br></div>xyz</div> => xyz| 20
+<div class=d><span class='d i'>Tab</span>xyz</div> => T'ab|xyz| 19
+<div class=d><p style=overflow:hidden>Tab</p>xyz</div> => T'ab|xyz| 29
+<div class=d><div style=display:flex>Tab</div>xyz</div> => Tab|xyz| 20
+<div class=d><div style=display:grid><b>Tab</b></div>xyz</div> => Tab|xyz| 20
+<div class=d><div style=display:flex></div>xyz</div> => xyz| 10
+<div class=d><table><tr><td>Tab</table>xyz</div> => Tab|xyz| 26
+<div class=d><table></table>xyz</div> => xyz| 10
+<div class=d><div style=columns:2>Tab</div>xyz</div> => T'ab|xyz| 29
+<div class=d style=display:flex>Tab</div> => Tab| 10
+<div class=d style=display:flex><p>Tab</p></div> => Tab| 10
+<div class=d style=display:grid>Tab</div> => Tab| 10
+<div class=d style=display:inline-block>Tab</div> => T'ab| 19
+<span class=d>Tab</span> => Tab| 10
+<div class=d style=display:table>Tab</div> => Tab| 10
+<div class=d style=display:table-cell>Tab</div> => T'ab| 19
+<div class=d style=display:table-row>Tab</div> => Tab| 10
+<div class=d style=columns:2>Tab</div> => T'ab| 19
+<div class=d style=display:flow-root>Tab</div> => T'ab| 19
+<div class=d style=display:inline-flex>Tab</div> => Tab| 10
+<div class=d style=display:contents>Tab</div> => Tab| 10
+<div class=d style='display:table-caption'>Tab</div> => T'ab| 19
+<ul><li class=d>Tab</li></ul> => T'ab| 19
+<ul><li class=d style=list-style-position:inside>Tab</li></ul> => T'ab| 19
+<ul><li class=d><div>Tab</div></li></ul> => T'ab| 19
+<ul class=d><li>Tab</li></ul> => T'ab| 19
+<div class='d bf'>Tab</div> => Tab| 19
+<div class='d bb'>Tab</div> => Tab| 29
+<div class='d be'>Tab</div> => T'ab| 19
+<div class='d bp'>Tab</div> => Tab| 19
+<div class='d af'></div> =>  19
+<div class='d cn'>Tab</div> => T'ab| 19
+<div class='d fl'>Tab</div> => T'ab| 19
+<div class='d ib'>Tab</div> => Tab| 10
+<div class=d><span class=bf>Tab</span></div> => Tab| 19
+<div class='d pre'>(́Tab</div> => ('́'T'ab| 19
+<div class='d pre'> Tab</div> =>  'T'ab| 19
+<div class='d pre'>Tab</div> => \nTab| 20
+<div class='d pre'>	Tab</div> => \t'T'ab| 19
+<div class=d>(((</div> => (((| 10
+<div class=d>(((<b>Tab</b></div> => ('('('|Tab| 19
+<div class=d>&shy;Tab</div> => ­'Tab| 19
+<div class=d><wbr>Tab</div> => Tab| 10
+<fieldset class=d><legend>Leg</legend>Tab</fieldset> => L'eg|Tab| 29
+<fieldset class=d>Tab</fieldset> => T'ab| 19
+<div class=d><hr>Tab</div> => Tab| 17
+<div class=d><canvas width=3 height=3></canvas>Tab</div> => Tab| 10
+<div class=d><img style=display:block>Tab</div> => Tab| 10
+<div class=d><img style=float:left>Tab</div> => T'ab| 19
+<div class='d pre'><b> </b>Tab</div> =>  |T'ab| 19
+<div class='d pre'><b> \n</b>Tab</div> =>  \n|Tab| 20
+<div class=d style=white-space:pre-line><b> \n</b>Tab</div> =>  \n|Tab| 20
+<div class=d>(<b></b></div> => (| 10
+<div class=d>(<br>Tab</div> => (|Tab| 20
+<div class=d>(<b>)</b></div> => (|)| 10
+<div class=d>(<b> )</b><i>x</i></div> => ('| )|x| 19
+<div class=d>( <b>x</b></div> => (' '|x| 19
+<div class=d>(<span style=float:left>a</span></div> => (|a| 10
+<div class=d>(<span style=float:left>a</span>x</div> => ('|a|x| 19
+<div class=d>(<div>Tab</div></div> => (|Tab| 20
+<div class=d><div>(</div>Tab</div> => (|Tab| 20
+<div class='d af'>(</div> => ('| 19
+<div class=d>(<span style=display:inline-block>x</span></div> => (|x| 10
+<div class=d>(<span style=display:inline-block>x</span>y</div> => (|x|y| 10
+<div class='d bp'></div> =>  10
+<div class='d bp'><b>Tab</b></div> => Tab| 19
+<div class='d pre'>(\nTab</div> => (\nTab| 20
+<div class='d pre'>(<b>\nTab</b></div> => (|\nTab| 20
+<div class=d> <b>(</b><i>T</i></div> =>  |('|T| 19
+<div class=d> T</div> =>  'T| 19
+<div class=d><b>(</b> <i>T</i></div> => ('| |T| 19
+<div class=d><b>(</b> </div> => (| | 10
+<div class='d pre'>(<b> </b></div> => (| | 10
+<div class=d><span style=opacity:.5>(</span>T</div> => ('|T| 19
+<div class=d><div><b>(</b></div><i>T</i></div> => (|T| 20
+<div class=d>​<b>T</b></div> => ​'|T| 19
+<div class=d><div><span></span></div>T</div> => T| 10
+<div class=d><span><div></div></span>T</div> => T| 10
+<div class=d><span><div>T</div></span>T</div> => T|T| 20
+28 2 1 2
+29 2 2 2
+5b 2 1 2
+5d 2 2 2
+7b 2 1 2
+7d 2 2 2
+201c 2 2 2
+201d 2 2 2
+ab 2 2 2
+bb 2 2 2
+2018 2 2 2
+2019 2 2 2
+27 2 2 2
+22 2 2 2
+21 2 2 2
+3f 2 2 2
+2e 2 2 2
+2c 2 2 2
+3b 2 2 2
+3a 2 2 2
+2a 2 2 2
+26 2 2 2
+40 2 2 2
+23 2 2 2
+25 2 2 2
+2f 2 2 2
+5c 2 2 2
+2d 2 1 2
+2013 2 1 2
+2014 2 1 2
+5f 2 2 2
+a1 2 2 2
+bf 2 2 2
+3001 2 2 2
+3008 2 1 2
+3009 2 2 2
+301c 2 1 2
+30fb 2 2 2
+2026 2 2 2
+301 1 2 1
+24 1 1 1
+2b 1 1 1
+3c 1 1 1
+3d 1 1 1
+3e 1 1 1
+5e 1 1 1
+60 1 1 1
+7c 1 1 1
+7e 1 1 1
+a9 1 1 1
+a0 2 1 2
+2003 2 1 2
+3000 2 1 2
+202f 1 1 1
+200b 1 1 1
+ad 1 1 1
+31 1 1 1
+2160 1 1 1
+"T)))ab" 4
+"((( T" 5
+"T ) a" 1
+"T.-." 2
+"1st" 1
+"éx" 2
+"T́)x" 3
+"T)́)x" 4
+"😀x" 2
+"ijs" 1
+"a‍)b" 3
+<p class=cap>drop cap that goes on and <b>on</b></p> => p 0,0,100,50 | b 70,40,20,10 // 2,1,30,30 ; 37,0,10,10 ; 46.98,0,10.02,10 ; 56.98,0,10.02,10 // 2,1,30,30 37,0,30,10 37,10,30,10 37,20,40,10 37,30,40,10 0,40,70,10 // 70,40,10,10 ; 79.98,40,10.02,10 // 70,40,20,10
+<p class=cap>(d) x<b></b></p> => p 0,0,100,42 | b 10,32,0,10 // 2,1,30,30 ; 31.98,1,30.02,30 ; 61.98,1,30.02,30 ; 0,32,0,10 // 2,1,90,30 0,32,10,10
+<p class=cap> <span>drop</span> cap</p> => p 0,0,100,20 | span 37,0,30,10 //  //  // 2,1,30,30 ; 37,0,10,10 ; 46.98,0,10.02,10 ; 56.98,0,10.02,10 // 2,1,30,30 37,0,30,10 // 37,10,0,10 ; 37,10,10,10 ; 46.98,10,10.02,10 ; 56.98,10,10.02,10 // 37,10,30,10
+<p class=cap>d</p><i>x</i> => p 0,0,100,0 | i 37,0,10,10 // 2,1,30,30 // 2,1,30,30 // 37,0,10,10 // 37,0,10,10
+<p class=cap>&quot;<b>drop</b> cap</p> => p 0,0,100,20 | b 37,0,40,10 // 2,1,30,30 // 2,1,30,30 // 37,0,10,10 ; 46.98,0,10.02,10 ; 56.98,0,10.02,10 ; 66.98,0,10.02,10 // 37,0,40,10 // 37,10,0,10 ; 37,10,10,10 ; 46.98,10,10.02,10 ; 56.98,10,10.02,10 // 37,10,30,10
+first a'bc|def| 29
+text ('x'yz|def|
+no text |def|
+none abc|d'ef|
+there a'bc|def|
+moved d'ef|abc|
+no class def|abc|
+class d'ef|abc|
+its own d"ef|abc|
+not its own d'ef|abc|
+another rule d"ef|abc|
+without d'ef|abc|
+a mark before ('|def|abc|
+without d'ef|abc|
+position static
+display inline
+text-align start
+opacity 0.5
+--x 1
+text-indent 0px
+border-top-width 1px
+z-index auto
+cursor auto
+letter-spacing 1px
+color rgb(255, 0, 0)
+font-size 40px
+div 0,0,100,29 | p 0,0,100,19 | p 0,19,100,10 9,-15,41,40 51,9,10,10
+block left static

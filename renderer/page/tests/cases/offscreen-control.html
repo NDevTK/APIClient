@@ -1,0 +1,66 @@
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<body><canvas id=own width=4 height=2></canvas><canvas id=far width=3 height=1></canvas>
+<script>
+"use strict";
+const says = (name, run) => {
+  let answer;
+  try { answer = run(); } catch (error) { answer = `${error.name}: ${error.message}`; }
+  print(name, typeof answer === "object" && answer !== null ? JSON.stringify(answer) : answer);
+};
+// The pixels of an image as one row of numbers for each of its rows.
+const pixels = (source, width, height) => {
+  const c = document.createElement("canvas"); c.width = width; c.height = height;
+  const p = c.getContext("2d"); p.drawImage(source, 0, 0);
+  const data = p.getImageData(0, 0, width, height).data;
+  return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => [...data.slice((y * width + x) * 4, (y * width + x) * 4 + 4)].map(v => v.toString(16).padStart(2, "0")).join("")).join(" ")).join(" / ");
+};
+const frames = async count => { while (count--) await new Promise(requestAnimationFrame); };
+const box = e => { const r = e.getBoundingClientRect(); return [r.width, r.height, e.width, e.height]; };
+let o;
+says("control", () => { o = own.transferControlToOffscreen(); return `${o} ${o.width}x${o.height} ${o.getContext === own.getContext}`; });
+says("again", () => own.transferControlToOffscreen());
+says("one with a context", () => { const e = document.createElement("canvas"); e.getContext("2d"); return e.transferControlToOffscreen(); });
+says("a context of it", () => own.getContext("2d"));
+says("another side", () => { own.width = 9; return own.width; });
+says("another attribute", () => { own.setAttribute("height", "9"); return own.height; });
+says("a clone of it", () => box(own.cloneNode()));
+says("its pixels", () => pixels(own, 4, 2));
+const c = o.getContext("2d");
+c.fillStyle = "red"; c.fillRect(0, 0, 2, 1);
+says("drawn, at once", () => pixels(own, 4, 2));
+(async () => {
+  await null;
+  says("drawn, behind a job", () => pixels(own, 4, 2));
+  await frames(3);
+  says("drawn, behind a frame", () => `${pixels(own, 4, 2)} ${own.toDataURL().length > 50} ${box(own)}`);
+  c.fillStyle = "blue"; c.fillRect(1, 0, 2, 2);
+  says("more", () => pixels(own, 4, 2));
+  await frames(3);
+  says("more, behind a frame", () => pixels(own, 4, 2));
+  o.width = 6; o.height = 3; c.fillStyle = "lime"; c.fillRect(0, 0, 6, 1);
+  says("larger", () => box(own));
+  await frames(3);
+  says("larger, behind a frame", () => `${box(own)} ${pixels(own, 7, 3)}`);
+  o.transferToImageBitmap();
+  await frames(3);
+  says("taken as a bitmap", () => pixels(own, 6, 3));
+  const worker = new Worker(URL.createObjectURL(new Blob([`onmessage = async e => {
+    const o = e.data, c = o.getContext("2d");
+    c.fillStyle = "red"; c.fillRect(0, 0, 2, 1); postMessage("drawn " + o.width);
+    onmessage = () => { c.clearRect(0, 0, 1, 1); postMessage("cleared"); };
+  }`])));
+  const heard = () => new Promise(done => { worker.onmessage = e => done(e.data); });
+  const control = far.transferControlToOffscreen();
+  worker.postMessage(control, [control]);
+  print("worker:", await heard());
+  await new Promise(done => setTimeout(done, 80));
+  says("by the worker", () => pixels(far, 3, 1));
+  worker.postMessage(1);
+  print("worker:", await heard());
+  await new Promise(done => setTimeout(done, 80));
+  says("by the worker then", () => pixels(far, 3, 1));
+  worker.terminate();
+  print("done");
+})();
+</script>
