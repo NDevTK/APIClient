@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; width: 200px; font: 10px/1 Ahem; background: #fafafa; }
+b { float: left; width: 24px; height: 24px; margin: 2px; background: linear-gradient(#c40 50%, #2ad 50%); position: relative; }
+b::before { content: ""; position: absolute; inset: 4px 2px 8px 6px; background: #6b3; mix-blend-mode: inherit; }
+p { float: left; position: relative; width: 50px; height: 34px; margin: 3px; }
+p > i { font-style: normal; position: absolute; inset: 5px; background: #48c; mix-blend-mode: multiply; }
+</style>
+<b style="mix-blend-mode:normal"></b><b style="mix-blend-mode:multiply"></b><b style="mix-blend-mode:screen"></b><b style="mix-blend-mode:overlay"></b><b style="mix-blend-mode:darken"></b><b style="mix-blend-mode:lighten"></b><b style="mix-blend-mode:color-dodge"></b>
+<b style="mix-blend-mode:color-burn"></b><b style="mix-blend-mode:hard-light"></b><b style="mix-blend-mode:soft-light"></b><b style="mix-blend-mode:difference"></b><b style="mix-blend-mode:exclusion"></b><b style="mix-blend-mode:hue"></b><b style="mix-blend-mode:saturation"></b>
+<b style="mix-blend-mode:color"></b><b style="mix-blend-mode:luminosity"></b><b style="mix-blend-mode:plus-lighter"></b>
+<!-- What is blended goes no further down than the stacking context around it. -->
+<p style="background:#fd8"><i></i></p><p style="background:#fd8;z-index:0"><i></i></p><p style="isolation:isolate"><i></i></p><p style="opacity:.6;background:#fd8"><i></i></p>
+<p style="z-index:0"><i style="mix-blend-mode:normal;opacity:.5"></i></p><p style="background:#fd8"><i style="opacity:.5">x</i></p><p style="background:#fd8;opacity:.7"><i style="mix-blend-mode:normal"></i></p>
