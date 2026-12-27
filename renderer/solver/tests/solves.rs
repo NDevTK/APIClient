@@ -1351,6 +1351,73 @@ fn further_members_of_json_are_solved() {
     );
 }
 
+/// An unknown number names a property: an element of an array, the place behind the last, or a name of an object that is read by another.
+#[test]
+fn a_write_under_an_unknown_number_is_solved() {
+    finds(
+        "var a = [5, 6]; a[unknown('h', 'a').length] = 9; print(a.join());",
+        &[("a", "5,9"), ("", "9,6"), ("aa", "5,6,9")],
+    );
+    finds(
+        "var o = {}; o[unknown('h', '').length] = 1; print(o[2] === 1 ? 'two' : 'other', Object.keys(o).length, 'x' in o);",
+        &[("", "other 1 false"), ("aa", "two 1 false")],
+    );
+    finds(
+        "var a = ['x', 'z']; a[unknown('h', 'q')] = 'y'; print(a.join(''));",
+        &[("q", "xz"), ("0", "yz")],
+    );
+    finds(
+        "var e = new Error; e[unknown('h', 'q')] = 'y'; print(e.wide ? 'wide' : 'other', e.message);",
+        &[("q", "other "), ("wide", "wide "), ("message", "other y")],
+    );
+    finds(
+        "var n = unknown('h', '').length; print(String(n) === '3' ? 'three' : 'other', `${n}` === '03', ({ 1: 'one' })[String(n)]);",
+        &[
+            ("", "other false undefined"),
+            ("aaa", "three false undefined"),
+            ("a", "other false one"),
+        ],
+    );
+}
+
+/// The keys of an unknown text are the places of its units, and those are read as units of it.
+#[test]
+fn an_unknown_text_as_an_object_is_solved() {
+    finds(
+        "var s = unknown('h', 'q'), n = 0; for (var k in s) if (s[k] === 'x') n += +k + 1; print(n);",
+        &[("", "0"), ("x", "1"), ("ax", "2"), ("xx", "3")],
+    );
+    finds(
+        "var o = Object.assign({}, unknown('h', '')); print(Object.keys(o).length, o[1] === 'z' ? 'z' : '-');",
+        &[("", "0 -"), ("a", "1 -"), ("az", "2 z")],
+    );
+    finds(
+        "var o = new String(unknown('h', '')); print(o.length === 3 ? 'three' : 'other', o[0] === 'k' ? 'k' : '-', 1 in o);",
+        &[
+            ("", "other - false"),
+            ("k", "other k false"),
+            ("kaa", "three k true"),
+        ],
+    );
+}
+
+/// What a built-in function gives for an unknown is of one sort, and so it is a key or a number as any of that sort is.
+#[test]
+fn what_a_function_gives_is_of_its_sort() {
+    finds(
+        "var o = { b: 'found' }; print(o[unknown('h', '').trim()] === 'found' ? 'found' : 'none', new Set(['b']).has(unknown('h', '').trim()));",
+        &[("", "none false"), ("b", "found true")],
+    );
+    finds(
+        "var o = Object.fromEntries([[unknown('h', ''), 'x']]); print(o.wide === 'x' ? 'wide' : 'other');",
+        &[("", "other"), ("wide", "wide")],
+    );
+    finds(
+        "var o = { ...unknown('h', '') }; print(o[0] === 'k' ? 'k' : 'other');",
+        &[("", "other"), ("k", "k")],
+    );
+}
+
 /// A method that is read from a member which the text at hand lacks, or has as another sort, is the one of that sort.
 #[test]
 fn a_method_of_a_member_of_json_is_called() {
@@ -1620,4 +1687,28 @@ fn a_text_is_given_to_be_json() {
         let ends = explore_for(&source, 1000, 400).0;
         assert!(ends.iter().all(|end| end.gap.is_none()), "{text}");
     }
+}
+
+/// A path that is asked some thousand questions does no more at the last than at the first: `Explorer::turn` asserts it.
+#[test]
+fn a_long_path_is_asked_as_fast_as_a_short_one() {
+    let text = "abcdefgh".repeat(100);
+    let source = format!(
+        r#"const s = unknown('h', '{text}'); let n = 0;
+        for (let i = 0; i < s.length; i++) {{ const c = s[i]; if (c === '"') n++; else if (c === '\\') n += 2; else if (c === '}}') n += 3; }}
+        print(n);"#
+    );
+    let (ends, _) = explore_for(&source, 1000, 1000);
+    assert!(!ends.is_empty(), "the visit came to its end");
+}
+
+/// A text that a page puts together piece by piece is one of a few pieces to whoever seeks another.
+#[test]
+fn a_text_of_many_pieces_is_solved() {
+    check(
+        "let s = 'x' + 'y' + unknown('h', ''); for (let i = 0; i < 40; i++) s = (i % 9 ? '' : '<') + s + 'k' + i;
+        if (s.includes('yQk0k1k2')) print('found');",
+        &[("", ""), ("Q", "found")],
+        1,
+    );
 }

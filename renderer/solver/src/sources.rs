@@ -32,7 +32,8 @@ pub(crate) struct Source {
     pub class: Class,
     /// What the path was asked of that. A fact about two sources is in the list of each.
     pub facts: Trail<Rc<Fact>>,
-    pub asked: Asked,
+    /// See `Source::asked`.
+    pub asked: RefCell<Asked>,
     /// A digest of what it was asked and answered, in order.
     pub digest: u64,
     pub read: Rc<Read>,

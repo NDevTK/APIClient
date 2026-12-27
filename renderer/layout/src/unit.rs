@@ -78,6 +78,37 @@ impl LayoutUnit {
         LayoutUnit(self.0 / parts)
     }
 
+    /// How often a length goes into it.
+    pub fn count_of(self, part: LayoutUnit) -> u32 {
+        (self.0.max(0) / part.0.max(1)) as u32
+    }
+
+    /// How many of a length it goes into.
+    pub fn count_up(self, part: LayoutUnit) -> u32 {
+        (self.0.max(0) as u32).div_ceil(part.0.max(1) as u32)
+    }
+
+    /// What is left of it behind the last of so many alike.
+    pub fn rest_of(self, part: LayoutUnit) -> LayoutUnit {
+        LayoutUnit(self.0.rem_euclid(part.0.max(1)))
+    }
+
+    /// So many parts of it, of so many that it has, to the nearest unit.
+    pub fn share(self, parts: u32, of: u32) -> LayoutUnit {
+        let of = i64::from(of.max(1));
+        let all = 2 * i64::from(self.0) * i64::from(parts) + of;
+        LayoutUnit(
+            all.div_euclid(2 * of)
+                .clamp(i32::MIN.into(), i32::MAX.into()) as i32,
+        )
+    }
+
+    /// The least length of which so many are as long.
+    pub fn over_up(self, parts: u32) -> LayoutUnit {
+        let parts = i64::from(parts.max(1));
+        LayoutUnit(((i64::from(self.0) + parts - 1).div_euclid(parts)) as i32)
+    }
+
     /// That of so many alike.
     pub fn of_many(self, count: u32) -> LayoutUnit {
         let all = i64::from(self.0) * i64::from(count);

@@ -129,11 +129,13 @@ impl Faces for Machines {
         let face = self.face(&style.font);
         let start = to.len();
         to.resize(start + units.len(), 0.0);
-        let shaped = face.shape(&fonts::Run {
+        let shaped = face.shape(&fonts::shape::Run {
             text: units,
             range: 0..units.len(),
             size: style.font.size.get(),
             rounds: false,
+            script: fonts::shape::Script::of_code(b"Latn").expect("a script"),
+            is_rtl: false,
             features: &[],
         });
         for glyph in shaped.glyphs {

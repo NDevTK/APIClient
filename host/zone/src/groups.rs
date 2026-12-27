@@ -88,7 +88,8 @@ fn relabel(label: &mut GroupKey, with: &GroupKey) {
 }
 
 /// The origin `a`'s request goes to and the pieces of its path. An address that begins with an unknown is read with its
-/// example there; where it has none, or the example is no URL, that unknown stands for the origin.
+/// example there; where it has none, or the example is no URL, that unknown stands for the origin, behind the scheme where
+/// the page wrote one. An unknown whose example holds the `?` ends the path.
 fn address(a: &ApiRow) -> (String, Vec<Piece>) {
     let mut spans = a.address.iter();
     let first = a.address.first();
@@ -117,48 +118,99 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
             origin_serialization(&u)
         }
         None => {
-            let first = first.and_then(|of| of.unknown.as_ref());
-            first.map(Unknown::spelled).unwrap_or_default()
+            let of = first.filter(|of| of.unknown.is_none());
+            let scheme = of.and_then(|of| of.text.as_deref());
+            let scheme = scheme.filter(|text| text.ends_with("://"));
+            let host = match scheme {
+                Some(_) => a.address.get(1),
+                None => first,
+            };
+            let host = host.and_then(|of| of.unknown.as_ref());
+            if host.is_some() {
+                spans
+                    .by_ref()
+                    .take(1 + usize::from(scheme.is_some()))
+                    .for_each(drop);
+            }
+            let host = host.map(Unknown::spelled).unwrap_or_default();
+            scheme.unwrap_or_default().to_owned() + &host
         }
     };
-    pieces.extend(spans.map(|of| match &of.unknown {
-        None => Piece::Text(of.spelled()),
-        Some(unknown) => Piece::Hole {
-            name: unknown.member().map(str::to_owned),
-            values: of.text.iter().cloned().collect(),
-        },
-    }));
+    let begins = pieces.is_empty();
+    for of in spans {
+        let Some(unknown) = &of.unknown else {
+            let text = of.spelled();
+            let is_first = begins && pieces.is_empty();
+            let text = text.strip_prefix('/').filter(|_| is_first).unwrap_or(&text);
+            pieces.push(Piece::Text(text.to_owned()));
+            continue;
+        };
+        let cut = of.text.as_deref().and_then(|text| text.split_once('?'));
+        let path = cut.map(|(path, _)| path).or(of.text.as_deref());
+        if cut.is_none_or(|(path, _)| !path.is_empty()) {
+            pieces.push(Piece::Hole {
+                name: unknown.member().map(str::to_owned),
+                values: path.iter().map(|path| (*path).to_owned()).collect(),
+            });
+        }
+        if cut.is_some() {
+            break;
+        }
+    }
     (origin, pieces)
 }
 
 /// The endpoint `a`'s request goes to under the reader's `splits`, whatever its operation, and the values it holds at each
 /// of the template's params.
 pub fn key_of(a: &ApiRow, splits: &Splits) -> (GroupKey, Vec<Vec<String>>) {
+    let (mut key, mut values) = unsplit(a);
+    splits.apply(&mut key, &mut values);
+    (key, values)
+}
+
+fn unsplit(a: &ApiRow) -> (GroupKey, Vec<Vec<String>>) {
     let (origin, pieces) = address(a);
-    let (template, mut values) = template::of_pieces(&pieces, a.kind == RequestKind::Asset);
-    let mut key = GroupKey {
+    let (template, values) = template::of_pieces(&pieces, a.kind == RequestKind::Asset);
+    let key = GroupKey {
         origin,
         method: a.method.spelled(),
         template,
         operation: None,
     };
-    splits.apply(&mut key, &mut values);
     (key, values)
+}
+
+/// Whether a run determined where `a`'s request goes: its origin, and of its path a segment of the page's own or a value for each
+/// unknown.
+pub fn is_determined(a: &ApiRow) -> bool {
+    let (key, values) = unsplit(a);
+    let is_own = |part: &Part| matches!(part, Part::Literal(text) if !text.is_empty());
+    !key.origin.is_empty()
+        && !key.origin.contains('{')
+        && (key.template.iter().any(is_own) || values.iter().all(|of| !of.is_empty()))
+}
+
+/// The endpoints that `a`'s request is of, one for each operation that it states, before any split.
+pub fn endpoints(a: &ApiRow) -> Vec<GroupKey> {
+    of_operations(unsplit(a).0, a)
+}
+
+fn of_operations(key: GroupKey, a: &ApiRow) -> Vec<GroupKey> {
+    if a.operations.is_empty() {
+        return vec![key];
+    }
+    let of = |o: &Operation| GroupKey {
+        operation: Some(o.clone()),
+        ..key.clone()
+    };
+    a.operations.iter().map(of).collect()
 }
 
 impl Groups {
     /// Record `a` as it stands now, under the reader's `splits`.
     pub fn put(&mut self, a: &ApiRow, splits: &Splits) -> Moved {
         let (key, values) = key_of(a, splits);
-        let keys = if a.operations.is_empty() {
-            vec![key]
-        } else {
-            let of = |o: &Operation| GroupKey {
-                operation: Some(o.clone()),
-                ..key.clone()
-            };
-            a.operations.iter().map(of).collect()
-        };
+        let keys = of_operations(key, a);
         let member = (a.partition.clone(), a.identity);
         let was = self.of.insert(member.clone(), keys.clone());
         let mut touched = BTreeSet::new();

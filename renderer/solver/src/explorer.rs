@@ -7,17 +7,17 @@
 
 use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
-use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
+use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
-use crate::plan::{Asked, Plan};
+use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
-use crate::trail::Trail;
+use crate::trail::{self, Trail};
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
@@ -172,11 +172,20 @@ pub(crate) struct Seek {
     /// What the plan's source holds, with the parts that were found.
     held: Text,
     /// What is sought where the plan's text is not found, the last first.
-    otherwise: Vec<Plan>,
+    otherwise: Otherwise,
     /// The path that goes back, and the arm whose answers are sought.
     of: Rc<Way>,
     arm: Rc<Way>,
     aim: Aim,
+}
+
+/// What is left to be sought for a fact: plans for one of its sources, the last first, and the sources that none was made for yet. A text
+/// that is made of all of a reply has thousands.
+#[derive(Default)]
+struct Otherwise {
+    plans: Vec<Plan>,
+    sources: Vec<Name>,
+    last: Option<Fact>,
 }
 
 pub(crate) enum Item {
@@ -270,6 +279,10 @@ const ACTS: [&str; 34] = [
     "touchstart",
     "wheel",
 ];
+
+/// How many steps along the trails of paths each unit of work pays for, and how many are free.
+const STEPS: u64 = 8;
+const FREE_STEPS: u64 = 100_000;
 
 /// How many turns the visit has for one of all other paths until its page stands: docs/scheduler-policy.md.
 const BEFORE_IT_STANDS: u32 = 15;
@@ -369,6 +382,9 @@ pub struct Explorer<'s> {
     /// Whether somebody could do something on the visit's page once it was loaded.
     pub(crate) has_stood: bool,
     spent: u64,
+    /// The work of all turns, and how far trails were walked in them.
+    worked: u64,
+    walked: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
     /// See `Visit::is_apart`, and whether the page reads the name of its window.
@@ -471,6 +487,8 @@ impl<'s> Explorer<'s> {
             brought: 0,
             has_stood: false,
             spent: 0,
+            worked: 0,
+            walked: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
             is_apart: visit.is_apart,
@@ -637,6 +655,7 @@ impl<'s> Explorer<'s> {
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         self.spent = work.charged();
+        self.checks_walks();
         if !self.had_visit {
             self.queue.charge(self.price());
         }
@@ -655,6 +674,19 @@ impl<'s> Explorer<'s> {
             (None, Some(seek)) => Waits::Again(seek.aim.led),
             (None, None) => Waits::Nothing,
         }
+    }
+
+    /// What is done at each question of a path walks none of its trails, or the path does the square of its length. Walks of a whole
+    /// path are for where one begins, ends or is told of, and each unit of work pays for some steps of these.
+    fn checks_walks(&mut self) {
+        self.worked += self.spent;
+        self.walked += trail::walked();
+        debug_assert!(
+            self.walked <= FREE_STEPS + STEPS * self.worked,
+            "paths were walked {} steps in {} units of work: something goes through all of a path at each question",
+            self.walked,
+            self.worked
+        );
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
@@ -718,7 +750,10 @@ impl<'s> Explorer<'s> {
             }
             Answer::None | Answer::Unproven => {}
         }
-        match seek.otherwise.pop() {
+        let next = seek.otherwise.sources.last();
+        let next = next.and_then(|of| seek.arm.source(*of));
+        work.charge(next.map_or(0, |of| of.facts.len().into()));
+        match self.next_plan(&mut seek.otherwise, &seek.arm) {
             // Behind a text that led astray there may be none, and another beside it.
             None if !seek.aim.led.is_multiple_of(2) && seek.aim.first.is_some() => {
                 let first = seek.aim.first.take().expect("just seen");
@@ -763,7 +798,7 @@ impl<'s> Explorer<'s> {
             search: None,
             plan,
             held,
-            otherwise: Vec::new(),
+            otherwise: Otherwise::default(),
             of,
             arm,
             aim,
@@ -840,7 +875,7 @@ impl<'s> Explorer<'s> {
         way.reads(Source {
             held,
             facts: self.texts(source),
-            asked: Asked::default(),
+            asked: RefCell::default(),
             digest: 0,
             read,
             ..known.clone()
@@ -1383,7 +1418,7 @@ impl<'s> Explorer<'s> {
             visit,
             class,
             facts: self.texts(source),
-            asked: Asked::default(),
+            asked: RefCell::default(),
             digest: 0,
             read,
             within: None,
@@ -1439,7 +1474,7 @@ impl<'s> Explorer<'s> {
             yes: true,
             given: false,
             holds: Holds::ForEvery,
-            steps: vec![Step::Of(source)],
+            steps: [Step::Of(source)].into(),
             number: None,
             pattern: None,
             held: Vec::new(),
@@ -1493,7 +1528,8 @@ impl<'s> Explorer<'s> {
         if here.others.get(number).is_some_and(|other| *other != place) {
             here.from = here.from.min(number);
         }
-        let fact = |yes| match said(self.store, &self.world.mem, question, yes) {
+        let mut outside = Outside::default();
+        let mut fact = |yes| match said(self.store, &self.world.mem, question, yes, &mut outside) {
             Said::Fact(fact) => Some(Learned::Text(fact)),
             Said::Value(wanted) => Some(Learned::Value(wanted)),
             Said::Nothing | Said::Untold => None,
@@ -1509,6 +1545,12 @@ impl<'s> Explorer<'s> {
         }
         let answer = likely.unwrap_or(true);
         let (mine, other) = (fact(answer), fact(!answer));
+        // The first plan of the other side asks it.
+        if let Some(Learned::Text(fact)) = &other
+            && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))
+        {
+            source.asked(&here.way.sources);
+        }
         // Both are about the same values.
         for held in other.iter().flat_map(Learned::held) {
             here.way.know(held);
@@ -1607,6 +1649,19 @@ impl<'s> Explorer<'s> {
         }
     }
 
+    fn next_plan(&self, left: &mut Otherwise, arm: &Way) -> Option<Plan> {
+        loop {
+            if let Some(plan) = left.plans.pop() {
+                return Some(plan);
+            }
+            let source = left.sources.pop()?;
+            let last = left.last.as_ref().expect("the sources are of a fact");
+            let plans = Plan::of(last, source, &arm.sources).into_iter();
+            left.plans = plans.flat_map(|plan| self.wished(plan)).collect();
+            left.plans.reverse();
+        }
+    }
+
     /// Seeks a text that leads the path `from` to the arm `way`, whose last fact this is, or lets the arm run with its answer
     /// given.
     pub(crate) fn seek(
@@ -1625,18 +1680,18 @@ impl<'s> Explorer<'s> {
             Some(Learned::Text(last)) => Some(last),
             None => None,
         };
-        let plans = last.map(|last| Plan::all(last, &way.sources));
-        let mut otherwise = plans.unwrap_or_default();
+        let mut sources = last.map(Fact::each_source).unwrap_or_default();
         if aim.attack.is_some() || aim.fills.is_some() {
             let is_set = |of: &Source| of.class.is_attackers();
-            otherwise.retain(|plan| from.source(plan.source).is_some_and(is_set));
+            sources.retain(|source| from.source(*source).is_some_and(is_set));
         }
-        let mut otherwise: Vec<Plan> = otherwise
-            .into_iter()
-            .flat_map(|plan| self.wished(plan))
-            .collect();
-        otherwise.reverse();
-        let Some(plan) = otherwise.pop() else {
+        sources.reverse();
+        let mut otherwise = Otherwise {
+            plans: Vec::new(),
+            sources,
+            last: last.cloned(),
+        };
+        let Some(plan) = self.next_plan(&mut otherwise, way) else {
             self.give(&mut aim);
             return;
         };

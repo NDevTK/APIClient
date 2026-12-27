@@ -11,16 +11,20 @@
 //! looks as the others do.
 #![forbid(unsafe_code)]
 
-mod cluster;
+mod emoji;
+mod runs;
 
-use fonts::{Face, Placed, Run};
+use fonts::Face;
+use fonts::shape::{Feature, Placed, Run, is_from_right};
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Drawn, Faces, Metrics, There};
 use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
+use runs::Sort;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use unicode::character::Script;
 
 /// How a face looks: a weight from 1 to 1000, a width by the nine steps of `font-stretch` from 1 on, and whether it is slanted.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -127,9 +131,10 @@ impl Faces for Shared {
     }
 }
 
-/// What a text is drawn with: a face, and which units of the text.
+/// What a text is drawn with: a face, a script, and which units of the text.
 struct Part {
     face: Option<Arc<Face>>,
+    script: Script,
     start: usize,
     end: usize,
 }
@@ -154,7 +159,7 @@ impl Look {
 impl FaceTable {
     /// Whether all faces are there that the text needs. What is not there is asked for, and the text is to come again behind an answer.
     pub fn has(&mut self, style: &TextStyle, units: &[u16]) -> bool {
-        self.parts(&style.font, units).is_ok()
+        self.parts(&style.font, units, 0..units.len()).is_ok()
     }
 
     /// What was asked since this was called last.
@@ -282,84 +287,98 @@ impl FaceTable {
         Ok(None)
     }
 
-    /// css-fonts-4 §5.3 Cluster Matching: the first face that has a character, and else what the machine has for it.
+    /// css-fonts-4 §5.3 Cluster Matching: the first face that has all of a cluster, or else the first that has its first character, and
+    /// else what the machine has for that. Which of them come first the sort says: UTS #51 §4.3 Emoji and Text Presentation Selectors.
     fn matching(
         &mut self,
         fonts: &[Source],
-        c: char,
-        wants: bool,
+        cluster: &[char],
+        sort: Sort,
     ) -> Result<Option<Arc<Face>>, Waits> {
-        let has = |face: &Arc<Face>| face.glyph(c).is_some();
-        for font in fonts {
-            if let Some(face) = self.face_of(font, c)?.filter(has) {
-                return Ok(Some(face));
-            }
-        }
-        for is_emoji in [true, false] {
-            // Any character that no emoji's font has is asked for as another is.
-            if is_emoji && !wants {
-                continue;
-            }
-            let Some(font) = self.ask(Question::Character(c, is_emoji))? else {
+        let c = cluster[0];
+        let may = |face: &Arc<Face>| sort != Sort::TextSelected || !face.has_pictures();
+        let has = |face: &Arc<Face>| face.glyph(c).is_some() && may(face);
+        let emoji = match sort {
+            Sort::Emoji | Sort::EmojiSelected => self.ask(Question::Character(c, true))?,
+            Sort::Text | Sort::TextSelected => None,
+        };
+        let emoji = emoji.map(Source::Machine);
+        // An emoji by its own nature is a character of the text's fonts like others, and a selected one is of none that has no colours.
+        let (first, last) = match sort {
+            Sort::EmojiSelected => (emoji, None),
+            _ => (None, emoji),
+        };
+        let mut nearest = None;
+        for font in first.iter().chain(fonts).chain(&last) {
+            let Some(face) = self.face_of(font, c)?.filter(has) else {
                 continue;
             };
-            if let Some(face) = self.face(font)?.filter(has) {
+            if runs::has_all(&face, cluster) {
                 return Ok(Some(face));
             }
+            nearest = nearest.or(Some(face));
         }
-        Ok(None)
+        if nearest.is_some() {
+            return Ok(nearest);
+        }
+        let Some(font) = self.ask(Question::Character(c, false))? else {
+            return Ok(None);
+        };
+        Ok(self.face(font)?.filter(has))
     }
 
-    /// The text cut where another face begins. A character that has a glyph nowhere stands in the first face, whose box it shows.
-    fn parts(&mut self, font: &Asked, units: &[u16]) -> Result<Vec<Part>, Waits> {
+    /// A range of a text cut where another face or another script begins. A character that has a glyph nowhere stands in the first face,
+    /// whose box it shows.
+    fn parts(
+        &mut self,
+        font: &Asked,
+        units: &[u16],
+        range: Range<usize>,
+    ) -> Result<Vec<Part>, Waits> {
         let fonts = self.fonts(font)?;
         let first = self.first_of(&fonts)?;
         let mut parts: Vec<Part> = Vec::new();
-        let mut known: HashMap<(char, bool), Option<Arc<Face>>, Seeded> = HashMap::default();
+        let mut known: HashMap<(Vec<char>, Sort), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
-        let mut at = 0;
-        let characters = char::decode_utf16(units.iter().copied());
-        let characters = characters.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
-        let mut characters = characters.peekable();
-        while let Some(c) = characters.next() {
-            let is_emoji = cluster::is_emoji(c, characters.peek().copied());
-            let end = at + c.len_utf16();
-            let last = parts.last_mut();
-            // What belongs to the character before it is drawn with that one's face.
-            if let Some(last) = last
-                && cluster::goes_on(c)
-            {
-                (last.end, at) = (end, end);
-                continue;
-            }
-            let face = match known.get(&(c, is_emoji)) {
+        for cluster in runs::clusters(units, range) {
+            let drawn: Vec<char> = cluster
+                .text
+                .iter()
+                .copied()
+                .filter(|c| runs::is_drawn(*c))
+                .collect();
+            let key = (drawn, cluster.sort);
+            let face = match known.get(&key) {
                 Some(face) => face.clone(),
                 None => {
-                    let found = match cluster::is_drawn(c) {
-                        true => self.matching(&fonts, c, is_emoji),
-                        false => Ok(None),
+                    let found = match key.0.is_empty() {
+                        false => self.matching(&fonts, &key.0, cluster.sort),
+                        true => Ok(None),
                     };
                     // The others are asked for as well, so that all come in one round.
                     waits |= found.is_err();
                     let face = found.unwrap_or(None).or(first.clone());
-                    known.insert((c, is_emoji), face.clone());
+                    known.insert(key, face.clone());
                     face
                 }
             };
-            let is_same = |last: &&mut Part| match (&last.face, &face) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
+            let is_same = |last: &&mut Part| {
+                let is_face = match (&last.face, &face) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                };
+                is_face && last.script == cluster.script
             };
             match parts.last_mut().filter(is_same) {
-                Some(last) => last.end = end,
+                Some(last) => last.end = cluster.end,
                 None => parts.push(Part {
                     face,
-                    start: at,
-                    end,
+                    script: cluster.script,
+                    start: cluster.start,
+                    end: cluster.end,
                 }),
             }
-            at = end;
         }
         match waits {
             true => Err(Waits),
@@ -371,7 +390,10 @@ impl FaceTable {
 const THERE: &str = "a text is measured once its faces are there";
 
 impl FaceTable {
-    /// Each glyph of a range of a text in its order, with how far the next one is from it.
+    /// Each glyph of a range of a text from the left on, with how far the next one is from it.
+    ///
+    /// Residual. Not covered: a text that goes both ways, of which each part stands in the order of the text. The next diff builds: the order
+    /// of UAX #9 in the lines. Absence shows as: Arabic with an English word in it whose halves have changed places.
     fn shape(
         &mut self,
         style: &TextStyle,
@@ -379,27 +401,38 @@ impl FaceTable {
         range: Range<usize>,
         mut each: impl FnMut(&Arc<Face>, Placed, f32),
     ) {
-        // The faces of the range alone: what is around it may be of another style.
-        let parts = self.parts(&style.font, &units[range.clone()]);
+        let parts = self.parts(&style.font, units, range);
+        let features = style.font.features.iter().map(|(tag, value)| Feature {
+            tag: *tag,
+            value: *value,
+            range: 0..usize::MAX,
+        });
+        let features: Vec<Feature> = features.collect();
+        let shown = runs::shown(units);
         for part in parts.unwrap_or_else(|Waits| panic!("{THERE}")) {
-            let range = range.start + part.start..range.start + part.end;
             let Some(face) = part.face else {
                 continue;
             };
             let shaped = face.shape(&Run {
-                text: units,
-                range,
+                text: &shown,
+                range: part.start..part.end,
                 size: style.font.size.get(),
                 rounds: false,
-                features: &[],
+                script: part.script,
+                is_rtl: is_from_right(part.script),
+                features: &features,
             });
-            for glyph in shaped.glyphs {
-                let word = match units[glyph.cluster as usize] {
-                    0x20 => style.word_spacing.get(),
-                    _ => 0.0,
-                };
-                let advance = glyph.advance[0] + style.letter_spacing.get() + word;
-                each(&face, glyph, advance);
+            for (i, glyph) in shaped.glyphs.iter().enumerate() {
+                // Letters are spaced behind each cluster.
+                let next = shaped.glyphs.get(i + 1).map(|next| next.cluster);
+                let mut advance = glyph.advance[0];
+                if next != Some(glyph.cluster) {
+                    advance += style.letter_spacing.get();
+                    if units[glyph.cluster as usize] == 0x20 {
+                        advance += style.word_spacing.get();
+                    }
+                }
+                each(&face, *glyph, advance);
             }
         }
     }
@@ -466,9 +499,12 @@ impl Faces for FaceTable {
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
         let start = to.len();
         to.resize(start + units.len(), 0.0);
+        let mut is_first = vec![false; units.len()];
         self.shape(style, units, 0..units.len(), |_, glyph, advance| {
             to[start + glyph.cluster as usize] += advance;
+            is_first[glyph.cluster as usize] = true;
         });
+        runs::share(units, &is_first, &mut to[start..]);
     }
 
     fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {

@@ -48,7 +48,8 @@ pub trait Faces {
     /// Asked of each text before it is measured, or with none for the metrics alone. What is not there is asked for.
     fn there(&mut self, style: &TextStyle, units: &[u16]) -> There;
     fn metrics(&mut self, style: &TextStyle) -> Metrics;
-    /// How wide each of the units is, a character's whole width with its first one, put behind what is there.
+    /// How wide each of the units is, a character's whole width with its first one, put behind what is there. Characters that are one glyph
+    /// share its width evenly.
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>);
     /// The glyphs of a range of a text, each where `advances` has it.
     fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn>;
@@ -900,9 +901,17 @@ pub fn intrinsic(
     [least, most.max(line + beside).max(least)]
 }
 
-/// css-text-3 §6.1 Text Alignment: how far a line stands from the left that leaves so much of the width.
+/// css-text-3 §6.1 Text Alignment: how far a line stands from the left that leaves so much of the width. One that is wider goes over the
+/// end that its text goes to.
 pub(crate) fn aligned(style: &TextStyle, rest: LayoutUnit) -> LayoutUnit {
     match style.align {
+        _ if rest < LayoutUnit::ZERO => {
+            if style.is_rtl {
+                rest
+            } else {
+                LayoutUnit::ZERO
+            }
+        }
         TextAlign::Center => rest.half(),
         TextAlign::Right => rest,
         TextAlign::End if !style.is_rtl => rest,
@@ -990,7 +999,7 @@ impl<'a> Placing<'a, '_> {
         if levels[0].is_counted {
             groups[0].take(LayoutUnit::ZERO, with_leading(metrics, self.breaker.style));
         }
-        let rest = (self.width - used).or_zero();
+        let rest = self.width - used;
         let shift = self.left + aligned(self.breaker.style, rest);
         let mut pieces: Vec<(Piece, usize)> = Vec::new();
         for item in begun {

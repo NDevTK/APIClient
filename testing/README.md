@@ -90,8 +90,15 @@ it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all i
 
 ## The web platform tests
 
-`.github/workflows/wpt.yml` runs them once a day in the release programs; the table is `ci/<revision>/wpt.md` on the `ci-results` branch
-and on the results page. A few by hand, with a WPT checkout, its `python3 wpt manifest --path <manifest>` and Chrome's own results:
+`.github/workflows/wpt.yml` runs all of them once a night in the release programs, on four machines, where the browser changed. The table
+beside Chrome's own results is `ci/<revision>/wpt.md` on the `ci-results` branch, and on the results page by area
+(`testing/wpt/areas.json`). For a change, run what it touches, by an area or by paths, on one machine:
+
+```
+gh api -X POST 'repos/{owner}/{repo}/actions/workflows/wpt.yml/dispatches' -f ref=main -f 'inputs[ref]=<revision>' -f 'inputs[what]=/css/css-multicol/'
+```
+
+Here, with a WPT checkout, its `python3 wpt manifest --path <manifest>` and Chrome's results:
 
 ```
 node testing/wpt/chrome_run.mjs <chrome.json>

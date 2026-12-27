@@ -1,8 +1,8 @@
 //! HTML §4.12.5.1.4 Text styles and §4.12.5.1.12 Drawing text to the bitmap: a text prepared in the font of a state, and its measures.
 //!
-//! Residual. Not covered: `fontKerning`, `fontVariantCaps`, `textRendering` and `lang`, which a text is not shaped by, and a text that
-//! goes both ways. The next diffs build: the features of a `TextStyle`, which layout wants as well; and UAX #9. Absence shows as: small
-//! capitals that are plain letters.
+//! Residual. Not covered: `lang`, which a text is not shaped by, and a text that goes both ways. The next diffs build: the language of a
+//! `TextStyle`, which layout wants as well; and UAX #9. Absence shows as: Arabic with an English word in it whose halves have changed
+//! places.
 
 use super::state::{self, cell};
 use super::{Context, element, known, style};
@@ -59,6 +59,9 @@ fn declarations(store: &Store, mem: &Mem, state: Ref<Row>) -> String {
         (cell::LETTER, "letter-spacing", "0px"),
         (cell::WORD, "word-spacing", "0px"),
         (cell::STRETCH, "font-stretch", "normal"),
+        (cell::KERNING, "font-kerning", "auto"),
+        (cell::CAPS, "font-variant-caps", "normal"),
+        (cell::RENDERING, "text-rendering", "auto"),
     ] {
         let word = state::text_of(store, mem, state, at);
         if word != plain {

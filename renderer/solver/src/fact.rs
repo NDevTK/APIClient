@@ -12,7 +12,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Holds, Question};
 use renderer_string_domain::{Interval, Place, Test};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -38,7 +38,7 @@ pub(crate) enum Step {
 pub(crate) struct Held {
     pub name: Name,
     /// What makes the JSON.
-    pub steps: Vec<Step>,
+    pub steps: Rc<[Step]>,
     /// RFC 6901 JSON Pointer.
     pub pointer: String,
 }
@@ -98,11 +98,10 @@ fn sources(steps: &[Step]) -> impl Iterator<Item = Name> {
 }
 
 impl Wanted {
-    /// See [`Fact::digest`].
-    pub fn digest(&self, before: u64) -> u64 {
+    pub fn digest(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         let what = format!("{:?}", self.what);
-        (before, self.yes, self.held.name, what).hash(&mut hasher);
+        (self.yes, self.held.name, what).hash(&mut hasher);
         hasher.finish()
     }
 
@@ -159,7 +158,7 @@ pub(crate) struct Fact {
     pub given: bool,
     /// `ForEvery` only where [`unknown::made`] found it of the text, and the value it is compared with is known.
     pub holds: Holds,
-    pub steps: Vec<Step>,
+    pub steps: Rc<[Step]>,
     /// The number of its question on the path, or `None` for what holds before any. `Way::with` says so.
     pub number: Option<u32>,
     /// The number of the pattern that the question is about.
@@ -170,7 +169,7 @@ pub(crate) struct Fact {
 
 impl Fact {
     /// That what the steps make has this text there, which is sought and no page asked.
-    pub fn holding(text: Text, place: Place, steps: Vec<Step>) -> Fact {
+    pub fn holding(text: Text, place: Place, steps: Rc<[Step]>) -> Fact {
         Fact {
             test: Test::Holds { text, place },
             yes: true,
@@ -192,12 +191,24 @@ impl Fact {
         self.yes == other.yes && self.test == other.test && self.steps == other.steps
     }
 
-    /// The digest of a path's facts, which it had before this one.
-    pub fn digest(&self, before: u64) -> u64 {
+    /// Those each once, in their order.
+    pub fn each_source(&self) -> Vec<Name> {
+        let mut seen = HashSet::new();
+        self.sources().filter(|of| seen.insert(*of)).collect()
+    }
+
+    pub fn digest(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        (before, self.yes, &self.test, self.pattern, &self.steps).hash(&mut hasher);
+        (self.yes, &self.test, self.pattern, &self.steps).hash(&mut hasher);
         hasher.finish()
     }
+}
+
+/// The digest of what a source was asked, with one more question behind those that had this digest.
+pub(crate) fn digest(before: u64, next: u64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (before, next).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// What a question with that answer says of a text from outside.
@@ -282,26 +293,51 @@ fn placed(
     Some((first((high + 1.0) as u32, u32::MAX), !yes))
 }
 
-pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> Said {
-    let (question, negated) = unknown::behind(mem, question);
+/// What makes the texts that a question is about: found once for both of its answers.
+#[derive(Default)]
+pub(crate) struct Outside(Vec<(Value, Option<From>)>);
+
+/// The steps that make a text some unknown has a part in, the values in JSON among its sources, and of which texts what is asked of it
+/// holds.
+type From = (Rc<[Step]>, Vec<Rc<Held>>, Holds);
+
+impl Outside {
+    /// The text that is asked about, or `None` where the path knows the value or no unknown has a part in it.
+    fn of(&mut self, store: &Store, mem: &Mem, v: Value) -> Option<From> {
+        if let Some((_, from)) = self.0.iter().find(|(of, _)| *of == v) {
+            return from.clone();
+        }
+        let from = || {
+            if unknown::known(mem, v).is_some() {
+                return None;
+            }
+            let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
+            let (steps, held) = steps(store, mem, example);
+            let is_outside = |step: &Step| matches!(step, Step::Of(_) | Step::Made(_));
+            let holds = unknown::holds(mem, v);
+            (steps.iter().any(is_outside)).then_some((steps, held, holds))
+        };
+        let from = from();
+        self.0.push((v, from.clone()));
+        from
+    }
+}
+
+/// `outside`: what the same question found with the other answer.
+pub(crate) fn said(
+    store: &Store,
+    mem: &Mem,
+    question: Question,
+    yes: bool,
+    outside: &mut Outside,
+) -> Said {
+    let (question, negated) = unknown::behind(store, mem, question);
     let yes = yes != negated;
     if let Some(wanted) = wanted(store, mem, question, yes) {
         return Said::Value(wanted);
     }
-    // The text asked about, if the value is a text that some unknown has a part in.
-    let of_outside = |v: Value| {
-        if unknown::known(mem, v).is_some() {
-            return None;
-        }
-        let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
-        let holds = unknown::holds(mem, v);
-        let (steps, held) = steps(store, mem, example);
-        let outside = steps
-            .iter()
-            .any(|step| matches!(step, Step::Of(_) | Step::Made(_)));
-        outside.then_some((steps, held, holds))
-    };
-    let about = |v, test| {
+    let mut of_outside = |v| outside.of(store, mem, v);
+    let mut about = |v, test| {
         of_outside(v).map_or(Said::Nothing, |(steps, held, holds)| {
             Said::Fact(Fact {
                 test,
@@ -357,7 +393,8 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             };
             return match about(v, any) {
                 Said::Fact(mut fact) => {
-                    fact.steps.push(Step::Decode { plus: false });
+                    let decode = Step::Decode { plus: false };
+                    fact.steps = fact.steps.iter().cloned().chain([decode]).collect();
                     fact.pattern = Some(pattern);
                     Said::Fact(fact)
                 }
@@ -533,22 +570,56 @@ impl Named {
         }
     }
 
-    fn steps(&self, steps: Vec<origin::Step>) -> Vec<Step> {
-        let steps = steps.into_iter().map(|step| match step {
-            origin::Step::Known(text) => Step::Known(text),
-            origin::Step::Of(source) => Step::Of(source),
-            origin::Step::At(spot) => Step::Of(self.of[&spot].name),
-            origin::Step::Made(text) => Step::Made(text),
-            origin::Step::Join => Step::Join,
-            origin::Step::Cut(places) => Step::Cut(places),
-            origin::Step::Decode { plus } => Step::Decode { plus },
+    /// Known texts that a page put one behind the other are one here: some make a text of thousands, and each fact about it has these steps.
+    fn steps(&self, steps: Vec<origin::Step>) -> Rc<[Step]> {
+        enum Made {
+            Known(Vec<u16>),
+            Join,
+            Other(Step),
+        }
+        let mut all: Vec<Made> = Vec::new();
+        for step in steps {
+            let step = match step {
+                origin::Step::Known(text) => {
+                    all.push(Made::Known(text.units().collect()));
+                    continue;
+                }
+                origin::Step::Join => {
+                    let known = match all.pop() {
+                        Some(Made::Known(units)) => units,
+                        last => {
+                            all.extend(last);
+                            all.push(Made::Join);
+                            continue;
+                        }
+                    };
+                    match &mut all[..] {
+                        [.., Made::Known(before)] | [.., Made::Known(before), Made::Join] => {
+                            before.extend(known);
+                        }
+                        _ => all.extend([Made::Known(known), Made::Join]),
+                    }
+                    continue;
+                }
+                origin::Step::Of(source) => Step::Of(source),
+                origin::Step::At(spot) => Step::Of(self.of[&spot].name),
+                origin::Step::Made(text) => Step::Made(text),
+                origin::Step::Cut(places) => Step::Cut(places),
+                origin::Step::Decode { plus } => Step::Decode { plus },
+            };
+            all.push(Made::Other(step));
+        }
+        let all = all.into_iter().map(|made| match made {
+            Made::Known(units) => Step::Known(Text::from_units(&units)),
+            Made::Join => Step::Join,
+            Made::Other(step) => step,
         });
-        steps.collect()
+        all.collect()
     }
 }
 
 /// The steps that make a text, and the values in JSON among its sources.
-pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> (Vec<Step>, Vec<Rc<Held>>) {
+pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> (Rc<[Step]>, Vec<Rc<Held>>) {
     let steps = origin::steps(store, mem, v);
     let mut named = Named::default();
     for step in &steps {

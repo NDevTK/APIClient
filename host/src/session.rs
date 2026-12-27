@@ -24,6 +24,7 @@ use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
+use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -752,7 +753,8 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance))
+                                       "provenance": format!("{:?}", row.provenance),
+                                       "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
                     top_level_site: site_of_origin(&document.origin),
@@ -1127,8 +1129,13 @@ impl Session {
         let is_title_apart = !lettering::draws(title) && {
             let letters = toolbar::letters(view.display.map_or(1.0, |of| of.scale_factor));
             let own = (&self.pump, &mut self.solving);
-            view.title_page.show(own, title, letters, view.areas[2])
+            let of = (self.solved, title);
+            view.title_page.show(own, of, letters, view.areas[2])
         };
+        let is_idle = !is_title_apart && !loading;
+        if is_idle && view.title_page.is_idle(&mut self.solving, self.solved) {
+            (view.link.show_title)(None);
+        }
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
             title: view.title.clone(),
@@ -1267,7 +1274,7 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Ve
                     "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
                     "request": row.requests.len(), "status": status, "redirected": r.redirected,
                     "params": r.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-                    "body": r.body.is_some(),
+                    "body": r.body.is_some(), "endpoint": row.key.to_string(),
                     "operation": row.key.operation.as_ref().map(|o| o.value.clone()))
             );
         }

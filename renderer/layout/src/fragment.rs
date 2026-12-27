@@ -1,6 +1,7 @@
 //! What layout gives: where the parts of a box are, each from the corner of the box's own border. It is written once, and boxes that are
 //! alike in one space have one (docs/renderer-design.md §15).
 
+use crate::columns::page::Broke;
 use crate::floats::Float;
 use crate::grid::Drawn;
 use crate::place::Area;
@@ -117,6 +118,9 @@ pub struct Fragment {
     pub drawn: Option<Arc<Drawn>>,
     /// Of a container for size queries: what was made of it for its size.
     pub grown: Option<Grown>,
+    /// Of a box that columns cut, what part this one is.
+    pub cut: Option<Cut>,
+    pub broke: Broke,
 }
 
 /// The box of a container with what is in it, and the size that its content box has: see `Content::Later`.
@@ -124,6 +128,13 @@ pub struct Fragment {
 pub struct Grown {
     pub id: BoxId,
     pub size: InnerSize,
+}
+
+/// css-break-3 §5.4 `box-decoration-break: slice`: how much of a box is in the columns before, and how high all of it is together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cut {
+    pub above: LayoutUnit,
+    pub whole: LayoutUnit,
 }
 
 impl Fragment {
@@ -154,6 +165,8 @@ impl Fragment {
             seen: Vec::new(),
             drawn: None,
             grown: None,
+            cut: None,
+            broke: Broke::default(),
         }
     }
 
@@ -174,12 +187,35 @@ impl Fragment {
         (!is_flat).then_some(whole)
     }
 
-    /// The boxes in it, none where it has lines.
+    /// The boxes in one that is not cut, none where it has lines.
     pub(crate) fn kids(&self) -> &[(Point, Option<FragmentId>)] {
         match &self.parts {
             Parts::Blocks(kids) => kids,
-            Parts::Lines(_) => &[],
+            _ => &[],
         }
+    }
+
+    /// The box in it that is the first, or so much further, with its number among the children of the box.
+    pub(crate) fn kid(&self, at: usize) -> Option<(u32, Point, Option<FragmentId>)> {
+        match &self.parts {
+            Parts::Blocks(kids) => kids.get(at).map(|(by, id)| (at as u32, *by, *id)),
+            Parts::Some(kids) => kids.get(at).copied(),
+            Parts::Lines(_) | Parts::Columns(_) => None,
+        }
+    }
+
+    /// All of these.
+    pub fn numbered(&self) -> impl Iterator<Item = (u32, Point, Option<FragmentId>)> + '_ {
+        (0..).map_while(|at| self.kid(at))
+    }
+
+    /// The one of a number, or none if it is not in this part of its box.
+    pub(crate) fn kid_of(&self, number: u32) -> Option<(Point, Option<FragmentId>)> {
+        let at = match &self.parts {
+            Parts::Some(kids) => kids.binary_search_by_key(&number, |kid| kid.0).ok()?,
+            _ => number as usize,
+        };
+        self.kid(at).map(|(_, by, id)| (by, id))
     }
 }
 
@@ -320,10 +356,24 @@ pub struct Away {
     pub fragment: FragmentId,
 }
 
+impl Away {
+    /// The same in another place.
+    pub(crate) fn moved(&self, by: Point) -> Away {
+        Away {
+            at: [self.at[0] + by[0], self.at[1] + by[1]],
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Parts {
     /// Each with its place. One that is out of the flow has none here: see `Fragment::away`.
     Blocks(Vec<(Point, Option<FragmentId>)>),
+    /// Those that a part of a box has of its children, each with its number.
+    Some(Vec<(u32, Point, Option<FragmentId>)>),
+    /// The parts of the box itself, one in each column.
+    Columns(Vec<(Point, FragmentId)>),
     Lines(Vec<Line>),
 }
 
@@ -339,7 +389,7 @@ pub struct Line {
 }
 
 /// What a line has of an item.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Piece {
     /// The item's number.
     pub item: u32,

@@ -21,7 +21,7 @@ use apiclient_view::surface::{
 };
 use apiclient_view::unknown::{How, Read, Span, Unknown, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
-use apiclient_zone::{operation, sent_body};
+use apiclient_zone::{groups, operation, sent_body};
 use crypto::digest::EvpMd;
 use fetch_metadata::Destination;
 use std::collections::BTreeSet;
@@ -267,6 +267,47 @@ fn address(record: &Record, provenance: Provenance) -> Address {
     }
 }
 
+/// What ECMAScript's ToString makes of a value that is no text, as an address spells it.
+const NO_VALUES: [&str; 3] = ["undefined", "null", "[object%20Object]"];
+
+/// The parts of an address that a forced path made, where a whole segment that is the text of no value is an unknown of which nothing
+/// is known. Live pages of 2026-12-27 are the evidence: slack.com, spotify.com and tldraw.com had such segments on forced paths and
+/// on no other, as `/api/app/invite/null` is where another path has the invitation's name.
+fn without_values(spans: Vec<Span>) -> Vec<Span> {
+    let last = spans.len().saturating_sub(1);
+    let mut all = Vec::new();
+    for (i, span) in spans.into_iter().enumerate() {
+        let text = span.text.as_deref().filter(|_| span.unknown.is_none());
+        let Some(text) = text else {
+            all.push(span);
+            continue;
+        };
+        let mut own = String::new();
+        let mut rest = text.split('/').enumerate().peekable();
+        while let Some((k, segment)) = rest.next() {
+            let is_whole = (k > 0 || i == 0) && (rest.peek().is_some() || i == last);
+            if k > 0 {
+                own.push('/');
+            }
+            if !(is_whole && NO_VALUES.contains(&segment)) {
+                own += segment;
+                continue;
+            }
+            if !own.is_empty() {
+                all.push(Span::own(std::mem::take(&mut own)));
+            }
+            all.push(Span {
+                text: None,
+                unknown: Some(Unknown::default()),
+            });
+        }
+        if !own.is_empty() {
+            all.push(Span::own(own));
+        }
+    }
+    all
+}
+
 /// Puts a part of a query to its fields, up to a `#`: whether there was one.
 fn put(fields: &mut Vec<Vec<Span>>, text: &str, unknown: Option<&Unknown>) -> bool {
     let (text, is_last) = match text.split_once('#') {
@@ -337,7 +378,10 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         (false, false) => Provenance::Derived,
         (false, true) => Provenance::Observed,
     };
-    let address = address(record, provenance);
+    let mut address = address(record, provenance);
+    if provenance == Provenance::Forced {
+        address.spans = without_values(address.spans);
+    }
     let spans = |runs: &[Run]| -> Vec<Span> { runs.iter().map(|run| span(record, run)).collect() };
     let method = one(&spans(&record.method));
     // One that is not known may be any.
@@ -393,9 +437,15 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         _ => PartKind::None,
     };
     let operations = operations(body.as_ref(), &address.params);
-    let first = record.address.first();
-    let first = first.filter(|run| run.from.is_empty()).map(example);
-    let resolved = first.and_then(|of| url::Url::parse(of, None));
+    let first = address.spans.first().filter(|of| of.unknown.is_none());
+    let first = first.and_then(|of| url::Url::parse(of.text.as_deref()?, None));
+    // Where the page wrote the whole path, its query stands behind it.
+    let written = record.address.first().map(example);
+    let written = written.filter(|_| address.spans.len() == 1);
+    let resolved = first.map(|of| {
+        let whole = written.and_then(|of| url::Url::parse(of, None));
+        whole.unwrap_or(of)
+    });
     let is_same = resolved
         .as_ref()
         .map(|url| url.origin().to_string() == page.partition);
@@ -411,7 +461,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
     ];
     fields.extend(names);
     let is_attacked = is_shaped || is_triggered;
-    ApiRow {
+    let mut row = ApiRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Endpoint, &fields),
         class: if is_attacked {
@@ -423,7 +473,6 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
             Some(asked) if asked.is_prefetch || asked.destination != Destination::None => {
                 RequestKind::Asset
             }
-            _ if resolved.is_none() => RequestKind::Undetermined,
             _ => RequestKind::Call,
         },
         method,
@@ -477,7 +526,11 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         body,
         sent_here: SentHere::default(),
         sightings: 1,
+    };
+    if row.kind == RequestKind::Call && !groups::is_determined(&row) {
+        row.kind = RequestKind::Undetermined;
     }
+    row
 }
 
 fn span(record: &Record, run: &Run) -> Span {
@@ -498,4 +551,45 @@ fn operations(body: Option<&apiclient_view::surface::Body>, params: &[Param]) ->
         .collect();
     let stated = operation::of(composed, &query).into_iter();
     stated.map(|stated| stated.operation).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_of_no_value_is_no_segment() {
+        let id = || Span {
+            text: None,
+            unknown: Some(Unknown::default()),
+        };
+        let own = |text: &str| Span::own(text);
+        let host = "https://a.test";
+        for (of, is) in [
+            (
+                vec![own(&format!("{host}/invite/null"))],
+                vec![own(&format!("{host}/invite/")), id()],
+            ),
+            (
+                vec![own("https://undefined/x")],
+                vec![own("https://"), id(), own("/x")],
+            ),
+            (
+                vec![own(&format!("{host}/null")), id(), own("null/undefined/a")],
+                vec![
+                    own(&format!("{host}/null")),
+                    id(),
+                    own("null/"),
+                    id(),
+                    own("/a"),
+                ],
+            ),
+            (
+                vec![own(&format!("{host}/nullable"))],
+                vec![own(&format!("{host}/nullable"))],
+            ),
+        ] {
+            assert_eq!(without_values(of), is);
+        }
+    }
 }
