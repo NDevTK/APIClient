@@ -247,6 +247,10 @@ impl Images for Files {
         self.read(file, Some(fragment))
     }
 
+    fn glyph(&self, _: &fonts::Picture) -> Option<(u32, [u32; 2])> {
+        None
+    }
+
     fn pixels(&self, _: u32) -> Option<Pixels> {
         None
     }

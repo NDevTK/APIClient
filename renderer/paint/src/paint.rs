@@ -11,7 +11,7 @@ use crate::columns;
 use crate::control;
 use crate::corners::Rounded;
 use crate::decoration;
-use crate::glyphs;
+use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::server;
@@ -50,6 +50,9 @@ type In = (Space, Option<u32>);
 /// What says the number and the size of an image by its address.
 pub type Images<'a> = &'a dyn Fn(&str, bool) -> Option<Natural>;
 
+/// What says the number and the size in pixels of a glyph's picture, if it is one.
+pub type Pictures<'a> = &'a dyn Fn(&fonts::Picture) -> Option<(u32, [u32; 2])>;
+
 /// A page that is laid out.
 #[derive(Clone, Copy)]
 pub struct Page<'a> {
@@ -61,6 +64,7 @@ pub struct Page<'a> {
     pub caret: Option<Caret>,
     /// The number and the size of an image that a style names, once it is there.
     pub image: Images<'a>,
+    pub pictures: Pictures<'a>,
     /// What this element is, if it is a control.
     pub look: &'a dyn Fn(Ref<Node>) -> Option<Look>,
     pub canvases: &'a Canvases,
@@ -1051,8 +1055,13 @@ impl Drawing {
                 let ascent = faces.metrics(text).ascent;
                 let range = from as usize..to as usize;
                 let place = [at[0].float(), (at[1] + ascent).float()];
-                let (outlines, is_masked) =
-                    glyphs::outlines(faces, text, &inline.units, range, place);
+                let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+                let of = (faces, page.pictures);
+                let Glyphs {
+                    outlines,
+                    is_masked,
+                    pictures,
+                } = glyphs::drawn(of, text, &inline.units, range, place, current[3]);
                 let mut decoration = own.decoration(piece.item);
                 let (mut under, mut over) = (Vec::new(), Vec::new());
                 while let Some(of) = decoration {
@@ -1071,9 +1080,11 @@ impl Drawing {
                     over.splice(0..0, above);
                     decoration = of.parent;
                 }
-                let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
                 for (shape, paint) in shadow::of_text(style, &outlines, current) {
                     self.put_with(place_in, shape, paint);
+                }
+                if !pictures.is_empty() && !is(style.named("text-shadow"), "none") {
+                    self.painted.gaps.insert("the shadow of a glyph in colours");
                 }
                 under
                     .into_iter()
@@ -1081,7 +1092,7 @@ impl Drawing {
                 if let Some(color) = color(style, "color").filter(|color| color[3] > 0) {
                     // A text with an alpha for itself would have it where glyphs overlap as well.
                     self.holds(unit.space.group, Has::More);
-                    self.has_text |= !outlines.is_empty();
+                    self.has_text |= !(outlines.is_empty() && pictures.is_empty());
                     for glyph in outlines {
                         let paint = match is_masked {
                             true => Paint::Text(color),
@@ -1089,6 +1100,10 @@ impl Drawing {
                         };
                         let shape = Shape::Path(glyph, Rule::NonZero);
                         self.put_with(place_in, shape, paint);
+                    }
+                    for (to, picture) in pictures {
+                        let picture = Paint::Image(Box::new(picture));
+                        self.put_with(place_in, Shape::Whole(to), picture);
                     }
                 }
                 over.into_iter()

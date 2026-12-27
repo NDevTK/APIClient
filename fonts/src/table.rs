@@ -29,6 +29,11 @@ impl<'a> Bytes<'a> {
         self.0.get(at..).map(Bytes)
     }
 
+    /// So many bytes from an offset on.
+    pub fn part(self, at: usize, len: usize) -> Option<Bytes<'a>> {
+        self.0.get(at..at.checked_add(len)?).map(Bytes)
+    }
+
     /// What the 16-bit offset at `at` names, none where it is 0.
     pub fn at_u16(self, at: usize) -> Option<Bytes<'a>> {
         self.from(usize::from(self.u16(at).filter(|to| *to != 0)?))
@@ -76,6 +81,11 @@ impl Tables {
         };
         let rows = (0..usize::from(head.u16(4)?)).filter_map(row).collect();
         Some(Tables { bytes, rows })
+    }
+
+    /// All of the file.
+    pub fn bytes(&self) -> &Arc<[u8]> {
+        &self.bytes
     }
 
     /// The table, empty where there is none.
