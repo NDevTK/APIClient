@@ -74,6 +74,7 @@ pub mod locks;
 pub mod markup;
 pub mod matrix;
 pub mod media;
+mod media_session;
 pub mod member;
 pub mod mime;
 pub mod module;
@@ -499,6 +500,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
     (Home::NamedNodeMap, &[attr::MAP]),
+    (Home::ChapterInformation, &[media_session::CHAPTER]),
+    (Home::MediaMetadata, &[media_session::METADATA]),
+    (Home::MediaSession, &[media_session::SESSION]),
     (Home::NavigateEvent, &[event::NEW_ONE, navigation::EVENT]),
     (Home::Navigation, &[navigation::NAVIGATION]),
     (Home::NavigationActivation, &[navigation::ACTIVATION]),
@@ -506,7 +510,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
     (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
     (Home::NavigationTransition, &[navigation::TRANSITION]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),

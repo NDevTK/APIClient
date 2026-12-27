@@ -649,6 +649,11 @@ fn a_script_intercepts_a_navigation_as_in_chrome() {
 }
 
 #[test]
+fn a_media_session_is_what_chrome_gives_a_page() {
+    check("mediasession");
+}
+
+#[test]
 fn an_audio_graph_renders_what_it_does_in_chrome() {
     check("audio");
 }
