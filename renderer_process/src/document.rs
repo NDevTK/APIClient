@@ -1,6 +1,7 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::{Asked, Files};
+use crate::records::Texts;
 use crate::visit::{Found, Told, did, done, filled};
 use apiclient_messages::visit::{Content, Input, Opens};
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
@@ -8,7 +9,7 @@ use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Record, Sighting};
+use renderer_solver::record::{Question, Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Shown};
 use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
@@ -37,6 +38,8 @@ pub struct Document<'s> {
     /// What makes the text of the bytes that are still to come.
     decoder: Option<Decoder>,
     gaps: Known,
+    /// The texts that its records name.
+    pub texts: Texts,
     threw: Known,
     /// So many bytes of the next `Content` came.
     content: Vec<u8>,
@@ -102,6 +105,7 @@ impl<'s> Document<'s> {
             state: State::Opening(Vec::new()),
             decoder: None,
             gaps: Known::default(),
+            texts: Texts::default(),
             threw: Known::default(),
             content: Vec::new(),
             inputs: 0,
@@ -270,15 +274,16 @@ impl<'s> Document<'s> {
         self.solver().asks()
     }
 
-    /// What the solver says of the requests that the paths made, since this was asked last: records, and records again with other
-    /// texts.
-    pub fn records(&mut self) -> (Vec<Record>, Vec<Sighting>) {
+    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and records
+    /// again with other texts.
+    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Sighting>) {
         let solver = self.solver();
+        let questions = std::mem::take(&mut solver.questions);
         let records = std::mem::take(&mut solver.records);
         let sightings = std::mem::take(&mut solver.sightings);
         match self.paths {
-            Paths::Visit => (Vec::new(), Vec::new()),
-            Paths::All => (records, sightings),
+            Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
+            Paths::All => (questions, records, sightings),
         }
     }
 

@@ -202,8 +202,8 @@ impl Layouter {
             let mut made = Vec::new();
             match own {
                 Err(fragment) => {
-                    let (style, own) = (&contents.get(kids[number]).style, self.get(fragment));
-                    let left = left_of(style, own.size[0], whole, is_rtl);
+                    let (node, own) = (contents.get(kids[number]), self.get(fragment));
+                    let left = left_of(&node.style, own.size[0], whole, (None, is_rtl));
                     let place = [corner[0] + left, place[1]];
                     made.push((place, fragment));
                 }

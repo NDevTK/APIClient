@@ -4,7 +4,7 @@
 //! `clip-path`; and targets in the documents of frames. The next diffs build: the painting order, which says what covers what; and each
 //! of the others with what makes it. Absence shows as: an advertisement that counts itself as never seen.
 
-use crate::boxes::{self, Rect, View, client_size};
+use crate::boxes::{self, Rect, View};
 use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
@@ -330,18 +330,8 @@ fn grown(rect: Rect, margin: &Margin) -> Rect {
 
 /// The padding box of an element that cuts off what is in it, along both axes or as far as nothing is cut.
 fn port(view: &View<'_>, r: Ref<Node>, margin: Option<&Margin>) -> Option<Rect> {
-    let own = view.own(r)?;
+    let (own, rect) = view.port_of(r)?;
     let cuts = own.style.overflow.map(|of| of != Overflow::Visible);
-    if cuts == [false; 2] {
-        return None;
-    }
-    let (at, border, size) = (view.rect(r), boxes::client_corner(&own), client_size(&own));
-    let rect = [
-        at[0] + border[0].pixels(),
-        at[1] + border[1].pixels(),
-        size[0].pixels(),
-        size[1].pixels(),
-    ];
     let rect = match margin {
         Some(margin) if own.style.scrolls() => grown(rect, margin),
         _ => rect,

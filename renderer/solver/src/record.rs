@@ -1,6 +1,7 @@
 //! What the solver says of a request that some path made: the API's side of an analysis. Nothing here says what a request is worth
 //! or whose it is: who reads a record finds that from what it states.
 
+use renderer_base::Text;
 use renderer_page::source::Class;
 
 /// Where some units of a text come from: a stretch of what a source held.
@@ -28,10 +29,10 @@ pub enum Kept {
 
 /// A part of a text, with the units that the path had there.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Run {
+pub struct Run<T = String> {
     /// `None` where the path has none, or one that only the solver built, for the page's own reads: a request with such a run is
     /// never sent, and nobody is shown a value that neither the visit nor the page gave.
-    pub text: Option<String>,
+    pub text: Option<T>,
     /// Empty for the page's own units.
     pub from: Vec<Place>,
 }
@@ -44,9 +45,18 @@ pub struct Source {
     pub class: Class,
     /// Whether it holds on this path what it held on the visit.
     pub is_visits: bool,
-    /// The two texts, the visit's first. `None` where the record names only values in it by their places in JSON, which are
-    /// what stands there: the text may be a reply of megabytes.
-    pub texts: Option<(String, String)>,
+    /// The two texts, the visit's first. `None` for a reply that was made up where the record names only values in it: the rest is nobody's.
+    pub texts: Option<(Text, Text)>,
+    pub bound: Bound,
+}
+
+/// What the path was asked of a source.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Bound {
+    Nothing,
+    Something,
+    /// Whether it is one text, which it is.
+    Exact,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -79,11 +89,18 @@ pub struct CodePlace {
     pub offset: u32,
 }
 
-/// What the path was asked of a source, in the order of the questions.
+/// What paths were asked of sources, and answered. It is said once for all paths that came to it behind the same ones, which are many: a record
+/// names its last, and what a record costs does not go by how long its path is.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Need {
-    /// The text that the question was about. Units in it that were made of a source's, as a number is, look like the page's own.
-    pub of: Runs,
+pub struct Question {
+    /// Its number in the document.
+    pub number: u32,
+    /// The one before it on these paths, which was said before it.
+    pub before: Option<u32>,
+    /// Those that `of` names, each with what it holds unless that is nobody's.
+    pub sources: Vec<(String, Option<Text>)>,
+    /// The text that it is about. Units in it that were made of a source's, as a number is, look like the page's own.
+    pub of: Vec<Run<Text>>,
     pub what: What,
     pub yes: bool,
     /// The path was told the answer, which the text it held does not have.
@@ -92,9 +109,9 @@ pub struct Need {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum What {
-    Equals(String),
+    Equals(Text),
     Has {
-        text: String,
+        text: Text,
         at: At,
     },
     /// So many units, both ends included.
@@ -110,7 +127,7 @@ pub enum What {
         with_most: bool,
     },
     Matches {
-        pattern: String,
+        pattern: Text,
         flags: String,
     },
     Json,
@@ -118,7 +135,7 @@ pub enum What {
     Other(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum At {
     Somewhere,
     Start,
@@ -137,8 +154,11 @@ pub struct Record {
     pub headers: Vec<(String, Runs)>,
     pub body: Option<Body>,
     pub at: Option<CodePlace>,
-    pub needs: Vec<Need>,
-    /// Answers the path was given to questions that are not among the needs: about no source, or in a way that nothing here says. What it
+    /// The last question that led the path here.
+    pub needs: Option<u32>,
+    /// How many answers the path was given that its texts do not have.
+    pub given: u32,
+    /// Those of them to what is no question here: about no source, or in a way that nothing here says. What it
     /// went on with that nobody has or does counts as one each.
     pub unexplained: u32,
     /// What the path did with an unknown as if it were the text at hand, unasked: other texts may never come here.
@@ -155,5 +175,5 @@ pub struct Record {
 pub struct Sighting {
     pub record: u32,
     /// Which source of the record, and what it held.
-    pub held: Vec<(u32, String)>,
+    pub held: Vec<(u32, Text)>,
 }

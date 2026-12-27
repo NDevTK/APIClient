@@ -13,7 +13,7 @@ use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
-use crate::record::{Record, Sighting};
+use crate::record::{self, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
@@ -453,6 +453,8 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// Other values that a record's sources held on a path that made it too.
     pub sightings: Vec<Sighting>,
+    /// The questions that the records name, each behind the one before it.
+    pub questions: Vec<record::Question>,
     /// What the page did, in its order, on the path that is the visit: the one of neither of `Marks`, as it goes the first time.
     /// Each with the milliseconds since the page began, by its own clock. Who shows the page takes them out.
     pub did: Vec<(f64, Did)>,
@@ -569,6 +571,7 @@ impl<'s> Explorer<'s> {
             network,
             records: Vec::new(),
             sightings: Vec::new(),
+            questions: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
             pictures: None,
