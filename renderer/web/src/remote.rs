@@ -239,7 +239,7 @@ fn child(call: &mut Call<'_, '_>, key: Value) -> Option<(Ref<Frame>, bool)> {
     }
     let key = text::whole(call.interpreter.store, call.mem, key).to_string();
     let mut all = all.into_iter();
-    let is_one = |of: &Ref<Frame>| others::name(call.interpreter, call.mem, *of) == key;
+    let is_one = |of: &Ref<Frame>| frames::target_name(call.interpreter, call.mem, *of) == key;
     let found = all.find(is_one).filter(|_| !key.is_empty());
     Some((found?, false))
 }
@@ -324,7 +324,7 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
             frames::global(interpreter, mem, top)
         }
         "parent" => {
-            let above = frames::parent(interpreter, mem, frame);
+            let above = frames::parent(mem, frame);
             frames::global(interpreter, mem, above)
         }
         "opener" => Value::NULL,

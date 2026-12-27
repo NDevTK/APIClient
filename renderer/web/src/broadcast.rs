@@ -7,7 +7,7 @@ use crate::clone;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, NEW, does, steps, web};
-use crate::{event, platform, tasks, window};
+use crate::{event, platform, root, tasks, window};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::machine::{A, B, Next, OWN, Step};
@@ -28,9 +28,9 @@ pub const CHANNEL: &[Built] = &[
         let cells = List::default().extend(call.mem, [call.given(0), Value::FALSE]);
         let state = Row::value(Row::of(call.mem, cells));
         let r = platform::make(call.interpreter, call.mem, Home::BroadcastChannel, state);
-        let site = window::site(call.interpreter, call.mem);
-        let all = call.mem.get(site).channels.push(call.mem, Value::object(r));
-        call.mem.edit(site).channels = all;
+        let of = root::partition(call.interpreter, call.mem);
+        let all = call.mem.get(of).channels.push(call.mem, Value::object(r));
+        call.mem.edit(of).channels = all;
         platform::made(call, r)
     }),
     does("name", |call| Ok(cell(call.mem, call.this_node(), NAME))),
@@ -39,13 +39,13 @@ pub const CHANNEL: &[Built] = &[
         let this = call.this_node();
         let cells = call.mem.get(Row::at(platform::state(call.mem, this))).cells;
         cells.set(call.mem, CLOSED, Value::TRUE);
-        let site = window::site(call.interpreter, call.mem);
-        let all = call.mem.get(site).channels;
+        let of = root::partition(call.interpreter, call.mem);
+        let all = call.mem.get(of).channels;
         let rest: Vec<Value> = all.iter(call.mem).collect();
         let rest = rest.into_iter().filter(|v| *v != Value::object(this));
         let rest: Vec<Value> = rest.collect();
         let all = all.cut(call.mem, 0).extend(call.mem, rest);
-        call.mem.edit(site).channels = all;
+        call.mem.edit(of).channels = all;
         Ok(Value::UNDEFINED)
     }),
 ];
@@ -69,8 +69,8 @@ fn post(s: &mut Step<'_, '_>) -> Next {
             let store = s.interpreter.store;
             let name = |mem: &Mem, r| text::whole(store, mem, cell(mem, r, NAME));
             let own = name(s.mem, this);
-            let site = window::site(s.interpreter, s.mem);
-            let all: Vec<Value> = s.mem.get(site).channels.iter(s.mem).collect();
+            let of = root::partition(s.interpreter, s.mem);
+            let all: Vec<Value> = s.mem.get(of).channels.iter(s.mem).collect();
             let others = all.into_iter().filter(|other| {
                 let other = other.as_object().expect("a channel");
                 other != this && name(s.mem, other) == own

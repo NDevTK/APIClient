@@ -34,8 +34,7 @@ fn waits_for(mem: &Mem, r: Ref<Request>) -> bool {
 impl Pages<'_> {
     /// The worker that has the stack of this number.
     pub(super) fn worker(world: &World, agent: u32) -> Ref<Worker> {
-        let top = world.mem.get(world.anchor::<Page>()).top;
-        worker::of_number(&world.mem, world.mem.get(top).realm, agent)
+        worker::of_number(&world.mem, Self::realm(world), agent)
     }
 
     /// Whether the page has workers. Those that ended are let go here, with what stood on their stacks.
@@ -71,8 +70,7 @@ impl Pages<'_> {
         if id == 0 {
             return Self::own_path(world);
         }
-        let top = world.mem.get(world.anchor::<Page>()).top;
-        let realm = request::realm_of(&world.mem, world.mem.get(top).realm, id);
+        let realm = request::realm_of(&world.mem, Self::realm(world), id);
         let worker = worker::of_realm(&world.mem, realm);
         worker.map_or(Self::own_path(world), |r| world.mem.get(r).path)
     }
