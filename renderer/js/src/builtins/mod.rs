@@ -17,6 +17,7 @@ use crate::unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
 use std::any::Any;
+use std::ops::Range;
 
 pub mod array;
 pub mod base64;
@@ -39,6 +40,7 @@ pub mod regexp;
 pub mod sets;
 pub mod sum;
 pub mod symbol;
+pub mod temporal;
 pub mod text;
 pub mod typed_array;
 pub mod wasm;
@@ -292,8 +294,8 @@ pub struct Tables {
     pub exotic: Exotic,
     /// The number of the function that a module's `import.meta` has as `resolve`, made with what its text was loaded as.
     pub resolve: Option<u32>,
-    /// The machine that asks in which realm the script stands that called it: see `Interpreter::caller`.
-    pub asks_caller: Option<Machine>,
+    /// The machines that ask in which realm the script stands that called them, by their numbers: see `Interpreter::caller`.
+    pub asks_caller: Range<i32>,
     /// The code that an object is to `eval` and to `Function`, as a trusted script is, or the value again.
     pub code_of: fn(&Mem, Value) -> Value,
     /// §19.2.1.2 HostEnsureCanCompileStrings, where the crate has one: it is given the text, what asks, a `Compiles`, and the object that
@@ -353,6 +355,7 @@ impl Tables {
             typed_array::CONSTANTS,
             intl::CONSTANTS,
             wasm::CONSTANTS,
+            temporal::CONSTANTS,
         ];
         let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
             class,
@@ -362,7 +365,7 @@ impl Tables {
             |&(home, name, value, attributes): &ConstantOf| (home as Home, name, value, attributes);
         Tables {
             homes: INTRINSICS.iter().map(made).collect(),
-            natives: natives.concat(),
+            natives: [natives.concat(), temporal::natives()].concat(),
             constants: constants.concat().iter().map(constant).collect(),
             global: (
                 Class::Ordinary,
@@ -380,7 +383,7 @@ impl Tables {
                 deletes: |_, _, _, _| false,
             },
             resolve: None,
-            asks_caller: None,
+            asks_caller: 0..0,
             code_of: |_, v| v,
             may_compile: None,
             more: Box::new(()),

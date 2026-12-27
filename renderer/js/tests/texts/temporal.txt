@@ -1,0 +1,749 @@
+[object Temporal] [object Temporal.Now] Duration,Instant,Now,PlainDate,PlainDateTime,PlainMonthDay,PlainTime,PlainYearMonth,ZonedDateTime instant,plainDateISO,plainDateTimeISO,plainTimeISO,timeZoneId,zonedDateTimeISO
+Instant 1 compare,from,fromEpochMilliseconds,fromEpochNanoseconds,length,name,prototype add,constructor,epochMilliseconds,epochNanoseconds,equals,round,since,subtract,toJSON,toLocaleString,toString,toZonedDateTimeISO,until,valueOf
+PlainDate 3 compare,from,length,name,prototype add,calendarId,constructor,day,dayOfWeek,dayOfYear,daysInMonth,daysInWeek,daysInYear,equals,era,eraYear,inLeapYear,month,monthCode,monthsInYear,since,subtract,toJSON,toLocaleString,toPlainDateTime,toPlainMonthDay,toPlainYearMonth,toString,toZonedDateTime,until,valueOf,weekOfYear,with,withCalendar,year,yearOfWeek
+PlainTime 0 compare,from,length,name,prototype add,constructor,equals,hour,microsecond,millisecond,minute,nanosecond,round,second,since,subtract,toJSON,toLocaleString,toString,until,valueOf,with
+PlainDateTime 3 compare,from,length,name,prototype add,calendarId,constructor,day,dayOfWeek,dayOfYear,daysInMonth,daysInWeek,daysInYear,equals,era,eraYear,hour,inLeapYear,microsecond,millisecond,minute,month,monthCode,monthsInYear,nanosecond,round,second,since,subtract,toJSON,toLocaleString,toPlainDate,toPlainTime,toString,toZonedDateTime,until,valueOf,weekOfYear,with,withCalendar,withPlainTime,year,yearOfWeek
+PlainYearMonth 2 compare,from,length,name,prototype add,calendarId,constructor,daysInMonth,daysInYear,equals,era,eraYear,inLeapYear,month,monthCode,monthsInYear,since,subtract,toJSON,toLocaleString,toPlainDate,toString,until,valueOf,with,year
+PlainMonthDay 2 from,length,name,prototype calendarId,constructor,day,equals,monthCode,toJSON,toLocaleString,toPlainDate,toString,valueOf,with
+ZonedDateTime 2 compare,from,length,name,prototype add,calendarId,constructor,day,dayOfWeek,dayOfYear,daysInMonth,daysInWeek,daysInYear,epochMilliseconds,epochNanoseconds,equals,era,eraYear,getTimeZoneTransition,hour,hoursInDay,inLeapYear,microsecond,millisecond,minute,month,monthCode,monthsInYear,nanosecond,offset,offsetNanoseconds,round,second,since,startOfDay,subtract,timeZoneId,toInstant,toJSON,toLocaleString,toPlainDate,toPlainDateTime,toPlainTime,toString,until,valueOf,weekOfYear,with,withCalendar,withPlainTime,withTimeZone,year,yearOfWeek
+Duration 0 compare,from,length,name,prototype abs,add,blank,constructor,days,hours,microseconds,milliseconds,minutes,months,nanoseconds,negated,round,seconds,sign,subtract,toJSON,toLocaleString,toString,total,valueOf,weeks,with,years
+en gregorian 0 4/9/2026 
+en gregorian {"dateStyle":"full"} Thursday, April 9, 2026 
+en gregorian {"dateStyle":"short"} 4/9/26 
+en gregorian {"timeStyle":"short"} TypeError 
+en gregorian {"timeStyle":"full"} TypeError 
+en gregorian {"dateStyle":"long","timeStyle":"long"} TypeError April 9, 2026
+en gregorian {"year":"numeric"} 2026 
+en gregorian {"hour":"numeric"} TypeError 
+en gregorian {"month":"long"} April 
+en gregorian {"weekday":"long"} Thursday 
+en gregorian {"day":"2-digit","hour":"numeric"} 09 
+en gregorian {"era":"short"} 4/9/2026 AD 
+en gregorian {"timeZoneName":"short"} 4/9/2026 
+en gregorian {"hour":"numeric","timeZoneName":"short"} TypeError 
+en gregorian {"timeZone":"America/New_York"} 4/9/2026 
+en gregorian {"dayPeriod":"long"} TypeError 
+en gregorian {"fractionalSecondDigits":2} TypeError 
+en gregorian {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 9, 26 
+en gregorian {"hourCycle":"h23"} 4/9/2026 
+en iso 0 4/9/2026 
+en iso {"dateStyle":"full"} Thursday, April 9, 2026 
+en iso {"dateStyle":"short"} 4/9/26 
+en iso {"timeStyle":"short"} TypeError 
+en iso {"timeStyle":"full"} TypeError 
+en iso {"dateStyle":"long","timeStyle":"long"} TypeError April 9, 2026
+en iso {"year":"numeric"} 2026 
+en iso {"hour":"numeric"} TypeError 
+en iso {"month":"long"} April 
+en iso {"weekday":"long"} Thursday 
+en iso {"day":"2-digit","hour":"numeric"} 09 
+en iso {"era":"short"} 4/9/2026 AD 
+en iso {"timeZoneName":"short"} 4/9/2026 
+en iso {"hour":"numeric","timeZoneName":"short"} TypeError 
+en iso {"timeZone":"America/New_York"} 4/9/2026 
+en iso {"dayPeriod":"long"} TypeError 
+en iso {"fractionalSecondDigits":2} TypeError 
+en iso {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 9, 26 
+en iso {"hourCycle":"h23"} 4/9/2026 
+en time 0 1:05:06 PM 
+en time {"dateStyle":"full"} TypeError 
+en time {"dateStyle":"short"} TypeError 
+en time {"timeStyle":"short"} 1:05 PM 
+en time {"timeStyle":"full"} 1:05:06 PM 
+en time {"dateStyle":"long","timeStyle":"long"} TypeError 1:05:06 PM
+en time {"year":"numeric"} TypeError 
+en time {"hour":"numeric"} 1 PM 
+en time {"month":"long"} TypeError 
+en time {"weekday":"long"} TypeError 
+en time {"day":"2-digit","hour":"numeric"} 1 PM 
+en time {"era":"short"} 1:05:06 PM 
+en time {"timeZoneName":"short"} 1:05:06 PM 
+en time {"hour":"numeric","timeZoneName":"short"} 1 PM 
+en time {"timeZone":"America/New_York"} 1:05:06 PM 
+en time {"dayPeriod":"long"} in the afternoon 
+en time {"fractionalSecondDigits":2} 12 
+en time {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 13:05 
+en time {"hourCycle":"h23"} 1:05:06 PM 
+en both 0 4/9/2026, 1:05:06 PM 
+en both {"dateStyle":"full"} Thursday, April 9, 2026 
+en both {"dateStyle":"short"} 4/9/26 
+en both {"timeStyle":"short"} 1:05 PM 
+en both {"timeStyle":"full"} 1:05:06 PM 
+en both {"dateStyle":"long","timeStyle":"long"} April 9, 2026 at 1:05:06 PM 
+en both {"year":"numeric"} 2026 
+en both {"hour":"numeric"} 1 PM 
+en both {"month":"long"} April 
+en both {"weekday":"long"} Thursday 
+en both {"day":"2-digit","hour":"numeric"} 09, 1 PM 
+en both {"era":"short"} 4/9/2026 AD, 1:05:06 PM 
+en both {"timeZoneName":"short"} 4/9/2026, 1:05:06 PM 
+en both {"hour":"numeric","timeZoneName":"short"} 1 PM 
+en both {"timeZone":"America/New_York"} 4/9/2026, 1:05:06 PM 
+en both {"dayPeriod":"long"} in the afternoon 
+en both {"fractionalSecondDigits":2} 78 
+en both {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 9, 26, 13:05 
+en both {"hourCycle":"h23"} 4/9/2026, 1:05:06 PM 
+en month 0 4/2026 
+en month {"dateStyle":"full"} April 2026 
+en month {"dateStyle":"short"} 4/26 
+en month {"timeStyle":"short"} TypeError 
+en month {"timeStyle":"full"} TypeError 
+en month {"dateStyle":"long","timeStyle":"long"} TypeError April 2026
+en month {"year":"numeric"} 2026 
+en month {"hour":"numeric"} TypeError 
+en month {"month":"long"} April 
+en month {"weekday":"long"} TypeError 
+en month {"day":"2-digit","hour":"numeric"} TypeError 
+en month {"era":"short"} 4/2026 AD 
+en month {"timeZoneName":"short"} 4/2026 
+en month {"hour":"numeric","timeZoneName":"short"} TypeError 
+en month {"timeZone":"America/New_York"} 4/2026 
+en month {"dayPeriod":"long"} TypeError 
+en month {"fractionalSecondDigits":2} TypeError 
+en month {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 26 
+en month {"hourCycle":"h23"} 4/2026 
+en day 0 4/9 
+en day {"dateStyle":"full"} April 9 
+en day {"dateStyle":"short"} 4/9 
+en day {"timeStyle":"short"} TypeError 
+en day {"timeStyle":"full"} TypeError 
+en day {"dateStyle":"long","timeStyle":"long"} TypeError April 9
+en day {"year":"numeric"} TypeError 
+en day {"hour":"numeric"} TypeError 
+en day {"month":"long"} April 
+en day {"weekday":"long"} TypeError 
+en day {"day":"2-digit","hour":"numeric"} 09 
+en day {"era":"short"} 4/9 
+en day {"timeZoneName":"short"} 4/9 
+en day {"hour":"numeric","timeZoneName":"short"} TypeError 
+en day {"timeZone":"America/New_York"} 4/9 
+en day {"dayPeriod":"long"} TypeError 
+en day {"fractionalSecondDigits":2} TypeError 
+en day {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 9 
+en day {"hourCycle":"h23"} 4/9 
+en other 0 RangeError 
+en other {"dateStyle":"full"} RangeError 
+en other {"dateStyle":"short"} RangeError 
+en other {"timeStyle":"short"} TypeError RangeError
+en other {"timeStyle":"full"} TypeError RangeError
+en other {"dateStyle":"long","timeStyle":"long"} TypeError RangeError
+en other {"year":"numeric"} RangeError 
+en other {"hour":"numeric"} RangeError 
+en other {"month":"long"} RangeError 
+en other {"weekday":"long"} RangeError 
+en other {"day":"2-digit","hour":"numeric"} RangeError 
+en other {"era":"short"} RangeError 
+en other {"timeZoneName":"short"} RangeError 
+en other {"hour":"numeric","timeZoneName":"short"} RangeError 
+en other {"timeZone":"America/New_York"} RangeError 
+en other {"dayPeriod":"long"} RangeError 
+en other {"fractionalSecondDigits":2} RangeError 
+en other {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} RangeError 
+en other {"hourCycle":"h23"} RangeError 
+en instant 0 4/9/2026, 1:05:06 PM 
+en instant {"dateStyle":"full"} Thursday, April 9, 2026 
+en instant {"dateStyle":"short"} 4/9/26 
+en instant {"timeStyle":"short"} 1:05 PM 
+en instant {"timeStyle":"full"} 1:05:06 PM Coordinated Universal Time 
+en instant {"dateStyle":"long","timeStyle":"long"} April 9, 2026 at 1:05:06 PM UTC 
+en instant {"year":"numeric"} 2026 
+en instant {"hour":"numeric"} 1 PM 
+en instant {"month":"long"} April 
+en instant {"weekday":"long"} Thursday 
+en instant {"day":"2-digit","hour":"numeric"} 09, 1 PM 
+en instant {"era":"short"} 4/9/2026 AD, 1:05:06 PM 
+en instant {"timeZoneName":"short"} 4/9/2026, 1:05:06 PM UTC 
+en instant {"hour":"numeric","timeZoneName":"short"} 1 PM UTC 
+en instant {"timeZone":"America/New_York"} 4/9/2026, 9:05:06 AM 
+en instant {"dayPeriod":"long"} in the afternoon 
+en instant {"fractionalSecondDigits":2} 00 
+en instant {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 9, 26, 13:05 
+en instant {"hourCycle":"h23"} 4/9/2026, 1:05:06 PM 
+en zoned 0 4/9/2026, 1:05:06 PM GMT+2 TypeError
+en zoned {"dateStyle":"full"} Thursday, April 9, 2026 TypeError
+en zoned {"dateStyle":"short"} 4/9/26 TypeError
+en zoned {"timeStyle":"short"} 1:05 PM TypeError
+en zoned {"timeStyle":"full"} 1:05:06 PM Central European Summer Time TypeError
+en zoned {"dateStyle":"long","timeStyle":"long"} April 9, 2026 at 1:05:06 PM GMT+2 TypeError
+en zoned {"year":"numeric"} 2026 TypeError
+en zoned {"hour":"numeric"} 1 PM TypeError
+en zoned {"month":"long"} April TypeError
+en zoned {"weekday":"long"} Thursday TypeError
+en zoned {"day":"2-digit","hour":"numeric"} 09, 1 PM TypeError
+en zoned {"era":"short"} 4/9/2026 AD, 1:05:06 PM GMT+2 TypeError
+en zoned {"timeZoneName":"short"} 4/9/2026, 1:05:06 PM GMT+2 TypeError
+en zoned {"hour":"numeric","timeZoneName":"short"} 1 PM GMT+2 TypeError
+en zoned {"timeZone":"America/New_York"} TypeError 
+en zoned {"dayPeriod":"long"} in the afternoon TypeError
+en zoned {"fractionalSecondDigits":2} 00 TypeError
+en zoned {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr 9, 26, 13:05 TypeError
+en zoned {"hourCycle":"h23"} 4/9/2026, 1:05:06 PM GMT+2 TypeError
+en hebrew 0 RangeError 
+en hebrew {"dateStyle":"full"} RangeError 
+en hebrew {"dateStyle":"short"} RangeError 
+en hebrew {"timeStyle":"short"} TypeError RangeError
+en hebrew {"timeStyle":"full"} TypeError RangeError
+en hebrew {"dateStyle":"long","timeStyle":"long"} TypeError RangeError
+en hebrew {"year":"numeric"} RangeError 
+en hebrew {"hour":"numeric"} RangeError 
+en hebrew {"month":"long"} RangeError 
+en hebrew {"weekday":"long"} RangeError 
+en hebrew {"day":"2-digit","hour":"numeric"} RangeError 
+en hebrew {"era":"short"} RangeError 
+en hebrew {"timeZoneName":"short"} RangeError 
+en hebrew {"hour":"numeric","timeZoneName":"short"} RangeError 
+en hebrew {"timeZone":"America/New_York"} RangeError 
+en hebrew {"dayPeriod":"long"} RangeError 
+en hebrew {"fractionalSecondDigits":2} RangeError 
+en hebrew {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} RangeError 
+en hebrew {"hourCycle":"h23"} RangeError 
+de gregorian 0 9.4.2026 
+de gregorian {"dateStyle":"full"} Donnerstag, 9. April 2026 
+de gregorian {"dateStyle":"short"} 09.04.26 
+de gregorian {"timeStyle":"short"} TypeError 
+de gregorian {"timeStyle":"full"} TypeError 
+de gregorian {"dateStyle":"long","timeStyle":"long"} TypeError 9. April 2026
+de gregorian {"year":"numeric"} 2026 
+de gregorian {"hour":"numeric"} TypeError 
+de gregorian {"month":"long"} April 
+de gregorian {"weekday":"long"} Donnerstag 
+de gregorian {"day":"2-digit","hour":"numeric"} 09 
+de gregorian {"era":"short"} 09.04.2026 n. Chr. 
+de gregorian {"timeZoneName":"short"} 9.4.2026 
+de gregorian {"hour":"numeric","timeZoneName":"short"} TypeError 
+de gregorian {"timeZone":"America/New_York"} 9.4.2026 
+de gregorian {"dayPeriod":"long"} TypeError 
+de gregorian {"fractionalSecondDigits":2} TypeError 
+de gregorian {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 9. Apr. 26 
+de gregorian {"hourCycle":"h23"} 9.4.2026 
+de iso 0 9.4.2026 
+de iso {"dateStyle":"full"} Donnerstag, 9. April 2026 
+de iso {"dateStyle":"short"} 09.04.26 
+de iso {"timeStyle":"short"} TypeError 
+de iso {"timeStyle":"full"} TypeError 
+de iso {"dateStyle":"long","timeStyle":"long"} TypeError 9. April 2026
+de iso {"year":"numeric"} 2026 
+de iso {"hour":"numeric"} TypeError 
+de iso {"month":"long"} April 
+de iso {"weekday":"long"} Donnerstag 
+de iso {"day":"2-digit","hour":"numeric"} 09 
+de iso {"era":"short"} 09.04.2026 n. Chr. 
+de iso {"timeZoneName":"short"} 9.4.2026 
+de iso {"hour":"numeric","timeZoneName":"short"} TypeError 
+de iso {"timeZone":"America/New_York"} 9.4.2026 
+de iso {"dayPeriod":"long"} TypeError 
+de iso {"fractionalSecondDigits":2} TypeError 
+de iso {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 9. Apr. 26 
+de iso {"hourCycle":"h23"} 9.4.2026 
+de time 0 13:05:06 
+de time {"dateStyle":"full"} TypeError 
+de time {"dateStyle":"short"} TypeError 
+de time {"timeStyle":"short"} 13:05 
+de time {"timeStyle":"full"} 13:05:06 
+de time {"dateStyle":"long","timeStyle":"long"} TypeError 13:05:06
+de time {"year":"numeric"} TypeError 
+de time {"hour":"numeric"} 13 Uhr 
+de time {"month":"long"} TypeError 
+de time {"weekday":"long"} TypeError 
+de time {"day":"2-digit","hour":"numeric"} 13 Uhr 
+de time {"era":"short"} 13:05:06 
+de time {"timeZoneName":"short"} 13:05:06 
+de time {"hour":"numeric","timeZoneName":"short"} 13 Uhr 
+de time {"timeZone":"America/New_York"} 13:05:06 
+de time {"dayPeriod":"long"} nachmittags 
+de time {"fractionalSecondDigits":2} 12 
+de time {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 13:05 
+de time {"hourCycle":"h23"} 13:05:06 
+de both 0 9.4.2026, 13:05:06 
+de both {"dateStyle":"full"} Donnerstag, 9. April 2026 
+de both {"dateStyle":"short"} 09.04.26 
+de both {"timeStyle":"short"} 13:05 
+de both {"timeStyle":"full"} 13:05:06 
+de both {"dateStyle":"long","timeStyle":"long"} 9. April 2026 um 13:05:06 
+de both {"year":"numeric"} 2026 
+de both {"hour":"numeric"} 13 Uhr 
+de both {"month":"long"} April 
+de both {"weekday":"long"} Donnerstag 
+de both {"day":"2-digit","hour":"numeric"} 09, 13 Uhr 
+de both {"era":"short"} 09.04.2026 n. Chr., 13:05:06 
+de both {"timeZoneName":"short"} 9.4.2026, 13:05:06 
+de both {"hour":"numeric","timeZoneName":"short"} 13 Uhr 
+de both {"timeZone":"America/New_York"} 9.4.2026, 13:05:06 
+de both {"dayPeriod":"long"} nachmittags 
+de both {"fractionalSecondDigits":2} 78 
+de both {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 9. Apr. 26, 13:05 
+de both {"hourCycle":"h23"} 9.4.2026, 13:05:06 
+de month 0 4/2026 
+de month {"dateStyle":"full"} April 2026 
+de month {"dateStyle":"short"} 04/26 
+de month {"timeStyle":"short"} TypeError 
+de month {"timeStyle":"full"} TypeError 
+de month {"dateStyle":"long","timeStyle":"long"} TypeError April 2026
+de month {"year":"numeric"} 2026 
+de month {"hour":"numeric"} TypeError 
+de month {"month":"long"} April 
+de month {"weekday":"long"} TypeError 
+de month {"day":"2-digit","hour":"numeric"} TypeError 
+de month {"era":"short"} 04/2026 n. Chr. 
+de month {"timeZoneName":"short"} 4/2026 
+de month {"hour":"numeric","timeZoneName":"short"} TypeError 
+de month {"timeZone":"America/New_York"} 4/2026 
+de month {"dayPeriod":"long"} TypeError 
+de month {"fractionalSecondDigits":2} TypeError 
+de month {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} Apr. 26 
+de month {"hourCycle":"h23"} 4/2026 
+de day 0 9.4. 
+de day {"dateStyle":"full"} 9. April 
+de day {"dateStyle":"short"} 09.04. 
+de day {"timeStyle":"short"} TypeError 
+de day {"timeStyle":"full"} TypeError 
+de day {"dateStyle":"long","timeStyle":"long"} TypeError 9. April
+de day {"year":"numeric"} TypeError 
+de day {"hour":"numeric"} TypeError 
+de day {"month":"long"} April 
+de day {"weekday":"long"} TypeError 
+de day {"day":"2-digit","hour":"numeric"} 09 
+de day {"era":"short"} 9.4. 
+de day {"timeZoneName":"short"} 9.4. 
+de day {"hour":"numeric","timeZoneName":"short"} TypeError 
+de day {"timeZone":"America/New_York"} 9.4. 
+de day {"dayPeriod":"long"} TypeError 
+de day {"fractionalSecondDigits":2} TypeError 
+de day {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 9. Apr. 
+de day {"hourCycle":"h23"} 9.4. 
+de other 0 RangeError 
+de other {"dateStyle":"full"} RangeError 
+de other {"dateStyle":"short"} RangeError 
+de other {"timeStyle":"short"} TypeError RangeError
+de other {"timeStyle":"full"} TypeError RangeError
+de other {"dateStyle":"long","timeStyle":"long"} TypeError RangeError
+de other {"year":"numeric"} RangeError 
+de other {"hour":"numeric"} RangeError 
+de other {"month":"long"} RangeError 
+de other {"weekday":"long"} RangeError 
+de other {"day":"2-digit","hour":"numeric"} RangeError 
+de other {"era":"short"} RangeError 
+de other {"timeZoneName":"short"} RangeError 
+de other {"hour":"numeric","timeZoneName":"short"} RangeError 
+de other {"timeZone":"America/New_York"} RangeError 
+de other {"dayPeriod":"long"} RangeError 
+de other {"fractionalSecondDigits":2} RangeError 
+de other {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} RangeError 
+de other {"hourCycle":"h23"} RangeError 
+de instant 0 9.4.2026, 13:05:06 
+de instant {"dateStyle":"full"} Donnerstag, 9. April 2026 
+de instant {"dateStyle":"short"} 09.04.26 
+de instant {"timeStyle":"short"} 13:05 
+de instant {"timeStyle":"full"} 13:05:06 Koordinierte Weltzeit 
+de instant {"dateStyle":"long","timeStyle":"long"} 9. April 2026 um 13:05:06 UTC 
+de instant {"year":"numeric"} 2026 
+de instant {"hour":"numeric"} 13 Uhr 
+de instant {"month":"long"} April 
+de instant {"weekday":"long"} Donnerstag 
+de instant {"day":"2-digit","hour":"numeric"} 09, 13 Uhr 
+de instant {"era":"short"} 09.04.2026 n. Chr., 13:05:06 
+de instant {"timeZoneName":"short"} 9.4.2026, 13:05:06 UTC 
+de instant {"hour":"numeric","timeZoneName":"short"} 13 Uhr UTC 
+de instant {"timeZone":"America/New_York"} 9.4.2026, 09:05:06 
+de instant {"dayPeriod":"long"} nachmittags 
+de instant {"fractionalSecondDigits":2} 00 
+de instant {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 9. Apr. 26, 13:05 
+de instant {"hourCycle":"h23"} 9.4.2026, 13:05:06 
+de zoned 0 9.4.2026, 13:05:06 MESZ TypeError
+de zoned {"dateStyle":"full"} Donnerstag, 9. April 2026 TypeError
+de zoned {"dateStyle":"short"} 09.04.26 TypeError
+de zoned {"timeStyle":"short"} 13:05 TypeError
+de zoned {"timeStyle":"full"} 13:05:06 Mitteleuropäische Sommerzeit TypeError
+de zoned {"dateStyle":"long","timeStyle":"long"} 9. April 2026 um 13:05:06 MESZ TypeError
+de zoned {"year":"numeric"} 2026 TypeError
+de zoned {"hour":"numeric"} 13 Uhr TypeError
+de zoned {"month":"long"} April TypeError
+de zoned {"weekday":"long"} Donnerstag TypeError
+de zoned {"day":"2-digit","hour":"numeric"} 09, 13 Uhr TypeError
+de zoned {"era":"short"} 09.04.2026 n. Chr., 13:05:06 MESZ TypeError
+de zoned {"timeZoneName":"short"} 9.4.2026, 13:05:06 MESZ TypeError
+de zoned {"hour":"numeric","timeZoneName":"short"} 13 Uhr MESZ TypeError
+de zoned {"timeZone":"America/New_York"} TypeError 
+de zoned {"dayPeriod":"long"} nachmittags TypeError
+de zoned {"fractionalSecondDigits":2} 00 TypeError
+de zoned {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 9. Apr. 26, 13:05 TypeError
+de zoned {"hourCycle":"h23"} 9.4.2026, 13:05:06 MESZ TypeError
+de hebrew 0 RangeError 
+de hebrew {"dateStyle":"full"} RangeError 
+de hebrew {"dateStyle":"short"} RangeError 
+de hebrew {"timeStyle":"short"} TypeError RangeError
+de hebrew {"timeStyle":"full"} TypeError RangeError
+de hebrew {"dateStyle":"long","timeStyle":"long"} TypeError RangeError
+de hebrew {"year":"numeric"} RangeError 
+de hebrew {"hour":"numeric"} RangeError 
+de hebrew {"month":"long"} RangeError 
+de hebrew {"weekday":"long"} RangeError 
+de hebrew {"day":"2-digit","hour":"numeric"} RangeError 
+de hebrew {"era":"short"} RangeError 
+de hebrew {"timeZoneName":"short"} RangeError 
+de hebrew {"hour":"numeric","timeZoneName":"short"} RangeError 
+de hebrew {"timeZone":"America/New_York"} RangeError 
+de hebrew {"dayPeriod":"long"} RangeError 
+de hebrew {"fractionalSecondDigits":2} RangeError 
+de hebrew {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} RangeError 
+de hebrew {"hourCycle":"h23"} RangeError 
+ja gregorian 0 2026/4/9 
+ja gregorian {"dateStyle":"full"} 2026年4月9日木曜日 
+ja gregorian {"dateStyle":"short"} 2026/04/09 
+ja gregorian {"timeStyle":"short"} TypeError 
+ja gregorian {"timeStyle":"full"} TypeError 
+ja gregorian {"dateStyle":"long","timeStyle":"long"} TypeError 2026/4/9
+ja gregorian {"year":"numeric"} 2026年 
+ja gregorian {"hour":"numeric"} TypeError 
+ja gregorian {"month":"long"} 4月 
+ja gregorian {"weekday":"long"} 木曜日 
+ja gregorian {"day":"2-digit","hour":"numeric"} 09日 
+ja gregorian {"era":"short"} 西暦2026/4/9 
+ja gregorian {"timeZoneName":"short"} 2026/4/9 
+ja gregorian {"hour":"numeric","timeZoneName":"short"} TypeError 
+ja gregorian {"timeZone":"America/New_York"} 2026/4/9 
+ja gregorian {"dayPeriod":"long"} TypeError 
+ja gregorian {"fractionalSecondDigits":2} TypeError 
+ja gregorian {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 26/4/9 
+ja gregorian {"hourCycle":"h23"} 2026/4/9 
+ja iso 0 2026/4/9 
+ja iso {"dateStyle":"full"} 2026年4月9日木曜日 
+ja iso {"dateStyle":"short"} 2026/04/09 
+ja iso {"timeStyle":"short"} TypeError 
+ja iso {"timeStyle":"full"} TypeError 
+ja iso {"dateStyle":"long","timeStyle":"long"} TypeError 2026/4/9
+ja iso {"year":"numeric"} 2026年 
+ja iso {"hour":"numeric"} TypeError 
+ja iso {"month":"long"} 4月 
+ja iso {"weekday":"long"} 木曜日 
+ja iso {"day":"2-digit","hour":"numeric"} 09日 
+ja iso {"era":"short"} 西暦2026/4/9 
+ja iso {"timeZoneName":"short"} 2026/4/9 
+ja iso {"hour":"numeric","timeZoneName":"short"} TypeError 
+ja iso {"timeZone":"America/New_York"} 2026/4/9 
+ja iso {"dayPeriod":"long"} TypeError 
+ja iso {"fractionalSecondDigits":2} TypeError 
+ja iso {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 26/4/9 
+ja iso {"hourCycle":"h23"} 2026/4/9 
+ja time 0 13:05:06 
+ja time {"dateStyle":"full"} TypeError 
+ja time {"dateStyle":"short"} TypeError 
+ja time {"timeStyle":"short"} 13:05 
+ja time {"timeStyle":"full"} 13:05:06 
+ja time {"dateStyle":"long","timeStyle":"long"} TypeError 13:05:06
+ja time {"year":"numeric"} TypeError 
+ja time {"hour":"numeric"} 13時 
+ja time {"month":"long"} TypeError 
+ja time {"weekday":"long"} TypeError 
+ja time {"day":"2-digit","hour":"numeric"} 13時 
+ja time {"era":"short"} 13:05:06 
+ja time {"timeZoneName":"short"} 13:05:06 
+ja time {"hour":"numeric","timeZoneName":"short"} 13時 
+ja time {"timeZone":"America/New_York"} 13:05:06 
+ja time {"dayPeriod":"long"} 昼 
+ja time {"fractionalSecondDigits":2} 12 
+ja time {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 13:05 
+ja time {"hourCycle":"h23"} 13:05:06 
+ja both 0 2026/4/9 13:05:06 
+ja both {"dateStyle":"full"} 2026年4月9日木曜日 
+ja both {"dateStyle":"short"} 2026/04/09 
+ja both {"timeStyle":"short"} 13:05 
+ja both {"timeStyle":"full"} 13:05:06 
+ja both {"dateStyle":"long","timeStyle":"long"} 2026/4/9 13:05:06 
+ja both {"year":"numeric"} 2026年 
+ja both {"hour":"numeric"} 13時 
+ja both {"month":"long"} 4月 
+ja both {"weekday":"long"} 木曜日 
+ja both {"day":"2-digit","hour":"numeric"} 09日 13時 
+ja both {"era":"short"} 西暦2026/4/9 13:05:06 
+ja both {"timeZoneName":"short"} 2026/4/9 13:05:06 
+ja both {"hour":"numeric","timeZoneName":"short"} 13時 
+ja both {"timeZone":"America/New_York"} 2026/4/9 13:05:06 
+ja both {"dayPeriod":"long"} 昼 
+ja both {"fractionalSecondDigits":2} 78 
+ja both {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 26年4月9日 13:05 
+ja both {"hourCycle":"h23"} 2026/4/9 13:05:06 
+ja month 0 2026/4 
+ja month {"dateStyle":"full"} 2026/4 
+ja month {"dateStyle":"short"} 2026/04 
+ja month {"timeStyle":"short"} TypeError 
+ja month {"timeStyle":"full"} TypeError 
+ja month {"dateStyle":"long","timeStyle":"long"} TypeError 2026/4
+ja month {"year":"numeric"} 2026年 
+ja month {"hour":"numeric"} TypeError 
+ja month {"month":"long"} 4月 
+ja month {"weekday":"long"} TypeError 
+ja month {"day":"2-digit","hour":"numeric"} TypeError 
+ja month {"era":"short"} 西暦2026/4 
+ja month {"timeZoneName":"short"} 2026/4 
+ja month {"hour":"numeric","timeZoneName":"short"} TypeError 
+ja month {"timeZone":"America/New_York"} 2026/4 
+ja month {"dayPeriod":"long"} TypeError 
+ja month {"fractionalSecondDigits":2} TypeError 
+ja month {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 26/4 
+ja month {"hourCycle":"h23"} 2026/4 
+ja day 0 4/9 
+ja day {"dateStyle":"full"} 4/9 
+ja day {"dateStyle":"short"} 04/09 
+ja day {"timeStyle":"short"} TypeError 
+ja day {"timeStyle":"full"} TypeError 
+ja day {"dateStyle":"long","timeStyle":"long"} TypeError 4/9
+ja day {"year":"numeric"} TypeError 
+ja day {"hour":"numeric"} TypeError 
+ja day {"month":"long"} 4月 
+ja day {"weekday":"long"} TypeError 
+ja day {"day":"2-digit","hour":"numeric"} 09日 
+ja day {"era":"short"} 4/9 
+ja day {"timeZoneName":"short"} 4/9 
+ja day {"hour":"numeric","timeZoneName":"short"} TypeError 
+ja day {"timeZone":"America/New_York"} 4/9 
+ja day {"dayPeriod":"long"} TypeError 
+ja day {"fractionalSecondDigits":2} TypeError 
+ja day {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 4/9 
+ja day {"hourCycle":"h23"} 4/9 
+ja other 0 RangeError 
+ja other {"dateStyle":"full"} RangeError 
+ja other {"dateStyle":"short"} RangeError 
+ja other {"timeStyle":"short"} TypeError RangeError
+ja other {"timeStyle":"full"} TypeError RangeError
+ja other {"dateStyle":"long","timeStyle":"long"} TypeError RangeError
+ja other {"year":"numeric"} RangeError 
+ja other {"hour":"numeric"} RangeError 
+ja other {"month":"long"} RangeError 
+ja other {"weekday":"long"} RangeError 
+ja other {"day":"2-digit","hour":"numeric"} RangeError 
+ja other {"era":"short"} RangeError 
+ja other {"timeZoneName":"short"} RangeError 
+ja other {"hour":"numeric","timeZoneName":"short"} RangeError 
+ja other {"timeZone":"America/New_York"} RangeError 
+ja other {"dayPeriod":"long"} RangeError 
+ja other {"fractionalSecondDigits":2} RangeError 
+ja other {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} RangeError 
+ja other {"hourCycle":"h23"} RangeError 
+ja instant 0 2026/4/9 13:05:06 
+ja instant {"dateStyle":"full"} 2026年4月9日木曜日 
+ja instant {"dateStyle":"short"} 2026/04/09 
+ja instant {"timeStyle":"short"} 13:05 
+ja instant {"timeStyle":"full"} 13時05分06秒 協定世界時 
+ja instant {"dateStyle":"long","timeStyle":"long"} 2026年4月9日 13:05:06 UTC 
+ja instant {"year":"numeric"} 2026年 
+ja instant {"hour":"numeric"} 13時 
+ja instant {"month":"long"} 4月 
+ja instant {"weekday":"long"} 木曜日 
+ja instant {"day":"2-digit","hour":"numeric"} 09日 13時 
+ja instant {"era":"short"} 西暦2026/4/9 13:05:06 
+ja instant {"timeZoneName":"short"} 2026/4/9 13:05:06 UTC 
+ja instant {"hour":"numeric","timeZoneName":"short"} 13時 UTC 
+ja instant {"timeZone":"America/New_York"} 2026/4/9 9:05:06 
+ja instant {"dayPeriod":"long"} 昼 
+ja instant {"fractionalSecondDigits":2} 00 
+ja instant {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 26年4月9日 13:05 
+ja instant {"hourCycle":"h23"} 2026/4/9 13:05:06 
+ja zoned 0 2026/4/9 13:05:06 GMT+2 TypeError
+ja zoned {"dateStyle":"full"} 2026年4月9日木曜日 TypeError
+ja zoned {"dateStyle":"short"} 2026/04/09 TypeError
+ja zoned {"timeStyle":"short"} 13:05 TypeError
+ja zoned {"timeStyle":"full"} 13時05分06秒 中央ヨーロッパ夏時間 TypeError
+ja zoned {"dateStyle":"long","timeStyle":"long"} 2026年4月9日 13:05:06 GMT+2 TypeError
+ja zoned {"year":"numeric"} 2026年 TypeError
+ja zoned {"hour":"numeric"} 13時 TypeError
+ja zoned {"month":"long"} 4月 TypeError
+ja zoned {"weekday":"long"} 木曜日 TypeError
+ja zoned {"day":"2-digit","hour":"numeric"} 09日 13時 TypeError
+ja zoned {"era":"short"} 西暦2026/4/9 13:05:06 GMT+2 TypeError
+ja zoned {"timeZoneName":"short"} 2026/4/9 13:05:06 GMT+2 TypeError
+ja zoned {"hour":"numeric","timeZoneName":"short"} 13時 GMT+2 TypeError
+ja zoned {"timeZone":"America/New_York"} TypeError 
+ja zoned {"dayPeriod":"long"} 昼 TypeError
+ja zoned {"fractionalSecondDigits":2} 00 TypeError
+ja zoned {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} 26年4月9日 13:05 TypeError
+ja zoned {"hourCycle":"h23"} 2026/4/9 13:05:06 GMT+2 TypeError
+ja hebrew 0 RangeError 
+ja hebrew {"dateStyle":"full"} RangeError 
+ja hebrew {"dateStyle":"short"} RangeError 
+ja hebrew {"timeStyle":"short"} TypeError RangeError
+ja hebrew {"timeStyle":"full"} TypeError RangeError
+ja hebrew {"dateStyle":"long","timeStyle":"long"} TypeError RangeError
+ja hebrew {"year":"numeric"} RangeError 
+ja hebrew {"hour":"numeric"} RangeError 
+ja hebrew {"month":"long"} RangeError 
+ja hebrew {"weekday":"long"} RangeError 
+ja hebrew {"day":"2-digit","hour":"numeric"} RangeError 
+ja hebrew {"era":"short"} RangeError 
+ja hebrew {"timeZoneName":"short"} RangeError 
+ja hebrew {"hour":"numeric","timeZoneName":"short"} RangeError 
+ja hebrew {"timeZone":"America/New_York"} RangeError 
+ja hebrew {"dayPeriod":"long"} RangeError 
+ja hebrew {"fractionalSecondDigits":2} RangeError 
+ja hebrew {"month":"short","day":"numeric","year":"2-digit","hour12":false,"hour":"numeric","minute":"2-digit"} RangeError 
+ja hebrew {"hourCycle":"h23"} RangeError 
+buddhist {"era":"be","eraYear":2568,"year":2568,"month":7,"monthCode":"M07","day":28,"daysInMonth":31,"daysInYear":365,"monthsInYear":12,"inLeapYear":false,"dayOfYear":209} 2026-10-01[u-ca=buddhist] P5Y5M4D 2025-07-01[u-ca=buddhist] 1972-07-28[u-ca=buddhist] July 28, 2568 BE
+chinese {"year":2025,"month":7,"monthCode":"M06L","day":4,"daysInMonth":29,"daysInYear":384,"monthsInYear":13,"inLeapYear":true,"dayOfYear":181} 2026-09-17[u-ca=chinese] P5Y6M4D 2025-07-25[u-ca=chinese] 1960-07-27[u-ca=chinese] Sixth Monthbis 4, 2025(yi-si)
+coptic {"era":"am","eraYear":1741,"year":1741,"month":11,"monthCode":"M11","day":21,"daysInMonth":30,"daysInYear":365,"monthsInYear":13,"inLeapYear":false,"dayOfYear":321} 2026-08-30[u-ca=coptic] P5Y6M2D 2025-07-08[u-ca=coptic] 1972-07-28[u-ca=coptic] Epep 21, 1741 AM
+dangi {"year":2025,"month":7,"monthCode":"M06L","day":4,"daysInMonth":29,"daysInYear":384,"monthsInYear":13,"inLeapYear":true,"dayOfYear":181} 2026-09-17[u-ca=dangi] P5Y6M4D 2025-07-25[u-ca=dangi] 1960-07-27[u-ca=dangi] Sixth Monthbis 4, 2025(yi-si)
+ethioaa {"era":"aa","eraYear":7517,"year":7517,"month":11,"monthCode":"M11","day":21,"daysInMonth":30,"daysInYear":365,"monthsInYear":13,"inLeapYear":false,"dayOfYear":321} 2026-08-30[u-ca=ethioaa] P5Y6M2D 2025-07-08[u-ca=ethioaa] 1972-07-28[u-ca=ethioaa] Hamle 21, 7517 AA
+ethiopic {"era":"am","eraYear":2017,"year":2017,"month":11,"monthCode":"M11","day":21,"daysInMonth":30,"daysInYear":365,"monthsInYear":13,"inLeapYear":false,"dayOfYear":321} 2026-08-30[u-ca=ethiopic] P5Y6M2D 2025-07-08[u-ca=ethiopic] 1972-07-28[u-ca=ethiopic] Hamle 21, 2017 AM
+gregory {"era":"ce","eraYear":2025,"year":2025,"month":7,"monthCode":"M07","day":28,"daysInMonth":31,"daysInYear":365,"monthsInYear":12,"inLeapYear":false,"dayOfYear":209} 2026-10-01[u-ca=gregory] P5Y5M4D 2025-07-01[u-ca=gregory] 1972-07-28[u-ca=gregory] July 28, 2025
+hebrew {"era":"am","eraYear":5785,"year":5785,"month":11,"monthCode":"M11","day":3,"daysInMonth":30,"daysInYear":355,"monthsInYear":12,"inLeapYear":false,"dayOfYear":299} 2026-09-17[u-ca=hebrew] P5Y5M3D 2025-07-26[u-ca=hebrew] 1972-07-14[u-ca=hebrew] 3 Av 5785
+indian {"era":"shaka","eraYear":1947,"year":1947,"month":5,"monthCode":"M05","day":6,"daysInMonth":31,"daysInYear":365,"monthsInYear":12,"inLeapYear":false,"dayOfYear":129} 2026-10-01[u-ca=indian] P5Y5M5D 2025-07-23[u-ca=indian] 1972-07-28[u-ca=indian] Sravana 6, 1947 Śaka
+islamic-civil {"era":"ah","eraYear":1447,"year":1447,"month":2,"monthCode":"M02","day":2,"daysInMonth":29,"daysInYear":355,"monthsInYear":12,"inLeapYear":true,"dayOfYear":32} 2026-09-18[u-ca=islamic-civil] P5Y7M5D 2025-07-27[u-ca=islamic-civil] 1972-03-18[u-ca=islamic-civil] Safar 2, 1447 AH
+islamic-tbla {"era":"ah","eraYear":1447,"year":1447,"month":2,"monthCode":"M02","day":3,"daysInMonth":29,"daysInYear":355,"monthsInYear":12,"inLeapYear":true,"dayOfYear":33} 2026-09-18[u-ca=islamic-tbla] P5Y7M5D 2025-07-26[u-ca=islamic-tbla] 1972-03-18[u-ca=islamic-tbla] Safar 3, 1447 AH
+islamic-umalqura {"era":"ah","eraYear":1447,"year":1447,"month":2,"monthCode":"M02","day":3,"daysInMonth":29,"daysInYear":355,"monthsInYear":12,"inLeapYear":true,"dayOfYear":33} 2026-09-17[u-ca=islamic-umalqura] P5Y7M4D 2025-07-26[u-ca=islamic-umalqura] 1972-03-19[u-ca=islamic-umalqura] Safar 3, 1447 AH
+japanese {"era":"reiwa","eraYear":7,"year":2025,"month":7,"monthCode":"M07","day":28,"daysInMonth":31,"daysInYear":365,"monthsInYear":12,"inLeapYear":false,"dayOfYear":209} 2026-10-01[u-ca=japanese] P5Y5M4D 2025-07-01[u-ca=japanese] 1972-07-28[u-ca=japanese] July 28, 7 Reiwa
+persian {"era":"ap","eraYear":1404,"year":1404,"month":5,"monthCode":"M05","day":6,"daysInMonth":31,"daysInYear":365,"monthsInYear":12,"inLeapYear":false,"dayOfYear":130} 2026-10-01[u-ca=persian] P5Y5M5D 2025-07-23[u-ca=persian] 1972-07-28[u-ca=persian] Mordad 6, 1404 AP
+roc {"era":"roc","eraYear":114,"year":114,"month":7,"monthCode":"M07","day":28,"daysInMonth":31,"daysInYear":365,"monthsInYear":12,"inLeapYear":false,"dayOfYear":209} 2026-10-01[u-ca=roc] P5Y5M4D 2025-07-01[u-ca=roc] 1972-07-28[u-ca=roc] July 28, 114 Minguo
+TypeError TypeError
+TypeError TypeError
+RangeError RangeError
+RangeError RangeError
+1/1/1970 [{"type":"month","value":"1","source":"shared"},{"type":"literal","value":"/","source":"shared"},{"type":"day","value":"1","source":"shared"},{"type":"literal","value":"/","source":"shared"},{"type":"year","value":"1970","source":"shared"}]
+1/1/1970 – 2/10/1970 [{"type":"month","value":"1","source":"startRange"},{"type":"literal","value":"/","source":"startRange"},{"type":"day","value":"1","source":"startRange"},{"type":"literal","value":"/","source":"startRange"},{"type":"year","value":"1970","source":"startRange"},{"type":"literal","value":" – ","source":"shared"},{"type":"month","value":"2","source":"endRange"},{"type":"literal","value":"/","source":"endRange"},{"type":"day","value":"10","source":"endRange"},{"type":"literal","value":"/","source":"endRange"},{"type":"year","value":"1970","source":"endRange"}]
+TypeError TypeError
+TypeError TypeError
+TypeError TypeError
+4/9/2026 – 5/1/2026 [{"type":"month","value":"4","source":"startRange"},{"type":"literal","value":"/","source":"startRange"},{"type":"day","value":"9","source":"startRange"},{"type":"literal","value":"/","source":"startRange"},{"type":"year","value":"2026","source":"startRange"},{"type":"literal","value":" – ","source":"shared"},{"type":"month","value":"5","source":"endRange"},{"type":"literal","value":"/","source":"endRange"},{"type":"day","value":"1","source":"endRange"},{"type":"literal","value":"/","source":"endRange"},{"type":"year","value":"2026","source":"endRange"}]
+1:05:06 PM – 8:00:00 PM [{"type":"hour","value":"1","source":"startRange"},{"type":"literal","value":":","source":"startRange"},{"type":"minute","value":"05","source":"startRange"},{"type":"literal","value":":","source":"startRange"},{"type":"second","value":"06","source":"startRange"},{"type":"literal","value":" ","source":"startRange"},{"type":"dayPeriod","value":"PM","source":"startRange"},{"type":"literal","value":" – ","source":"shared"},{"type":"hour","value":"8","source":"endRange"},{"type":"literal","value":":","source":"endRange"},{"type":"minute","value":"00","source":"endRange"},{"type":"literal","value":":","source":"endRange"},{"type":"second","value":"00","source":"endRange"},{"type":"literal","value":" ","source":"endRange"},{"type":"dayPeriod","value":"PM","source":"endRange"}]
+4/2026 – 1/2027 [{"type":"month","value":"4","source":"startRange"},{"type":"literal","value":"/","source":"startRange"},{"type":"year","value":"2026","source":"startRange"},{"type":"literal","value":" – ","source":"shared"},{"type":"month","value":"1","source":"endRange"},{"type":"literal","value":"/","source":"endRange"},{"type":"year","value":"2027","source":"endRange"}]
+0 {"locale":"en","numberingSystem":"latn","style":"short","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"short","hoursDisplay":"auto","minutes":"short","minutesDisplay":"auto","seconds":"short","secondsDisplay":"auto","milliseconds":"short","millisecondsDisplay":"auto","microseconds":"short","microsecondsDisplay":"auto","nanoseconds":"short","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7 sec, 8 ms, 9 μs, 1 ns | 1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std., 6 Min., 7 Sek., 8 ms, 9 μs und 1 ns | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦ د، و٧ ث، و٨ ملي ث، و٩ م.ث.، و١ ن.ث. | 1 år, 2 mdr., 3 uger, 4 dage, 5 t., 6 min., 7 sek., 8 ms, 9 μs og 1 ns [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"},{"type":"literal","value":", "},{"type":"integer","value":"8","unit":"millisecond"},{"type":"literal","value":" ","unit":"millisecond"},{"type":"unit","value":"ms","unit":"millisecond"},{"type":"literal","value":", "},{"type":"integer","value":"9","unit":"microsecond"},{"type":"literal","value":" ","unit":"microsecond"},{"type":"unit","value":"μs","unit":"microsecond"},{"type":"literal","value":", "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"literal","value":" ","unit":"nanosecond"},{"type":"unit","value":"ns","unit":"nanosecond"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7 sec, 8 ms, 9 μs, 1 ns | -1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std., 6 Min., 7 Sek., 8 ms, 9 μs und 1 ns | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦ د، و٧ ث، و٨ ملي ث، و٩ م.ث.، و١ ن.ث. | -1 år, 2 mdr., 3 uger, 4 dage, 5 t., 6 min., 7 sek., 8 ms, 9 μs og 1 ns [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"},{"type":"literal","value":", "},{"type":"integer","value":"8","unit":"millisecond"},{"type":"literal","value":" ","unit":"millisecond"},{"type":"unit","value":"ms","unit":"millisecond"},{"type":"literal","value":", "},{"type":"integer","value":"9","unit":"microsecond"},{"type":"literal","value":" ","unit":"microsecond"},{"type":"unit","value":"μs","unit":"microsecond"},{"type":"literal","value":", "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"literal","value":" ","unit":"nanosecond"},{"type":"unit","value":"ns","unit":"nanosecond"}]
+2 min | 2 Min. | ٢ د | 2 min. [{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"}]
+1 hr, 3 sec | 1 Std., 3 Sek. | ١ س و٣ ث | 1 t. og 3 sek. [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+-3 sec | -3 Sek. | ؜-٣ ث | -3 sek. [{"type":"minusSign","value":"-","unit":"second"},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+5 min, 1 ns | 5 Min., 1 ns | ٥ د و١ ن.ث. | 5 min. og 1 ns [{"type":"integer","value":"5","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"literal","value":" ","unit":"nanosecond"},{"type":"unit","value":"ns","unit":"nanosecond"}]
+ |  |  |  []
+1 day, 3 sec | 1 Tg., 3 Sek. | يوم و٣ ث | 1 dag og 3 sek. [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+{"style":"long"} {"locale":"en","numberingSystem":"latn","style":"long","years":"long","yearsDisplay":"auto","months":"long","monthsDisplay":"auto","weeks":"long","weeksDisplay":"auto","days":"long","daysDisplay":"auto","hours":"long","hoursDisplay":"auto","minutes":"long","minutesDisplay":"auto","seconds":"long","secondsDisplay":"auto","milliseconds":"long","millisecondsDisplay":"auto","microseconds":"long","microsecondsDisplay":"auto","nanoseconds":"long","nanosecondsDisplay":"auto"}
+1 year, 2 months, 3 weeks, 4 days, 5 hours, 6 minutes, 7 seconds, 8 milliseconds, 9 microseconds, 1 nanosecond | 1 Jahr, 2 Monate, 3 Wochen, 4 Tage, 5 Stunden, 6 Minuten, 7 Sekunden, 8 Millisekunden, 9 Mikrosekunden und 1 Nanosekunde | سنة، وشهران، و٣ أسابيع، و٤ أيام، و٥ ساعات، و٦ دقائق، و٧ ثوان، و٨ ملي ثانية، و٩ ميكروثانية، و١ نانو ثانية | 1 år, 2 måneder, 3 uger, 4 dage, 5 timer, 6 minutter, 7 sekunder, 8 millisekunder, 9 mikrosekunder og 1 nanosekund [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"year","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"months","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"weeks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hours","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"},{"type":"literal","value":", "},{"type":"integer","value":"8","unit":"millisecond"},{"type":"literal","value":" ","unit":"millisecond"},{"type":"unit","value":"milliseconds","unit":"millisecond"},{"type":"literal","value":", "},{"type":"integer","value":"9","unit":"microsecond"},{"type":"literal","value":" ","unit":"microsecond"},{"type":"unit","value":"microseconds","unit":"microsecond"},{"type":"literal","value":", "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"literal","value":" ","unit":"nanosecond"},{"type":"unit","value":"nanosecond","unit":"nanosecond"}]
+-1 year, 2 months, 3 weeks, 4 days, 5 hours, 6 minutes, 7 seconds, 8 milliseconds, 9 microseconds, 1 nanosecond | -1 Jahr, 2 Monate, 3 Wochen, 4 Tage, 5 Stunden, 6 Minuten, 7 Sekunden, 8 Millisekunden, 9 Mikrosekunden und 1 Nanosekunde | سنة، وشهران، و٣ أسابيع، و٤ أيام، و٥ ساعات، و٦ دقائق، و٧ ثوان، و٨ ملي ثانية، و٩ ميكروثانية، و١ نانو ثانية | -1 år, 2 måneder, 3 uger, 4 dage, 5 timer, 6 minutter, 7 sekunder, 8 millisekunder, 9 mikrosekunder og 1 nanosekund [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"year","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"months","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"weeks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hours","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"},{"type":"literal","value":", "},{"type":"integer","value":"8","unit":"millisecond"},{"type":"literal","value":" ","unit":"millisecond"},{"type":"unit","value":"milliseconds","unit":"millisecond"},{"type":"literal","value":", "},{"type":"integer","value":"9","unit":"microsecond"},{"type":"literal","value":" ","unit":"microsecond"},{"type":"unit","value":"microseconds","unit":"microsecond"},{"type":"literal","value":", "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"literal","value":" ","unit":"nanosecond"},{"type":"unit","value":"nanosecond","unit":"nanosecond"}]
+2 minutes | 2 Minuten | دقيقتان | 2 minutter [{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"}]
+1 hour, 3 seconds | 1 Stunde, 3 Sekunden | ساعة و٣ ثوان | 1 time og 3 sekunder [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hour","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+-3 seconds | -3 Sekunden | ؜-٣ ثوان | -3 sekunder [{"type":"minusSign","value":"-","unit":"second"},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+5 minutes, 1 nanosecond | 5 Minuten, 1 Nanosekunde | ٥ دقائق و١ نانو ثانية | 5 minutter og 1 nanosekund [{"type":"integer","value":"5","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"literal","value":" ","unit":"nanosecond"},{"type":"unit","value":"nanosecond","unit":"nanosecond"}]
+ |  |  |  []
+1 day, 3 seconds | 1 Tag, 3 Sekunden | يوم و٣ ثوان | 1 dag og 3 sekunder [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+{"style":"narrow"} {"locale":"en","numberingSystem":"latn","style":"narrow","years":"narrow","yearsDisplay":"auto","months":"narrow","monthsDisplay":"auto","weeks":"narrow","weeksDisplay":"auto","days":"narrow","daysDisplay":"auto","hours":"narrow","hoursDisplay":"auto","minutes":"narrow","minutesDisplay":"auto","seconds":"narrow","secondsDisplay":"auto","milliseconds":"narrow","millisecondsDisplay":"auto","microseconds":"narrow","microsecondsDisplay":"auto","nanoseconds":"narrow","nanosecondsDisplay":"auto"}
+1y 2m 3w 4d 5h 6m 7s 8ms 9μs 1ns | 1 J, 2 M, 3 W, 4 T, 5h, 6 Min., 7 Sek., 8 ms, 9 μs und 1 ns | ١ سنة وشهران و٣ أ و٤ ي و٥ س و٦ د و٧ ث و٨ ملي ث و٩ م.ث. و١ ن.ث. | 1 år, 2 m, 3 u, 4 d, 5 t, 6 m, 7 s, 8 ms, 9μs og 1ns [{"type":"integer","value":"1","unit":"year"},{"type":"unit","value":"y","unit":"year"},{"type":"literal","value":" "},{"type":"integer","value":"2","unit":"month"},{"type":"unit","value":"m","unit":"month"},{"type":"literal","value":" "},{"type":"integer","value":"3","unit":"week"},{"type":"unit","value":"w","unit":"week"},{"type":"literal","value":" "},{"type":"integer","value":"4","unit":"day"},{"type":"unit","value":"d","unit":"day"},{"type":"literal","value":" "},{"type":"integer","value":"5","unit":"hour"},{"type":"unit","value":"h","unit":"hour"},{"type":"literal","value":" "},{"type":"integer","value":"6","unit":"minute"},{"type":"unit","value":"m","unit":"minute"},{"type":"literal","value":" "},{"type":"integer","value":"7","unit":"second"},{"type":"unit","value":"s","unit":"second"},{"type":"literal","value":" "},{"type":"integer","value":"8","unit":"millisecond"},{"type":"unit","value":"ms","unit":"millisecond"},{"type":"literal","value":" "},{"type":"integer","value":"9","unit":"microsecond"},{"type":"unit","value":"μs","unit":"microsecond"},{"type":"literal","value":" "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"unit","value":"ns","unit":"nanosecond"}]
+-1y 2m 3w 4d 5h 6m 7s 8ms 9μs 1ns | -1 J, 2 M, 3 W, 4 T, 5h, 6 Min., 7 Sek., 8 ms, 9 μs und 1 ns | ؜-١ سنة وشهران و٣ أ و٤ ي و٥ س و٦ د و٧ ث و٨ ملي ث و٩ م.ث. و١ ن.ث. | -1 år, 2 m, 3 u, 4 d, 5 t, 6 m, 7 s, 8 ms, 9μs og 1ns [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"unit","value":"y","unit":"year"},{"type":"literal","value":" "},{"type":"integer","value":"2","unit":"month"},{"type":"unit","value":"m","unit":"month"},{"type":"literal","value":" "},{"type":"integer","value":"3","unit":"week"},{"type":"unit","value":"w","unit":"week"},{"type":"literal","value":" "},{"type":"integer","value":"4","unit":"day"},{"type":"unit","value":"d","unit":"day"},{"type":"literal","value":" "},{"type":"integer","value":"5","unit":"hour"},{"type":"unit","value":"h","unit":"hour"},{"type":"literal","value":" "},{"type":"integer","value":"6","unit":"minute"},{"type":"unit","value":"m","unit":"minute"},{"type":"literal","value":" "},{"type":"integer","value":"7","unit":"second"},{"type":"unit","value":"s","unit":"second"},{"type":"literal","value":" "},{"type":"integer","value":"8","unit":"millisecond"},{"type":"unit","value":"ms","unit":"millisecond"},{"type":"literal","value":" "},{"type":"integer","value":"9","unit":"microsecond"},{"type":"unit","value":"μs","unit":"microsecond"},{"type":"literal","value":" "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"unit","value":"ns","unit":"nanosecond"}]
+2m | 2 Min. | ٢ د | 2 m [{"type":"integer","value":"2","unit":"minute"},{"type":"unit","value":"m","unit":"minute"}]
+1h 3s | 1h, 3 Sek. | ١ س و٣ ث | 1 t og 3 s [{"type":"integer","value":"1","unit":"hour"},{"type":"unit","value":"h","unit":"hour"},{"type":"literal","value":" "},{"type":"integer","value":"3","unit":"second"},{"type":"unit","value":"s","unit":"second"}]
+-3s | -3 Sek. | ؜-٣ ث | -3 s [{"type":"minusSign","value":"-","unit":"second"},{"type":"integer","value":"3","unit":"second"},{"type":"unit","value":"s","unit":"second"}]
+5m 1ns | 5 Min., 1 ns | ٥ د و١ ن.ث. | 5 m og 1ns [{"type":"integer","value":"5","unit":"minute"},{"type":"unit","value":"m","unit":"minute"},{"type":"literal","value":" "},{"type":"integer","value":"1","unit":"nanosecond"},{"type":"unit","value":"ns","unit":"nanosecond"}]
+ |  |  |  []
+1d 3s | 1 T, 3 Sek. | ١ ي و٣ ث | 1 d og 3 s [{"type":"integer","value":"1","unit":"day"},{"type":"unit","value":"d","unit":"day"},{"type":"literal","value":" "},{"type":"integer","value":"3","unit":"second"},{"type":"unit","value":"s","unit":"second"}]
+{"style":"digital"} {"locale":"en","numberingSystem":"latn","style":"digital","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"numeric","hoursDisplay":"always","minutes":"2-digit","minutesDisplay":"always","seconds":"2-digit","secondsDisplay":"always","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 5:06:07.008009001 | 1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥:٠٦:٠٧٫٠٠٨٠٠٩٠٠١ | 1 år, 2 mdr., 3 uger, 4 dage og 5.06.07,008009001 [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5:06:07.008009001 | -1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥:٠٦:٠٧٫٠٠٨٠٠٩٠٠١ | -1 år, 2 mdr., 3 uger, 4 dage og 5.06.07,008009001 [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+0:02:00 | 0:02:00 | ٠:٠٢:٠٠ | 0.02.00 [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"02","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"}]
+1:00:03 | 1:00:03 | ١:٠٠:٠٣ | 1.00.03 [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+-0:00:03 | -0:00:03 | ؜-٠:٠٠:٠٣ | -0.00.03 [{"type":"minusSign","value":"-","unit":"hour"},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+0:05:00.000000001 | 0:05:00,000000001 | ٠:٠٥:٠٠٫٠٠٠٠٠٠٠٠١ | 0.05.00,000000001 [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"05","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000000001","unit":"second"}]
+0:00:00 | 0:00:00 | ٠:٠٠:٠٠ | 0.00.00 [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"}]
+1 day, 0:00:03 | 1 Tg., 0:00:03 | يوم و٠:٠٠:٠٣ | 1 dag og 0.00.03 [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+{"style":"digital","hoursDisplay":"auto"} {"locale":"en","numberingSystem":"latn","style":"digital","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"numeric","hoursDisplay":"auto","minutes":"2-digit","minutesDisplay":"always","seconds":"2-digit","secondsDisplay":"always","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 5:06:07.008009001 | 1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥:٠٦:٠٧٫٠٠٨٠٠٩٠٠١ | 1 år, 2 mdr., 3 uger, 4 dage og 5.06.07,008009001 [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5:06:07.008009001 | -1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥:٠٦:٠٧٫٠٠٨٠٠٩٠٠١ | -1 år, 2 mdr., 3 uger, 4 dage og 5.06.07,008009001 [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+02:00 | 02:00 | ٠٢:٠٠ | 02.00 [{"type":"integer","value":"02","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"}]
+1:00:03 | 1:00:03 | ١:٠٠:٠٣ | 1.00.03 [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+-00:03 | -00:03 | ؜-٠٠:٠٣ | -00.03 [{"type":"minusSign","value":"-","unit":"minute"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+05:00.000000001 | 05:00,000000001 | ٠٥:٠٠٫٠٠٠٠٠٠٠٠١ | 05.00,000000001 [{"type":"integer","value":"05","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000000001","unit":"second"}]
+00:00 | 00:00 | ٠٠:٠٠ | 00.00 [{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"}]
+1 day:00:03 | 1 Tg.:00:03 | يوم:٠٠:٠٣ | 1 dag.00.03 [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+{"minutes":"numeric"} {"locale":"en","numberingSystem":"latn","style":"short","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"short","hoursDisplay":"auto","minutes":"numeric","minutesDisplay":"always","seconds":"2-digit","secondsDisplay":"always","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6:07.008009001 | 1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std. und 6:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦:٠٧٫٠٠٨٠٠٩٠٠١ | 1 år, 2 mdr., 3 uger, 4 dage, 5 t. og 6.07,008009001 [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6:07.008009001 | -1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std. und 6:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦:٠٧٫٠٠٨٠٠٩٠٠١ | -1 år, 2 mdr., 3 uger, 4 dage, 5 t. og 6.07,008009001 [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+2:00 | 2:00 | ٢:٠٠ | 2.00 [{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"}]
+1 hr, 0:03 | 1 Std., 0:03 | ١ س و٠:٠٣ | 1 t. og 0.03 [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+-0:03 | -0:03 | ؜-٠:٠٣ | -0.03 [{"type":"minusSign","value":"-","unit":"minute"},{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+5:00.000000001 | 5:00,000000001 | ٥:٠٠٫٠٠٠٠٠٠٠٠١ | 5.00,000000001 [{"type":"integer","value":"5","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000000001","unit":"second"}]
+0:00 | 0:00 | ٠:٠٠ | 0.00 [{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"}]
+1 day, 0:03 | 1 Tg., 0:03 | يوم و٠:٠٣ | 1 dag og 0.03 [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+{"seconds":"numeric"} {"locale":"en","numberingSystem":"latn","style":"short","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"short","hoursDisplay":"auto","minutes":"short","minutesDisplay":"auto","seconds":"numeric","secondsDisplay":"always","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min:7.008009001 | 1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std. und 6 Min.:7,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦ د:٧٫٠٠٨٠٠٩٠٠١ | 1 år, 2 mdr., 3 uger, 4 dage, 5 t. og 6 min..7,008009001 [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"7","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min:7.008009001 | -1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std. und 6 Min.:7,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦ د:٧٫٠٠٨٠٠٩٠٠١ | -1 år, 2 mdr., 3 uger, 4 dage, 5 t. og 6 min..7,008009001 [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"7","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+2 min:0 | 2 Min.:0 | ٢ د:٠ | 2 min..0 [{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"0","unit":"second"}]
+1 hr:3 | 1 Std.:3 | ١ س:٣ | 1 t..3 [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"3","unit":"second"}]
+-3 | -3 | ؜-٣ | -3 [{"type":"minusSign","value":"-","unit":"second"},{"type":"integer","value":"3","unit":"second"}]
+5 min:0.000000001 | 5 Min.:0,000000001 | ٥ د:٠٫٠٠٠٠٠٠٠٠١ | 5 min..0,000000001 [{"type":"integer","value":"5","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"0","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000000001","unit":"second"}]
+0 | 0 | ٠ | 0 [{"type":"integer","value":"0","unit":"second"}]
+1 day:3 | 1 Tg.:3 | يوم:٣ | 1 dag.3 [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":":"},{"type":"integer","value":"3","unit":"second"}]
+{"hours":"2-digit","secondsDisplay":"auto"} {"locale":"en","numberingSystem":"latn","style":"short","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"2-digit","hoursDisplay":"always","minutes":"2-digit","minutesDisplay":"always","seconds":"2-digit","secondsDisplay":"auto","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 05:06:07.008009001 | 1 J, 2 Mon., 3 Wo., 4 Tg. und 05:06:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٠٥:٠٦:٠٧٫٠٠٨٠٠٩٠٠١ | 1 år, 2 mdr., 3 uger, 4 dage og 05.06.07,008009001 [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"05","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 05:06:07.008009001 | -1 J, 2 Mon., 3 Wo., 4 Tg. und 05:06:07,008009001 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٠٥:٠٦:٠٧٫٠٠٨٠٠٩٠٠١ | -1 år, 2 mdr., 3 uger, 4 dage og 05.06.07,008009001 [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"05","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"}]
+00:02 | 00:02 | ٠٠:٠٢ | 00.02 [{"type":"integer","value":"00","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"02","unit":"minute"}]
+01:00:03 | 01:00:03 | ٠١:٠٠:٠٣ | 01.00.03 [{"type":"integer","value":"01","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+-00:00:03 | -00:00:03 | ؜-٠٠:٠٠:٠٣ | -00.00.03 [{"type":"minusSign","value":"-","unit":"hour"},{"type":"integer","value":"00","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+00:05:00.000000001 | 00:05:00,000000001 | ٠٠:٠٥:٠٠٫٠٠٠٠٠٠٠٠١ | 00.05.00,000000001 [{"type":"integer","value":"00","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"05","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000000001","unit":"second"}]
+00:00 | 00:00 | ٠٠:٠٠ | 00.00 [{"type":"integer","value":"00","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"}]
+1 day, 00:00:03 | 1 Tg., 00:00:03 | يوم و٠٠:٠٠:٠٣ | 1 dag og 00.00.03 [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"00","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"}]
+{"milliseconds":"numeric"} {"locale":"en","numberingSystem":"latn","style":"short","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"short","hoursDisplay":"auto","minutes":"short","minutesDisplay":"auto","seconds":"short","secondsDisplay":"auto","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7.008009001 sec | 1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std., 6 Min. und 7,008009001 Sek. | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦ د، و٧٫٠٠٨٠٠٩٠٠١ ث | 1 år, 2 mdr., 3 uger, 4 dage, 5 t., 6 min. og 7,008009001 sek. [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7.008009001 sec | -1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std., 6 Min. und 7,008009001 Sek. | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥ س، و٦ د، و٧٫٠٠٨٠٠٩٠٠١ ث | -1 år, 2 mdr., 3 uger, 4 dage, 5 t., 6 min. og 7,008009001 sek. [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008009001","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+2 min | 2 Min. | ٢ د | 2 min. [{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"}]
+1 hr, 3 sec | 1 Std., 3 Sek. | ١ س و٣ ث | 1 t. og 3 sek. [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+-3 sec | -3 Sek. | ؜-٣ ث | -3 sek. [{"type":"minusSign","value":"-","unit":"second"},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+5 min, 0.000000001 sec | 5 Min., 0,000000001 Sek. | ٥ د و٠٫٠٠٠٠٠٠٠٠١ ث | 5 min. og 0,000000001 sek. [{"type":"integer","value":"5","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"0","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000000001","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+ |  |  |  []
+1 day, 3 sec | 1 Tg., 3 Sek. | يوم و٣ ث | 1 dag og 3 sek. [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"sec","unit":"second"}]
+{"style":"digital","fractionalDigits":2} {"locale":"en","numberingSystem":"latn","style":"digital","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"numeric","hoursDisplay":"always","minutes":"2-digit","minutesDisplay":"always","seconds":"2-digit","secondsDisplay":"always","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto","fractionalDigits":2}
+1 yr, 2 mths, 3 wks, 4 days, 5:06:07.00 | 1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,00 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥:٠٦:٠٧٫٠٠ | 1 år, 2 mdr., 3 uger, 4 dage og 5.06.07,00 [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+-1 yr, 2 mths, 3 wks, 4 days, 5:06:07.00 | -1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,00 | سنة واحدة، وشهران، و٣ أسابيع، و٤ أيام، و٥:٠٦:٠٧٫٠٠ | -1 år, 2 mdr., 3 uger, 4 dage og 5.06.07,00 [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"yr","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"mths","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"wks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"06","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"07","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+0:02:00.00 | 0:02:00,00 | ٠:٠٢:٠٠٫٠٠ | 0.02.00,00 [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"02","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+1:00:03.00 | 1:00:03,00 | ١:٠٠:٠٣٫٠٠ | 1.00.03,00 [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+-0:00:03.00 | -0:00:03,00 | ؜-٠:٠٠:٠٣٫٠٠ | -0.00.03,00 [{"type":"minusSign","value":"-","unit":"hour"},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+0:05:00.00 | 0:05:00,00 | ٠:٠٥:٠٠٫٠٠ | 0.05.00,00 [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"05","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+0:00:00.00 | 0:00:00,00 | ٠:٠٠:٠٠٫٠٠ | 0.00.00,00 [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+1 day, 0:00:03.00 | 1 Tg., 0:00:03,00 | يوم و٠:٠٠:٠٣٫٠٠ | 1 dag og 0.00.03,00 [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"00","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"03","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"00","unit":"second"}]
+{"style":"long","fractionalDigits":3,"milliseconds":"numeric"} {"locale":"en","numberingSystem":"latn","style":"long","years":"long","yearsDisplay":"auto","months":"long","monthsDisplay":"auto","weeks":"long","weeksDisplay":"auto","days":"long","daysDisplay":"auto","hours":"long","hoursDisplay":"auto","minutes":"long","minutesDisplay":"auto","seconds":"long","secondsDisplay":"auto","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto","fractionalDigits":3}
+1 year, 2 months, 3 weeks, 4 days, 5 hours, 6 minutes, 7.008 seconds | 1 Jahr, 2 Monate, 3 Wochen, 4 Tage, 5 Stunden, 6 Minuten und 7,008 Sekunden | سنة، وشهران، و٣ أسابيع، و٤ أيام، و٥ ساعات، و٦ دقائق، و٧٫٠٠٨ ثانية | 1 år, 2 måneder, 3 uger, 4 dage, 5 timer, 6 minutter og 7,008 sekunder [{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"year","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"months","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"weeks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hours","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+-1 year, 2 months, 3 weeks, 4 days, 5 hours, 6 minutes, 7.008 seconds | -1 Jahr, 2 Monate, 3 Wochen, 4 Tage, 5 Stunden, 6 Minuten und 7,008 Sekunden | سنة، وشهران، و٣ أسابيع، و٤ أيام، و٥ ساعات، و٦ دقائق، و٧٫٠٠٨ ثانية | -1 år, 2 måneder, 3 uger, 4 dage, 5 timer, 6 minutter og 7,008 sekunder [{"type":"minusSign","value":"-","unit":"year"},{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" ","unit":"year"},{"type":"unit","value":"year","unit":"year"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"month"},{"type":"literal","value":" ","unit":"month"},{"type":"unit","value":"months","unit":"month"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"week"},{"type":"literal","value":" ","unit":"week"},{"type":"unit","value":"weeks","unit":"week"},{"type":"literal","value":", "},{"type":"integer","value":"4","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"days","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"5","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hours","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"6","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"7","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"008","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+2 minutes | 2 Minuten | دقيقتان | 2 minutter [{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"}]
+1 hour, 3.000 seconds | 1 Stunde, 3,000 Sekunden | ساعة و٣٫٠٠٠ ثوان | 1 time og 3,000 sekunder [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hour","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+-3.000 seconds | -3,000 Sekunden | ؜-٣٫٠٠٠ ثوان | -3,000 sekunder [{"type":"minusSign","value":"-","unit":"second"},{"type":"integer","value":"3","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+5 minutes, 0.000 seconds | 5 Minuten, 0,000 Sekunden | ٥ دقائق و٠٫٠٠٠ ثانية | 5 minutter og 0,000 sekunder [{"type":"integer","value":"5","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"minutes","unit":"minute"},{"type":"literal","value":", "},{"type":"integer","value":"0","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+ |  |  |  []
+1 day, 3.000 seconds | 1 Tag, 3,000 Sekunden | يوم و٣٫٠٠٠ ثوان | 1 dag og 3,000 sekunder [{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" ","unit":"day"},{"type":"unit","value":"day","unit":"day"},{"type":"literal","value":", "},{"type":"integer","value":"3","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"000","unit":"second"},{"type":"literal","value":" ","unit":"second"},{"type":"unit","value":"seconds","unit":"second"}]
+{"hours":"numeric","minutes":"long"} RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+{"milliseconds":"numeric","millisecondsDisplay":"always"} RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+{"fractionalDigits":10} RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+RangeError | RangeError | RangeError | RangeError RangeError
+1 TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+TypeError | TypeError | TypeError | TypeError TypeError
+RangeError
+TypeError
+TypeError
+RangeError
+RangeError
+2 hr
+RangeError
+1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7 sec, 8 ms, 9 μs, 1 ns 1 an, 2 mois, 3 semaines, 4 jours, 5 heures, 6 minutes, 7 secondes, 8 millisecondes, 9 microsecondes et 1 nanoseconde

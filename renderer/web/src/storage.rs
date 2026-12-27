@@ -8,6 +8,7 @@ use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
 use crate::named;
+use crate::outside;
 use crate::platform;
 use crate::tasks;
 use crate::visit::{self, Happened};
@@ -15,6 +16,7 @@ use crate::window;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::Names;
+use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
@@ -103,16 +105,17 @@ pub const MEMBERS: &[Built] = &[
 
 /// The members of a window.
 pub const WINDOW: &[Built] = &[
-    does(NAMES[0], |call| {
-        Ok(object(call.interpreter, call.mem, Kind::Local))
-    }),
-    does(NAMES[1], |call| {
-        Ok(object(call.interpreter, call.mem, Kind::Session))
-    }),
+    does(NAMES[0], |call| kept(call, Kind::Local)),
+    does(NAMES[1], |call| kept(call, Kind::Session)),
 ];
 
-/// Residual: a document of an opaque origin has no areas, and `localStorage` throws a SecurityError there. A window learns its
-/// document's origin with the parser of URLs; until then a page of a `data:` address finds an empty area.
+fn kept(call: &mut Call<'_, '_>, kind: Kind) -> Result<Value, Stop> {
+    match outside::refuses(call.interpreter, call.mem, "Storage is") {
+        Some(why) => Err(exception::throw(call, "SecurityError", &why)),
+        None => Ok(object(call.interpreter, call.mem, kind)),
+    }
+}
+
 fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value {
     let window = window::window(interpreter, mem);
     let kept = mem.get(window).storages[kind as usize];

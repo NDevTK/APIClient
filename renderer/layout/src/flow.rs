@@ -479,7 +479,7 @@ impl Run {
     /// The window without its scroll bars.
     pub fn room(&self) -> Point {
         let bars = self.bars();
-        [0, 1].map(|axis: usize| self.window.size[axis] - bars[axis])
+        [0, 1].map(|axis: usize| (self.window.size[axis] - bars[axis]).max(LayoutUnit::ZERO))
     }
 
     /// The same with its place in the window.
@@ -726,7 +726,7 @@ impl Layouter {
         }
         let own = self.measuring.take().filter(|(of, _)| *of == id);
         let mut own = own.map_or_else(|| Measuring::new(inline, style), |(_, own)| own);
-        let Poll::Ready(measured) = own.step(inline, faces, work) else {
+        let Poll::Ready(measured) = own.step((inline, style), faces, work) else {
             self.measuring = Some((id, own));
             return Poll::Pending;
         };
@@ -1023,6 +1023,7 @@ impl Layouter {
                         style: contents.get(*kid).style.clone(),
                         id,
                         fragment: self.get(id).clone(),
+                        justify: contents.get(*kid).text.justify,
                     });
                 }
                 while let Some(item) = inline.items.get(state.at) {
@@ -1468,7 +1469,7 @@ impl Layouter {
                 is_block && !is_cell && node.field.is_none() && space.page.is_none()
             }),
             divides: node.text.divides,
-            align: node.text.align,
+            align: node.text.aligns[0],
             tried: None,
             lines: Breaking::counting(clamp),
             loose: Vec::new(),
@@ -2355,7 +2356,7 @@ impl State {
             true => {
                 let within = [self.edges[LEFT], self.edges[LEFT] + self.inner.width];
                 let [left, right] = self.floats.room(top, top, within);
-                left + aligned(text, text.is_rtl, (right - left).or_zero())
+                left + aligned(text.aligns[0], text.is_rtl, (right - left).or_zero())
             }
             false => self.start(style, text),
         };
@@ -2378,7 +2379,7 @@ impl State {
         let whole = self.inner.width;
         self.edges[LEFT]
             + match style.was_inline {
-                true => aligned(text, text.is_rtl, whole),
+                true => aligned(text.aligns[0], text.is_rtl, whole),
                 false if text.is_rtl => whole,
                 false => LayoutUnit::ZERO,
             }
@@ -2400,7 +2401,7 @@ impl State {
             // The first in the order of the text that is something, which is not the first from the left.
             let is_there = |piece: &&Piece| match piece.shows {
                 Shows::Box(_) => true,
-                Shows::Text(..) => !piece.size[0].is_zero(),
+                Shows::Text(..) | Shows::Hyphen(_) => !piece.size[0].is_zero(),
                 _ => false,
             };
             let first = line.pieces.iter().filter(is_there).map(|piece| piece.item);

@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::task::Poll;
 pub use track::Track;
 
-pub use image_data::{IMAGE_DATA, data_of, same_data};
+pub use image_data::{IMAGE_DATA, data_of, image_sides, make as image_data, same_data};
 pub use picture::Canvases;
 pub use style::{GRADIENT, PATTERN};
 pub use text::METRICS;

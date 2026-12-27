@@ -24,7 +24,13 @@ const MOVES = {
   transition: style('transition: transform 60s linear') + '<script>setTimeout(() => { document.querySelector("div").style.transform = "translateX(900px)"; }, 200);</script>',
   drawing: style('', '<svg width=90 height=90><rect width=60 height=20 x=10 y=30><animateTransform attributeName=transform type=rotate values="0 45 45;360 45 45" dur=1.7s repeatCount=indefinite /></rect></svg>'),
   'steps of a drawing': style('', '<svg width=90 height=90><circle cx=45 cy=45 r=20><animate attributeName=r values="10;20;30;40" calcMode=discrete dur=1.7s repeatCount=indefinite /></circle></svg>'),
+  'a list whose page is busy': `<!doctype html><section style="height:300px;width:300px;overflow:auto">${'<p>line'.repeat(90)}</section>
+<script>setTimeout(() => { const end = performance.now() + 9000; while (performance.now() < end); }, 1500);</script>`,
   script: style('', '<div></div><script>document.querySelector("div").animate([{ width: "80px" }, { width: "600px" }], 60000);</script>'),
+};
+// What the person does between the two pictures.
+const ACTS = {
+  'a list whose page is busy': ['move 100 200', 'wheel 0 120'],
 };
 const RESTS = {
   'no animation': style(''),
@@ -72,7 +78,7 @@ async function shown(name) {
   host.stdin.on('error', () => { /* the host ended, which its code says */ });
   const ended = new Promise((done) => host.on('close', done)), wait = (time) => new Promise((done) => setTimeout(done, time));
   const late = setTimeout(() => host.kill('SIGKILL'), 60000);
-  host.stdin.write(['resize 1000 700', 'wait 2500', `picture ${pictures[0]}`, 'wait 500', `picture ${pictures[1]}`, ''].join('\n'));
+  host.stdin.write(['resize 1000 700', 'wait 2500', `picture ${pictures[0]}`, ...(ACTS[name] ?? []), 'wait 500', `picture ${pictures[1]}`, ''].join('\n'));
   await wait(5000);
   const before = taken(host.pid);
   await wait(2000);

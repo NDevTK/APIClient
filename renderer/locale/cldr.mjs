@@ -5,7 +5,8 @@
 //
 // Under the name `version` it says which version of CLDR that is and the SHA-256 of what was read. The directory holds the npm packages
 // cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full, cldr-localenames-full
-// and those of CALENDARS of one version, each unpacked in a directory of its name.
+// and those of CALENDARS of one version, each unpacked in a directory of its name, and in cldr-root the file common/main/root.xml of the
+// same release of github.com/unicode-org/cldr, for what the packages leave out: the calendar of ISO 8601.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +37,7 @@ const ask = (what, ...given) => {
   try {
     writeFileSync(join(at, "page.html"), `<!doctype html><meta charset=utf-8><pre></pre><script>document.querySelector("pre").textContent = JSON.stringify((${what})(...${JSON.stringify(given)}))</script>`);
     const page = execFileSync(chrome, ["--headless", "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(at, "profile")}`,
-      "--host-resolver-rules=MAP * 127.0.0.1", "--dump-dom", `file://${join(at, "page.html")}`], { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+      "--host-resolver-rules=MAP * 127.0.0.1", "--dump-dom", `file://${join(at, "page.html")}`], { encoding: "utf8", maxBuffer: 1 << 28, timeout: 300_000, stdio: ["ignore", "pipe", "ignore"] });
     return JSON.parse(page.match(/<pre>([^]*?)<\/pre>/)[1].replaceAll("&nbsp;", "\u00a0").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"));
   } finally {
     rmSync(at, { recursive: true, force: true });
@@ -68,11 +69,6 @@ const has = ask((known, codes) => ({
   // Chrome leaves out what some languages say of their numbers or their dates, and has what holds for all in its place.
   numberless: known.filter(tag => Intl.NumberFormat(`${tag}-u-nu-latn`, { notation: "compact", compactDisplay: "long" }).format(1e6) === "1M"),
   dateless: known.filter(tag => Intl.DateTimeFormat(`${tag}-u-nu-latn-ca-gregory`, { month: "long" }).format(0) === "M01"),
-  // How it puts a date before a time, in the Gregorian calendar and in one of the others.
-  glue: Object.fromEntries(known.map(tag => [tag, Object.fromEntries(["gregory", "buddhist"].map(calendar => [calendar, ["full", "long", "medium", "short"].map(width => {
-    const say = of => Intl.DateTimeFormat(`${tag}-u-nu-latn-ca-${calendar}`, { timeZone: "UTC", ...of }).format(0);
-    return say({ dateStyle: width, timeStyle: "short" }).replace(say({ dateStyle: width }), "{1}").replace(say({ timeStyle: "short" }), "{0}").replace(/[a-z]+/gi, "'$&'");
-  })]))])),
   // Whether an hour with a time zone has the letter behind it that the root of CLDR says.
   hours: Object.fromEntries(known.map(tag => [tag, Intl.DateTimeFormat(`${tag}-u-nu-latn-ca-gregory`, { hour: "numeric", hourCycle: "h23", timeZoneName: "short", timeZone: "UTC" }).format(0).includes("h")])),
   halves: Object.fromEntries(known.map(tag => [tag, [0, 432e5].map(time => Intl.DateTimeFormat(`${tag}-u-nu-latn-ca-gregory`, { hour: "numeric", hourCycle: "h12", timeZone: "UTC" }).formatToParts(time).find(part => part.type === "dayPeriod")?.value)])),
@@ -116,8 +112,30 @@ const has = ask((known, codes) => ({
   days: Object.fromEntries(known.map(tag => [tag, Intl.NumberFormat(`${tag}-u-nu-latn`, { style: "unit", unit: "day", unitDisplay: "long" }).format(5)])),
   dollars: Object.fromEntries(known.map(tag => [tag, Intl.NumberFormat(`${tag}-u-nu-latn`, { style: "currency", currency: "USD", currencyDisplay: "name", maximumFractionDigits: 0 }).format(5)])),
 }), known, codes);
-const { numberless, dateless, days, dollars, glue, halves, hours, names: displayed, orders, regional, signs, tokyo } = has;
-for (const name of ["numberless", "dateless", "days", "dollars", "glue", "halves", "hours", "names", "orders", "regional", "signs", "tokyo"]) delete has[name];
+const { numberless, dateless, days, dollars, halves, hours, names: displayed, orders, regional, signs, tokyo } = has;
+for (const name of ["numberless", "dateless", "days", "dollars", "halves", "hours", "names", "orders", "regional", "signs", "tokyo"]) delete has[name];
+
+/** What the function gives for each locale, of few locales a page: a format costs Chrome half a megabyte. */
+const each = what => Array.from({ length: Math.ceil(known.length / 50) }, (_, i) => known.slice(i * 50, i * 50 + 50)).flatMap(tags =>
+  ask(`tags => tags.map(${what})`, tags));
+
+// How a locale puts a date before a time, in the Gregorian calendar, in one of the others and in the two that have no part in those, and how
+// it writes a time in each.
+const shown = each(tag => {
+  const format = (calendar, of) => Intl.DateTimeFormat(`${tag}-u-nu-latn-ca-${calendar}`, { timeZone: "UTC", ...of }).format(18367e3);
+  const widths = ["full", "long", "medium", "short"];
+  return {
+    glue: Object.fromEntries(["gregory", "buddhist", "chinese", "dangi", "iso8601"].map(calendar => [calendar, widths.map(dateStyle =>
+      format(calendar, { dateStyle, timeStyle: "short" }).replace(format(calendar, { dateStyle }), "{1}").replace(format(calendar, { timeStyle: "short" }), "{0}").replace(/[a-z]+/gi, "'$&'"))])),
+    times: Object.fromEntries(["chinese", "dangi", "iso8601", "buddhist", "gregory"].map(calendar => [calendar,
+      widths.flatMap(timeStyle => [undefined, "h12", "h23"].map(hourCycle => format(calendar, { timeStyle, hourCycle })))])),
+  };
+});
+const glue = Object.fromEntries(known.map((tag, i) => [tag, shown[i].glue]));
+// Whose Chinese and Korean calendars have the times of all languages, which that of ISO 8601 has too, and whose other calendars have other
+// times than the Gregorian one, which are those of the locale above.
+const timeless = Object.fromEntries(["chinese", "dangi"].map(name => [name, known.filter((_, i) => shown[i].times[name].join() === shown[i].times.iso8601.join())]));
+const otherwise = known.filter((_, i) => [0, 3, 6, 9].some(at => shown[i].times.buddhist[at] !== shown[i].times.gregory[at]));
 
 // The time zones as Chrome's own tables have them: the seconds that each is ahead of UTC at first, then each change as the seconds since
 // the one before and the new seconds ahead, all in base 36 and with a letter where a name of the summer is used from then on, and where a change comes back each year from 2038 on two rules as the TZ
@@ -144,17 +162,19 @@ const zonesOf = ask(zones => Object.fromEntries(zones.map(zone => {
     list.push({ at: at.epochMilliseconds / 1000, next, local: at.epochMilliseconds / 1000 + ahead, isSummer: isSummer(at.epochMilliseconds / 1000) });
     ahead = next;
   }
-  // Where a zone stays with its summer's clock and has the name of the winter for it from some time on.
+  // Where a zone keeps its clock and has the name of the other half of the year for it from some time on.
   for (let i = 0; i < list.length; i++) {
-    const { at, next } = list[i], until = list[i + 1]?.at ?? at + 700 * day;
-    if (!list[i].isSummer || until - at < 250 * day || isSummer(until - 1)) continue;
-    let from = at, to = until - 1;
+    const { at, next, isSummer: was } = list[i], until = list[i + 1]?.at ?? Math.min(at + 700 * day, far / 1000);
+    if (until - at < 250 * day) continue;
+    let from = at, to = at;
+    while (to < until - 1 && isSummer(to) === was) [from, to] = [to, Math.min(to + 30 * day, until - 1)];
+    if (isSummer(to) === was) continue;
     while (to - from > 1) {
       const middle = Math.floor((from + to) / 2);
-      if (isSummer(middle)) from = middle;
+      if (isSummer(middle) === was) from = middle;
       else to = middle;
     }
-    list.splice(i + 1, 0, { at: to, next, local: to + next, isSummer: false });
+    list.splice(i + 1, 0, { at: to, next, local: to + next, isSummer: !was });
   }
   const rule = all => {
     for (const shift of [0, day, -day]) {
@@ -176,6 +196,7 @@ const zonesOf = ask(zones => Object.fromEntries(zones.map(zone => {
   });
   return [zone, [first.toString(36), changes.join(","), has ? rules.map(rule => rule.join(" ")).join(",") : ""].join("|")];
 })), [...new Set(canonical.map(([, name]) => name))]);
+
 
 const given = supplement("parentLocales").parentLocales.parentLocale;
 const likely = supplement("likelySubtags").likelySubtags;
@@ -288,7 +309,12 @@ const calendar = (of, set) => {
   const widths = (name, table, order) => {
     for (const [context, all] of Object.entries(table)) for (const [width, names] of Object.entries(all)) set(`${name}/${context}/${width}`, order.map(key => names[key]).join("|"));
   };
-  widths("months", of.months, Array.from({ length: Object.keys(of.months.format.wide).filter(isPlain).length }, (_, i) => i + 1));
+  const months = Object.keys(of.months.format.wide);
+  // The second Adar of a leap year is behind the months of all years.
+  widths("months", of.months, [...Array.from({ length: months.filter(isPlain).length }, (_, i) => i + 1), ...months.filter(key => key.endsWith("-yeartype-leap"))]);
+  for (const [path, { leap }] of [["numeric", of.monthPatterns?.numeric.all ?? {}], ...["format", "stand-alone"].flatMap(context => Object.entries(of.monthPatterns?.[context] ?? {}).map(([width, all]) => [`${context}/${width}`, all]))]) if (leap) set(`leap/${path}`, leap);
+  if (of.cyclicNameSets) set("cycle", Object.values(of.cyclicNameSets.years.format.abbreviated).join("|"));
+  for (const [width, { _numbers }] of Object.entries(of.dateFormats)) if (/hani|hebr/.test(_numbers)) set(`numbers/${width}`, _numbers);
   widths("days", of.days, DAYS);
   for (const [[context, width, period], text] of leaves(of.dayPeriods)) if (!period.includes("-alt-")) set(`period/${context}/${width}/${period}`, text);
   for (const [name, key] of [["long", "eraNames"], ["short", "eraAbbr"], ["narrow", "eraNarrow"]]) for (const [era, text] of Object.entries(of.eras?.[key] ?? {})) if (!era.includes("-alt-")) set(`era/${name}/${era}`, text);
@@ -302,7 +328,10 @@ const calendar = (of, set) => {
 
 // The calendars besides the Gregorian one. A name begins with the calendar's own only where its text is another than the one that a
 // reader finds without: under `generic`, and then as the Gregorian calendar has it, but for the patterns of skeletons and of intervals.
-const CALENDARS = { generic: "dates", buddhist: "cal-buddhist", japanese: "cal-japanese", persian: "cal-persian", roc: "cal-roc" };
+const CALENDARS = {
+  generic: ["dates"], buddhist: ["cal-buddhist"], chinese: ["cal-chinese", "chinese"], coptic: ["cal-coptic"], dangi: ["cal-dangi", "chinese"], ethiopic: ["cal-ethiopic"],
+  "ethiopic-amete-alem": ["cal-ethiopic", "ethiopic"], hebrew: ["cal-hebrew"], indian: ["cal-indian"], islamic: ["cal-islamic"], japanese: ["cal-japanese"], persian: ["cal-persian"], roc: ["cal-roc"],
+};
 const calendars = (tag, all) => {
   const chain = name => {
     for (let of = tag; of; of = parent(of)) {
@@ -310,16 +339,39 @@ const calendars = (tag, all) => {
       if (text !== undefined) return text;
     }
   };
-  for (const [name, part] of Object.entries(CALENDARS)) {
-    const wanted = new Map();
+  for (const [name, [part, like]] of Object.entries(CALENDARS)) {
+    const wanted = new Map(), isOfMoon = like === "chinese";
     calendar(main(part, `ca-${name}`, tag).dates?.calendars[name], (key, text) => wanted.set(key, text));
     for (const [key, text] of wanted) {
       const [base] = key.split("/");
-      if (base === "at") continue;
+      // ICU has the names of the Korean calendar as those of the Chinese one.
+      if (base === "at" || name === "dangi" && ["months", "leap", "cycle"].includes(base) || base === "time" && (isOfMoon ? timeless[name].includes(tag) : otherwise.includes(tag))) continue;
       const own = `${name}/${key}`;
-      if ((chain(own) ?? (name === "generic" ? undefined : chain(`generic/${key}`)) ?? (["skeleton", "interval"].includes(base) ? undefined : chain(key))) !== text) all.set(own, text);
+      if ((chain(own) ?? (like ? chain(`${like}/${key}`) : undefined) ?? (name === "generic" || isOfMoon ? undefined : chain(`generic/${key}`)) ?? (["skeleton", "interval"].includes(base) ? undefined : chain(key))) !== text) all.set(own, text);
+    }
+    if (tag === "und" || !all.size) continue;
+    const above = isOfMoon ? timeless[name].includes(tag) : name === "generic" && otherwise.includes(tag);
+    for (const width of above ? ["full", "long", "medium", "short"] : []) {
+      const key = `time/${width}`, find = (tag, name) => { for (let of = tag; of; of = parent(of)) if (said.get(of).has(name)) return said.get(of).get(name); };
+      all.set(`${name}/${key}`, isOfMoon ? said.get("und").get(`iso8601/${key}`) : find(parent(tag), `generic/${key}`) ?? find(parent(tag), key));
     }
   }
+};
+
+/** The calendar of ISO 8601, which has no other names than the Gregorian one. */
+const iso = set => {
+  const bytes = readFileSync(join(directory, "cldr-root/root.xml"), "utf8");
+  hash.update("cldr-root/root.xml\0").update(bytes);
+  const [, of] = bytes.match(/<calendar type="iso8601">([^]*?)<\/calendar>/);
+  for (const name of ["date", "time"]) {
+    for (const [, width, pattern] of of.matchAll(new RegExp(`<${name}FormatLength type="(\\w+)">\\s*<${name}Format>\\s*<pattern>([^<]*)`, "g"))) set(`iso8601/${name}/${width}`, pattern);
+  }
+  for (const [, key, pattern] of of.matchAll(/<dateFormatItem id="(\w+)">([^<]*)/g)) set(`iso8601/skeleton/${key}`, pattern);
+  for (const [, key, pattern] of of.matchAll(/<appendItem request="([\w-]+)">([^<]*)/g)) set(`iso8601/append/${key}`, pattern);
+  for (const [, key, all] of of.matchAll(/<intervalFormatItem id="(\w+)">([^]*?)<\/intervalFormatItem>/g)) {
+    for (const [, field, pattern] of all.matchAll(/<greatestDifference id="(\w+)">([^<]*)/g)) set(`iso8601/interval/${key}/${field}`, pattern);
+  }
+  set("iso8601/interval/intervalFormatFallback", of.match(/<intervalFormatFallback>([^<]*)/)[1]);
 };
 
 const fields = (of, set) => {
@@ -391,7 +443,10 @@ const everywhere = set => {
       }
     }
   }
-  for (const [name, of] of canonical) set(`zone/${name.toLowerCase()}`, of);
+  for (const [name, of] of canonical) {
+    set(`zone/${name.toLowerCase()}`, of);
+    if (name !== of) set(`zone/as/${name.toLowerCase()}`, name);
+  }
 };
 
 const wanted = new Set([""]);
@@ -433,8 +488,11 @@ for (const tag of [...locales].sort((a, b) => depth(a) - depth(b))) {
       for (const [i, half] of ["am", "pm"].entries()) if (tag !== "und" && all.size && halves[tag]?.[i]) set(`period/format/abbreviated/${half}`, halves[tag][i]);
       if (tag !== "und" && all.size && glue[tag]) for (const [i, width] of ["full", "long", "medium", "short"].entries()) set(`at/${width}`, glue[tag].gregory[i]);
       calendars(tag, all);
+      if (tag === "und") iso(set);
       if (tag !== "und" && all.size && glue[tag]) {
-        for (const [i, width] of ["full", "long", "medium", "short"].entries()) set(`generic/at/${width}`, glue[tag].buddhist[i]);
+        for (const [i, width] of ["full", "long", "medium", "short"].entries()) {
+          for (const [name, calendar] of [["generic", "buddhist"], ["chinese", "chinese"], ["dangi", "dangi"], ["iso8601", "iso8601"]]) set(`${name}/at/${width}`, glue[tag][calendar][i]);
+        }
       }
     }
     const isDated = tag === "und" || !dateless.includes(tag);

@@ -8,6 +8,7 @@
 //! `input`. Absence shows as: a place before or behind an `input` for a point in its text.
 
 use crate::fragment::{FragmentId, Line, Parts, Piece, Point, Shows};
+use crate::justify::widened;
 use crate::lines::is_nothing;
 use crate::order::Unit;
 use crate::place::{Advances, Laid, text_places};
@@ -129,7 +130,7 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
                 }
                 let mut unit = None;
                 if let (Side::Near, Shows::Text(start, end)) = (side, piece.shows) {
-                    let found = unit_at(inline, piece, at.point[0], advances);
+                    let found = unit_at(inline, (row.of, piece), at.point[0], advances);
                     match found == start || found == end {
                         true => {
                             (place, side) = row.at_edge(place, (found == start) != piece.is_rtl())
@@ -172,7 +173,11 @@ fn nearest<'a>(
     let row = |line: &'a Line| {
         let pieces: Vec<&Piece> = line.pieces.iter().filter(is_one).collect();
         let is_rtl = line.is_rtl;
-        (!pieces.is_empty()).then_some(Row { pieces, is_rtl })
+        (!pieces.is_empty()).then_some(Row {
+            of: line,
+            pieces,
+            is_rtl,
+        })
     };
     let place = |at: &usize, row: &Row<'_>| row.pieces[*at].item_and_unit();
     let first = lines.iter().find_map(|line| Some((line, row(line)?)))?;
@@ -195,6 +200,7 @@ fn nearest<'a>(
 
 /// What a caret in a line may be beside, from the left on.
 struct Row<'a> {
+    of: &'a Line,
     pieces: Vec<&'a Piece>,
     is_rtl: bool,
 }
@@ -264,7 +270,7 @@ impl Row<'_> {
 }
 
 /// The unit of a text before which a point is that is so far across the line.
-fn unit_at(inline: &Inline, piece: &Piece, x: f64, advances: Advances<'_>) -> u32 {
+fn unit_at(inline: &Inline, (row, piece): (&Line, &Piece), x: f64, advances: Advances<'_>) -> u32 {
     let Shows::Text(start, _) = piece.shows else {
         unreachable!("a box was looked at before");
     };
@@ -272,6 +278,7 @@ fn unit_at(inline: &Inline, piece: &Piece, x: f64, advances: Advances<'_>) -> u3
         return start;
     };
     let widths = advances(style, &inline.units, piece.units());
+    let widths = widened(std::slice::from_ref(row), start, widths);
     // From the end that the text begins at.
     let left = x - piece.at[0].pixels();
     let x = match piece.is_rtl() {

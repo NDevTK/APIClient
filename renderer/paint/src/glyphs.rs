@@ -10,6 +10,7 @@ use raster::path::{Path, Rect, Rule};
 use raster::stroke::{Cap, Join, Pen};
 use renderer_canvas::text::{Glyph, Set};
 use renderer_faces::FaceTable;
+use renderer_layout::justify::Spread;
 use renderer_layout::lines::{self, Faces, Units};
 use renderer_layout::style::TextStyle;
 
@@ -67,16 +68,25 @@ impl Glyphs {
     }
 }
 
-/// Those that these units of a text have, from the left end of its baseline on. `alpha`: that of the text's colour.
+/// Those that these units of a text have, from the left end of its baseline on. `alpha`: that of the text's colour. `spread`: what their line
+/// adds to them.
 pub fn drawn(
     (faces, pictures): (&mut FaceTable, Pictures<'_>),
     style: &TextStyle,
     text: &[u16],
     units: Units,
     at: [f32; 2],
-    alpha: u8,
+    (alpha, spread): (u8, Option<&Spread>),
 ) -> Glyphs {
-    placed(faces.glyphs(style, text, units), style, pictures, at, alpha)
+    let mut all = faces.glyphs(style, text, units.clone());
+    if let Some(spread) = spread {
+        let (start, end) = (units.range.start as u32, units.range.end as u32);
+        let moves = spread.moves(start..end, units.is_rtl);
+        for glyph in &mut all {
+            glyph.at[0] += moves[(glyph.unit - start) as usize];
+        }
+    }
+    placed(all, style, pictures, at, alpha)
 }
 
 /// The same of glyphs that have their places.

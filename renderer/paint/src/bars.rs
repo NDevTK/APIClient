@@ -26,14 +26,14 @@ pub fn colors(style: &Style) -> Colors {
     }
 }
 
-/// `at`: the corner of the border box, and `scrolled`: how far what is in it was.
-pub fn shapes(
+/// `at`: the corner of the border box, and `scrolled`: how far what is in it was. None for one that nothing in it can be scrolled of.
+pub fn seen(
     own: &BoxStyle,
     fragment: &Fragment,
     at: Point,
     scrolled: Point,
     colors: Colors,
-) -> Vec<(Shape, Color)> {
+) -> Seen {
     let ([start, room], goes) = (fragment.port(own), fragment.area(own));
     let [first, _] = scrolls_to(goes, start, room);
     let axes = |of: &dyn Fn(usize) -> LayoutUnit| [of(0), of(1)];
@@ -45,7 +45,6 @@ pub fn shapes(
         is_left: fragment.is_bar_left,
         colors,
     }
-    .shapes()
 }
 
 /// What a box or a window shows of what is in it.
@@ -63,35 +62,76 @@ pub struct Seen {
 }
 
 impl Seen {
-    pub fn shapes(&self) -> Vec<(Shape, Color)> {
-        let Seen {
-            port: [corner, room],
-            bars,
-            ..
-        } = *self;
-        let range = |axis: usize| Range {
+    fn range(&self, axis: usize) -> Range {
+        let [_, room] = self.port;
+        Range {
             seen: room[axis].float(),
             whole: self.whole[axis].float(),
             at: self.at[axis].float(),
-        };
+        }
+    }
+
+    /// The bar that goes along an axis, if there is one.
+    fn bar(&self, axis: usize) -> Option<Rect> {
+        let [corner, room] = self.port;
         // Where the bar and the corner stand that are at the side.
         let beside = match self.is_left {
-            true => corner[0] - bars[0],
+            true => corner[0] - self.bars[0],
             false => corner[0] + room[0],
         };
         let below = corner[1] + room[1];
+        let bar = self.bars[1 - axis];
+        (!bar.is_zero()).then(|| match axis {
+            1 => pixels([beside, corner[1]], [bar, room[1]]),
+            _ => pixels([corner[0], below], [room[0], bar]),
+        })
+    }
+
+    /// How far along its bar a thumb is from where it is at the beginning.
+    pub(crate) fn thumb(&self, axis: usize) -> f32 {
+        let length = self.bar(axis).map_or(0.0, |bar| match axis {
+            1 => bar.bottom - bar.top,
+            _ => bar.right - bar.left,
+        });
+        let start = Range {
+            at: 0.0,
+            ..self.range(axis)
+        };
+        let at = |range| scroll_bar::thumb(length, range).map_or(0.0, |[from, _]| from);
+        at(self.range(axis)) - at(start)
+    }
+
+    /// The thumb along an axis where it is at the beginning, if there is one.
+    pub(crate) fn thumb_shape(&self, axis: usize) -> Option<Shape> {
+        let range = Range {
+            at: 0.0,
+            ..self.range(axis)
+        };
+        scroll_bar::thumb_shape(self.bar(axis)?, axis == 1, range)
+    }
+
+    /// What is below the thumbs.
+    pub(crate) fn below(&self) -> Vec<(Shape, Color)> {
         let mut all = Vec::new();
-        if !bars[0].is_zero() {
-            let area = pixels([beside, corner[1]], [bars[0], room[1]]);
-            all.extend(scroll_bar::shapes(area, true, range(1), self.colors));
+        for axis in [1, 0] {
+            let bar = self.bar(axis);
+            all.extend(bar.map(|bar| scroll_bar::below(bar, axis == 1, self.colors)));
         }
-        if !bars[1].is_zero() {
-            let area = pixels([corner[0], below], [room[0], bars[1]]);
-            all.extend(scroll_bar::shapes(area, false, range(0), self.colors));
+        let mut all: Vec<_> = all.into_iter().flatten().collect();
+        if let (Some(down), Some(across)) = (self.bar(1), self.bar(0)) {
+            let corner = Rect::new(down.left, across.top, down.right, across.bottom);
+            all.push((Shape::Rect(corner), self.colors.track));
         }
-        if bars.iter().all(|bar| *bar > LayoutUnit::ZERO) {
-            let area: Rect = pixels([beside, below], bars);
-            all.push((Shape::Rect(area), self.colors.track));
+        all
+    }
+
+    pub fn shapes(&self) -> Vec<(Shape, Color)> {
+        let mut all = self.below();
+        for axis in [1, 0] {
+            let thumb = self
+                .bar(axis)
+                .and_then(|bar| scroll_bar::thumb_shape(bar, axis == 1, self.range(axis)));
+            all.extend(thumb.map(|thumb| (thumb, self.colors.thumb)));
         }
         all
     }

@@ -18,6 +18,7 @@ use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
 use crate::lists;
+use crate::stops::TAB;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
     BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
@@ -224,7 +225,6 @@ pub enum Item {
 pub const OBJECT: u16 = 0xFFFC;
 const LINE_FEED: u16 = 0x0A;
 const SPACE: u16 = 0x20;
-const TAB: u16 = 0x09;
 
 /// The way from a box to one in it, by the numbers among the children of each. One that is not straight goes through anonymous parts of a
 /// table.
@@ -436,6 +436,11 @@ impl Boxes {
             gaps: BTreeSet::new(),
             wants: Wants::default(),
         }
+    }
+
+    /// The same, or none where the element has no such box in these.
+    pub fn find(&self, id: ShownId) -> Option<&Shown> {
+        self.rows.get(id.of)?.shown.get(id.part as usize)
     }
 
     pub fn shown(&self, id: ShownId) -> &Shown {
@@ -801,11 +806,22 @@ impl Run {
                     start = self.lines.units.len() as u32;
                 }
                 Becomes::Space => {
+                    if self.lines.units.last() == Some(&TAB) {
+                        self.end_text(start, style, shown);
+                        start = self.lines.units.len() as u32;
+                    }
                     self.lines.units.push(SPACE);
                     self.ends_with_space = true;
                 }
                 Becomes::Nothing => {}
                 Becomes::Itself => {
+                    // Tabs are an item of their own, which is as wide as its place in the line has it.
+                    let is_new = self.lines.units.len() as u32 > start;
+                    let last = self.lines.units.last().filter(|_| is_new);
+                    if last.is_some_and(|last| (*last == TAB) != (*unit == TAB)) {
+                        self.end_text(start, style, shown);
+                        start = self.lines.units.len() as u32;
+                    }
                     self.lines.units.push(*unit);
                     (self.is_filled, self.ends_with_space) = (true, false);
                 }
@@ -1171,8 +1187,9 @@ impl Builder {
         let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
         let tag = source.store().text(name.local()).to_string();
-        // HTML §15.3.1 Hidden elements: with scripts, which every document here has. Chrome makes no box whatever `display` says.
-        let is_for_none = name == QName::html(Name::NOSCRIPT);
+        // HTML §15.3.1 Hidden elements. Chrome makes no box whatever `display` says.
+        let is_for_none = name == QName::html(Name::NOSCRIPT)
+            && node::runs_scripts(source.mem(), source.mem().get(r).owner());
         if styled.own.outer == Outer::None || is_for_none {
             return Poll::Ready(());
         }

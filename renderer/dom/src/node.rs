@@ -204,6 +204,13 @@ pub mod flag {
     /// On a document: DOM §4.5 Interface Document, its mode.
     pub const QUIRKS: u8 = 16;
     pub const LIMITED_QUIRKS: u8 = 32;
+    /// On a document: HTML §8.1.3.4 "scripting is disabled", by a sandbox. Of one that no window shows it is so without this.
+    pub const NO_SCRIPTS: u8 = 64;
+}
+
+/// Whether no sandbox keeps the scripts of the document from running.
+pub fn runs_scripts(mem: &Mem, document: Ref<Node>) -> bool {
+    !mem.get(document).has(flag::NO_SCRIPTS)
 }
 
 pub fn value(r: Ref<Node>) -> Value {

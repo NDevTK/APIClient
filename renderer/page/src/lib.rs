@@ -10,7 +10,7 @@ pub mod source;
 mod workers;
 
 use renderer_base::Work;
-use renderer_dom::{Changes, Node, Tree};
+use renderer_dom::{Changes, Node, Tree, node};
 use renderer_heap::{Heap, Kind, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::closures::Closure;
@@ -27,6 +27,8 @@ pub use renderer_web::loading::Reads;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
+pub use renderer_web::others::{self, Became, Post};
+pub use renderer_web::outside::Around;
 pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
@@ -687,6 +689,10 @@ impl<'s> Pages<'s> {
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
+        let referrer = match &answer {
+            Answer::Reply(reply) => reply.referrer.clone(),
+            _ => None,
+        };
         let answer = match answer {
             Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
             Answer::Failed | Answer::Forbidden(_) => Value::NULL,
@@ -694,7 +700,7 @@ impl<'s> Pages<'s> {
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
         };
-        request::numbered(&self.interpreter, mem, id, number);
+        request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
@@ -1229,9 +1235,10 @@ impl<'s> Pages<'s> {
         if by != self.interpreter.realm {
             window::takes_address(&self.interpreter, &mut world.mem, by);
         }
+        let document = window::document(&self.interpreter, &world.mem);
         let start = Start {
-            document: window::document(&self.interpreter, &world.mem),
-            scripting: true,
+            document,
+            scripting: node::runs_scripts(&world.mem, document),
             keeps_mode: false,
             shadow_roots: true,
         };

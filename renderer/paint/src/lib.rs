@@ -20,6 +20,7 @@ mod marks;
 mod outline;
 mod paint;
 mod reach;
+mod scrolls;
 mod server;
 mod shadow;
 mod style;
@@ -30,3 +31,4 @@ mod through;
 
 pub use bars::{Seen, colors as bar_colors};
 pub use paint::{Canvases, Caret, Changing, Hole, Moving, Page, Painted, Painter};
+pub use scrolls::{Area, Scrolls};

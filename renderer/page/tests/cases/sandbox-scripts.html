@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body><script>
+const f = document.createElement("iframe");
+f.sandbox = "allow-same-origin";
+f.srcdoc = `<body onclick='parent.print(1)'><script>parent.print(2)<\/script><noscript><p>shown</p></noscript><a href='javascript:parent.print(3)'>a</a>`;
+f.onload = () => {
+  const d = f.contentDocument, w = f.contentWindow;
+  print(d.querySelector("p")?.offsetHeight > 0, d.scripts.length, w.origin === origin, d.body.onclick);
+  d.body.click(); d.links[0].click();
+  const s = d.createElement("script"); s.textContent = "parent.print(4)"; d.body.append(s);
+  d.body.onclick = () => print("the page's own"); d.body.click();
+  d.body.innerHTML = "<noscript><b></b></noscript>"; print(d.querySelector("b"), d.body.innerHTML);
+  try { print(w.eval("5")); } catch (e) { print(e.name, e.message); }
+  const inner = d.createElement("iframe"); inner.srcdoc = "<script>parent.parent.print(6)<\/script><noscript><i></i></noscript>";
+  inner.onload = () => print("inner", inner.contentDocument.querySelector("i"));
+  d.body.append(inner);
+};
+document.body.append(f);
+</script>

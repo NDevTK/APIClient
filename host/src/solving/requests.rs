@@ -14,6 +14,7 @@ use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 
 use url::Url;
@@ -142,6 +143,7 @@ pub fn request(
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,
             Mode::Cors => fetch_metadata::Mode::Cors,
+            Mode::Navigate if own => fetch_metadata::Mode::Navigate,
             // What it brings is this renderer's to read, so it goes to no other origin on its way: see `is_far`.
             Mode::Navigate => fetch_metadata::Mode::SameOrigin,
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
@@ -181,6 +183,10 @@ pub fn request(
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
             Cache::Default if is_conditional => CacheMode::NoCache,
+            // As for a page: see `visit::request`.
+            Cache::Default if asked.mode == Mode::Navigate && asked.method == "POST" => {
+                CacheMode::NoCache
+            }
             Cache::Default => CacheMode::Default,
             Cache::NoStore => CacheMode::NoStore,
             Cache::Reload => CacheMode::Reload,
@@ -242,16 +248,13 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
     let Some(frame) = &asked.frame else {
         return false;
     };
-    let is_alone = frame.sandbox.as_ref().is_some_and(|words| {
-        let mut words = words.split_ascii_whitespace();
-        !words.any(|word| word.eq_ignore_ascii_case("allow-same-origin"))
-    });
+    let is_alone = Flags::of(frame.sandbox.as_deref()).is_alone();
     let is_near = |url: Url| origin_of_url(&url) == page.origin;
     is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
 }
 
 /// The referrer policy that the page states for the request itself.
-fn stated(asked: &Asked) -> Option<ReferrerPolicy> {
+pub fn stated(asked: &Asked) -> Option<ReferrerPolicy> {
     Some(match asked.policy {
         Policy::Unstated => return None,
         Policy::NoReferrer => ReferrerPolicy::NoReferrer,
@@ -404,6 +407,16 @@ pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     })
 }
 
+/// The answer for a frame that keeps the document that it has, whatever led there.
+pub fn stays(asked: &Asked) -> Answer {
+    Answer::Reply(Reply {
+        address: asked.address.clone(),
+        filter: Filter::Basic,
+        status: 204,
+        ..nothing()
+    })
+}
+
 fn nothing() -> Reply {
     Reply {
         address: String::new(),
@@ -414,6 +427,7 @@ fn nothing() -> Reply {
         headers: Vec::new(),
         body: Vec::new(),
         violates: Vec::new(),
+        referrer: String::new(),
     }
 }
 
@@ -430,6 +444,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         headers: Vec::new(),
         body: response.body,
         violates: response.violates.into(),
+        referrer: response.referrer.unwrap_or_default(),
     };
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let all = response.headers.iter();
@@ -499,6 +514,7 @@ pub mod tests {
                 pinned: false,
             },
             is_worker: false,
+            is_cross_site: false,
         }
     }
 
@@ -732,11 +748,12 @@ pub mod tests {
                 destination: Destination::Frame,
                 mode: Mode::Navigate,
                 frame: Some(FrameOf {
+                    window: apiclient_messages::windows::Navigable(1),
                     name: Str::new("").expect("it is short"),
                     sandbox,
                     allow: Str::new("").expect("it is short"),
-                    policy: Str::new("").expect("it is short"),
                     replaces: true,
+                    goes: 0,
                 }),
                 ..asked()
             };

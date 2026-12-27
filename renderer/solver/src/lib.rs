@@ -30,13 +30,13 @@ pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
-pub use person::{Input, Typed};
+pub use person::{Input, Sender, Typed};
 pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
-pub use renderer_page::picture::{Moves, Picture};
+pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
-    Act, Aim, Answer, Area, Browser, Client, Comes, Destination, Ends, Entry, Filter, Happened,
-    Heard, Hints, How, Images, Keys, Noted, Pointer, Reply, Says, Sent, Visit, Wants, Window,
-    fragment_of,
+    Act, Aim, Answer, Area, Around, Became, Browser, Client, Comes, Destination, Ends, Entry,
+    Filter, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply, Says, Sent,
+    Visit, Wants, Window, fragment_of, others,
 };
 pub use step::{Key, Step};

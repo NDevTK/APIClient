@@ -87,11 +87,12 @@ fn for_frame(message: ToHost) -> ToHost {
             let empty = || Str::new("").expect("short");
             (*destination, *mode) = (Destination::Frame, Mode::Navigate);
             *frame = Some(FrameOf {
+                window: apiclient_messages::windows::Navigable(1),
                 name: empty(),
                 sandbox: None,
                 allow: Str::new("").expect("short"),
-                policy: Str::new("").expect("short"),
                 replaces: true,
+                goes: 0,
             });
         }
     })
@@ -518,6 +519,7 @@ fn goes_round(
                 window: short(""),
                 policy: Str::new("").expect("it is short"),
                 is_download: false,
+                other: None,
             },
         };
         let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");

@@ -2,6 +2,7 @@
 
 use crate::given::Given;
 use crate::member::{Built, does, thread};
+use crate::outside;
 use crate::window;
 use encoding::Encoding;
 use renderer_base::Text;
@@ -43,7 +44,8 @@ pub fn fallback(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<
     let creators =
         window::showing(mem, document).map_or(Vec::new(), |of| window::creators(mem, of));
     let last = creators.last().copied().unwrap_or(document);
-    let mut own = Value::name(store.intern(of_document(store, mem, last)).0);
+    let mut own = outside::base(interpreter, mem)
+        .unwrap_or_else(|| Value::name(store.intern(of_document(store, mem, last)).0));
     for around in creators.into_iter().rev() {
         own = base_in(interpreter, mem, around, own).0;
     }
@@ -393,7 +395,7 @@ pub fn base_uri(s: &mut Step<'_, '_>) -> Next {
     let (base, is_given) = base(s.interpreter, s.mem, document);
     let own = window::window(s.interpreter, s.mem);
     let is_own = document == s.mem.get(own).document && window::principal(s.mem, own) == own;
-    if !is_given && is_own {
+    if !is_given && is_own && outside::base(s.interpreter, s.mem).is_none() {
         return window::href(s);
     }
     Next::Return(base)
