@@ -366,6 +366,7 @@ mod tests {
             provenance: Provenance::Derived,
             made_up: vec![],
             uncalled: None,
+            asked: Default::default(),
             door: "fetch".to_owned(),
             attacker: None,
             credentials: Vec::new(),

@@ -9,6 +9,7 @@ mod again;
 mod frames;
 mod ports;
 mod posted;
+mod questions;
 mod replay;
 mod requests;
 mod rows;
@@ -53,6 +54,7 @@ use crate::page_view::{self, Picture, Sees};
 
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
+use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
@@ -240,6 +242,8 @@ struct Worker {
     crashed: Option<String>,
     /// How much work it had done as it said a record or a finding last.
     news: u64,
+    /// What the paths of each document were asked.
+    told: HashMap<Document, Told>,
 }
 
 /// A document whose container is in another renderer, by its page and its number there.
@@ -559,6 +563,7 @@ impl Worker {
             moves: None,
             crashed: None,
             news: 0,
+            told: HashMap::new(),
         })
     }
 
@@ -2421,14 +2426,24 @@ impl Visited {
             Event::Long(document, long) => match *long {
                 Long::Record { record } => {
                     let asked = record.asked.and_then(|number| self.asked.get(&number));
-                    let row = self.solved(|of| rows::record(of, &record, asked));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told;
+                    let none = Told::default();
+                    let told = told.get(&document).unwrap_or(&none);
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(Box::new(row))
                 }
                 // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
                 // parameter with one value where the page compares it with several.
                 Long::Sighting { .. } => return None,
-                // Nothing shows them yet: see the residual of `rows.rs`.
-                Long::Text { .. } | Long::Question { .. } => return None,
+                Long::Text { text } => {
+                    worker.told.entry(document).or_default().text(&text);
+                    return None;
+                }
+                Long::Question { question } => {
+                    worker.told.entry(document).or_default().question(&question);
+                    return None;
+                }
                 // A document that a frame of it is to show comes with no moment, so neither do the windows.
                 Long::Did {
                     did: Did::Windows { change },
