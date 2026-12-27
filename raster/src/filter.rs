@@ -515,6 +515,10 @@ impl Made {
     /// What becomes of what is below in an area within the bounds of a backdrop, at whose sides it is mirrored.
     pub fn behind(&self, below: &Tile, area: Area, bounds: Area) -> Tile {
         let mut own = Tile::new(self.needs(area));
+        if own.area.is_empty() {
+            // It goes by nothing that is below, as a flood does.
+            return self.part(own, area);
+        }
         let mirrored = |at: i32, from: i32, to: i32| {
             let size = to - from;
             let within = (at - from).rem_euclid(2 * size);

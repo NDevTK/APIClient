@@ -1,0 +1,15 @@
+<!doctype html>
+<style>body{margin:0;font:10px/20px Ahem}div,p{margin:0}.f{filter:url(#half)}.w{filter:url(#wash)}#d>div,#d>p{position:absolute}i{font-style:normal}</style>
+<svg width="0" height="0" style="position:absolute"><filter id="half" x="25%" y="0%" width="50%" height="100%"><feComponentTransfer><feFuncR type="linear" slope="1"/><feFuncG type="linear" slope="0"/><feFuncB type="linear" slope="0"/></feComponentTransfer></filter>
+<filter id="wash" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1" primitiveUnits="userSpaceOnUse"><feFlood flood-color="blue" flood-opacity=".2" result="w"/><feFlood x="0" y="0" width="10" height="10" flood-color="orange" flood-opacity=".5" result="a"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="w"/><feMergeNode in="a"/></feMerge></filter>
+<filter id="flood"><feFlood flood-color="green"/></filter></svg>
+<div id="d">
+<div class="f" style="left:10px;top:10px;width:20px;height:20px"><div style="width:20px;height:20px;background:gray;transform:translate(10px,10px) scale(2)"></div></div>
+<div class="f" style="left:70px;top:10px"><div style="position:absolute;width:20px;height:20px;background:gray;transform:translate(0,10px)"></div></div>
+<div class="f" style="left:110px;top:10px;width:20px;height:20px;overflow:hidden;background:#888"><div style="width:60px;height:60px;background:gray"></div></div>
+<div class="w" style="left:145px;top:15px;width:20px;height:20px;box-shadow:6px 4px 0 2px #0a0"></div>
+<div class="w" style="left:10px;top:60px;width:30px;height:10px"><div style="width:20px;height:30px;background:#c33"></div></div>
+<div style="left:60px;top:60px;width:100px;color:#bbb">XX <i class="w" style="color:#000">XXX XXX XX</i>XX</div>
+<div style="left:10px;top:120px;width:40px;height:40px;background:#fc0"><div style="width:30px;height:30px;backdrop-filter:url(#flood)"></div></div>
+<div class="w" style="left:60px;top:120px;width:20px;height:20px"><div style="position:relative;left:15px;top:5px;width:20px;height:20px;background:#39c"><div style="position:absolute;left:-30px;top:12px;width:10px;height:10px;background:#000"></div></div></div>
+</div>

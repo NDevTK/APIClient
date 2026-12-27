@@ -426,6 +426,7 @@ impl Walk {
             tree,
             element: r,
             bounds: &mut around,
+            corner: [0.0; 2],
             port,
             is_drawn: true,
         };
