@@ -34,6 +34,7 @@ use renderer_js::machine::{A, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -490,6 +491,11 @@ pub fn begin_worker(
     node::set_address(mem, document, address);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
+    }
+    // These are a window's.
+    for name in ["print", "unknown"] {
+        let key = Key::Name(interpreter.store.name(name));
+        interpreter.delete(mem, global, key);
     }
     if !is_secure(interpreter, mem) {
         crate::member::hide_secure(interpreter, mem);

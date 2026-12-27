@@ -8,7 +8,7 @@ use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
 
 fn main() {
-    let store = Store::with(renderer_web::tables());
+    let store = Store::with(renderer_web::tables(true));
     let kinds = [renderer_js::KINDS, renderer_dom::KINDS, renderer_web::KINDS].concat();
     let mut world = World::new(&Heap::new(&kinds, 1 << 32));
     let mut interpreter = Interpreter::new(&store);

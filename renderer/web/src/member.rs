@@ -150,6 +150,7 @@ pub struct Web {
     /// Those of `target`, `handler` and `abort`.
     pub dispatch: Machine,
     pub report: Machine,
+    pub reported: Machine,
     pub checkpoint: Machine,
     pub rejections: Machine,
     pub compile: Machine,
@@ -863,11 +864,15 @@ pub fn next(stop: Stop) -> Next {
     }
 }
 
-/// js's tables with the interfaces behind them.
-pub fn tables() -> Tables {
+/// js's tables with the interfaces behind them. `is_asked`: a page may make a value of a source by `unknown`, as those of the tests do.
+pub fn tables(is_asked: bool) -> Tables {
     let mut tables = Tables::new();
     // What a script without a page has, and none of a page.
-    let is_other = |native: &Native| !matches!(native.name, "createRealm" | "write");
+    let is_other = |native: &Native| match native.name {
+        "createRealm" | "write" => false,
+        "unknown" => is_asked,
+        _ => true,
+    };
     tables.natives.retain(is_other);
     let machine = |tables: &mut Tables, name, own, run| {
         let number = tables.natives.len() as u32;
@@ -881,7 +886,8 @@ pub fn tables() -> Tables {
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
     let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
-    let report = machine(&mut tables, "report", 3, crate::target::report);
+    let report = machine(&mut tables, "report", 1, crate::target::report);
+    let reported = machine(&mut tables, "reported", 2, crate::target::reported);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
     let compile = machine(&mut tables, "compile", 2, handler::compile);
@@ -1204,6 +1210,7 @@ pub fn tables() -> Tables {
         parse,
         dispatch,
         report,
+        reported,
         checkpoint,
         rejections,
         compile,

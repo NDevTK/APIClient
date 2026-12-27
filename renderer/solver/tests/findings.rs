@@ -25,7 +25,7 @@ fn findings(markup: &str) -> Vec<Finding> {
 
 /// The findings, and how many attacks were made.
 fn explore(markup: &str) -> (Vec<Finding>, i32) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut explorer = Explorer::new(&store, markup, &Visit::of(VISIT));
     let mut turns = 0;
     while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
@@ -48,7 +48,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
         .iter()
         .map(|(name, text)| (*name, &text[..]))
         .collect();
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let mut pages = Pages::new(&store);
     pages.open(&mut world, &Visit::of(&sources));
@@ -284,7 +284,7 @@ fn an_address_that_becomes_a_frames_document_is_a_finding() {
 /// `meta` element stated on this path before, and those that a frame has from the document around it.
 #[test]
 fn a_finding_names_the_policies_that_nothing_applied() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let writes = "<script>document.write(name)</script>";
     let head = "<meta http-equiv=content-security-policy content=\"img-src 'self'\">";
     let framed = "<script>var f = document.createElement('iframe'); f.srcdoc = name;
@@ -320,7 +320,7 @@ fn a_finding_names_the_policies_that_nothing_applied() {
 /// write, and the result says that it is not whole.
 #[test]
 fn what_is_only_assumed_is_said() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let page = "<script>var o = Object.defineProperty({}, name.slice(0, 4), { value: 1 });
         if (o['<img']) document.write(name)</script>";
     let mut explorer = Explorer::new(&store, page, &Visit::of(VISIT));
@@ -341,7 +341,7 @@ fn what_is_only_assumed_is_said() {
 /// What is made of the text of an object, or of an item that is not there, is asked of the path like any other.
 #[test]
 fn what_an_object_gives_for_a_text_is_not_assumed() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     for script in [
         "var to = new URL(location.href); to.hash = ''; history.replaceState(null, '', to); fetch(location.pathname + '/x')",
         "fetch(new Date(localStorage.getItem('last')) > new Date() ? 'late' : 'soon')",
@@ -383,7 +383,7 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
 /// A document that is no HTML is opened as one is: an SVG file that somebody uploaded, and a page of XHTML.
 #[test]
 fn a_script_of_an_xml_document_runs() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let svg = |inside: &str| format!("<svg xmlns=\"http://www.w3.org/2000/svg\" {inside}</svg>");
     for (kind, markup) in [
         ("image/svg+xml", svg("><script>eval(name)</script>")),
@@ -413,7 +413,7 @@ fn a_script_of_an_xml_document_runs() {
 /// What a script writes into an XML document has to be well formed with what the page has around it.
 #[test]
 fn markup_in_an_xml_document_is_a_finding() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     for (script, sink) in [
         ("d.innerHTML = name", Sink::InnerHtml),
         (
@@ -448,7 +448,7 @@ fn markup_in_an_xml_document_is_a_finding() {
 
 /// The attack on a page at `https://a.test/p/x` that has a program run from an address, and what the attacker does for it.
 fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let visit = [
         ("location.href", "https://a.test/p/x?q#a"),
         ("location.hash", "#a"),
@@ -534,7 +534,7 @@ fn an_address_runs_a_program_or_loads_one() {
 /// A text that the page has compiled, wherever in it the attacker's stands.
 #[test]
 fn a_text_that_is_compiled_runs() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut wrong = Vec::new();
     for (script, sink, runs) in [
         ("eval(text)", Sink::Eval, "alert(1)"),
@@ -600,7 +600,7 @@ fn a_text_that_is_compiled_runs() {
 #[test]
 fn a_message_that_a_page_trusts_runs() {
     const PLAIN: &str = "https://attacker.test";
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let mut wrong = Vec::new();
     // `I`: the markup with the program.
     for (listener, posts) in [
@@ -671,7 +671,7 @@ fn a_message_that_a_page_trusts_runs() {
 /// no pointer comes to is clicked by its key, if it has one.
 #[test]
 fn a_click_of_the_person_runs() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let link = "javascript:alert(1)//";
     let mut wrong = Vec::new();
     for (script, sink, set, on, key) in [
@@ -770,7 +770,7 @@ fn a_click_of_the_person_runs() {
 /// A pointer comes to what is in a drawing, and to an element that shows nothing its key.
 #[test]
 fn what_is_in_a_drawing_is_clicked() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let link = "p.innerHTML = '<svg><a>TEXT</a></svg>'; var a = p.querySelector('a');";
     let (text, handler) = (
         "<text y=20>b</text>",
@@ -814,7 +814,7 @@ fn what_is_in_a_drawing_is_clicked() {
 /// What nobody can click is no finding, and is said.
 #[test]
 fn what_nobody_can_click_is_said() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     for (script, on) in [
         ("p.innerHTML = '<div></div>'", "div"),
         ("p.innerHTML = '<b hidden>b</b>'", "b"),
@@ -841,7 +841,7 @@ fn what_nobody_can_click_is_said() {
 /// The address of the page that opened this one, which that has sent whole.
 #[test]
 fn an_address_that_a_page_came_from_runs() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let script = "if (document.referrer !== '') p.innerHTML = unescape(document.referrer);";
     let explorer = solved(&store, script, VISIT);
     let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
@@ -855,7 +855,7 @@ fn an_address_that_a_page_came_from_runs() {
 /// An address that the page asks a server at is the attacker's server's, and so is what comes from there.
 #[test]
 fn a_reply_of_the_attackers_server_runs() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     for script in [
         "fetch(name).then(r => r.text()).then(t => { p.innerHTML = t })",
         "fetch(name).then(r => r.json()).then(t => { p.innerHTML = t.html })",
@@ -894,7 +894,7 @@ fn a_reply_of_the_attackers_server_runs() {
 /// An address is a program itself: a label and a comment, which a line break ends.
 #[test]
 fn a_program_stands_behind_what_the_text_begins_with() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let script = "if (document.referrer !== '') eval(unescape(document.referrer));";
     let explorer = solved(&store, script, VISIT);
     let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
@@ -908,7 +908,7 @@ fn a_program_stands_behind_what_the_text_begins_with() {
 /// A page whose text cannot leave its path is not attacked, and one that nobody could attack says so.
 #[test]
 fn what_is_not_sought_is_said() {
-    let store = renderer_page::store();
+    let store = renderer_page::asked_store();
     let of = |script: &str| {
         let explorer = solved(&store, script, VISIT);
         assert!(explorer.findings.is_empty(), "{script}");
