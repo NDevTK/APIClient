@@ -8,7 +8,7 @@
 //! dragged. The next diff builds: the page's scroll areas as layers of the frame. Absence shows as: a list that moves late in a page whose
 //! scripts run long.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use apiclient_messages::picture::{Area, Frame, LAYERS, TILE, TILE_BYTES, TILES, Tile, Wanted};
@@ -94,7 +94,50 @@ fn over([r, g, b, alpha]: [u8; 4], below: u32) -> u32 {
     u32::from_be_bytes([0, mixed(r, x), mixed(g, y), mixed(b, z)])
 }
 
-type Backdrops = backdrop::Kept<(PageId, u32, [u32; 2], raster::path::Area, u32)>;
+type Backdrops = backdrop::Kept<(PageId, [u32; 2], raster::path::Area, u32)>;
+
+/// What of the pictures that came since the last one was drawn is not as it was there.
+#[derive(Default)]
+struct Changes {
+    is_new: bool,
+    /// All may be.
+    is_all: bool,
+    /// Of these tiles: the layer, the column and the row.
+    tiles: HashSet<[u32; 3]>,
+}
+
+impl Changes {
+    /// A renderer draws where a tile is only once a later frame without it was shown. So what has its place still, from each picture to the next,
+    /// is as it was.
+    fn comes(&mut self, old: Option<&Picture>, new: &Picture) {
+        self.is_new = true;
+        let old = old.filter(|old| old.page == new.page).map(|old| &old.frame);
+        let layers = |of: &Frame| -> Vec<u32> { of.backdrops.iter().map(|of| of.layer).collect() };
+        let is_alike = |old: &&Arc<Frame>| {
+            (old.stills, old.ground) == (new.frame.stills, new.frame.ground)
+                && layers(old) == layers(&new.frame)
+        };
+        let Some(old) = old.filter(is_alike) else {
+            self.is_all = true;
+            self.tiles.clear();
+            return;
+        };
+        let named = |of: &Frame| -> HashSet<([u32; 3], u32)> {
+            let name = |of: &Tile| ([of.layer, of.column, of.row], of.place);
+            of.tiles.iter().map(name).collect()
+        };
+        let (had, has) = (named(old), named(&new.frame));
+        let others = had.symmetric_difference(&has).map(|(tile, _)| *tile);
+        if !self.is_all {
+            self.tiles.extend(others);
+        }
+        // Where a page goes on unseen.
+        if self.tiles.len() > 4 * TILES as usize {
+            self.is_all = true;
+            self.tiles.clear();
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct PageView {
@@ -107,8 +150,9 @@ pub struct PageView {
     ahead: VecDeque<[f64; 2]>,
     /// What the zone was told last.
     told: Option<Sees>,
-    /// By the page, the number of the picture, how far it is scrolled, where it is seen, and how wide the window is.
+    /// By the page, how far it is scrolled, where it is seen, and how wide the window is.
     backdrops: Backdrops,
+    changes: Changes,
 }
 
 impl PageView {
@@ -126,6 +170,9 @@ impl PageView {
         let had = new.as_ref().map_or(0, |new| new.frame.wheels);
         let left = self.turns.saturating_sub(had) as usize;
         self.ahead.drain(..self.ahead.len().saturating_sub(left));
+        if let Some(new) = &new {
+            self.changes.comes(self.picture.as_ref(), new);
+        }
         self.picture = new;
         self.stands();
     }
@@ -331,11 +378,17 @@ impl PageView {
     /// Draws it over a window's pixels, `width` to a row.
     pub fn paint(&mut self, target: &mut [u32], width: u32) {
         let mut backdrops = std::mem::take(&mut self.backdrops);
-        self.paint_with(&mut backdrops, target, width);
+        let changes = std::mem::take(&mut self.changes);
+        self.paint_with((&mut backdrops, &changes), target, width);
         self.backdrops = backdrops;
     }
 
-    fn paint_with(&self, backdrops: &mut Backdrops, target: &mut [u32], width: u32) {
+    fn paint_with(
+        &self,
+        (backdrops, changes): (&mut Backdrops, &Changes),
+        target: &mut [u32],
+        width: u32,
+    ) {
         let Some(Picture {
             page,
             memory,
@@ -376,26 +429,50 @@ impl PageView {
                     .min(target.len() as u32 / width.max(1)),
             ),
         };
-        backdrops.begin((*page, frame.number, self.scrolled(), room, width));
-        for tile in tiles {
-            let [x, y] = match frame.stills >> tile.layer & 1 {
-                0 => self.scrolled(),
-                _ => [0; 2],
-            };
-            let backdrop = frame.backdrops.iter().find(|of| of.layer == tile.layer);
-            let made = backdrop.and_then(|of| {
-                let by = [
-                    i64::from(left) - i64::from(x),
-                    i64::from(top) - i64::from(y),
-                ];
-                backdrops.picture(of, by, room, (target, width))
-            });
-            let [x, y] = [x, y].map(i64::from);
-            // Where the tile begins in the window.
+        let scrolled = self.scrolled();
+        // How far a layer is scrolled, and where a tile of it begins in the window.
+        let gone = |layer: u32| match frame.stills >> layer & 1 {
+            0 => scrolled.map(i64::from),
+            _ => [0; 2],
+        };
+        let corner = |[layer, column, row]: [u32; 3]| {
+            let [x, y] = gone(layer);
             let at = |at: u32, scrolled: i64, from: u32| {
                 i64::from(at) * i64::from(TILE) - scrolled + i64::from(from)
             };
-            let [across, down] = [at(tile.column, x, left), at(tile.row, y, top)];
+            [at(column, x, left), at(row, y, top)]
+        };
+        backdrops.begin((*page, scrolled, room, width), changes.is_new);
+        // What of the window is not as it was, of the layers so far.
+        let mut changed = changes.is_all.then_some(room);
+        let changes: Vec<(u32, raster::path::Area)> = changes
+            .tiles
+            .iter()
+            .filter(|[layer, ..]| *layer < LAYERS)
+            .map(|tile| {
+                let side = |v: i64| i32::try_from(v).unwrap_or(i32::MAX);
+                let [x, y] = corner(*tile);
+                let area = raster::path::Area {
+                    left: side(x),
+                    top: side(y),
+                    right: side(x + i64::from(TILE)),
+                    bottom: side(y + i64::from(TILE)),
+                };
+                (tile[0], area.meet(room))
+            })
+            .collect();
+        for tile in tiles {
+            let backdrop = frame.backdrops.iter().find(|of| of.layer == tile.layer);
+            let made = backdrop.and_then(|of| {
+                let [x, y] = gone(tile.layer);
+                let by = [i64::from(left) - x, i64::from(top) - y];
+                let below = changes.iter().filter(|(layer, _)| *layer < of.layer);
+                changed = below.fold(changed, |changed, (_, area)| {
+                    backdrop::around(changed, *area)
+                });
+                backdrops.picture(of, by, room, (target, width), &mut changed)
+            });
+            let [across, down] = corner([tile.layer, tile.column, tile.row]);
             let from = across.max(left.into());
             let to = (across + i64::from(TILE)).min(right.into());
             if from >= to {
@@ -605,6 +682,121 @@ mod tests {
         // The green one ends at row 256 of the page, 36 below the upper edge.
         assert!(view.turn((20.0, 20.0), (0.0, 120.0)));
         assert_eq!(seen(&mut view), [other, ground, own, 0xAB_CDEF, ground]);
+    }
+
+    /// What the window kept of the pictures before is what it makes of each picture alone, and what changed nothing is not made again.
+    #[test]
+    fn a_picture_that_follows_others_is_drawn_as_it_is_alone() {
+        let memory = Arc::new(Region::new(MEMORY));
+        // Each tile has a pattern of its own, and lets through what is below it here and there.
+        for place in 0..24_u32 {
+            let pixel = |at: u32| {
+                let [x, y] = [at % TILE, at / TILE];
+                let v = ((x / 9 + place * 5) * (y / 7 + place) * 37 % 256) as u8;
+                let alpha = [255, 0, 130][((x / 40 + y / 30 + place) % 3) as usize];
+                [v, v / 2, 255 - v, 255].map(|v| (u32::from(v) * alpha / 255) as u8)
+            };
+            let all: Vec<_> = (0..TILE * TILE).map(pixel).collect();
+            memory.write(place as usize * TILE_BYTES, &all);
+        }
+        let place = Place {
+            left: 7,
+            top: 5,
+            width: 500,
+            height: 400,
+        };
+        let seen = |view: &mut PageView| {
+            let mut target = vec![0x33_4455; 520 * 420];
+            view.paint(&mut target, 520);
+            target
+        };
+        let shadow = Step::Shadow {
+            across: Number(30.0),
+            down: Number(-20.0),
+            sigma: Number(2.0),
+            color: 0x40_00FF,
+        };
+        let filter = |layer, [left, right]: [u32; 2], steps: Vec<Step>| Backdrop {
+            layer,
+            area: Area {
+                left,
+                top: 20,
+                right,
+                bottom: 380,
+            },
+            map: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0].map(Number),
+            steps: Few::new(steps).expect("a few"),
+        };
+        let blur = |sigma| Step::Blur {
+            sigma: Number(sigma),
+        };
+        let two = |right| {
+            vec![
+                filter(1, [30, 300], vec![blur(4.0)]),
+                filter(2, [100, right], vec![blur(2.0), shadow.clone()]),
+            ]
+        };
+        // The places of two tiles of each layer, beside each other, and the filters.
+        let pictures = [
+            ([[0, 1], [2, 3], [4, 5], [6, 7]], two(460)),
+            ([[0, 8], [2, 3], [4, 5], [6, 7]], two(460)),
+            ([[0, 8], [2, 3], [4, 5], [9, 7]], two(460)),
+            ([[0, 8], [10, 3], [4, 5], [9, 7]], two(460)),
+            ([[11, 8], [10, 3], [4, 12], [9, 7]], two(460)),
+            ([[11, 8], [10, 3], [4, 12], [9, 7]], two(300)),
+            ([[11, 8], [10, 3], [4, 12], [9, 7]], two(300)[1..].to_vec()),
+            ([[11, 13], [10, 3], [4, 12], [9, 7]], two(460)),
+        ];
+        let mut view = PageView::default();
+        view.place(place);
+        for (number, (places, backdrops)) in (1..).zip(pictures) {
+            let tiles = (0..).zip(places).flat_map(|(layer, places)| {
+                (0..).zip(places).map(move |(column, place)| Tile {
+                    place,
+                    column,
+                    row: 0,
+                    layer,
+                })
+            });
+            let new = picture(number, 1000, (0, 0), Vec::new());
+            let frame = Frame {
+                width: 600,
+                stills: 0b1110,
+                tiles: Few::new(tiles.collect()).expect("eight"),
+                backdrops: Few::new(backdrops).expect("two"),
+                ..Frame::clone(&new.frame)
+            };
+            let new = || Picture {
+                page: PageId::for_test(7),
+                memory: memory.clone(),
+                frame: Arc::new(frame.clone()),
+            };
+            view.show(Some(new()));
+            if number == 5 {
+                // It is not drawn, and the next one has what changed.
+                continue;
+            }
+            let mut alone = PageView::default();
+            alone.place(place);
+            alone.show(Some(new()));
+            assert!(seen(&mut view) == seen(&mut alone), "picture {number}");
+        }
+        // A tile that says it is as it was is taken for that, below what filters it.
+        let last = seen(&mut view);
+        let shown = view.picture.take().expect("it is there");
+        let frame = Arc::new(Frame::clone(&shown.frame));
+        view.picture = Some(shown);
+        memory.write(11 * TILE_BYTES, &[[9; 4]; (TILE * TILE) as usize]);
+        view.show(Some(Picture {
+            page: PageId::for_test(7),
+            memory,
+            frame,
+        }));
+        let now = seen(&mut view);
+        let at = |x: usize, y: usize| y * 520 + x;
+        assert_ne!(now[at(10, 100)], last[at(10, 100)]);
+        let kept = view.backdrops.made(1).expect("it filters");
+        assert!(kept.pixels.iter().any(|pixel| *pixel != [9, 9, 9, 255]));
     }
 
     /// A frame that asks for more than the window does: each of its layers makes what is below it a little lighter.
