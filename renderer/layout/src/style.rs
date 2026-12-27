@@ -414,6 +414,9 @@ pub struct ItemStyle {
     /// None for `auto`: `justify-self` and `align-self`.
     pub justify: Option<Aligned>,
     pub align: Option<Aligned>,
+    /// Whether each says `unsafe`, and whether the text of the box goes from the right, for a box that is out of the flow.
+    pub is_unsafe: [bool; 2],
+    pub is_rtl: bool,
     /// css-grid-2 §8.3: between which lines it stands, where it says any.
     pub lines: Option<Arc<Lines>>,
 }
@@ -427,6 +430,8 @@ impl Default for ItemStyle {
             basis: Basis::Of(Size::Auto),
             justify: None,
             align: None,
+            is_unsafe: [false; 2],
+            is_rtl: false,
             lines: None,
         }
     }
@@ -882,8 +887,7 @@ fn standing(style: &Style, inner: Inner) -> Option<(Standing, bool)> {
         Align::Baseline if is_cell => Standing::Baseline,
         _ => Standing::Top,
     };
-    let is_unsafe = words(style.named("align-content")).contains(&"unsafe");
-    Some((standing, is_unsafe))
+    Some((standing, is_unsafe(style, "align-content")))
 }
 
 impl BoxStyle {
@@ -1214,6 +1218,10 @@ impl Holds {
     }
 }
 
+fn is_unsafe(style: &Style, name: &str) -> bool {
+    words(style.named(name)).contains(&"unsafe")
+}
+
 pub(crate) fn aligned(style: &Style, name: &str) -> Option<Aligned> {
     let words = words(style.named(name));
     let is_safe = words.contains(&"safe");
@@ -1281,6 +1289,8 @@ impl ItemStyle {
             },
             justify: aligned(style, "justify-self"),
             align: aligned(style, "align-self"),
+            is_rtl: word(style, "direction") == "rtl",
+            is_unsafe: ["justify-self", "align-self"].map(|name| is_unsafe(style, name)),
             lines: None,
         }
     }
