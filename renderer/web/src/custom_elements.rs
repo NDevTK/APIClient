@@ -723,7 +723,7 @@ pub fn create(s: &mut Step<'_, '_>) -> Next {
             } else if of.name().local_name(store) != name.local_name(store) {
                 "The result must have the same localName"
             } else {
-                node::set_name(s.mem, new, name);
+                node::set_prefix(s.mem, new, name.apart(store).1);
                 return Next::Return(Value::object(new));
             };
             let why = says(s, wrong);
@@ -815,7 +815,8 @@ pub fn parsed(s: &mut Step<'_, '_>) -> Next {
         }
         CHECKED => {
             begins(s);
-            let (name, is) = (s.mem.get(held).name(), custom::is(s.mem, held));
+            let name = node::written(store, s.mem, held);
+            let is = custom::is(s.mem, held);
             let document = s.mem.get(held).owner();
             let found = custom::definition(store, s.mem, document, name, is);
             let given = [

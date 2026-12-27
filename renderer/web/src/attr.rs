@@ -238,7 +238,7 @@ fn at(mem: &mut Mem, map: Ref<Object>, index: u32) -> Option<Value> {
 fn named(store: &Store, mem: &mut Mem, map: Ref<Object>, name: Name) -> Option<Value> {
     let element = element_of(mem, map);
     let of = mem.get(element);
-    let is_html = of.name().is_in_html(store) && node::is_html_document(mem, of.owner());
+    let is_html = of.name().is_html() && node::is_html_document(mem, of.owner());
     let name = if is_html { lowered(store, name) } else { name };
     let (name, _) = by_name(store, mem, element, name)?;
     Some(Value::object(attributes::node(mem, element, name)))
@@ -274,7 +274,7 @@ pub fn own(
 pub fn names(store: &Store, mem: &Mem, map: Ref<Object>) -> Vec<Name> {
     let element = element_of(mem, map);
     let of = mem.get(element);
-    let is_html = of.name().is_in_html(store) && node::is_html_document(mem, of.owner());
+    let is_html = of.name().is_html() && node::is_html_document(mem, of.owner());
     let mut all: Vec<Name> = Vec::new();
     for (name, _) in Attributes::all(mem, node::attributes(mem, element)) {
         let name = name.qualified(store);
