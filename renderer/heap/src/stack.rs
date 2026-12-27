@@ -174,6 +174,12 @@ impl Stack {
         cells.try_into().expect("a slice of FRAME cells")
     }
 
+    /// The running frame as far as it reaches: what stands behind it is no cell of it, and no trace reads that.
+    #[inline(always)]
+    pub fn cells(&mut self) -> &mut [Value] {
+        &mut self.cells[self.base..self.top]
+    }
+
     /// Cells of the running frame; 0 when no frame is left.
     #[inline(always)]
     pub fn size(&self) -> usize {
