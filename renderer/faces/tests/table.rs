@@ -36,6 +36,7 @@ fn style(families: &[&str]) -> TextStyle {
         word_break: "normal",
         overflow_wrap: "normal",
         line_break: "auto",
+        kept: [2, 2],
     }
 }
 

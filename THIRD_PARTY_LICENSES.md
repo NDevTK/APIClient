@@ -83,7 +83,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-70 drafts of the CSS Working Group and other W3C groups, each
+73 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -102,6 +102,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Color Module Level 4, <https://drafts.csswg.org/css-color-4/> (fetched 2026-11-15)
 - CSS Conditional Rules Module Level 3, <https://drafts.csswg.org/css-conditional-3/> (fetched 2026-09-06)
 - CSS Conditional Rules Module Level 5, <https://drafts.csswg.org/css-conditional-5/> (fetched 2026-09-06)
+- CSS Containment Module Level 2, <https://drafts.csswg.org/css-contain-2/> (fetched 2026-12-24)
 - CSS Custom Functions and Mixins Module Level 1, <https://drafts.csswg.org/css-mixins-1/> (fetched 2026-09-07)
 - CSS Display Module Level 3, <https://drafts.csswg.org/css-display-3/> (fetched 2026-09-03)
 - CSS Display Module Level 4, <https://drafts.csswg.org/css-display-4/> (fetched 2026-12-24)
@@ -109,6 +110,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Extensions Module Level 1, <https://drafts.csswg.org/css-extensions-1/> (fetched 2026-09-07)
 - CSS Flexible Box Layout Module Level 1, <https://drafts.csswg.org/css-flexbox-1/> (fetched 2026-09-03)
 - CSS Fonts Module Level 4, <https://drafts.csswg.org/css-fonts-4/> (fetched 2026-09-03)
+- CSS Fragmentation Module Level 3, <https://drafts.csswg.org/css-break-3/> (fetched 2026-12-27)
 - CSS Grid Layout Module Level 1, <https://drafts.csswg.org/css-grid-1/> (fetched 2026-09-07)
 - CSS Grid Layout Module Level 2, <https://drafts.csswg.org/css-grid-2/> (fetched 2026-09-07)
 - CSS Images Module Level 3, <https://drafts.csswg.org/css-images-3/> (fetched 2026-09-03)
@@ -116,6 +118,7 @@ Copyright © 2026 World Wide Web Consortium.
 - CSS Inline Layout Module Level 3, <https://drafts.csswg.org/css-inline-3/> (fetched 2026-09-03)
 - CSS Lists and Counters Module Level 3, <https://drafts.csswg.org/css-lists-3/> (fetched 2026-10-03)
 - CSS Logical Properties and Values Module Level 1, <https://drafts.csswg.org/css-logical-1/> (fetched 2026-09-19)
+- CSS Multi-column Layout Module Level 1, <https://drafts.csswg.org/css-multicol-1/> (fetched 2026-12-27)
 - CSS Nesting Module Level 1, <https://drafts.csswg.org/css-nesting-1/> (fetched 2026-09-06)
 - CSS Object Model (CSSOM), <https://drafts.csswg.org/cssom/> (fetched 2026-09-03)
 - CSS Overflow Module Level 3, <https://drafts.csswg.org/css-overflow-3/> (fetched 2026-09-03)

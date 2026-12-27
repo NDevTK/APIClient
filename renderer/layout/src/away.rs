@@ -267,6 +267,7 @@ impl Layouter {
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
             more: LayoutUnit::ZERO,
+            page: None,
             is_item: false,
             sets: [Set::Own; 2],
         };
