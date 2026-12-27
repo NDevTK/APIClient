@@ -469,7 +469,7 @@ fn cut(store: &Store, mem: &mut Mem, r: Ref<Node>, from: u32, to: u32) {
     let before = text::cut(store, mem, data, 0, from);
     let after = text::cut(store, mem, data, to, count - to);
     let joined = text::join(store, mem, before, after).expect("no longer than it was");
-    node::set_data(mem, r, joined);
+    character_data::put(store, mem, r, joined);
     ranges::replaced(mem, r, from, to - from, 0);
 }
 

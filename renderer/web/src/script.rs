@@ -16,6 +16,7 @@ use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::window;
+use crate::{sheets, stylesheet};
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -107,6 +108,9 @@ pub fn changed(
     is_set: bool,
 ) {
     const SRC: QName = QName::plain(Name::SRC);
+    if name == QName::plain(Name::TYPE) && sheets::is_style(mem, r) {
+        stylesheet::forget(interpreter.store, mem, r);
+    }
     links::changed(interpreter, mem, r, name);
     image::changed(interpreter, mem, r, name);
     frames::changed(interpreter, mem, r, name);

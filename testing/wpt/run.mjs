@@ -10,11 +10,11 @@
  * with another page, as pictures of the first 800 by 600 pixels of each in a window with no screen: it passes where it is like one of
  * those it names as like it, within the difference it allows, and unlike each that it names so. The last line counts what this runner does
  * not run: what a person has to look at or drive, and pages as printed. The browser runs without its solver (--disable-solver).
- *
- * Residual. Not covered: testdriver.js, whose acts a page asks for as of a person: such a test fails. The next diff makes them in the
- * window with no screen. Absence shows as failed tests of /uievents/ and /pointerevents/. */
+ * What a test asks for as of a person is done in that window, by driver.js. */
 import { spawn } from 'node:child_process';
 import { copyFileSync, createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createServer as createSecure } from 'node:https';
 import { connect } from 'node:net';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -38,7 +38,7 @@ function* listed(items, above = '') {
     if (!Array.isArray(below)) { yield* listed(below, `${above}${name}/`); continue; }
     for (const [url, ...rest] of below.slice(1)) {
       const more = rest.pop();
-      if (!more?.jsshell) yield { url: '/' + (url ?? above + name), long: more?.timeout === 'long', ...(rest.length && { refs: rest[0], fuzzy: more?.fuzzy ?? [] }) };
+      if (!more?.jsshell) yield { url: '/' + (url ?? above + name), long: more?.timeout === 'long', driven: more?.testdriver === true, ...(rest.length && { refs: rest[0], fuzzy: more?.fuzzy ?? [] }) };
     }
   }
 }
@@ -53,8 +53,24 @@ const left = Object.fromEntries(Object.entries(items).filter(([kind]) => !['test
 
 const PORTS = { http: [8000, 8001], https: [8443, 8444], h2: [9000], ws: [8666], wss: [8667] };
 const own = mkdtempSync(join(tmpdir(), 'wpt-')), config = join(own, 'config.json');
-writeFileSync(config, JSON.stringify({ server_host: '127.0.0.1', check_subdomains: false, bind_address: true, ports: PORTS, logging: { level: 'error' } }));
-copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'report.js'), join(wpt, 'resources/testharnessreport.js'));
+writeFileSync(config, JSON.stringify({ server_host: '127.0.0.1', check_subdomains: false, bind_address: false, ports: PORTS, logging: { level: 'error' } }));
+for (const [ours, theirs] of [['report.js', 'testharnessreport.js'], ['driver.js', 'testdriver-vendor.js']]) {
+  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), ours), join(wpt, 'resources', theirs));
+}
+/* Every name leads each browser to a loopback address of its own, by which driver.js is heard for the page that it is in. */
+const homes = Array.from({ length: 200 }, (_, i) => `127.0.0.${i + 2}`), pages = new Map();
+/* An act is on its way to the page by then: it goes from the window straight to the renderer, and the answer over the network. */
+const REACHES = 20;
+const acts = async (req, res) => {
+  const text = Buffer.concat(await req.toArray()).toString(), page = pages.get(req.socket.localAddress);
+  const said = JSON.parse(text).map(([kind, x, y]) => (kind === 'move' ? `move ${x} ${y + TOP}` : kind));
+  for (const line of said) page?.act(line);
+  const waits = said.reduce((ms, line) => ms + (line.startsWith('wait ') ? Number(line.slice(5)) : 0), 0);
+  setTimeout(() => res.writeHead(204, { 'Cache-Control': 'no-store' }).end(), waits + REACHES);
+};
+const certificate = (kind) => readFileSync(join(wpt, `tools/certs/web-platform.test.${kind}`));
+createServer(acts).listen(8999, '0.0.0.0').unref();
+createSecure({ key: certificate('key'), cert: certificate('pem') }, acts).listen(8998, '0.0.0.0').unref();
 // The server puts a script before a file's byte order mark, which is then text of the page and no mark: here the mark stays first.
 const serving = join(wpt, 'tools/serve/serve.py'), injects = 'def inject_script(html, script_tag):\n';
 const marked = `${injects}    if html.startswith(b"\\xef\\xbb\\xbf"):\n        return html[:3] + inject_script(html[3:], script_tag)\n`;
@@ -115,13 +131,14 @@ setInterval(watch, 200).unref();
 
 /* The size of the pictures, which begin below the host's toolbar. */
 const [WIDTH, HEIGHT] = [800, 600];
+const WINDOW = ['--scripted-window', '-'];
 const SECONDS = { short: 10, long: 60 };
 /* The browser at `url` in a profile of its own, until it ends: `heard` is given each record of the host's log and what it may do then, and
  * `ended` the profile before it is deleted. */
 function browse(url, long, args, heard, ended = () => {}) {
   return new Promise((done) => {
-    const profile = mkdtempSync(join(own, 'p-'));
-    const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, '--disable-solver', '--host-resolver-rules', 'MAP * 127.0.0.1',
+    const profile = mkdtempSync(join(own, 'p-')), home = homes.shift();
+    const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, '--disable-solver', '--host-resolver-rules', `MAP * ${home}`,
       '--additional-trust-anchors', join(resolve(wpt), 'tools/certs/cacert.pem'), ...args, '--seed', address(url)], { stdio: ['pipe', 'ignore', 'pipe'] });
     let last = '', end = null, why;
     const close = (as, because) => { if (end) return; end = as; why = because; host.kill('SIGKILL'); };
@@ -130,6 +147,7 @@ function browse(url, long, args, heard, ended = () => {}) {
     const settled = [];
     const page = { close, later: (ms, act) => settled.push(setTimeout(act, ms)), profile, act: (line) => { if (!end) host.stdin.write(line + '\n'); } };
     // The panel beside the page closes, so that the page has the window's whole width.
+    pages.set(home, page);
     if (args.length) for (const act of ['key F12 F12 123', `resize ${WIDTH} ${TOP + HEIGHT}`, `look 0 ${TOP} ${WIDTH} ${HEIGHT}`]) page.act(act);
     host.stdin.on('error', () => { /* it ended, which `close` reads */ });
     host.stderr.on('data', (d) => {
@@ -144,7 +162,7 @@ function browse(url, long, args, heard, ended = () => {}) {
       }
     });
     host.on('close', (code) => {
-      clearTimeout(limit); settled.forEach(clearTimeout); open.delete(host.pid);
+      clearTimeout(limit); settled.forEach(clearTimeout); open.delete(host.pid); pages.delete(home); homes.push(home);
       if (!end) [end, why] = code === 0 ? ['SILENT'] : ['CRASH', `the host ended with ${code}`];
       if (end === 'SILENT') ended(profile);
       rmSync(profile, { recursive: true, force: true });
@@ -156,7 +174,7 @@ function browse(url, long, args, heard, ended = () => {}) {
 async function visit(test) {
   const failed = [];
   let passed = 0, total = 0;
-  const { end, why } = await browse(test.url, test.long, [], (record, rest, page) => {
+  const { end, why } = await browse(test.url, test.long, test.driven ? WINDOW : [], (record, rest, page) => {
     if (record === 'LOADED' && test.crash) page.later(1000, () => page.close('OK'));
     if (record !== 'THREW') return;
     const said = /WPT-(FAIL|DONE) (\S+) ([^]*)$/.exec(JSON.parse(rest).what);
@@ -179,7 +197,7 @@ const STILL = 120, BLANK = 600, MOVES = 1500;
 async function pictured(url, long) {
   const isHtml = /\.html?$/.test(url.split(/[?#]/)[0]);
   let asked = false, waits = false, changed = 0, picture = null;
-  const { end, why } = await browse(url, long, ['--scripted-window', '-'], (record, rest, page) => {
+  const { end, why } = await browse(url, long, WINDOW, (record, rest, page) => {
     const take = () => {
       if (asked) return;
       asked = true;

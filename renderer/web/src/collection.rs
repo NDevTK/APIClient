@@ -458,7 +458,8 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
             };
             let kinds = [Name::EMBED, Name::FORM, Name::IMG, Name::OBJECT];
             let has_name = name.is_html() && kinds.contains(&name.local());
-            name.is_in_html(store) && of(Name::ID) || has_name && of(Name::NAME)
+            // The standard has the `id` of elements of HTML alone, and Chrome 159 that of any.
+            of(Name::ID) || has_name && of(Name::NAME)
         }
         Filter::Options => States { store, mem }.select_of(r) == Some(of.root),
         Filter::Selected => {
