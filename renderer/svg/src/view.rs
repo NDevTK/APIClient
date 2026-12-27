@@ -8,15 +8,11 @@ use renderer_css::style::Style;
 use renderer_css::transform::Flat;
 use renderer_dom::Node;
 use renderer_heap::Ref;
+use renderer_layout::drawing;
 
-/// §8.6 The viewBox attribute, a list of four numbers whose size is not negative.
+/// See `drawing::view_box`.
 pub fn view_box(tree: &Tree<'_>, element: Ref<Node>) -> Option<[f64; 4]> {
-    let text = tree.attribute(element, "viewBox")?;
-    let parts = text.split(|c: char| c == ',' || c.is_ascii_whitespace());
-    let parts = parts.filter(|part| !part.is_empty());
-    let all: Vec<f64> = parts.map(|part| part.parse().ok()).collect::<Option<_>>()?;
-    let of: [f64; 4] = all.try_into().ok()?;
-    (of[2] >= 0.0 && of[3] >= 0.0).then_some(of)
+    drawing::view_box(tree.laid.store, tree.laid.mem, element)
 }
 
 /// §8.8 The preserveAspectRatio attribute: SVGPreserveAspectRatio::ComputeTransform.
@@ -70,6 +66,11 @@ pub fn onto(of: Rect) -> Flat {
         [0.0, bottom - top, 0.0],
         [left, top, 1.0],
     ])
+}
+
+pub fn flat(of: &Matrix) -> Flat {
+    let [a, b, c, d, e, f] = [of.a, of.b, of.c, of.d, of.e, of.f].map(f64::from);
+    Flat([[a, b, 0.0], [c, d, 0.0], [e, f, 1.0]])
 }
 
 pub fn matrix(of: &Flat) -> Matrix {

@@ -28,7 +28,8 @@ use renderer_svg::figure::Figure;
 use renderer_svg::place::{Stands, bounds, scale};
 use renderer_svg::stroke::{dashes, pen, rule};
 use renderer_svg::text::{Laid, Letter};
-use renderer_svg::tree::{Tree, UNSEEN};
+use renderer_svg::tree::Tree;
+use renderer_svg::view::flat;
 use std::ops::Range;
 
 /// The outermost `svg` around an element, or itself.
@@ -67,25 +68,16 @@ fn onto_window(view: &View<'_>, r: Ref<Node>) -> Option<Flat> {
     let own = view.own(root)?;
     let corner = [LEFT, TOP].map(|side| own.style.border[side] + own.fragment.padding[side]);
     let map = view.laid().map(root, view.window().at)?;
-    let of = stands.matrix;
-    let own = Flat([
-        [f64::from(of.a), f64::from(of.b), 0.0],
-        [f64::from(of.c), f64::from(of.d), 0.0],
-        [f64::from(of.e), f64::from(of.f), 1.0],
-    ]);
     Some(
         map.after(&Flat::shift(corner.map(LayoutUnit::pixels)))
-            .after(&own),
+            .after(&flat(&stands.matrix)),
     )
 }
 
 /// cssom-view-1 §6 getClientRects() of an element in a drawing: the rectangle around its bounds in the window, none for one that is not shown.
 pub fn client_rect(view: &View<'_>, r: Ref<Node>, faces: &mut dyn Faces) -> Option<[f64; 4]> {
     let tree = Tree { laid: view.laid() };
-    let is_shown = |r: Ref<Node>| {
-        let tag = tree.tag(r);
-        tag.is_none_or(|tag| !UNSEEN.contains(&&tag[..])) && !view.style(r).hides()
-    };
+    let is_shown = |r: Ref<Node>| tree.is_seen(r, false) && !view.style(r).hides();
     let root = root(&tree, r)?;
     if !tree.above(r).take_while(|at| *at != root).all(is_shown) {
         return None;
@@ -104,6 +96,24 @@ pub fn client_rect(view: &View<'_>, r: Ref<Node>, faces: &mut dyn Faces) -> Opti
     };
     let ((left, right), (top, bottom)) = (ends(0), ends(1));
     Some([left, top, right - left, bottom - top])
+}
+
+/// Points of the window that lie on the line of a shape, which may be all that is seen of it.
+pub fn along(view: &View<'_>, r: Ref<Node>) -> Vec<[f64; 2]> {
+    const PARTS: [f32; 5] = [1.0 / 2.0, 1.0 / 8.0, 7.0 / 8.0, 3.0 / 8.0, 5.0 / 8.0];
+    let tree = Tree { laid: view.laid() };
+    let found = stands(view, r).and_then(|of| {
+        let path = Figure::of(&tree, r, &of.style, of.around.port)?.path();
+        Some((path, onto_window(view, r)?))
+    });
+    let Some((path, map)) = found else {
+        return Vec::new();
+    };
+    let whole = path.length(1.0);
+    let at = |part: &f32| path.point_at(whole * part, 1.0);
+    let all = PARTS.iter().filter_map(at);
+    all.map(|at| map.point([at.x, at.y].map(f64::from)))
+        .collect()
 }
 
 /// A text with its letters laid out, and those of its units that are in the element; none for an element that is no part of a text.

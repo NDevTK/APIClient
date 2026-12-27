@@ -765,7 +765,7 @@ impl Layouter {
             fits: item.cross == Set::Own && main == 1,
             ..space
         };
-        let is_replaced = matches!(node.content, Content::Replaced(_));
+        let is_replaced = matches!(node.content, Content::Replaced(..));
         // The least and the greatest size that its content gives it.
         let content = match main == 0 && !is_replaced {
             true => {

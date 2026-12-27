@@ -731,32 +731,47 @@ fn a_click_of_the_person_runs() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A link in an image has no box here, and its key comes to it as to any other link.
+/// A pointer comes to what is in a drawing, and to an element that shows nothing its key.
 #[test]
-fn a_link_of_an_image_is_pressed() {
+fn what_is_in_a_drawing_is_clicked() {
     let store = renderer_page::store();
-    let link =
-        "p.innerHTML = '<svg><a><text y=20>b</text></a></svg>'; var a = p.querySelector('a');";
-    for href in [
-        "a.setAttribute('href', name)",
-        "a.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', name)",
+    let link = "p.innerHTML = '<svg><a>TEXT</a></svg>'; var a = p.querySelector('a');";
+    let (text, handler) = (
+        "<text y=20>b</text>",
+        "a.onclick = () => eval(text)".to_owned(),
+    );
+    let far = "<path d=M0,90H200V100H0Z fill=none stroke=red />";
+    for (script, is_key) in [
+        (
+            link.replace("TEXT", text) + "a.setAttribute('href', name)",
+            false,
+        ),
+        (
+            link.replace("TEXT", text)
+                + "a.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', name)",
+            false,
+        ),
+        (
+            link.replace("TEXT", "") + "a.setAttribute('href', name)",
+            true,
+        ),
+        (link.replace("TEXT", far) + &handler, false),
+        (
+            link.replace(
+                "TEXT",
+                "<foreignObject width=50 height=50><b>b</b></foreignObject>",
+            ) + &handler,
+            false,
+        ),
     ] {
-        let explorer = solved(&store, &format!("{link} {href}"), VISIT);
+        let explorer = solved(&store, &format!("var text = name; {script}"), VISIT);
         let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
-        assert!(
-            matches!(
-                steps[..],
-                [[
-                    ..,
-                    Step::Press {
-                        key: Key::Enter,
-                        ..
-                    }
-                ]]
-            ),
-            "{href}: {steps:?} {:?}",
-            explorer.unsought()
-        );
+        let is_so = match steps[..] {
+            [[.., Step::Press { key, .. }]] => is_key && *key == Key::Enter,
+            [[.., Step::Click { .. }]] => !is_key,
+            _ => false,
+        };
+        assert!(is_so, "{script}: {steps:?} {:?}", explorer.unsought());
     }
 }
 
