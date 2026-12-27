@@ -18,7 +18,7 @@ use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, svg_files, window};
-use renderer_base::Work;
+use renderer_base::{Text, Work};
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
 use renderer_css::matching::Elements;
@@ -40,7 +40,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::fields::{self, Drawn, Held, Look, PartName, Touch};
+use renderer_layout::fields::{self, Drawn, Held, Look, Part, Touch};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::On;
@@ -438,21 +438,18 @@ impl Source for Sized<'_> {
         self.styled.letter(self.answers, element, around)
     }
 
-    fn part(
-        &mut self,
-        element: Ref<Node>,
-        (name, number): (PartName, u32),
-        around: &Arc<Style>,
-    ) -> Arc<Style> {
-        let states = self.answers.states.of_part(element, number);
+    fn part(&mut self, element: Ref<Node>, part: &Part, around: &Arc<Style>) -> Arc<Style> {
+        let states = self.answers.states.of_part(element, part.number);
         self.styled
-            .part(self.answers, element, (name, states), around)
+            .part(self.answers, element, (part, states), around)
     }
 
     fn holds(&mut self, element: Ref<Node>) -> Vec<Held> {
         let states = self.answers.states;
-        let kind = states.temporal(element).expect("a control with parts");
-        states.holds_of_temporal(element, kind)
+        match states.temporal(element) {
+            Some(kind) => states.holds_of_temporal(element, kind),
+            None => swatch(&states.input_value(element)),
+        }
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {
@@ -952,6 +949,7 @@ pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>
     let states = States { store, mem };
     let field = renderer_dom::focus::focused(mem, document)?;
     let is_one = states.is_one(field, &["input", "textarea"]) && focus::takes_text(states, field);
+    let is_one = is_one && states.temporal(field).is_none();
     let length = states.written_in(field).len() as u32;
     let (from, to) = states.chosen(field, length);
     (is_one && from == to).then_some((field, to))
@@ -970,10 +968,21 @@ fn files(states: States<'_>, r: Ref<Node>) -> Vec<u16> {
     }
 }
 
+/// ColorInputType::CreateShadowSubtree: what is in a field of a colour, which has this value.
+fn swatch(value: &str) -> Vec<Held> {
+    let own = format!("background-color: {value}");
+    let swatch = Part {
+        own: Some(Text::from(&own[..])),
+        ..Part::new((Pseudo::Webkit, "-webkit-color-swatch"), Vec::new())
+    };
+    let name = (Pseudo::Webkit, "-webkit-color-swatch-wrapper");
+    vec![Held::Part(Part::new(name, vec![Held::Part(swatch)]))]
+}
+
 /// What a control is drawn as by itself.
 fn own_kind(states: States<'_>, r: Ref<Node>) -> Option<Drawn> {
     // The round corners that the browser's sheet gives a list box leave it to its style: ThemePainterDefault::PaintTextField.
-    const OTHERS: [&str; 4] = ["color", "file", "hidden", "image"];
+    const OTHERS: [&str; 3] = ["file", "hidden", "image"];
     Some(match () {
         () if states.is_one(r, &["button"]) => Drawn::Button,
         () if states.is_one(r, &["select"]) && states.is_menu(r) => Drawn::Select,
@@ -984,7 +993,7 @@ fn own_kind(states: States<'_>, r: Ref<Node>) -> Option<Drawn> {
         () if states.is_input(r, &["checkbox"]) => Drawn::Checkbox,
         () if states.is_input(r, &["radio"]) => Drawn::Radio,
         () if states.is_input(r, &["range"]) => Drawn::Range,
-        () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
+        () if states.is_input(r, &["button", "color", "reset", "submit"]) => Drawn::Button,
         () => Drawn::Field,
     })
 }

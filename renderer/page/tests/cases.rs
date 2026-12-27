@@ -1098,6 +1098,11 @@ fn a_calendar_has_the_keys_as_in_chrome() {
 }
 
 #[test]
+fn a_colour_has_the_keys_as_in_chrome() {
+    check("picker-colours");
+}
+
+#[test]
 fn a_picker_has_the_keys_as_in_chrome() {
     check("picker-keys");
 }

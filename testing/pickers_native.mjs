@@ -1,10 +1,10 @@
-// The lists that selects drop down, and the calendars and times of dates, against real Chrome's. One loopback server serves a page by the name a.test with selects of several styles and
+// The lists that selects drop down, the calendars and times of dates and the pickers of colours, against real Chrome's. One loopback server serves a page by the name a.test with selects of several styles and
 // one in a frame of b.test. The pointer opens them, goes over them, chooses in them, leaves them and presses beside them, and keys do, and
 // the pixels of the screen behind each act are compared with those of Chrome's window with its list over it, and the events that each document
 // heard. No list here reaches beyond the window, where Chrome's may go and the host's does not. `--pictures <dir>` keeps the two pictures of
 // each step that differs, as PPM files.
 //
-//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates]
+//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours]
 "use strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -14,11 +14,11 @@ import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
-const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates]');
+const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours]');
 const rows = [];
 const SIZE = [800, 620];
-const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51 };
-const TEXTS = { Enter: '\r', Space: ' ', t: 't', q: 'q', 1: '1', 3: '3' };
+const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51, a: 65 };
+const TEXTS = { Enter: '\r', Space: ' ', t: 't', q: 'q', 1: '1', 3: '3', a: 'a' };
 
 const NOTES = `<script>const noted = [];
 for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "mousemove", "mouseout", "click", "wheel", "keydown", "keypress", "keyup", "input", "change", "focus", "blur"])
@@ -39,6 +39,10 @@ const PAGES = {
   dates: `<!doctype html><title>dates</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
 <input id=a type=date value=2024-02-29 style="left:20px;top:20px"><input id=b type=time value=13:05 style="left:260px;top:20px"><input id=c type=month value=2024-02 min=2023-04 style="left:460px;top:20px">
 <input id=d type=datetime-local value=2024-02-29T13:05 style="left:20px;top:60px"><input id=e type=week value=2024-W09 style="left:500px;top:60px;font:20px Arial;padding:4px"><input id=f type=date value=2024-02-10 min=2024-02-05 max=2024-03-20 step=2 style="left:640px;top:20px;color-scheme:dark">`,
+  colours: `<!doctype html><title>colours</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
+<input id=a type=color value=#3366cc style="left:40px;top:40px"><input id=b type=color style="left:140px;top:40px" list=l><input id=c type=color value=#123456 disabled style="left:240px;top:40px">
+<input id=d type=color value=#ff0000 style="left:340px;top:40px;color-scheme:dark"><input id=e type=color value=#abcdef style="left:440px;top:40px;width:120px;height:60px;border-radius:9px;padding:0;border:3px solid green">
+<datalist id=l><option value=#ff0000><option value=#00ff00><option value=#ffff00><option value=#0000ff><option value=#808080><option value=#c0ffee></datalist>`,
   inner: `<!doctype html><body style="margin:0;background:#fed">${NOTES}<select id=g style="left:20px;top:20px;position:absolute"><option>in a frame<option>over what is around it<option>and more</select>`,
 };
 /* What the person does before each picture. */
@@ -74,8 +78,8 @@ const SUITES = { page: [
   ['its calendar', ['move 134 30', 'press', 'release']],
   ['over a day', ['move 60 150']],
   ['another by a key', ['key ArrowLeft']],
-  ['over a button', ['move 180 64']],
-  ['the month before', ['press', 'release']],
+  // Chrome shows the name of a button beside a pointer that rests on it.
+  ['the month before', ['move 180 64', 'press', 'release']],
   ['the years', ['move 60 64', 'press', 'release']],
   ['another year', ['move 100 290', 'press', 'release']],
   ['a month of it', ['move 100 128', 'press', 'release']],
@@ -97,6 +101,35 @@ const SUITES = { page: [
   ['a dark one', ['move 754 30', 'press', 'release']],
   ['over a day of it', ['move 720 180']],
   ['left', ['key Escape']],
+], colours: [
+  ['colours', []],
+  ['over a colour', ['move 60 52']],
+  ['pressed', ['press']],
+  ['its picker', ['release']],
+  ['a shade', ['move 100 120', 'press']],
+  ['dragged', ['move 150 150']],
+  ['dragged out of it', ['move 700 20']],
+  ['let go', ['release']],
+  ['by the keys', ['key ArrowLeft', 'key ArrowUp', 'key ArrowUp']],
+  ['a hue', ['move 170 238', 'press', 'release']],
+  ['by a key', ['key ArrowRight']],
+  ['a field', ['move 95 278', 'press', 'release']],
+  ['written in', ['key End', 'key 3']],
+  ['the next', ['key Tab']],
+  ['written over', ['key 1', 'key 3']],
+  ['another way', ['move 150 311', 'press', 'release']],
+  ['and another', ['key ArrowDown']],
+  ['its digits', ['key Tab', 'key Tab', 'key Tab', 'key a']],
+  ['as before', ['key Escape']],
+  ['left', ['key Escape']],
+  ['swatches', ['move 160 52', 'press', 'release']],
+  ['over one', ['move 172 104']],
+  ['by keys', ['key ArrowRight', 'key ArrowDown']],
+  ['all others', ['move 172 156', 'press', 'release']],
+  ['one of them', ['move 260 90', 'press', 'release', 'key Enter']],
+  ['a swatch', ['move 160 52', 'press', 'release', 'move 198 104', 'press', 'release']],
+  ['a dark one', ['move 360 52', 'press', 'release']],
+  ['a last press', ['move 200 500', 'press', 'release']],
 ] };
 
 let said = new Map(), port;

@@ -314,18 +314,7 @@ pub const INPUT: &[Built] = &[
     does("list", |call| {
         let states = states(call);
         let this = call.this_node();
-        const NONE: [&str; 9] = [
-            "hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button",
-        ];
-        let id = states.text(this, "list");
-        let id = id.filter(|_| !NONE.contains(&&states.input_type(this)[..]));
-        let found = id.and_then(|id| {
-            let mut all = states.tree(states.root(this));
-            all.find(|r| {
-                call.mem.get(*r).is_a(Kind::Element) && states.text(*r, "id").as_ref() == Some(&id)
-            })
-        });
-        let found = found.filter(|r| states.is_one(*r, &["datalist"]));
+        let found = states.suggestions(this);
         Ok(or_null(found.unwrap_or(Ref::NONE)))
     }),
     does("select", |call| {

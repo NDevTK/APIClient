@@ -243,7 +243,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let is_date = states.temporal(at).is_some();
     let is_choice = is_date || select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
-        0 if picker::is_own(s.interpreter, s.mem) => match of.is_down {
+        0 if picker::is_own(s.interpreter, s.mem) && !picker::passes(s) => match of.is_down {
             true => picker::types(s, (&of.key, &of.text), of.keys),
             false => Next::Return(Value::UNDEFINED),
         },
