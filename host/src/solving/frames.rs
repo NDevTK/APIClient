@@ -318,7 +318,7 @@ impl Container<'_> {
         let is_alone = matches!(origin, Origin::Opaque(_));
         let is_cross_site = self.record.is_cross_site || is_alone || site_of_origin(&origin) != top;
         // No response brought what the address itself has.
-        let is_brought = response.url_list[0].starts_with("http");
+        let is_brought = super::requests::is_served(&response.url_list[0]);
         let document = visit::Document {
             status: if is_brought { response.status } else { 0 },
             referrer: response.referrer.unwrap_or_default(),
