@@ -339,6 +339,8 @@ pub struct Boxes {
     named: Arc<HashSet<Ref<Node>, Seeded>>,
     /// Those with lines of text that were made since the last change.
     pub lines: Vec<BoxId>,
+    /// The page's own faces that their styles name.
+    pub faces: Arc<PageFaces>,
     /// The texts in drawings that were made since then, which stand in no lines.
     pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
@@ -420,6 +422,7 @@ impl Boxes {
             containers: Derived::new(mem.heap()),
             named: Arc::default(),
             lines: Vec::new(),
+            faces: Arc::default(),
             words: Vec::new(),
             window: [Overflow::Visible; 2],
             is_rtl: false,
@@ -988,6 +991,7 @@ impl Builder {
         // Other worlds make boxes of the same contents between two steps.
         contents.styles.with(source.faces());
         if !self.begun {
+            self.boxes.faces = source.faces().clone();
             if self.element(source, contents, self.root, work).is_pending() {
                 return Poll::Pending;
             }

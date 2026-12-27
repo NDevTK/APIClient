@@ -19,6 +19,7 @@ use renderer_layout::style::{Collapse, Float, TextStyle, word};
 use renderer_layout::visual;
 use std::ops::Range;
 use std::sync::Arc;
+use unicode::segment::{Kind as Segments, Segment};
 
 /// Elements in a text that say where parts of it stand.
 const PARTS: [&str; 4] = ["text", "tspan", "a", "textPath"];
@@ -77,7 +78,7 @@ struct Spot {
     width: f32,
     /// By how much its letter is wider than it is.
     wider: f32,
-    /// It goes on in the character before it: half a pair, or part of a glyph.
+    /// It goes on in the typographic character before it.
     is_inner: bool,
     /// A chunk begins with it: SVG 2 §11.5 "anchored chunk".
     begins: bool,
@@ -168,7 +169,7 @@ impl Texts {
         (scale, measures): (f32, &mut dyn Faces),
     ) -> Texts {
         let mem = tree.laid.mem;
-        let faces = tree.laid.contents.styles.page_faces();
+        let faces = &tree.laid.boxes.faces;
         let mut texts = Texts {
             units: Vec::new(),
             parts: Vec::new(),
@@ -295,6 +296,26 @@ fn heights(faces: &mut dyn Faces, text: &TextStyle, scale: f32) -> [f32; 3] {
     [of.ascent.float(), of.descent.float(), of.x_height].map(|v| v / scale)
 }
 
+/// SVG 2 §11.1.2 "typographic character": whether one begins with each unit of a text.
+fn begins(units: &[u16]) -> Vec<bool> {
+    let new = || Segment::new(Segments::Grapheme, false);
+    let mut all = vec![false; units.len()];
+    let (mut segment, mut at) = (new(), 0);
+    for c in char::decode_utf16(units.iter().copied()) {
+        let c = c.map_or_else(|half| half.unpaired_surrogate().into(), u32::from);
+        let mut push = || segment.push(c).expect("a character is found without words");
+        let ends = push().is_some();
+        if ends {
+            segment = new();
+            let is_first = segment.push(c);
+            debug_assert_eq!(is_first.ok(), Some(None), "nothing ends before the first");
+        }
+        all[at] = ends || at == 0;
+        at += if c > 0xFFFF { 2 } else { 1 };
+    }
+    all
+}
+
 impl Laid {
     pub fn of(
         tree: &Tree<'_>,
@@ -305,6 +326,7 @@ impl Laid {
     ) -> Laid {
         let texts = Texts::of(tree, r, style, around, (scale, &mut *faces));
         let is_rtl = word(style, "direction") == "rtl";
+        let starts = begins(&texts.units);
         let mut spots = vec![Spot::default(); texts.units.len()];
         // Where they would stand as one line, from the left on.
         let mut runs: Vec<Run> = Vec::new();
@@ -336,7 +358,6 @@ impl Laid {
                 let width: f32 = advances.iter().sum();
                 let mut along = if units.is_rtl { pen + width } else { pen };
                 for (at, advance) in range.clone().zip(&advances) {
-                    let is_half = (0xDC00..0xE000).contains(&texts.units[at]);
                     if units.is_rtl {
                         along -= advance;
                     }
@@ -345,7 +366,7 @@ impl Laid {
                         below: lower,
                         width: *advance,
                         wider: 1.0,
-                        is_inner: is_half && at > range.start,
+                        is_inner: !starts[at] && at > range.start,
                         ..Spot::default()
                     };
                     if !units.is_rtl {
@@ -380,7 +401,8 @@ impl Laid {
         let mut by_steps = [vec![0.0; count], vec![0.0; count]];
         let mut angle: Vec<Option<f32>> = vec![None; count];
         // Characters that a list has a number for, by the unit that each begins with.
-        let begins: Vec<usize> = (0..count).filter(|at| !self.spots[*at].is_inner).collect();
+        let is_half = |at: &usize| (0xDC00..0xE000).contains(&self.texts.units[*at]);
+        let begins: Vec<usize> = (0..count).filter(|at| !is_half(at)).collect();
         let first = self.texts.elements.first().map(|of| of.of);
         for element in &self.texts.elements {
             let style = around.style(tree, element.of);
@@ -408,6 +430,11 @@ impl Laid {
         let mut by = [0.0; 2];
         for at in begins.iter().copied() {
             let spot = &mut self.spots[at];
+            if spot.is_inner {
+                // Its place counts for nothing, and its steps for what is behind it.
+                by = [0, 1].map(|axis: usize| by[axis] + by_steps[axis][at]);
+                continue;
+            }
             for axis in 0..2 {
                 by[axis] += by_steps[axis][at];
                 spot.at[axis] += by[axis];
@@ -416,6 +443,10 @@ impl Laid {
             spot.angle = angle[at].unwrap_or(0.0);
             spot.is_moved |= spot.angle != 0.0;
         }
+        let begins: Vec<usize> = begins
+            .into_iter()
+            .filter(|at| !self.spots[*at].is_inner)
+            .collect();
         // Those that are in others come first.
         for number in (0..self.texts.elements.len()).rev() {
             self.stretches(tree, around, number, &begins);
@@ -576,11 +607,15 @@ impl Laid {
     pub fn letter(&self, unit: usize) -> Letter {
         let run = self.runs.iter().find(|run| run.units.range.contains(&unit));
         let run = run.expect("each unit is in a run");
-        let spot = self.spots[unit];
+        let begins = (0..=unit).rev().find(|at| !self.spots[*at].is_inner);
+        let begins = begins.unwrap_or(unit);
+        let behind = self.spots[begins + 1..].iter();
+        let inner = behind.take_while(|spot| spot.is_inner);
+        let spot = self.spots[begins];
         Letter {
             at: spot.at,
             angle: spot.angle,
-            width: spot.width,
+            width: spot.width + inner.map(|spot| spot.width).sum::<f32>(),
             ascent: run.ascent,
             descent: run.descent,
             is_rtl: run.units.is_rtl,

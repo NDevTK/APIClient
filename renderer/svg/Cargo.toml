@@ -16,3 +16,4 @@ renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-js.workspace = true
 renderer-layout.workspace = true
+unicode.workspace = true
