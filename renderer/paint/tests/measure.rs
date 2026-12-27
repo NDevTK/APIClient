@@ -62,7 +62,27 @@ mod draw {
                 right: size[0],
                 bottom: rows * 256,
             };
-            let list = Arc::new(painted.list.clone()); { let l = &list; let kinds = |f: &dyn Fn(&raster::list::Item) -> bool| l.items.iter().filter(|i| f(i)).count(); crate::SAID.with(|of| of.borrow_mut().push_str(&format!("(items {} groups {:?} clips {} shadows {} texts {} grads {})", l.items.len(), l.groups.iter().map(|g| (g.begins_below, g.filters.is_some(), g.backdrop.is_some())).collect::<Vec<_>>(), l.clips.len(), kinds(&|i| matches!(i.paint, raster::list::Paint::Shadow(_))), kinds(&|i| matches!(i.paint, raster::list::Paint::Text(_))), kinds(&|i| matches!(i.paint, raster::list::Paint::Gradient(..)))))); }
+            let list = Arc::new(painted.list.clone());
+            {
+                let l = &list;
+                let kinds = |f: &dyn Fn(&raster::list::Item) -> bool| {
+                    l.items.iter().filter(|i| f(i)).count()
+                };
+                crate::SAID.with(|of| {
+                    of.borrow_mut().push_str(&format!(
+                        "(items {} groups {:?} clips {} shadows {} texts {} grads {})",
+                        l.items.len(),
+                        l.groups
+                            .iter()
+                            .map(|g| (g.begins_below, g.filters.is_some(), g.backdrop.is_some()))
+                            .collect::<Vec<_>>(),
+                        l.clips.len(),
+                        kinds(&|i| matches!(i.paint, raster::list::Paint::Shadow(_))),
+                        kinds(&|i| matches!(i.paint, raster::list::Paint::Text(_))),
+                        kinds(&|i| matches!(i.paint, raster::list::Paint::Gradient(..)))
+                    ))
+                });
+            }
             let (hands, threads) = crate::hands::Hands::new(hands_count - 1);
             threads
                 .into_iter()

@@ -1260,7 +1260,7 @@ fn a_crash_is_stated() {
 fn pictures_a_second() {
     for (width, height) in [(1920, 1080), (3840, 2160)] {
         for (name, page) in [
-            
+            ("none", include_str!("m/d_none.html")),
             ("blur8", include_str!("m/d_blur8.html")),
             ("blur4+saturate", include_str!("m/d_blur4sat.html")),
         ] {
@@ -1303,7 +1303,9 @@ fn pictures_a_second() {
                         times.push(Instant::now());
                         heard.renderer.say(&shown(frame.number));
                     }
-                    Event::Said(ToHost::Gap { what, .. }) => println!("{:?} {}", Instant::now(), &what[..]),
+                    Event::Said(ToHost::Gap { what, .. }) => {
+                        println!("{:?} {}", Instant::now(), &what[..])
+                    }
                     event => {
                         let _ = heard.gives_time(&event) || heard.gives_font(&event);
                     }
