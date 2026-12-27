@@ -650,6 +650,8 @@ impl Explorer<'_> {
             // A socket that is open holds nothing up, and what comes over it may be all that is to come.
             (None, None) => {
                 let last = of.unsent.iter().next().or(of.open.first());
+                // A call that nobody made may wait for what the page itself asked before it.
+                let last = last.or(of.aside.first());
                 Then::Rests(last.expect("it waits for one of its requests").entry, None)
             }
         }

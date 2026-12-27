@@ -134,3 +134,28 @@ fn one_that_asks_leads_to_those_beside_it() {
     let called = explorer.called.len();
     assert!(called < 1500, "{called} of 4,030 functions were called");
 }
+
+/// A text that is tried for an arm which has none may lead a call to wait for what the page asked before it, of which no answer came yet.
+#[test]
+fn a_call_that_waits_for_the_page_s_request_is_over() {
+    let script = "const ready = fetch('never');
+        const load = async () => { const tab = name; if (tab.startsWith('a')) { if (tab === 'b') fetch('no'); else fetch('a'); } else await ready; };";
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "a")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    let mut asked = Vec::new();
+    for _ in 0..500 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let address = ask.sent.address.to_string().replace(ADDRESS, "");
+            if address != "never" {
+                explorer.came(ask.number, Came::Unsent);
+            }
+            asked.push(address);
+        }
+    }
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked, ["a", "never"]);
+}
