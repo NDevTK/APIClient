@@ -91,6 +91,8 @@ record! {
         pub of: u16,
         pub is_mutable: u32,
         pub number: u64,
+        /// The upper half of a vector.
+        pub high: u64,
         pub reference: Value,
         pub object: Value,
     }
@@ -197,7 +199,7 @@ impl Activation {
         } = *mem.get(function);
         let registers = if instance.is_none() {
             let of = Function::signature(mem, store, function);
-            let count = |of: &[Type]| of.len() as u32;
+            let count = |of: &[Type]| of.iter().map(|of| of.width()).sum::<u32>();
             [count(&of.params).max(count(&of.results)); 2]
         } else {
             let of = store.compiled(mem.get(instance).module);

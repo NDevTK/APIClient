@@ -326,6 +326,12 @@ pub struct BoxStyle {
     pub columns: Option<Arc<ColumnStyle>>,
     pub breaks: Breaks,
     pub item: ItemStyle,
+    /// `justify-items`, for the blocks in it. None for `normal`.
+    pub justify_items: Option<Aligned>,
+    /// Of a `fieldset`: that of its anonymous content box, which has the values that are not the fieldset's own.
+    pub inside: Option<One<BoxStyle>>,
+    /// It is of a `legend`: see `fieldset`.
+    pub is_legend: bool,
 }
 
 /// css-align-3 §4 to §6: where items or lines go in what is left of an axis.
@@ -473,6 +479,8 @@ pub struct TextStyle {
     pub collapse: Collapse,
     pub wraps: bool,
     pub align: TextAlign,
+    /// It is `-webkit-left` or the like, by which the blocks go too.
+    pub divides: bool,
     pub indent: Length,
     pub is_rtl: bool,
     /// `unicode-bidi`, which is that of the box alone and not inherited.
@@ -497,6 +505,8 @@ pub struct Font {
     /// In percent.
     pub stretch: Float,
     pub is_italic: bool,
+    /// §7.3 Synthesized faces: whether one may be made bold where there is none, and slanted.
+    pub makes: [bool; 2],
     /// css-fonts-4 §8.2 `font-optical-sizing`: whether a font with the axis `opsz` is taken at the text's size.
     pub is_optical: bool,
     /// §8.3 `font-variation-settings`: axes and their values.
@@ -671,6 +681,28 @@ impl Styles {
         let mut own = BoxStyle::clone(&of.own);
         debug_assert!(own.is_out_of_flow(), "`Styles` takes it out of the flow");
         own.is_top = true;
+        of.own = self.boxes.put(own);
+    }
+
+    /// For a `fieldset`.
+    pub fn fieldset(&mut self, of: &mut Styled, style: &Style) {
+        // It is no part of a table, whatever `display` says.
+        let own = match of.own.table {
+            Some(_) => BoxStyle {
+                holds: of.own.holds,
+                ..BoxStyle::of(style)
+            },
+            None => BoxStyle::clone(&of.own),
+        };
+        let [mut own, content] = own.divide();
+        own.inside = Some(self.boxes.put(content));
+        of.own = self.boxes.put(own);
+    }
+
+    /// For a `legend`.
+    pub fn legend(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.is_legend = true;
         of.own = self.boxes.put(own);
     }
 
@@ -878,7 +910,7 @@ impl BoxStyle {
             // As Chrome 159 has them on Linux.
             bar: LayoutUnit::whole(match word(style, "scrollbar-width") {
                 "none" => 0,
-                "thin" => 11,
+                "thin" => 10,
                 _ => 15,
             }),
             ratio: ratio(own("aspect-ratio")),
@@ -897,6 +929,9 @@ impl BoxStyle {
             columns: None,
             breaks: Breaks::of(style),
             item: ItemStyle::of(style),
+            justify_items: aligned(style, "justify-items").filter(|own| own.0 != Align::Normal),
+            inside: None,
+            is_legend: false,
             align: vertical_align(own("vertical-align")),
             source: match word(style, "baseline-source") {
                 "first" => Some(0),
@@ -970,8 +1005,9 @@ impl BoxStyle {
     }
 
     /// The anonymous box around what flows through the columns of a container: css-multicol-1 §2 "column box", all of them in one.
-    pub fn strip() -> BoxStyle {
+    pub fn strip(&self) -> BoxStyle {
         BoxStyle {
+            justify_items: self.justify_items,
             inner: Inner::FlowRoot,
             ..BoxStyle::anonymous()
         }
@@ -1021,6 +1057,9 @@ impl BoxStyle {
             columns: None,
             breaks: Breaks::default(),
             item: ItemStyle::default(),
+            justify_items: None,
+            inside: None,
+            is_legend: false,
             align: VerticalAlign::Baseline,
             source: Some(1),
         }
@@ -1156,7 +1195,8 @@ pub(crate) fn aligned(style: &Style, name: &str) -> Option<Aligned> {
             "self-end" => Align::SelfEnd,
             "flex-start" | "flow-start" => Align::FlexStart,
             "flex-end" | "flow-end" => Align::FlexEnd,
-            "center" => Align::Center,
+            // The second is the first where nothing is anchored to.
+            "center" | "anchor-center" => Align::Center,
             "left" => Align::Left,
             "right" => Align::Right,
             "baseline" if words.contains(&"last") => Align::LastBaseline,
@@ -1313,6 +1353,10 @@ impl TextStyle {
                 "justify" => TextAlign::Justify,
                 _ => TextAlign::Start,
             },
+            divides: matches!(
+                word(style, "text-align"),
+                "-webkit-left" | "-webkit-right" | "-webkit-center"
+            ),
             indent: length(style.named("text-indent")).unwrap_or(Length::ZERO),
             is_rtl: word(style, "direction") == "rtl",
             tab_size: height("tab-size"),
@@ -1369,7 +1413,16 @@ impl Font {
             size: Float::of(number(style.named("font-size"))),
             weight: Float::of(number(weight)),
             stretch: Float::of(number(stretch)),
-            is_italic: words(slope).first() != Some(&"normal"),
+            // As in Chrome 159 a slant of less than that is none.
+            is_italic: match slope.items() {
+                [_, angle] => slope
+                    .values()
+                    .number(*angle)
+                    .is_none_or(|(angle, _)| angle >= 14.0),
+                _ => words(slope).first() != Some(&"normal"),
+            },
+            makes: ["font-synthesis-weight", "font-synthesis-style"]
+                .map(|name| word(style, name) != "none"),
             is_optical: word(style, "font-optical-sizing") == "auto",
             axes: axes(variations),
             features: features::of(style, is_spaced),

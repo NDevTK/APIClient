@@ -271,6 +271,7 @@ impl Layouter {
         };
         part.away = source.away.iter().map(part_of).collect();
         part.frame = source.frame.map(|[at, size]| [up(at), size]);
+        part.gap = source.gap.map(|[at, size]| [up(at), size]);
         part.slots = source.slots.as_ref().map(|slots| {
             let [columns, rows] = &**slots;
             let rows = rows.iter().map(|ends| ends.map(|y| y - from));

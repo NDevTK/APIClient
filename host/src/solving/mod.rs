@@ -1525,6 +1525,8 @@ impl Visited {
                 // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
                 // parameter with one value where the page compares it with several.
                 Long::Sighting { .. } => return None,
+                // Nothing shows them yet: see the residual of `rows.rs`.
+                Long::Text { .. } | Long::Question { .. } => return None,
                 Long::Did { at, did } => {
                     let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));

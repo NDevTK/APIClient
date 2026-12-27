@@ -41,6 +41,8 @@ impl External {
 pub enum Constant {
     /// A number as it lies in a cell.
     Number(u64),
+    /// A vector: its lower half and its upper one.
+    Vector(u64, u64),
     Global(u32),
     Null,
     Function(u32),

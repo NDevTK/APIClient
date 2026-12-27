@@ -412,6 +412,8 @@ struct Slice {
     /// How wide its parts at the left and at the right are together, which are in other lines: a picture is laid on all as if they
     /// stood beside each other.
     beside: [LayoutUnit; 2],
+    /// Of a fieldset: where its border is not painted, since a legend stands there. It may be nothing.
+    gap: Option<Rect>,
 }
 
 impl Default for Slice {
@@ -419,6 +421,7 @@ impl Default for Slice {
         Slice {
             ends: [true; 2],
             beside: [LayoutUnit::ZERO; 2],
+            gap: None,
         }
     }
 }
@@ -600,10 +603,9 @@ impl Painter {
             let size = fragment.size;
             // css-overflow-3 §3.2: the edge of the padding box without its scroll bars, round where the border is, or of the content box.
             let area = pixels(clip.of.at, size);
-            let outer = match &clip.of.shown(page.laid).style {
-                Some(style) => Rounded::of(style, area, size.map(LayoutUnit::float)),
-                None => Rounded::square(area),
-            };
+            let style = page.laid.boxes.around(clip.of.shown).style.as_deref();
+            let style = style.expect("an element's own box has a style");
+            let outer = Rounded::of(style, area, size.map(LayoutUnit::float));
             let inside = |edges: [LayoutUnit; 4]| outer.inside(edges.map(LayoutUnit::float));
             let shape = match clip.to {
                 ClipTo::Content => {
@@ -965,9 +967,13 @@ impl Drawing {
         }
         let space = self.grouped(space, Mode::DstIn, false);
         let fragment = unit.fragment(laid);
-        let area = pixels(unit.at, fragment.size);
+        let [at, size] = match (fragment.gap, fragment.frame) {
+            (Some(_), Some([at, size])) => [[unit.at[0] + at[0], unit.at[1] + at[1]], size],
+            _ => [unit.at, fragment.size],
+        };
+        let area = pixels(at, size);
         let ground = Ground {
-            area: Rounded::of(style, area, fragment.size.map(LayoutUnit::float)),
+            area: Rounded::of(style, area, size.map(LayoutUnit::float)),
             border: border::widths(style),
             padding: fragment.padding.map(LayoutUnit::float),
         };
@@ -1244,10 +1250,14 @@ impl Drawing {
     fn paint_block(&mut self, page: Page<'_>, found: &Found, unit: Unit) {
         let laid = page.laid;
         let shown = unit.shown(laid);
+        let fragment = unit.fragment(laid);
         let Some(style) = shown.style.as_deref() else {
+            let around = laid.boxes.around(unit.shown).style.as_deref();
+            if let Some(style) = around.filter(|style| is_visible(style)) {
+                self.paint_parts(laid, unit, style, (unit.space, unit.clip));
+            }
             return;
         };
-        let fragment = unit.fragment(laid);
         if !is_visible(style) {
             return;
         }
@@ -1266,7 +1276,8 @@ impl Drawing {
         if !has_rules && table::is_hidden(style, own, fragment) {
             return;
         }
-        // css-tables-3 §5.3.1: the box of a table is painted without its captions.
+        // css-tables-3 §5.3.1: the box of a table is painted without its captions. HTML §15.3.12: the border of a fieldset goes through the
+        // middle of its legend.
         let area = match fragment.frame {
             Some([at, size]) => [[unit.at[0] + at[0], unit.at[1] + at[1]], size],
             None => [unit.at, fragment.size],
@@ -1317,7 +1328,15 @@ impl Drawing {
             let sizes = (area, padding, border);
             let of = (style, page.image);
             let attached = attached(laid, found, unit, style);
-            let told = (Slice::default(), is_canvas);
+            let gap = fragment.gap.map(|[at, size]| {
+                let at = [0, 1].map(|axis: usize| unit.at[axis] + at[axis]);
+                pixels(at, size)
+            });
+            let slice = Slice {
+                gap,
+                ..Slice::default()
+            };
+            let told = (slice, is_canvas);
             self.paint_box(of, sizes, place_in, told, attached);
         }
         for border::Fill {
@@ -1330,13 +1349,19 @@ impl Drawing {
             let within = self.cut_to(space, within, clips);
             self.put((space, within), shape, color);
         }
+        self.paint_parts(laid, unit, style, place_in);
+    }
+
+    /// The rules between the columns of a box, and its scroll bars.
+    fn paint_parts(&mut self, laid: Laid<'_>, unit: Unit, style: &Style, place_in: In) {
+        let (own, fragment) = (unit.style(laid), unit.fragment(laid));
         if own.columns.is_some() {
             for (shape, color) in columns::rules(laid, unit, style) {
                 self.put(place_in, shape, color);
             }
         }
         if fragment.bars != [LayoutUnit::ZERO; 2] {
-            let scrolled = laid.gone(shown.of, unit.style(laid), fragment);
+            let scrolled = laid.gone(unit.shown(laid).of, own, fragment);
             for (shape, color) in
                 bars::shapes(own, fragment, unit.at, scrolled, bars::colors(style))
             {
@@ -1510,7 +1535,10 @@ impl Drawing {
         }
         if let Some(color) = ground {
             let filled = background::of_color(style, whole);
-            let filled = filled.unwrap_or_else(|| borders.around(area));
+            let filled = filled.unwrap_or_else(|| match slice.gap {
+                Some(_) => area,
+                None => borders.around(area),
+            });
             self.put(clip, filled.shape(), color);
         }
         if !is_canvas && !area.rect.is_empty() {
@@ -1519,8 +1547,14 @@ impl Drawing {
             let mut all = area;
             all.rect.left -= beside[0];
             all.rect.right += beside[1];
-            // BackgroundBleedAvoidance: no more of a picture than of the colour is below a round border.
-            let seen = borders.around(area);
+            let is_plain = is(style.named("border-image-source"), "none");
+            let seen = match slice.gap {
+                // As in Chrome 159 a border that a legend parts has no picture below it, if that would be hidden anywhere else.
+                Some(_) if borders.hides() && is_plain => area.inside(whole.border),
+                Some(_) => area,
+                // BackgroundBleedAvoidance: no more of a picture than of the colour is below a round border.
+                None => borders.around(area),
+            };
             let within = match seen == all {
                 true => clip.1,
                 false => self.clipped(clip.0, clip.1, seen.shape()),
@@ -1535,7 +1569,10 @@ impl Drawing {
         {
             self.put_with(clip, shape, paint);
         }
-        self.put_drawn(clip, borders.shapes(area));
+        let gap = slice.gap.filter(|gap| !gap.is_empty());
+        let within = gap.map(|gap| border::without(area.rect, Rounded::square(gap)));
+        let within = self.cut_to(clip.0, clip.1, within.into_iter().collect());
+        self.put_drawn((clip.0, within), borders.shapes(area));
     }
 
     /// The sides of a border or of an outline.
@@ -1710,7 +1747,11 @@ impl Drawing {
                     true => [beside[1], beside[0]],
                     false => beside,
                 };
-                let slice = Slice { ends, beside };
+                let slice = Slice {
+                    ends,
+                    beside,
+                    gap: None,
+                };
                 let attached = Attached {
                     scrolled: None,
                     ..attached(laid, found, unit, style)

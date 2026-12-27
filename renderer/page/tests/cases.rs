@@ -771,6 +771,11 @@ fn webassembly_is_as_in_chrome() {
 }
 
 #[test]
+fn each_instruction_on_vectors_does_what_it_does_in_chrome() {
+    check_in("wasm-vectors", &[MODES[0]]);
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }
@@ -1658,7 +1663,19 @@ fn colours_are_those_of_the_scheme_as_in_chrome() {
     check("color-schemes");
 }
 
+/// The boxes of fieldsets with and without a legend, and how they scroll.
+#[test]
+fn a_fieldset_has_its_legend_in_its_border_as_in_chrome() {
+    check("fieldsets");
+}
+
 #[test]
 fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
     check("scroll-bars-by-a-part");
+}
+
+/// `-webkit-center` and `justify-self` of blocks.
+#[test]
+fn blocks_go_where_a_line_of_text_would_as_in_chrome() {
+    check("block-alignment");
 }
