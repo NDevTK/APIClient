@@ -1,0 +1,285 @@
+# Google Chrome for Testing 159.0.8154.112
+f0(1) throws Exception
+f1(1) 61
+f2(1) throws Exception
+f3(1) 2
+f4(1) 51
+f5(1) throws Exception
+f6(1) throws Exception
+f7(1) throws Exception
+f8(1) 1
+f9(1) 31
+f10(1) throws Exception
+f0(5) throws Exception
+f1(5) 65
+f2(5) throws Exception
+f3(5) 10
+f4(5) 51
+f5(5) throws Exception
+f6(5) throws Exception
+f7(5) throws Exception
+f8(5) 15
+f9(5) 35
+f10(5) throws Exception
+f0(10) throws Exception
+f1(10) 2
+f2(10) 3
+f3(10) throws Exception
+f4(10) 51
+f5(10) throws Exception
+f6(10) throws Exception
+f7(10) throws Exception
+f8(10) 55
+f9(10) 40
+f10(10) throws Exception
+f0(20) throws RuntimeError: unreachable
+f1(20) throws RuntimeError: unreachable
+f2(20) throws RuntimeError: unreachable
+f3(20) throws RuntimeError: unreachable
+f4(20) throws RuntimeError: unreachable
+f5(20) throws RuntimeError: unreachable
+f6(20) throws Exception
+f7(20) throws Exception
+f8(20) 210
+f9(20) 50
+f10(20) throws RuntimeError: unreachable
+true false true false 3 undefined [object WebAssembly.Exception] 0 true
+5,null,1.5,[object Function],11n,2.5 true
+true true true t0,t1,t2,js
+import returns f0 7
+import returns f1 7
+import returns f2 8
+import returns f3 7
+import returns f4 7
+import returns f5 7
+import returns f10 7
+import returns f11 undefined
+import returns f12 null
+import throws a number f0 throws 5
+import throws a number f1 3
+import throws a number f2 throws 5
+import throws a number f3 throws 5
+import throws a number f4 51
+import throws a number f5 throws 5
+import throws a number f10 throws 5
+import throws a number f11 throws 5
+import throws a number f12 5
+import throws an object f0 throws [object Object]
+import throws an object f1 3
+import throws an object f2 throws [object Object]
+import throws an object f3 throws [object Object]
+import throws an object f4 51
+import throws an object f5 throws [object Object]
+import throws an object f10 throws [object Object]
+import throws an object f11 throws [object Object]
+import throws an object f12 [object Object]
+import throws undefined f0 throws undefined
+import throws undefined f1 3
+import throws undefined f2 throws undefined
+import throws undefined f3 throws undefined
+import throws undefined f4 51
+import throws undefined f5 throws undefined
+import throws undefined f10 throws undefined
+import throws undefined f11 throws undefined
+import throws undefined f12 undefined
+import throws null f0 throws null
+import throws null f1 3
+import throws null f2 throws null
+import throws null f3 throws null
+import throws null f4 51
+import throws null f5 throws null
+import throws null f10 throws null
+import throws null f11 throws null
+import throws null f12 null
+import throws an Error f0 throws TypeError: a
+import throws an Error f1 3
+import throws an Error f2 throws TypeError: a
+import throws an Error f3 throws TypeError: a
+import throws an Error f4 51
+import throws an Error f5 throws TypeError: a
+import throws an Error f10 throws TypeError: a
+import throws an Error f11 throws TypeError: a
+import throws an Error f12 TypeError: a
+import throws an exception of the module f0 throws Exception
+import throws an exception of the module f1 61
+import throws an exception of the module f2 throws Exception
+import throws an exception of the module f3 31
+import throws an exception of the module f4 51
+import throws an exception of the module f5 throws Exception
+import throws an exception of the module f10 throws Exception
+import throws an exception of the module f11 throws Exception
+import throws an exception of the module f12 throws Exception
+import throws another f0 throws Exception
+import throws another f1 3
+import throws another f2 throws Exception
+import throws another f3 throws Exception
+import throws another f4 51
+import throws another f5 throws Exception
+import throws another f10 throws Exception
+import throws another f11 throws Exception
+import throws another f12 throws Exception
+import traps f0 throws RuntimeError: unreachable
+import traps f1 throws RuntimeError: unreachable
+import traps f2 throws RuntimeError: unreachable
+import traps f3 throws RuntimeError: unreachable
+import traps f4 throws RuntimeError: unreachable
+import traps f5 throws RuntimeError: unreachable
+import traps f10 throws RuntimeError: unreachable
+import traps f11 throws RuntimeError: unreachable
+import traps f12 throws RuntimeError: unreachable
+import throws a trap it has f0 throws RuntimeError: unreachable
+import throws a trap it has f1 throws RuntimeError: unreachable
+import throws a trap it has f2 throws RuntimeError: unreachable
+import throws a trap it has f3 throws RuntimeError: unreachable
+import throws a trap it has f4 throws RuntimeError: unreachable
+import throws a trap it has f5 throws RuntimeError: unreachable
+import throws a trap it has f10 throws RuntimeError: unreachable
+import throws a trap it has f11 throws RuntimeError: unreachable
+import throws a trap it has f12 throws RuntimeError: unreachable
+import throws a RuntimeError f0 throws RuntimeError: b
+import throws a RuntimeError f1 3
+import throws a RuntimeError f2 throws RuntimeError: b
+import throws a RuntimeError f3 throws RuntimeError: b
+import throws a RuntimeError f4 51
+import throws a RuntimeError f5 throws RuntimeError: b
+import throws a RuntimeError f10 throws RuntimeError: b
+import throws a RuntimeError f11 throws RuntimeError: b
+import throws a RuntimeError f12 RuntimeError: b
+import throws the same through f0 throws Exception
+import throws the same through f1 62
+import throws the same through f2 throws Exception
+import throws the same through f3 32
+import throws the same through f4 51
+import throws the same through f5 throws Exception
+import throws the same through f10 throws Exception
+import throws the same through f11 throws Exception
+import throws the same through f12 throws Exception
+true true true 111
+44 true true
+a value by the tag throws [object Object]
+true undefined true true
+throws none throws RuntimeError: rethrowing null value
+table f0(1) throws Exception
+table f1(1) 41
+table f2(1) throws Exception
+table f3(1) 51
+table f5(1) 0
+table f6(1) 3
+table f7(1) 1
+table f12(1) 1
+table f0(5) throws Exception
+table f1(5) 45
+table f2(5) throws Exception
+table f3(5) 55
+table f5(5) 0
+table f6(5) 3
+table f7(5) 15
+table f12(5) 5
+table f0(10) throws Exception
+table f1(10) 2
+table f2(10) throws Exception
+table f3(10) throws Exception
+table f5(10) 0
+table f6(10) 3
+table f7(10) 55
+table f12(10) throws Exception
+table f0(20) throws RuntimeError: unreachable
+table f1(20) throws RuntimeError: unreachable
+table f2(20) throws RuntimeError: unreachable
+table f3(20) throws RuntimeError: unreachable
+table f5(20) 0
+table f6(20) 3
+table f7(20) 210
+table f12(20) throws RuntimeError: unreachable
+throws what is kept throws Exception
+from a table throws Exception
+table import throws an object f1 3
+table import throws an object f2 throws [object Object]
+table import throws an object f4 throws [object Object]
+table import throws an object f5 0
+table import throws an object f3 throws [object Object]
+table import throws an object f8 [object Object]
+table import traps f1 throws RuntimeError: unreachable
+table import traps f2 throws RuntimeError: unreachable
+table import traps f4 throws [object Object]
+table import traps f5 0
+table import traps f3 throws RuntimeError: unreachable
+table import traps f8 throws RuntimeError: unreachable
+table import throws another f1 3
+table import throws another f2 throws Exception
+table import throws another f4 throws Exception
+table import throws another f5 0
+table import throws another f3 throws Exception
+table import throws another f8 throws Exception
+true true true
+given an exception throws TypeError: type incompatibility when transforming from/to JS
+gives an exception throws TypeError: type incompatibility when transforming from/to JS
+a global of it throws TypeError: get WebAssembly.Global.value): invalid type exnref
+a global of it set throws TypeError: set WebAssembly.Global.value): invalid type (ref null exn)
+an element of it throws TypeError: WebAssembly.Table.get(): invalid type exnref
+an element of it set throws TypeError: WebAssembly.Table.set(): Argument 1 is invalid for table: invalid type (ref null exn)
+a table grows 4
+a global made [object WebAssembly.Global]
+a global made with null throws TypeError: WebAssembly.Global(): invalid type (ref null exn)
+a global made of a number throws TypeError: WebAssembly.Global(): invalid type (ref exn)
+imported global of it throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": invalid type (ref null exn)
+imported global of its kind [object Object]
+a table made throws TypeError: WebAssembly.Table(): Descriptor property 'element' must be a WebAssembly reference type
+a tag made [object WebAssembly.Tag]
+between f0(2) 2
+between f1(2) throws Exception
+between f0(10) 33
+between f1(10) throws Exception
+between f0(20) throws RuntimeError: unreachable
+between f1(20) throws RuntimeError: unreachable
+between f0(30) 33
+between f1(30) throws [object Object]
+11 false
+a vector [13,true,4,TypeError: WebAssembly.Exception.getArg(): Invalid type v128]
+a global of a vector [TypeError: get WebAssembly.Global.value): Can't get the value of s128 WebAssembly.Global,TypeError: set WebAssembly.Global.value): Can't set the value of s128 WebAssembly.Global,TypeError: WebAssembly.Global.valueOf(): Can't get the value of s128 WebAssembly.Global]
+a vector is given throws TypeError: type incompatibility when transforming from/to JS
+what an import gives [8,8]
+at the start throws Exception
+imported at the start throws [object Object]
+import undefined throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": tag import requires a WebAssembly.Tag
+import 1 throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": tag import requires a WebAssembly.Tag
+import [object Object] throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": tag import requires a WebAssembly.Tag
+import [object Function] throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": tag import requires a WebAssembly.Tag
+import [object WebAssembly.Tag] throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": imported tag does not match the expected type
+import [object WebAssembly.Tag] throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": imported tag does not match the expected type
+import [object WebAssembly.Tag] [object Object]
+import [object WebAssembly.Tag] throws LinkError: WebAssembly.Instance(): Import #0 "m" "i0": imported tag does not match the expected type
+[[{"module":"m","name":"i0","kind":"tag"}],[{"name":"t0","kind":"tag"}]]
+module attribute throws CompileError: WebAssembly.Module(): exception attribute 1 not supported @+75
+module results throws CompileError: WebAssembly.Module(): tag signature 0 has non-void return @+76
+module type throws CompileError: WebAssembly.Module(): no signature at index 40 (12 types) @+76
+module tag throws CompileError: WebAssembly.Module(): Compiling function #0 failed: Invalid tag index: 3 @+90
+module catch alone throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch does not match a try @+99
+module all alone throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch-all does not match a try @+89
+module catch behind all throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch after catch-all for try @+102
+module all twice throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch-all already present for try @+92
+module rethrow throws CompileError: WebAssembly.Module(): Compiling function #0 failed: rethrow not targeting catch or catch-all @+89
+module rethrow of a try throws CompileError: WebAssembly.Module(): Compiling function #0 failed: rethrow not targeting catch or catch-all @+91
+module delegate alone throws CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid branch depth: 0 @+90
+module delegate far throws CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid branch depth: 5 @+92
+module delegate behind catch throws CompileError: WebAssembly.Module(): Compiling function #0 failed: delegate does not match a try @+103
+module kind throws CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid catch kind in try table @+89
+module label throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch kind generates 1 operand, target block expects 0 @+99
+module far label throws CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid branch depth: 8 @+89
+module result of a try throws CompileError: WebAssembly.Module(): Compiling function #0 failed: expected 1 elements on the stack for fallthru, found 0 @+91
+module result of a catch throws CompileError: WebAssembly.Module(): Compiling function #0 failed: expected 0 elements on the stack for fallthru, found 1 @+103
+module both kinds throws CompileError: WebAssembly.Module(): Compiling function #0 failed: module uses a mix of legacy and new exception handling instructions @+92
+module a try alone undefined
+module both kinds in two throws CompileError: WebAssembly.Module(): Compiling function #1 failed: module uses a mix of legacy and new exception handling instructions @+101
+module the other way throws CompileError: WebAssembly.Module(): Compiling function #1 failed: module uses a mix of legacy and new exception handling instructions @+102
+module throw_ref beside throws CompileError: WebAssembly.Module(): Compiling function #0 failed: module uses a mix of legacy and new exception handling instructions @+93
+module exnref beside throws CompileError: WebAssembly.Module(): Compiling function #0 failed: module uses a mix of legacy and new exception handling instructions @+93
+module try behind throws CompileError: WebAssembly.Module(): Compiling function #0 failed: module uses a mix of legacy and new exception handling instructions @+93
+module catch_ref throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch kind generates 2 operands, target block expects 0 @+99
+module catch_ref values throws CompileError: WebAssembly.Module(): Compiling function #0 failed: catch kind generates 2 operands, target block expects 1 @+101
+module other values throws CompileError: WebAssembly.Module(): Compiling function #0 failed: type error in branch[0] (expected f32, got i32) @+101
+module tag of a table throws CompileError: WebAssembly.Module(): Compiling function #0 failed: Invalid tag index: 9 @+89
+module throws at the end undefined
+module rethrow deep undefined
+module rethrow far throws CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid branch depth: 4 @+93
+module behind a throw undefined

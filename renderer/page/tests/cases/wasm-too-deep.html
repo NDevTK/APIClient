@@ -1,0 +1,40 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+// WebAssembly §4.6.2 "Control Instructions": nothing of it catches a stack that is too deep.
+const W = WebAssembly;
+const leb = n => { const out = []; do { out.push(n & 127 | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return out; };
+const section = (id, all) => { if (!all.length) return []; const body = [...leb(all.length), ...all.flat()]; return [id, ...leb(body.length), ...body]; };
+const text = s => [s.length, ...[...s].map(c => c.charCodeAt())];
+const I32 = 0x7F, I64 = 0x7E, F32 = 0x7D, F64 = 0x7C, V = 0x7B, FUNC = 0x70, EXTERN = 0x6F, EXN = 0x69, VOID = 0x40;
+const type = ([params, results]) => [0x60, params.length, ...params, results.length, ...results];
+// `functions`: the type, the code and the locals of each, exported as f0, f1 and so on. `imports`: kind and what stands behind it.
+const bytes = ({ types, imports = [], functions = [], tags = [], globals = [], tables = [], more = [], start }) => {
+  const imported = imports.filter(([kind]) => kind === 0).length, tagged = imports.filter(([kind]) => kind === 4).length;
+  return new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, ...section(1, types.map(type)), ...section(2, imports.map(([kind, ...rest], i) => [...text("m"), ...text("i" + i), kind, ...rest])),
+    ...section(3, functions.map(([of]) => [of])), ...section(4, tables), ...section(5, [[0, 1]]), ...section(13, tags.map(of => [0, of])), ...section(6, globals),
+    ...section(7, [...functions.map((_, i) => [...text("f" + i), 0, i + imported]), ...tags.map((_, i) => [...text("t" + i), 4, i + tagged]), ...more]),
+    ...(start === undefined ? [] : [8, 1, start]),
+    ...section(10, functions.map(([, code, locals = []]) => { const body = [locals.length, ...locals.flat(), ...code, 0x0B]; return [...leb(body.length), ...body]; }))]);
+};
+const make = (of, ...given) => new W.Instance(new W.Module(bytes(of)), { m: Object.fromEntries(given.map((v, i) => ["i" + i, v])) }).exports;
+const shown = v => {
+  if (v instanceof W.Exception) return "Exception";
+  if (v instanceof Error) return `${v.constructor.name}: ${v.message}`;
+  if (Array.isArray(v)) return `[${v.map(shown)}]`;
+  return typeof v === "bigint" ? v + "n" : typeof v === "function" || typeof v === "object" && v ? Object.prototype.toString.call(v) : String(v);
+};
+const says = (name, f) => { let v; try { v = shown(f()); } catch (error) { v = "throws " + shown(error); } print(name, v); };
+const local = n => [0x20, n], set = n => [0x21, n], i32 = n => [0x41, n], call = n => [0x10, n], raise = n => [0x08, n], TRY = 0x06, CATCH = 0x07, ALL = 0x19, RETHROW = 0x09, DELEGATE = 0x18,
+  END = 0x0B, TABLE = 0x1F, REF = 0x0A, BLOCK = 0x02, LOOP = 0x03, IF = 0x04, ADD = 0x6A, DROP = 0x1A, TRAP = 0x00, BR = 0x0C, RETURN = 0x0F;
+
+const types = [[[I32], [I32]], [[I32], []], [[], []], [[I32, EXTERN, F64, FUNC, I64, F32], []], [[], [I32]], [[EXTERN], []], [[EXTERN], [EXTERN]], [[V, I32], []], [[], [EXTERN]], [[], [I32, EXN]], [[EXN], []], [[], [EXN]]];
+
+const deep = make({
+  types, imports: [[0, 2], [4, 0, 5]],
+  functions: [[0, [TRY, I32, ...local(0), ...call(1), CATCH, 0, DROP, ...i32(44), ALL, ...i32(45), END]], [0, [TRY, I32, ...call(0), ...i32(1), CATCH, 0, DROP, ...i32(44), ALL, ...i32(45), END]]],
+}, function f() { f(); }, W.JSTag);
+says("instructions", () => deep.f0(1));
+says("a script", () => deep.f1(1));
+says("made by a script", () => make({ types, imports: [[0, 2]], functions: [[4, [TRY, I32, ...call(0), ...i32(1), ALL, ...i32(45), END]]] }, () => { throw new RangeError("Maximum call stack size exceeded"); }).f0());
+</script>

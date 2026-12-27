@@ -5,11 +5,13 @@ mod call;
 mod link;
 mod modules;
 mod run;
+mod thrown;
 
-pub use call::{Into, NATIVE, exported, give, give_to, reference, runs, shown};
+pub use call::{Into, NATIVE, exported, give, give_to, places, reference, runs, shown};
 pub use link::{held, instantiate, object_under};
 pub use modules::{Compiled, Made, Modules};
 use run::{Rest, run};
+pub use thrown::{Exception, Tag};
 
 use crate::bytes::Bytes;
 use crate::machine::{Early, Next, Step};
@@ -32,6 +34,7 @@ record! {
         pub tables: List<Value>,
         pub memories: List<Value>,
         pub globals: List<Value>,
+        pub tags: List<Value>,
         /// 1 for each element segment, and behind these for each data segment, that was dropped.
         pub dropped: List<u8>,
     }
@@ -115,6 +118,8 @@ record! {
         /// Instructions that are no whole unit of work yet.
         pub spent: u32,
         gap2: u32,
+        /// What was thrown at the instruction before the next one and is not caught yet, or a hole.
+        pub thrown: Value,
         /// Where the registers of the running frame begin.
         pub base: [u32; 2],
     }
@@ -144,7 +149,7 @@ macro_rules! handles {
         }
     )* };
 }
-handles!(Instance Function Memory Table Global Activation);
+handles!(Instance Function Memory Table Global Activation Tag Exception);
 
 impl Function {
     /// The function of this number among those of an instance.
@@ -212,6 +217,7 @@ impl Activation {
         let (r, new) = mem.make::<Activation>(0);
         (new.function, new.instance) = (index, instance);
         (new.numbers, new.references) = (numbers, references);
+        new.thrown = Value::HOLE;
         r
     }
 }
