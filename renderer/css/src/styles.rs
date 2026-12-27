@@ -7,6 +7,7 @@
 
 use crate::cascade::{self, Cascade, Declared, Winner, is_logical, logical};
 use crate::compute::{Computing, Context, Environment, NORMAL_LINE};
+use crate::containers::Size;
 use crate::declaration::{DeclarationReader, Initials, Set};
 use crate::forms::formed;
 use crate::grammar::Grammar;
@@ -122,7 +123,16 @@ pub struct On<'a> {
     pub attribute: &'a dyn Fn(Name) -> Option<Text>,
     /// Its place among its siblings from 1, and how many they are.
     pub place: &'a dyn Fn() -> (u32, u32),
+    /// The sizes of the containers around it.
+    pub containers: &'a dyn Fn() -> Size,
     pub kind: Kind,
+}
+
+/// An element that is there: its style, that of the root of its tree and the sizes of the containers around it.
+pub(crate) struct Near<'a> {
+    pub style: &'a Style,
+    pub root: Option<Arc<Style>>,
+    pub sizes: Size,
 }
 
 /// What an element is, where that changes a value whatever is declared.
@@ -176,6 +186,45 @@ impl Styles {
 
     pub fn environment(&self) -> &Environment {
         &self.environment
+    }
+
+    /// css-conditional-5 §6.1: a length in pixels as the element's own style has it.
+    pub(crate) fn length(&self, near: &Near<'_>, value: f64, unit: Unit) -> Option<f64> {
+        let root = near.root.as_deref().unwrap_or(near.style);
+        let context = Context {
+            size: pixels(near.style, ids().font_size),
+            line: line(near.style),
+            root_size: pixels(root, ids().font_size),
+            root_line: line(root),
+            containers: &|| near.sizes,
+            ..Context::outside(&self.environment)
+        };
+        context.length(value, unit)
+    }
+
+    /// §6.2 Style Container Features: whether the custom property of the element has this value, or any but its initial one.
+    pub(crate) fn has_custom(
+        &self,
+        store: &Store,
+        near: &Near<'_>,
+        name: Name,
+        value: Option<&Text>,
+    ) -> bool {
+        let own = self.variable(&near.style.variables, &near.style.alone, name);
+        let of = self.registered.get(&name);
+        let Some(value) = value else {
+            return own.is_some() && own != of.and_then(|of| of.initial.clone());
+        };
+        let context = Context {
+            size: pixels(near.style, ids().font_size),
+            line: line(near.style),
+            ..Context::outside(&self.environment)
+        };
+        let value = match of {
+            Some(of) => of.syntax.computed(store, &context, value),
+            None => Some(value.clone()),
+        };
+        own.as_deref() == value.as_ref()
     }
 
     pub fn initial(&self) -> &Arc<Style> {
@@ -253,6 +302,7 @@ impl Styles {
                 root_line: line(root.unwrap_or(&initial)),
                 dark: false,
                 place: on.place,
+                containers: on.containers,
                 vertical: false,
                 whole: None,
             },
@@ -360,6 +410,7 @@ impl Styles {
         let context = Context {
             size,
             line: line(parent),
+            containers: on.containers,
             ..Context::outside(&environment)
         };
         let settled = |name: Name, text: Option<Text>| {

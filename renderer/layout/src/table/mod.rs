@@ -662,7 +662,7 @@ impl Layouter {
         spacing: LayoutUnit,
     ) -> Vec<Row> {
         // Above and below the baseline that cells share, and the least that is below the content of any.
-        let mut lines = vec![(None::<LayoutUnit>, ZERO, None::<LayoutUnit>); table.rows.len()];
+        let mut lines = vec![(None::<LayoutUnit>, None, None::<LayoutUnit>); table.rows.len()];
         let mut rows = vec![Row::default(); table.rows.len()];
         let mut high = Vec::new();
         for (cell, id) in table.cells.iter().zip(first) {
@@ -675,7 +675,9 @@ impl Layouter {
             match fragment.baselines[0] {
                 Some(own) if stands(style) == Stands::Baseline => {
                     *above = Some(above.map_or(own, |above| above.max(own)));
-                    *under = (*under).max(if is_one { height - own } else { ZERO });
+                    // A box that is no higher than its first line has nothing there, and less than that.
+                    let own = if is_one { height - own } else { ZERO };
+                    *under = Some(under.map_or(own, |under: LayoutUnit| under.max(own)));
                 }
                 _ => {}
             }
@@ -699,7 +701,7 @@ impl Layouter {
         }
         for ((row, model), (above, under, least)) in rows.iter_mut().zip(&table.rows).zip(lines) {
             let style: &BoxStyle = &contents.get(model.id).style;
-            if let Some(above) = above {
+            if let (Some(above), Some(under)) = (above, under) {
                 row.height = row.height.max(above + under);
             }
             if let Some(own) = length(&style.size[1]) {

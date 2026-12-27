@@ -378,7 +378,7 @@ pub(super) fn computed(
     target: Ref<Node>,
 ) -> Vec<Value> {
     let store = interpreter.store;
-    let styled = super::css::settled(interpreter, mem);
+    let styled = super::css::settled_for(interpreter, mem, target);
     let mut made = Vec::new();
     for keyframe in items(mem, cell(mem, of, effect::KEYFRAMES)) {
         let mut own: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
@@ -536,7 +536,7 @@ fn commit_all(
     names: &[String],
 ) -> Result<(), Stop> {
     let store = interpreter.store;
-    let styled = super::css::settled(interpreter, mem);
+    let styled = super::css::settled_for(interpreter, mem, target);
     let style = styled.whole_style(&Answers::new(store, mem), target, None);
     for name in names {
         let units: Vec<u16> = name.encode_utf16().collect();

@@ -486,7 +486,7 @@ fn is_important<U: Unit>(text: Text<'_, U>, token: Token) -> bool {
 }
 
 /// The value without `!important` at its end, and whether that stood there.
-fn without_important<U: Unit>(text: Text<'_, U>, value: Span) -> (Span, bool) {
+pub(crate) fn without_important<U: Unit>(text: Text<'_, U>, value: Span) -> (Span, bool) {
     let last = |span: &Span| {
         text.tokens[span.start as usize..span.end as usize]
             .last()

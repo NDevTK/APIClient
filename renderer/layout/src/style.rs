@@ -8,6 +8,7 @@ use crate::store::{One, Ones};
 use crate::unit::LayoutUnit;
 use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
+use renderer_css::containers;
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::{Computed, Style};
@@ -298,6 +299,8 @@ pub struct BoxStyle {
     pub is_anonymous: bool,
     /// css-contain-2 §3.1 Size Containment: how wide and how high its content is taken to be, whatever is in it.
     pub contained: [Option<LayoutUnit>; 2],
+    /// css-conditional-5 §5.1 `container-type`: the axes along which what is in it may ask for its size.
+    pub container: [bool; 2],
     /// §3.3 Layout Containment.
     pub is_alone: bool,
     /// css-contain-3 §4.1 `content-visibility: hidden`: nothing in it is painted or hit. It is laid out all the same, for who asks for a
@@ -826,6 +829,7 @@ impl BoxStyle {
             fills: false,
             is_anonymous: false,
             contained: contained(style),
+            container: containers::axes(style),
             is_alone: is_alone(style),
             is_top: false,
             moves: Moves::of(style),
@@ -938,6 +942,7 @@ impl BoxStyle {
             fills: false,
             is_anonymous: true,
             contained: [None; 2],
+            container: [false; 2],
             is_alone: false,
             is_top: false,
             skips: false,
@@ -1011,6 +1016,9 @@ fn is_alone(style: &Style) -> bool {
 
 /// css-contain-2 §3.1 Size Containment and css-sizing-4 §5.2 `contain-intrinsic-size`.
 fn contained(style: &Style) -> [Option<LayoutUnit>; 2] {
+    if !containers::contains_size(style) {
+        return [None; 2];
+    }
     let is_all = skips(style)
         || has(style, "contain", &["size", "strict"])
         || has(style, "container-type", &["size"]);
