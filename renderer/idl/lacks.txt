@@ -91,6 +91,7 @@ MediaDevices.getViewportMedia
 MediaDevices.oncaptureaction
 MediaDevices.selectAudioOutput
 MediaDevices.setSupportedCaptureActions
+MediaSession.setScreenshareActive
 MessagePort.onclose
 Navigator.adAuctionComponents
 Navigator.attribution

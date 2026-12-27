@@ -62,6 +62,7 @@ const INTERFACES = `
   CacheStorage
   ChannelMergerNode
   ChannelSplitterNode
+  ChapterInformation
   CharacterData
   ClipboardEvent
   CloseEvent
@@ -178,6 +179,8 @@ const INTERFACES = `
   LockManager
   MathMLElement
   MediaDevices
+  MediaMetadata
+  MediaSession
   MediaError
   MediaQueryList
   MediaQueryListEvent
@@ -375,6 +378,7 @@ const TYPES = {
   "Document.caretPositionFromPoint.x": "float", // page/tests/cases/caret.txt
   "Document.caretPositionFromPoint.y": "float",
   "HTMLScriptElement.referrerPolicy": "DOMString?",
+  "MediaMetadata.artwork": "FrozenArray<MediaImage>", // page/tests/cases/mediasession.txt
   // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
   "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
   "CSSFontFaceRule.style": "CSSStyleDeclaration",
@@ -504,7 +508,8 @@ function typeOf(of, attributes = []) {
   }
   if (BUFFERS.test(name)) return is(`Buffer(${quote(name)})`, name);
   if (isHome(name)) return is(`Is(Home::${name})`, name);
-  const found = all.find(node => node.name === name && !node.partial);
+  // What Chrome has comes behind the standards' files.
+  const found = all.findLast(node => node.name === name && !node.partial);
   if (!found) throw new Error(`no file declares the type ${name}`);
   const { type, node } = found;
   switch (type) {
