@@ -32,6 +32,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use mime_sniff::Comes;
 use url::Url;
 
+use crate::accelerators::Command;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type,
     serialized_origin, site_of_origin, type_is_inside,
@@ -106,6 +107,8 @@ struct Tab {
     told: Option<Window>,
     /// The address that loads.
     loads: String,
+    /// The person loads that past the cache.
+    is_anew: bool,
     /// `document.title` of the page.
     title: String,
     /// What the page asks the person.
@@ -126,11 +129,22 @@ impl Tab {
             editing: None,
             told: None,
             loads: String::new(),
+            is_anew: false,
             title: String::new(),
             dialog: None,
         }
     }
 }
+
+/// What is left of a tab that was closed: where it was, its history and its session storage.
+struct Closed {
+    place: usize,
+    history: NavigationController,
+    session: StorageAreas,
+}
+
+/// How many of them there are at the most: TabRestoreServiceHelper's kMaxEntries.
+const CLOSED: usize = 25;
 
 /// What the window shows, and what the person does in it.
 struct View {
@@ -139,6 +153,8 @@ struct View {
     panel_page: PanelPage,
     title_page: TitlePage,
     is_panel_open: bool,
+    /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
+    is_full: bool,
     /// The person clicked in the page last, and it has the keys.
     is_in_page: bool,
     panel_width: PanelWidth,
@@ -168,6 +184,8 @@ pub struct Session {
     fonts: FontService,
     solving: Solving,
     tabs: TabStripModel<Tab>,
+    /// Those that were closed and may come again, the last one last.
+    closed: Vec<Closed>,
     local: StorageAreas,
     waiting: BTreeMap<FetchId, Then>,
     /// The navigations that wait for the first bytes of a body, by its send.
@@ -314,6 +332,7 @@ impl Session {
             fonts,
             solving,
             tabs,
+            closed: Vec::new(),
             local: StorageAreas::default(),
             waiting: BTreeMap::new(),
             heads: BTreeMap::new(),
@@ -342,6 +361,7 @@ impl Session {
             panel_page: PanelPage::default(),
             title_page: TitlePage::default(),
             is_panel_open: true,
+            is_full: false,
             is_in_page: false,
             panel_width,
             areas: [[0; 2]; 3],
@@ -417,6 +437,7 @@ impl Session {
         self.is_changed();
         let of = &mut self.tabs[tab];
         of.loads.clone_from(&entry.address);
+        of.is_anew = cache_mode == CacheMode::Reload;
         of.editing = None;
         of.refused = is_again
             .then(|| "this page came of a form, which is not sent again by itself".to_owned());
@@ -619,6 +640,7 @@ impl Session {
                 from,
                 body: document.body,
                 stream: document.stream,
+                is_anew: self.tabs[tab].is_anew,
             };
             let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -813,6 +835,14 @@ impl Session {
                 return;
             }
             Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
+            Did::LeavesKey { act } => {
+                // What came to stand before the person meanwhile has the keys now.
+                let command = self.solving.leaves_key(page, act);
+                if let Some(command) = command.filter(|_| self.page_has_keys()) {
+                    self.does(command);
+                }
+                return;
+            }
             Did::Closes { window } => {
                 if let Some(window) = self.solving.closes_tab((page, of), window) {
                     self.is_closed(window);
@@ -924,6 +954,7 @@ impl Session {
             | Did::Asks { .. }
             | Did::Captures { .. }
             | Did::Closes { .. }
+            | Did::LeavesKey { .. }
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
@@ -1378,7 +1409,8 @@ impl Session {
     fn closes(&mut self, tab: TabId) {
         self.closes_dialog(tab);
         let was = self.tabs.active();
-        let Some(of) = self.tabs.close(tab) else {
+        let place = self.tabs.ids().position(|of| of == tab);
+        let Some(mut of) = self.tabs.close(tab) else {
             // The last one goes with the window.
             if tab == was {
                 platform::raise_close_request();
@@ -1389,6 +1421,17 @@ impl Session {
             self.leaves_page(root, false);
         }
         self.solving.closes(of.window);
+        if let Some(place) = place.filter(|_| of.history.current_url().is_some()) {
+            if self.closed.len() == CLOSED {
+                self.closed.remove(0);
+            }
+            let (history, session) = (std::mem::take(&mut of.history), of.session);
+            self.closed.push(Closed {
+                place,
+                history,
+                session,
+            });
+        }
         self.comes_to_front(was);
     }
 
@@ -1820,44 +1863,7 @@ impl Session {
                 }
                 self.solving.person(root, Input::Pointer { pointer });
             }
-            // Chromium binds F12 to the developer tools' toggle before the page or the omnibox gets the key
-            // (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112); the panel stands where
-            // they dock.
-            PersonAct::Key(key) if key.key == "F12" => {
-                if key.pressed {
-                    view.toggle_panel();
-                }
-            }
-            PersonAct::Key(key) if tab_key(&key).is_some() => {
-                if let Some(does) = tab_key(&key).filter(|_| key.pressed) {
-                    self.tab_key(does);
-                }
-            }
-            PersonAct::Key(key) if self.tabs[self.tabs.active()].editing.is_some() => {
-                if key.pressed {
-                    self.edit(&key);
-                }
-            }
-            PersonAct::Key(key) if self.tabs[self.tabs.active()].dialog.is_some() => {
-                if key.pressed {
-                    self.dialog_key(&key);
-                }
-            }
-            PersonAct::Key(key) if view.is_in_page || !view.is_panel_open => {
-                let root = self.tabs[self.tabs.active()].solved;
-                if let (Some(root), Some(key)) = (root, keyed(&key)) {
-                    self.solving.person(root, Input::Key { key });
-                }
-            }
-            PersonAct::Key(key) => {
-                // One that the panel has no use for scrolls its document.
-                if !(key.pressed && view.panel.key(&key))
-                    && let (Some(page), Some(key)) = (view.panel_page.own.page(), keyed(&key))
-                {
-                    let root = (page, solving::DOCUMENT);
-                    self.solving.person(root, Input::Key { key });
-                }
-            }
+            PersonAct::Key(key) => self.key(&key),
             PersonAct::MovesTab(tab, to) => self.tabs.moves(tab, to),
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
             PersonAct::On(Act::CloseTab(tab)) => self.closes(tab),
@@ -1876,15 +1882,130 @@ impl Session {
         }
     }
 
-    fn tab_key(&mut self, does: TabKey) {
-        let goes = match does {
-            TabKey::New => return self.opens_empty(),
-            TabKey::Close => return self.closes(self.tabs.active()),
-            TabKey::Beside(by) => Some(self.tabs.beside(by)),
-            TabKey::At(place) => self.tabs.at(place),
+    /// Whether the document of the tab before the person has the keys.
+    fn page_has_keys(&self) -> bool {
+        let tab = &self.tabs[self.tabs.active()];
+        let is_in_page = |view: &View| view.is_in_page || !view.is_panel_open;
+        tab.editing.is_none() && tab.dialog.is_none() && self.view.as_ref().is_some_and(is_in_page)
+    }
+
+    fn key(&mut self, key: &Key) {
+        let tab = self.tabs.active();
+        let view = self.view.as_mut().expect("the person acts in a window");
+        let is_full = view.is_full;
+        let command = Command::of(key);
+        let is_in_page = self.page_has_keys();
+        // What else has the keys has its own use for Escape.
+        let own = command.filter(|of| match is_in_page {
+            true => of.is_reserved(is_full),
+            false => *of != Command::Stop,
+        });
+        let is_done = |of: &Command| key.pressed && (!key.repeat || of.repeats());
+        if own.is_some() {
+            if let Some(command) = own.filter(is_done) {
+                self.does(command);
+            }
+            return;
+        }
+        if self.tabs[tab].editing.is_some() {
+            if key.pressed {
+                self.edit(key);
+            }
+        } else if self.tabs[tab].dialog.is_some() {
+            if key.pressed {
+                self.dialog_key(key);
+            }
+        } else if is_in_page {
+            let or = command.filter(is_done);
+            let left = match (self.tabs[tab].solved, keyed(key)) {
+                (Some(root), Some(key)) => self.solving.key(root, key, or),
+                _ => or,
+            };
+            if let Some(command) = left {
+                self.does(command);
+            }
+        } else {
+            let view = self.view.as_mut().expect("just seen");
+            // One that the panel has no use for scrolls its document.
+            if !(key.pressed && view.panel.key(key))
+                && let (Some(page), Some(key)) = (view.panel_page.own.page(), keyed(key))
+            {
+                self.solving.key((page, solving::DOCUMENT), key, None);
+            }
+        }
+    }
+
+    /// Does what a key of the browser's own is for, or a place in a menu.
+    pub fn does(&mut self, command: Command) {
+        let tab = self.tabs.active();
+        let to = match command {
+            Command::NewTab => return self.opens_empty(),
+            Command::CloseTab => return self.closes(tab),
+            Command::CloseWindow => return platform::raise_close_request(),
+            Command::RestoreTab => return self.restores_tab(),
+            Command::Beside(by) => Some(self.tabs.beside(by)),
+            Command::At(place) => self.tabs.at(place),
+            Command::MovesTab(by) => {
+                let place = self.tabs.ids().position(|of| of == tab);
+                let place = place.and_then(|place| place.checked_add_signed(by));
+                if let Some(place) = place {
+                    self.tabs.moves(tab, place);
+                    self.is_changed();
+                }
+                return;
+            }
+            Command::Back => return self.toolbar(Act::Back),
+            Command::Forward => return self.toolbar(Act::Forward),
+            Command::Reload => return self.toolbar(Act::Reload),
+            Command::ReloadAnew => return self.reloads(CacheMode::Reload),
+            Command::Stop => return self.toolbar(Act::Stop),
+            Command::Location => {
+                let view = self.view.as_mut().expect("the person acts in a window");
+                // The bar is not there in full screen.
+                if !view.is_full {
+                    view.is_in_page = false;
+                    view.panel.leave_field();
+                    self.toolbar(Act::Address);
+                }
+                return;
+            }
+            Command::FullScreen => {
+                let view = self.view.as_mut().expect("the person acts in a window");
+                view.is_full ^= true;
+                (view.link.full_screen)(view.is_full);
+                return self.is_changed();
+            }
+            Command::Panel => {
+                let view = self.view.as_mut().expect("the person acts in a window");
+                return view.toggle_panel();
+            }
         };
-        if let Some(tab) = goes {
+        if let Some(tab) = to {
             self.selects(tab);
+        }
+    }
+
+    fn reloads(&mut self, cache_mode: CacheMode) {
+        let tab = self.tabs.active();
+        if let Some((navigation, entry)) = self.tabs[tab].history.reload(true) {
+            self.load(tab, entry, cache_mode, (navigation, true), None);
+        }
+    }
+
+    /// The tab that was closed last is there again, where it was, with its history: TabRestoreService.
+    fn restores_tab(&mut self) {
+        let Some(closed) = self.closed.pop() else {
+            return;
+        };
+        let was = self.tabs.active();
+        let mut tab = Tab::new(self.solving.tab());
+        (tab.history, tab.session) = (closed.history, closed.session);
+        let again = tab.history.again();
+        let tab = self.tabs.add(tab, Opened::ByPerson);
+        self.tabs.moves(tab, closed.place);
+        self.comes_to_front(was);
+        if let Some((navigation, entry)) = again {
+            self.load(tab, entry, CacheMode::Default, (navigation, true), None);
         }
     }
 
@@ -1906,11 +2027,7 @@ impl Session {
         match act {
             Act::Back => traverse(self, -1),
             Act::Forward => traverse(self, 1),
-            Act::Reload => {
-                if let Some((navigation, entry)) = of.history.reload(true) {
-                    self.load(tab, entry, CacheMode::NoCache, (navigation, true), None);
-                }
-            }
+            Act::Reload => self.reloads(CacheMode::NoCache),
             Act::Stop => of.history.stop(),
             Act::Address if of.editing.is_none() => {
                 let address = of.history.current_url().unwrap_or_default();
@@ -1936,7 +2053,13 @@ impl Session {
             unreachable!("asked while the address is edited");
         };
         match key.key.as_str() {
-            "Escape" => of.editing = None,
+            // OmniboxEditModel::OnEscapeKeyPressed: the address is there again, and one that is stays, whose key is the browser's.
+            "Escape" => {
+                let address = TextEdit::of_all(of.history.current_url().unwrap_or_default());
+                if std::mem::replace(edit, address.clone()) == address {
+                    self.does(Command::Stop);
+                }
+            }
             "Enter" => match omnibox::classify(&edit.text) {
                 Typed::Navigate(url) => self.navigate(url.as_str()),
                 Typed::Refused(why) => {
@@ -2008,6 +2131,7 @@ impl Session {
             page,
             refused: of.refused.clone(),
             is_panel_open: view.is_panel_open,
+            is_full: view.is_full,
             is_panel_gone,
             dialog,
             findings,
@@ -2033,48 +2157,6 @@ fn shown((id, tab): (TabId, &Tab)) -> TabShown {
     }
 }
 
-/// What a key does with the tabs.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum TabKey {
-    New,
-    Close,
-    Beside(isize),
-    /// The one at this place, or the last.
-    At(Option<usize>),
-}
-
-/// chrome/browser/ui/accelerator_table.cc (159.0.8154.112), for Windows and Linux.
-///
-/// Residual. Not covered: those that a page may have first (all but Ctrl+T, Ctrl+W and Ctrl+Tab, as Browser::IsReservedCommandOrKey has it), and
-/// Command in the place of Ctrl on macOS. The next diff builds: the page's word on whether it canceled a key. Absence shows as: an editor in a
-/// page whose own Ctrl+1 goes to another tab.
-fn tab_key(key: &Key) -> Option<TabKey> {
-    let Modifiers {
-        alt,
-        control,
-        meta,
-        shift,
-        ..
-    } = key.modifiers;
-    if !control || alt || meta {
-        return None;
-    }
-    let by = if shift { -1 } else { 1 };
-    Some(match &key.code[..] {
-        "KeyT" if !shift => TabKey::New,
-        "KeyW" | "F4" if !shift => TabKey::Close,
-        "Tab" => TabKey::Beside(by),
-        "PageDown" if !shift => TabKey::Beside(1),
-        "PageUp" if !shift => TabKey::Beside(-1),
-        "Digit9" if !shift => TabKey::At(None),
-        code if !shift => {
-            let place = code.strip_prefix("Digit")?.parse::<usize>().ok()?;
-            TabKey::At(Some(place.checked_sub(1)?))
-        }
-        _ => return None,
-    })
-}
-
 /// The key as the page is told it, or none for one whose names are longer than there are any.
 fn keyed(key: &Key) -> Option<OfKey> {
     let Modifiers {
@@ -2085,6 +2167,8 @@ fn keyed(key: &Key) -> Option<OfKey> {
         ..
     } = key.modifiers;
     Some(OfKey {
+        // `Solving::key` gives it.
+        act: 0,
         is_down: key.pressed,
         key: Str::new(&key.key[..])?,
         code: Str::new(&key.code[..])?,

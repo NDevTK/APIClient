@@ -23,6 +23,7 @@ for (const kind of ${JSON.stringify(KINDS)}) addEventListener(kind, (e) => tell(
 const selected = () => { const of = document.activeElement; let own = ''; try { own = of.value.slice(of.selectionStart, of.selectionEnd); } catch {} return own || getSelection().toString(); };
 addEventListener('scroll', () => tell('scroll', scrollX > 0 ? 'across' : 'down'), true);
 document.addEventListener('selectionchange', () => tell('selected', selected()));
+document.addEventListener('visibilitychange', () => tell(document.visibilityState));
 addEventListener('resize', () => tell('resize', innerWidth, devicePixelRatio));
 tell('ready');
 </script>`;
@@ -68,11 +69,14 @@ const ROWS = [
   ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 300', key('Enter', 'Enter', 13)], /told answer true/, 'the questions of scripts'],
   ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/, 'full screen'],
   ['reloading by the button', '', RELOAD, /GET \/page[^]*GET \/page/],
-  ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/, "the browser's keys"],
-  ['reloading by Ctrl+R', '', control('r'), /GET \/page[^]*GET \/page/, "the browser's keys"],
-  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/, "the browser's keys"],
+  ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/],
+  ['reloading by Ctrl+R', '', control('r'), /GET \/page[^]*GET \/page/],
+  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/],
+  ['the address by a key', '', [...click(300, 300), ...control('l'), key('End', 'End', 35), key('x', 'KeyX', 88, 'x'), key('Enter', 'Enter', 13)], /GET \/pagex/],
+  ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...held('Control', 17, key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
+  ['the whole screen by F11', '', [key('F11', 'F11', 122)], /told resize 1280 \S+$/m],
   ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/, 'zoom'],
-  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/, 'closed tabs'],
+  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
 ];
 
 /** Runs one row: whether it came to what it has to within a while, and all that was told. */
