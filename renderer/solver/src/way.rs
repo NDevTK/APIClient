@@ -62,6 +62,8 @@ pub(crate) struct Way {
     given: u32,
     /// How often it went on with what nobody did: see [`Way::force`].
     forces: u32,
+    /// The comparisons of an unknown's size that a path with a call was asked once, by their arms: see [`Way::goes_round`].
+    pub bounds: Table<()>,
     /// The arms it comes from.
     pub marks: Trail<Mark>,
     /// What it was asked of values in JSON that are no texts.

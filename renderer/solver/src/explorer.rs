@@ -1726,7 +1726,8 @@ impl<'s> Explorer<'s> {
             }
             here.replay = None;
         }
-        let answer = likely.unwrap_or(true);
+        let answer = self.is_given(question).or(likely);
+        let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
             self.counts.proven += 1;
