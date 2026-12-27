@@ -407,6 +407,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             } else if is(Mode::Move) {
                 let store = s.interpreter.store;
                 shadow::child_changes(store, s.mem, next);
+                stylesheet::child_changes(store, s.mem, next);
                 shadow::leaves(store, s.mem, next);
                 node::remove(s.mem, next);
             } else if !s.mem.get(next).parent().is_none() {
@@ -426,6 +427,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
             shadow::child_changes(s.interpreter.store, s.mem, next);
+            stylesheet::child_changes(s.interpreter.store, s.mem, next);
             shadow::enters(s.interpreter.store, s.mem, next);
             if s.at(CONNECTED) == Value::TRUE
                 && let Some(registry) = custom::of(s.mem, next)
@@ -646,6 +648,7 @@ pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     animation::css::left(store, mem, r);
     raised::leaves(mem, r);
     shadow::child_changes(store, mem, r);
+    stylesheet::child_changes(store, mem, r);
     shadow::leaves(store, mem, r);
     if let Some(registry) = custom::of(mem, r)
         && is_connected(mem, r)

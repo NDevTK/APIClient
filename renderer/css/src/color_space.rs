@@ -499,10 +499,24 @@ pub fn resolved(
     }
 }
 
+/// The arguments of a function, each of which may be a function with commas of its own.
+fn between_commas(items: &[Item]) -> Vec<&[Item]> {
+    let (mut all, mut start, mut at) = (Vec::new(), 0, 0);
+    while at < items.len() {
+        if items[at] == Item::Comma {
+            all.push(&items[start..at]);
+            start = at + 1;
+        }
+        at = behind(items, at);
+    }
+    all.push(&items[start..]);
+    all
+}
+
 /// css-color-5 §3 Mixing Colors.
 fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
     let (mut space, mut way) = (kw::OKLAB, "shorter");
-    let mut parts = arguments.split(|item| *item == Item::Comma).peekable();
+    let mut parts = between_commas(arguments).into_iter().peekable();
     if let Some([Item::Keyword(first), Item::Keyword(named), rest @ ..]) = parts.peek()
         && name(*first) == "in"
     {

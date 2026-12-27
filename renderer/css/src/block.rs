@@ -1,7 +1,7 @@
 //! cssom-1 §6.6 CSS Declaration Blocks: the declarations of a style attribute, each longhand once, as the CSSOM reads, changes and
 //! writes them.
 
-use crate::declaration::{DeclarationReader, Set, is_any_value};
+use crate::declaration::{DeclarationReader, Set, is_any_value, is_substitutable};
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
 use crate::properties::{LONGHANDS, Property, SHORTHANDS, longhand};
 use crate::shorthand_text::Longhands;
@@ -340,7 +340,8 @@ impl ValueReader {
     ) -> Poll<Option<Vec<(Of, Value)>>> {
         let Some(reader) = &mut self.reader else {
             work.charge(u64::from(self.span.end - self.span.start) / 16 + 1);
-            if !is_any_value(text, self.span.clone()) {
+            if !(is_any_value(text, self.span.clone()) && is_substitutable(text, self.span.clone()))
+            {
                 return Poll::Ready(None);
             }
             // css-variables-1 §2: the tokens as they stand, but for a CSS-wide keyword.

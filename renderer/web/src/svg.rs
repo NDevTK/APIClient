@@ -107,7 +107,7 @@ impl Unit {
             .copied()
     }
 
-    /// Units of the user that one is, or degrees. None for one that is relative.
+    /// Units of the user that one is, or degrees. None for one that is relative. Chrome 159 has those of angles in 32 bits.
     fn factor(self) -> Option<f64> {
         let factor = match self {
             Unit::Number | Unit::Px | Unit::Deg => 1.0,
@@ -117,8 +117,8 @@ impl Unit {
             Unit::In => 96.0,
             Unit::Pt => 96.0 / 72.0,
             Unit::Pc => 16.0,
-            Unit::Rad => 180.0 / f64::from(std::f32::consts::PI),
-            Unit::Grad => 0.9,
+            Unit::Rad => f64::from(180.0 / std::f32::consts::PI),
+            Unit::Grad => f64::from(0.9_f32),
             _ => return None,
         };
         Some(factor)
@@ -1130,9 +1130,21 @@ pub const MATRIX_MAKES: &[Built] = &[
 /// A length in user units, or an angle in degrees.
 fn in_user_units(values: &Values) -> Result<f64, Stop> {
     let factor = values.unit.factor().ok_or(Stop::Gap(LAYOUT))?;
-    Ok(f64::from(
-        (values.numbers[0] * f64::from(factor as f32)) as f32,
-    ))
+    Ok(narrowed(values.numbers[0] * factor))
+}
+
+/// What a length or an angle says that it is. Chrome 159 has a length in the range of those of CSS.
+fn own_value(call: &mut Call<'_, '_>, this: Ref<Node>) -> Result<f64, Stop> {
+    let v = in_user_units(&load(call, this))?;
+    Ok(match home_of(call.mem, this) {
+        Home::SVGLength => v.clamp(-33_554_430.0, 33_554_428.0),
+        _ => v,
+    })
+}
+
+/// A number as one of 32 bits, of which the greatest stands for those that are greater, as in Chrome 159.
+fn narrowed(v: f64) -> f64 {
+    f64::from((v as f32).clamp(f32::MIN, f32::MAX))
 }
 
 /// Of SVGLength and of SVGAngle.
@@ -1146,14 +1158,14 @@ pub const QUANTITY: &[Built] = &[
         "value",
         |call| {
             let this = call.this_node();
-            Ok(Value::number(in_user_units(&load(call, this))?))
+            Ok(Value::number(own_value(call, this)?))
         },
         |call| {
             is_fixed(call)?;
             let (this, given) = (call.this_node(), number(call, 0));
             let mut values = load(call, this);
             let factor = values.unit.factor().ok_or(Stop::Gap(LAYOUT))?;
-            values.numbers[0] = f64::from((given / f64::from(factor as f32)) as f32);
+            values.numbers[0] = narrowed(given / factor);
             save(call, this, &values);
             Ok(Value::UNDEFINED)
         },
@@ -1199,10 +1211,10 @@ pub const QUANTITY: &[Built] = &[
     does("convertToSpecifiedUnits", |call| {
         let unit = unit_given(call)?;
         let this = call.this_node();
-        let now = in_user_units(&load(call, this))?;
+        let now = own_value(call, this)?;
         let factor = unit.factor().ok_or(Stop::Gap(LAYOUT))?;
         edit(call, |values| {
-            values.numbers[0] = f64::from((now / f64::from(factor as f32)) as f32);
+            values.numbers[0] = narrowed(now / factor);
             values.unit = unit;
         })
     }),

@@ -334,6 +334,12 @@ fn kind<U: Unit>(text: Read<'_, U>, span: Span) -> Option<Kind> {
     let Some(token) = text.get(span.start).filter(|_| !span.is_empty()) else {
         return Some(Kind::Raw);
     };
+    if text.source.is_delim(token, b'%') {
+        return Some(Kind::Unit("%".into()));
+    }
+    if !matches!(token.kind, TokenKind::Ident | TokenKind::Function) {
+        return None;
+    }
     let word = String::from_utf16_lossy(&text.source.name(token)).to_ascii_lowercase();
     match token.kind {
         TokenKind::Ident if word == "raw-string" => Some(Kind::Raw),
@@ -347,9 +353,20 @@ fn kind<U: Unit>(text: Read<'_, U>, span: Span) -> Option<Kind> {
             let syntax = U::text(&units[first..last]).to_string();
             Syntax::read(&syntax).map(Kind::Typed)
         }
-        _ if text.source.is_delim(token, b'%') => Some(Kind::Unit("%".into())),
         _ => None,
     }
+}
+
+/// The number that a text begins with. As in Chrome 159 its first token is one, and what stands behind that says nothing.
+fn leading<U: Unit>(units: &[U]) -> Option<String> {
+    let mut tokens = Tokens::default();
+    let read = tokens.step(units, &mut Work::new(u32::MAX));
+    assert!(read, "a text of 2^32 units");
+    let first = tokens.list.first();
+    let first = first.filter(|token| token.kind == TokenKind::Number)?;
+    let mut to = String::new();
+    crate::numeric::write(Source { units }.number(*first), &mut to);
+    Some(to)
 }
 
 /// The attribute's text as a value: none where there is none, or it is not of the kind.
@@ -359,13 +376,9 @@ fn attribute(store: &Store, kind: &Kind, text: Option<Text>, has_fallback: bool)
         let is_raw = matches!(kind, Kind::Raw) && !has_fallback;
         return is_raw.then(|| Text::from("\"\""));
     };
-    let number = || {
-        let text = text.to_string();
-        let text = text.trim_matches([' ', '\t', '\n', '\x0C', '\r']);
-        let plain = text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
-        (plain && text.parse::<f64>().is_ok() && !text.ends_with('.')).then(|| text.to_owned())
+    let number = || match &text {
+        Text::Latin1(units) => leading(&units[..]),
+        Text::Units(units) => leading(&units[..]),
     };
     match kind {
         Kind::Raw => {
@@ -373,7 +386,7 @@ fn attribute(store: &Store, kind: &Kind, text: Option<Text>, has_fallback: bool)
             crate::serialize::string(text.units(), &mut to);
             Some(Text::from_units(&to))
         }
-        Kind::Number => number().map(|number| Text::from(number.as_str())),
+        Kind::Number => number().map(|number| Text::from(&number[..])),
         Kind::Unit(unit) => number().map(|number| Text::from(format!("{number}{unit}").as_str())),
         Kind::Typed(syntax) => syntax.accepts(store, &text).then_some(text),
     }

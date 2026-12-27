@@ -1223,3 +1223,13 @@ fn a_canvas_has_the_state_that_it_has_in_chrome() {
 fn matrices_are_those_of_chrome() {
     check("matrix");
 }
+
+#[test]
+fn what_takes_no_part_in_a_table_is_a_box_as_in_chrome() {
+    check("odd-boxes");
+}
+
+#[test]
+fn a_value_at_the_edge_of_what_is_read_is_that_of_chrome() {
+    check("odd-values");
+}
