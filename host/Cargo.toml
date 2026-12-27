@@ -31,6 +31,7 @@ http_cache.workspace = true
 mime_sniff.workspace = true
 public_suffix.workspace = true
 fonts.workspace = true
+unicode.workspace = true
 raster.workspace = true
 
 [lints]
