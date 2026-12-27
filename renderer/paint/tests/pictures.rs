@@ -24,7 +24,8 @@ fn row(text: &str) -> Vec<[u8; 3]> {
     runs.collect()
 }
 
-fn check(name: &str, html: &str, expected: &str) {
+/// `off`: by how much a component may be another.
+fn check(name: &str, html: &str, expected: &str, off: u8) {
     let css = html.split("<style>").nth(1).expect("a sheet");
     let css = css.split("</style>").next().expect("a part");
     let ahem = include_bytes!("../../layout/tests/Ahem.ttf");
@@ -36,7 +37,8 @@ fn check(name: &str, html: &str, expected: &str) {
         let mut wrong = Vec::new();
         for (y, (ours, theirs)) in pixels.chunks(SIZE[0] as usize).zip(&expected).enumerate() {
             for (x, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
-                if ours[..3] != theirs[..] {
+                let is_one = |(a, b): (&u8, &u8)| a.abs_diff(*b) <= off;
+                if !ours.iter().zip(theirs).all(is_one) {
                     wrong.push(format!("{x},{y}: {ours:?}, not {theirs:?}"));
                 }
             }
@@ -47,18 +49,21 @@ fn check(name: &str, html: &str, expected: &str) {
 }
 
 macro_rules! cases {
-    ($($name:ident,)*) => { $(
+    ($($name:ident $(within $off:literal)?,)*) => { $(
         #[test]
         fn $name() {
             let name = stringify!($name);
-            check(name, include_str!(concat!("cases/", stringify!($name), ".html")), include_str!(concat!("cases/", stringify!($name), ".txt")));
+            check(name, include_str!(concat!("cases/", stringify!($name), ".html")), include_str!(concat!("cases/", stringify!($name), ".txt")), 0 $(+ $off)?);
         }
     )* };
 }
 
 cases! {
     bars,
+    // Chrome 159 blends one of them, `color-burn`, in floating point, and steps stand for the curves of its gradients here.
+    blends within 1,
     borders,
+    colors within 1,
     effects,
     flex,
     gradients,

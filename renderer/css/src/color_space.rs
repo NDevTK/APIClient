@@ -236,6 +236,12 @@ impl Color {
         }
     }
 
+    /// Red, green, blue and alpha of sRGB, which one of another space may go beyond.
+    pub fn floats(&self) -> [f32; 4] {
+        let [r, g, b] = self.to(kw::SRGB).known();
+        [r, g, b, self.alpha.unwrap_or(0.0)]
+    }
+
     /// The colour in another space.
     pub fn to(&self, space: Space) -> Color {
         if space == self.space {
@@ -365,7 +371,7 @@ fn oklab_to_xyz(lab: Row) -> Row {
 }
 
 /// The colour that the items are, none where they wait for the element's own or for something unbuilt.
-fn read(items: &[Item], values: &Values) -> Option<Color> {
+pub fn read(items: &[Item], values: &Values) -> Option<Color> {
     let (function, arguments) = match items {
         [Item::Color([r, g, b, a])] => {
             return Some(Color {
@@ -413,10 +419,8 @@ fn read(items: &[Item], values: &Values) -> Option<Color> {
 /// What a computed colour of any space is in sRGB, as bytes of red, green, blue and alpha: each component is cut to what a byte says.
 /// None for one that waits for the element's own.
 pub fn bytes(items: &[Item], values: &Values) -> Option<[u8; 4]> {
-    let color = read(items, values)?;
-    let [r, g, b] = color.to(kw::SRGB).known();
-    let alpha = color.alpha.unwrap_or(0.0);
-    Some([r, g, b, alpha].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+    let of = read(items, values)?.floats();
+    Some(of.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
 /// css-color-4 §15: the items of a colour that no old form writes.
@@ -549,7 +553,8 @@ pub fn between(from: &[Item], to: &[Item], share: f32, values: &mut Values) -> O
     Some(write(color, values))
 }
 
-fn mixture([first, second]: [Color; 2], space: Space, way: &str, share: f32) -> Color {
+/// css-color-4 §13 Color Interpolation: so much of the way from one colour to another in a space, by a way round for its hue.
+pub fn mixture([first, second]: [Color; 2], space: Space, way: &str, share: f32) -> Color {
     let (mut a, mut b) = (first.to(space), second.to(space));
     for (a, b) in a.parts.iter_mut().zip(&mut b.parts) {
         *a = a.or(*b);
