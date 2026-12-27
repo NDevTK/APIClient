@@ -7,6 +7,7 @@ pub mod bigint;
 pub mod builtins;
 pub mod bytes;
 pub mod call;
+pub mod closures;
 pub mod convert;
 pub mod date;
 pub mod environment;

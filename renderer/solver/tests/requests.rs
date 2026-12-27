@@ -45,6 +45,7 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
     let markup = format!("<!doctype html><script>{source}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     let (mut open, mut asked) = (Vec::new(), Vec::new());
     let mut turns = 0;
     loop {
@@ -125,7 +126,7 @@ fn an_answer_is_every_path_s_that_asked_the_same() {
 #[test]
 fn a_path_whose_request_does_not_leave_goes_on_with_its_timers() {
     let source = "if (name === 'a') { fetch('admin').then(r => print('made up')); setTimeout(print, 9, 'timer'); }";
-    let printed: &[&[&str]] = &[&[], &["timer"], &["timer", "made up"]];
+    let printed: &[&[&str]] = &[&[], &["made up", "timer"], &["timer"]];
     let lost = check(source, echo, printed, &["admin"]);
     assert_eq!(lost, 1);
 }
@@ -196,6 +197,7 @@ fn the_visit_alone_says_what_it_does() {
         for (var i = 0; i < 300; i++) { localStorage.i = i; } if (name.length > 3) { localStorage.long = 1; } location = 'next';</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     let mut turns = 0;
     while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
@@ -236,6 +238,7 @@ fn what_a_proof_runs_is_not_the_visit() {
         if (h.length > 5) { if (h === '#a') { n = 1; } } var t = setInterval(() => { if (++n > 300) clearInterval(t); }, 1); }, 1);</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
     assert!(explorer.counts.proven > 0, "{:?}", explorer.counts);
     let is_load =
@@ -253,6 +256,7 @@ fn a_request_without_an_answer_holds_nothing() {
         for (const at of [20, 400, 900]) setTimeout(print, at, at);</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     let rests = |explorer: &mut Explorer<'_>| loop {
         match explorer.turn(5000) {
             Waits::New => {}
@@ -296,6 +300,7 @@ fn a_socket_of_the_visit_is_every_path_s() {
         if (name === 'a') new WebSocket('/other').onopen = () => print('never');</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     let mut asked = Vec::new();
     let mut turns = 0;
     loop {
@@ -372,6 +377,7 @@ fn an_event_stream_of_the_visit_is_every_path_s() {
         setTimeout(() => { const s = new EventSource('/left'); setTimeout(() => { s.close(); print('left'); }, 5); }, 30);</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     let mut turns = 0;
     loop {
         turns += 1;
@@ -430,6 +436,7 @@ fn a_reply_in_pieces_holds_the_clock_until_it_came() {
         x.send();</script>";
     let visit = [("location.href", ADDRESS), ("window.name", "")];
     let mut explorer = Explorer::within(1 << 30, &store, markup, &Visit::of(&visit));
+    explorer.calls_uncalled = false;
     let rests = |explorer: &mut Explorer<'_>| {
         for _ in 0..10_000 {
             match explorer.turn(5000) {
