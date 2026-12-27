@@ -137,6 +137,19 @@ pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
     r
 }
 
+/// HTML §15.3.2 "The page", the attribute `scrolling`: whether the window of the realm that runs may have bars.
+pub fn has_bars(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let element = mem.get(current(interpreter, mem)).element;
+    let said = element
+        .some()
+        .and_then(|element| attribute_of(interpreter, mem, element, "scrolling"));
+    said.is_none_or(|said| {
+        let said = text::whole(interpreter.store, mem, said).to_string();
+        let words = ["no", "off", "noscroll"];
+        !words.iter().any(|word| said.eq_ignore_ascii_case(word))
+    })
+}
+
 /// The window around a frame.
 fn around(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Window>> {
     let element = mem.get(frame).element.some()?;

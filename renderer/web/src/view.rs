@@ -136,7 +136,7 @@ fn port(view: &View<'_>, r: Ref<Node>) -> Option<(Ref<Node>, Port)> {
 fn client_corner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     whole(s, |view, r| {
         view.own(r)
-            .map_or_else(LayoutUnit::default, |own| corner(own.style)[AXIS])
+            .map_or_else(LayoutUnit::default, |own| boxes::client_corner(&own)[AXIS])
     })
 }
 
@@ -165,7 +165,7 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
 fn scroll_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     whole(s, |view, r| {
         if let Scrolls::Window = scrolls(view, r) {
-            return view.window().area[AXIS];
+            return view.window().whole()[AXIS];
         }
         let size = view.own(r).map(|own| scroll_size(&own)[AXIS]);
         size.unwrap_or_default()
@@ -354,7 +354,7 @@ fn scroll_to(s: &mut Step<'_, '_>, r: Ref<Node>, is_by: bool) -> Next {
     };
     let document = window::document(s.interpreter, s.mem);
     let is_there = r == document && !boxes::is_scrolled(s.interpreter, s.mem, r);
-    if is_there && goal.iter().all(|to| to.is_none_or(|to| to <= 0.0)) {
+    if is_there && goal.iter().all(|to| to.is_none_or(|to| to == 0.0)) {
         return promised(s, None);
     }
     let goal = |port: &Port| match is_by {
@@ -389,6 +389,15 @@ fn around(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
     let mut all = std::iter::successors(above(&r), above);
     let is_one = |r: &Ref<Node>| view.scroller(*r).is_some();
     all.find(is_one).unwrap_or(document)
+}
+
+/// The side that a keyword names: of a text that goes from the right the beginning is at the right.
+fn from_side(how: &str, is_turned: bool) -> &str {
+    match how {
+        "start" if is_turned => "end",
+        "end" if is_turned => "start",
+        how => how,
+    }
 }
 
 /// §6.1 "determine the scroll-into-view position" along an axis.
@@ -494,15 +503,16 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
             a[3].min(b[3]),
         ]
     };
-    let size = view.window().size.map(LayoutUnit::pixels);
-    let mut left = cut(of(place), [0.0, 0.0, size[0], size[1]]);
+    let window = view.window();
+    let [[x, y], size] = [window.start, window.size].map(|of| of.map(LayoutUnit::pixels));
+    let mut left = cut(of(place), of([x, y, size[0], size[1]]));
     let mut around = std::iter::successors(view.container(r), |r| view.container(*r));
     let hides = |r: &Ref<Node>| {
         let own = view.own(*r)?;
         (own.style.overflow != [Overflow::Visible; 2]).then_some((*r, own))
     };
     while let Some((of_box, own)) = around.find_map(|r| hides(&r)) {
-        let (at, border) = (view.rect(of_box), corner(own.style));
+        let (at, border) = (view.rect(of_box), boxes::client_corner(&own));
         let size = client_size(&own).map(LayoutUnit::pixels);
         let corner = [0, 1].map(|axis: usize| at[axis] + border[axis].pixels());
         left = cut(left, of([corner[0], corner[1], size[0], size[1]]));
@@ -525,9 +535,7 @@ pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>,
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked(s, document, |view| {
-        let size = view.window().size.map(LayoutUnit::pixels);
-        let is_in = |axis: usize| (0.0..size[axis]).contains(&point[axis]);
-        if !(is_in(0) && is_in(1)) {
+        if !view.window().sees(point) {
             return None;
         }
         let places = view.places(&mut looked);
@@ -604,11 +612,7 @@ fn at_point(s: &mut Step<'_, '_>) -> Early<Vec<Ref<Node>>> {
     let document = if document.is_none() { this } else { document };
     let mut looked = Work::new(u32::MAX);
     let found = asked(s, document, |view| {
-        let size = view.window().size.map(LayoutUnit::pixels);
-        let is_in = [0, 1]
-            .into_iter()
-            .all(|axis: usize| (0.0..size[axis]).contains(&point[axis]));
-        if !is_in {
+        if !view.window().sees(point) {
             return Vec::new();
         }
         let mem = view.mem();
@@ -765,10 +769,10 @@ pub fn bring(
             [from, own[axis] + own[axis + 2] + margin[axis + 2]]
         });
         let corner = match scroller == document {
-            true => [0.0; 2],
+            true => view.window().start.map(LayoutUnit::pixels),
             false => {
                 let of = view.own(scroller).expect("it scrolls");
-                let (at, border) = (view.rect(scroller), corner(of.style));
+                let (at, border) = (view.rect(scroller), boxes::client_corner(&of));
                 [at[0] + border[0].pixels(), at[1] + border[1].pixels()]
             }
         };
@@ -779,12 +783,13 @@ pub fn bring(
             ),
             false => (scroller, view.scroller(scroller).expect("it scrolls").size),
         };
-        (own, corner, edges(view, of, "scroll-padding", size))
+        let is_rtl = word(&view.style(r), "direction") == "rtl";
+        (own, corner, edges(view, of, "scroll-padding", size), is_rtl)
     }));
-    let (own, corner, padding) = found.expect("it had a box");
+    let (own, corner, padding, is_rtl) = found.expect("it had a box");
     let goal = |port: &Port| {
         [0, 1].map(|axis: usize| {
-            let (how, own) = (how[axis], own[axis]);
+            let (how, own) = (from_side(how[axis], axis == 0 && is_rtl), own[axis]);
             let seen = [
                 corner[axis] + padding[axis],
                 corner[axis] + port.size[axis].pixels() - padding[axis + 2],

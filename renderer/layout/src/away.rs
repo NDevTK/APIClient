@@ -263,6 +263,7 @@ impl Layouter {
             fits: true,
             is_first: false,
             is_quirky: false,
+            is_rtl: false,
             beside: BesideId::NONE,
             taken: LayoutUnit::ZERO,
             above: LayoutUnit::ZERO,
