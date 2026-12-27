@@ -78,6 +78,7 @@ dependencies = [
  "cookie_jar",
  "crypto",
  "fetch_metadata",
+ "fonts",
  "http_cache",
  "mime_sniff",
  "public_suffix",

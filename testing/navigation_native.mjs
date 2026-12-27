@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, report } from './host_session.mjs';
+import { BACK, RELOAD, go } from './window_places.mjs';
 
 const args = hostArguments('navigation_native.mjs', ['host'], ' [--log <file>]');
 
@@ -93,11 +94,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
 const dir = mkdtempSync(join(tmpdir(), 'window-'));
-// A cell of the window's text is 12 pixels wide and 22 high (host/src/screen.rs).
-const click = (column) => [`move ${column * 12 + 6} 33`, 'press', 'release'];
-const BACK = click(2), RELOAD = click(10);
-const type = (address) => [...click(40), ...[...address].map((c) => `key ${c} Unidentified 0 ${c}`), 'key Enter Enter 13'];
-const at = (site, path) => type(`http://${site}.localhost:${port}${path}`);
+const at = (site, path) => go(`http://${site}.localhost:${port}${path}`);
 const WAIT = 'wait 4000';
 const ACTS = [
   WAIT, ...at('a', '/start'), WAIT, WAIT, ...RELOAD, WAIT, ...at('a', '/x'), WAIT, ...BACK, WAIT, ...at('a', '/goesback'), WAIT, WAIT,
