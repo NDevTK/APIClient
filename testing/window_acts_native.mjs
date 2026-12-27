@@ -43,7 +43,7 @@ const EDITED = '<div id=e class="at a" contenteditable style="width: 200px; heig
 const ROWS = [
   ['a click', '<button class="at a">go</button>', click(30, 90), /told click/],
   ['the wheel', '', [at(300, 300), 'wheel 0 100'], /told scroll down/],
-  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift('wheel 0 100')], /told scroll across/, 'the way across'],
+  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift('wheel 0 100')], /told scroll across/],
   ['the thumb of the window', '', drag([1270, 40], [1270, 200]), /told scroll down/],
   ['the track of the window', '', click(1270, 500), /told scroll down/],
   ['the thumb of a box', '<div class="at b" style="width: 200px; height: 150px; overflow: auto"><div style="height: 900px"></div></div>', drag([512, 110], [512, 150]), /told scroll/],
