@@ -144,10 +144,10 @@ struct Bound {
     promises: bool,
 }
 
-/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, or it navigates.
+/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, navigates, closes or gives the focus.
 fn asks_caller(of: &Bound) -> bool {
     match (of.home, of.name) {
-        (Home::Window, "postMessage") => true,
+        (Home::Window, "postMessage" | "close" | "focus") => true,
         (Home::Window | Home::Document, "location") => of.side == Side::Set,
         (Home::Location, "assign" | "replace") => true,
         (Home::Location, _) => of.side == Side::Set,
@@ -204,6 +204,7 @@ pub struct Web {
     pub frame_shows: Machine,
     pub frame_loads: Machine,
     pub retires: Machine,
+    pub is_closing: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -1168,12 +1169,13 @@ pub fn tables(is_asked: bool) -> Tables {
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
     let shows_focus = machine(&mut tables, "shows_focus", 1, crate::page_focus::shows);
-    let views_focus = machine(&mut tables, "views_focus", 1, crate::page_focus::views);
+    let views_focus = machine(&mut tables, "views_focus", 2, crate::page_focus::views);
     let tabs = machine(&mut tables, "tabs", 2, crate::page_focus::tabs);
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
+    let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1385,6 +1387,7 @@ pub fn tables(is_asked: bool) -> Tables {
         frame_shows,
         frame_loads,
         retires,
+        is_closing,
         frame_told,
         parse_address,
         encode,

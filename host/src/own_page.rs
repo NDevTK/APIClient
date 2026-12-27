@@ -68,7 +68,7 @@ impl OwnPage {
     /// Its process ends, since nothing is to be shown in it. Whether there was one.
     pub fn leaves(&mut self, solving: &mut Solving) -> bool {
         let page = self.page.take();
-        page.inspect(|page| solving.leave(*page, false)).is_some()
+        page.inspect(|page| solving.leaves_own(*page)).is_some()
     }
 
     /// The person asked for it anew.
@@ -88,7 +88,7 @@ impl OwnPage {
                 self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
             }
             Some(page) if self.size != size => {
-                solving.person(page, Input::Window { window });
+                solving.person((page, solving::DOCUMENT), Input::Window { window });
             }
             Some(_) => {}
         }

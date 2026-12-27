@@ -114,8 +114,7 @@ pub struct Document {
     pub status: u16,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
-    /// See `opener_policy::is_apart`.
-    pub is_apart: bool,
+    pub opener_policy: opener_policy::Policy,
     pub computed_type: String,
     /// What is there of its bytes, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
@@ -169,7 +168,7 @@ pub fn document(address: &str, response: Response, opaque: u64) -> Option<Docume
         refresh: isomorphic(&refresh),
         status: response.status,
         policies,
-        is_apart: opener_policy::is_apart(&response.headers, &origin),
+        opener_policy: opener_policy::stated(&response.headers, &origin),
         record: DocumentRecord {
             name: ROOT.to_owned(),
             url,

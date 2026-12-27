@@ -21,14 +21,19 @@ use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::realm::{Intrinsic, realm_value};
 
-/// The one that has it, or none where nothing of the page has. Where that is gone, the outermost has it.
+/// The one that has it, or none where nothing of the page has. Where that is gone, none has it before the person or a script gives it to one,
+/// though the keys go to the outermost: Chrome 159's FocusController::FrameDetached.
 pub fn focused(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
     let site = mem.get(window::site(interpreter, mem));
-    let found = site.focus.some()?;
-    Some(match frames::is_alive(mem, found) {
-        true => found,
-        false => frames::outermost(interpreter, mem),
-    })
+    let is_alive = |found: &Ref<Frame>| frames::is_alive(mem, *found);
+    site.focus.some().filter(is_alive)
+}
+
+/// The one whose document hears the keys, or none where another renderer has it.
+pub fn hears_keys(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
+    let is_any = mem.get(window::site(interpreter, mem)).focus.some();
+    let outermost = is_any.map(|_| frames::outermost(interpreter, mem));
+    focused(interpreter, mem).or(outermost)
 }
 
 /// The windows from the one that has it on outwards.
@@ -205,7 +210,11 @@ pub fn views(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let old = focused(s.interpreter, s.mem);
-            if old == Some(new) {
+            let is_tabs = |of| frames::outermost_of(s.mem, of);
+            let is_beside = is_tabs(new) != is_tabs(frames::at(s.at(B)));
+            let may = s.mem.get(new).opener == frames::at(s.at(B))
+                || window::is_active(s.interpreter, s.mem);
+            if old == Some(new) || is_beside && !may {
                 return Next::Return(Value::UNDEFINED);
             }
             let Some(realm) = old.and_then(|old| frames::realm_here(s.mem, old)) else {

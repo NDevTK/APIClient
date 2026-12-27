@@ -7,7 +7,7 @@ use crate::visit::LONGEST;
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// A window by its number on one channel: `OWN` for that of the renderer's first document, another below `OTHERS` for one whose container is in the
-/// renderer, which gave it that number, and one from `OTHERS` on for any other, whose number the zone gave.
+/// renderer, or that one of its documents opened, which gave it that number, and one from `OTHERS` on for any other, whose number the zone gave.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Navigable(pub u32);
 
@@ -15,8 +15,8 @@ impl Navigable {
     pub const OWN: Navigable = Navigable(0);
     pub const OTHERS: u32 = 1 << 31;
 
-    /// Whether the renderer gave it, for a frame of one of its documents.
-    pub fn is_contained_here(self) -> bool {
+    /// Whether the renderer gave it.
+    pub fn is_given_here(self) -> bool {
         self != Navigable::OWN && self.0 < Navigable::OTHERS
     }
 }
@@ -37,16 +37,21 @@ impl Field for Navigable {
 pub type Name = Str<4096>;
 
 choice! {
-    /// What became of a window. A renderer says it of those whose containers it has, and of the name of its own; and hears it of the others, with
-    /// the origin of what each shows.
+    /// What became of a window. A renderer says it of those whose containers it has, or that its documents opened, and of the names of those
+    /// whose documents it has; and hears it of the others, with the origin of what each shows.
     pub enum Change {
         /// It is there, in the document that `around` shows, with so many windows before it.
         Enters { window: Navigable, around: Navigable, place: u32, name: Name, } = 1,
         Named { window: Navigable, name: Name, } = 2,
-        /// It is gone, with all that is in it.
+        /// It is gone, with all that is in it. Of a tab's own a renderer asks for that: HTML §7.2.2.1 "close".
         Leaves { window: Navigable, } = 3,
         /// It shows a document of this origin, as a page sees it. The zone alone says it.
         Shows { window: Navigable, origin: Str<1024>, } = 4,
+        /// It is that of a tab, which the document of `opener` opened: §7.3.2.2 "create a new auxiliary browsing context". A renderer that says it
+        /// shows an `about:blank` in it, and gave it its number.
+        Opens { window: Navigable, opener: Option<Navigable>, name: Name, } = 5,
+        /// Its "opener browsing context" is that of this window, which is told of one that the renderer has the document of, or is null from now on.
+        Opener { window: Navigable, opener: Option<Navigable>, } = 6,
     }
 }
 
