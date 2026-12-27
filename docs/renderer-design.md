@@ -269,7 +269,7 @@ The messages start from what a page, egress and the window need, divided as Chro
 | Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles, how many turns of the wheel it has, and where another may be for something in the page |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes |
-| Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock |
+| Other renderers, of a page's frames or its popups | `Posted`, with the zone's stamp and its moment; `Tree`: a navigable is there, has another name, or is gone; `Retire` | `Frame`: what a document did to a frame of its own, with its name, sandbox, permissions and content box; `Post`; `Goes`: a navigation of another window; `Focuses`; `Passes`: an input is the frame's |
 | Work, memory and life | `Solve` and `Commit`: for how much work, and how far a visit's clock may go; `Ceiling`, `End` | `Resting`: what waits, or when the visit goes on by itself; `Holds`, `Wants`, `Crashed` |
 
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
@@ -306,6 +306,114 @@ side makes room for; a download is a request whose answer the zone keeps for the
   done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
   found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.
 - **A renderer ends where its stream does.** `End` comes with the parks, which a renderer writes before it goes.
+
+### Frames of other origins
+
+A visit is a tree of navigables, and each of them shows a document. The zone keeps that tree and is the only one that has all of it. What
+follows holds for a frame whose document is of another origin than its container's, or of an opaque one. One of the container's own origin
+is in its world (section 3).
+
+**Who runs it.**
+
+- One renderer runs one origin-keyed agent cluster of the page: all documents of the tree with the same scheme, host and port, wherever they
+  stand in it. Two such documents share a world with one event loop and reach each other directly, so the world of a cluster has several
+  roots, one for each of its documents whose container is not in it. An opaque origin is a cluster of its own. `document.domain` joins none.
+- Each cluster has two renderers, as the page has: the visit's and the solver's. The zone's table of channels says which a channel is.
+- The frame's document is the response's, so the zone decides where it runs once the last redirect is answered: `Answered` and `FrameIs`
+  where its cluster is the asker's, and else `Commit` with `Opens` in the renderer of its cluster, whose container hears that it is
+  elsewhere. A frame that navigates to another origin changes its renderer in the same way, and the document that it had gets `Retire`.
+- All renderers of a page's visit have one budget that the zone counts: their memory, against a share of the machine's. An idle one has
+  about 20 MB of its own (measured, a page of one line, Linux, 27 December 2026). Where the next does not fit, the frame is not loaded: its
+  container hears `load` as for a frame whose server failed, its place shows the browser's own sign for that, and the page's result names it.
+  Nothing of the page waits for room, so no page hangs by asking for a thousand frames.
+
+**The zone's record of it.** It is made when the response is there, from the zone's own records and from nothing that the document's renderer
+says:
+
+| What | From |
+|---|---|
+| origin | the last address, or opaque by the sandbox flags or the address |
+| sandbox flags | those of the container's document in the record, with those that the element states, which can only add |
+| ancestors, top-level site | the tree |
+| referrer | the record of the document that navigates, with the policy that the element states |
+| policy container, permissions | the response's headers, within what the container's record has and its element allows |
+| cookies, storage | keyed by the origin and the top-level site, as the followed Chromium's defaults have it |
+
+`X-Frame-Options` and `frame-ancestors` are checked there against the origins of all ancestors before a byte goes to a renderer. A document
+that is refused is an empty one of an opaque origin, and its container hears `load`, so it learns no more than in Chrome.
+
+**What a window sees of a window of another cluster.** Each renderer has a copy of the tree: of each navigable its number on that channel, its
+parent, its place among its siblings, its name, and whether it is there. A renderer tells the zone what its documents do to their frames, and
+the zone tells the others. So the members that cross (HTML 7.2.1.3.1) are one table (`renderer/web/src/remote.rs`), and none is a question to
+another process:
+
+| Member | How |
+|---|---|
+| `window`, `self`, `frames`, `parent`, `top`, `opener`, `closed`, `length`, an index, a frame's name | read from the copy, as Chromium's RemoteFrame does; a script sees what it changed itself at once, and what others changed once the zone said so |
+| `location`, its `href` and `replace` | `Goes`: the zone judges it as a navigation by the asker's record, the target's sandbox flags and place in the tree, and, for the top one, by whether the person acted in the asker |
+| `postMessage` | `Post` |
+| `focus`, `blur`, `close` | a message, which the zone follows where the followed Chromium would |
+
+None of these is a synchronous read of the other side, so none is a suspend point. A `javascript:` address never crosses.
+
+**Messages between them.** `Post` names the document that speaks, the navigable that is to hear, the target origin that the script gave, and
+the value as bytes, in the form in which the state of a history entry is kept. The zone puts the sender's origin on it from its record,
+compares the target origin with the record of the document that the navigable shows when it is delivered, and gives it as `Posted` with the
+number that the sender's window has on that channel. The receiver reads the bytes as input: what is no value is a `messageerror` there. A
+port that goes along is an entry in a table of the zone, with an end in each renderer.
+
+**Picture, size and input.**
+
+- The container's `Drawn` says where each such frame is: its number, its layer, its content box, its transform, clip and opacity. A layer of
+  frames is none that the container draws, as one of a filter is none; what it paints above them is in the next one. The zone puts the
+  frame's own tiles there, so neither renderer has a pixel of the other's or learns that it drew. It counts what this costs for itself.
+- The container says the size of the content box and of what of it is seen, and the zone gives that to the document as `Input`. The document's
+  own size, its scroll place and what it holds stay with the zone.
+- The zone decides by the frame that is shown which document a press, a move or a turn of the wheel is for, with the innermost first. Where
+  the container says that something of its own may lie above the frame, it is asked first: it answers that the input goes on to the frame, and
+  the zone sends that input on, at the place that it computes itself. So a container can cover a frame, as in Chrome, and can make up no
+  input. From a press to its release all goes to the document that had the press. A turn that a document does not use is its container's.
+- One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
+  the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
+
+**Time.**
+
+- The container's `load` waits for that of the frame, which the zone passes on as `FrameLoaded`.
+- Each document has its own clock and its work its own. The zone knows by how much two of a page differ, from when each began. On the visit both go
+  with the person's, and a message is there when it comes.
+- For the solver a message has the sender's moment, turned into the receiver's clock, as its due point. It takes its place there among the timers
+  and the replies of the receiver. One that is past that point has the message in a fork made again up to it (CLAUDE.md, Scheduler).
+
+**What the solver does with them.**
+
+- A visit's messages are part of its record. The solver's unforced path is given each `Posted` that the visit had, at its moment, as it is given
+  replies, and what it posts there itself is matched with what the visit posted and goes nowhere.
+- A channel of a solver never speaks to one of a visit. The zone asserts it where it routes a `Post`: the sender's role is the receiver's.
+- A `Post` of a path that is not the visit's says what the path rests on: its `Way`, and which attacker's source stands at which place of the
+  value, as a request's does. The zone keeps it as a proposal to the solver of the receiver's cluster, for each document there that the target
+  origin allows. It reaches a fork of its own, whose `Way` is not better than the sender's: from a forced path it is forced, and nothing that
+  rests on it is a finding.
+- Where the sender's path is not forced, the places that hold an attacker's text are unknowns of the receiver, with the sender's document and
+  source as their provenance. A text that the receiver's sink wants goes back as a candidate for the sender's source, and the sender's document
+  runs with it. Only what it then posts is delivered, and only a fire behind that is a finding. So a relay is proven by two runs, and nothing is
+  inverted (docs/spec/attacker-sources.md).
+- Such a document is a document of Level 1 as any other, of its own site, with its solver begun behind that of the page that the person sees and
+  within the same share. It is found and named in the results under its own origin, with the page that holds it.
+- Egress is as for any request: the document of a frame on the visit's path is the page's own act. A solver is given the visit's reply for it, and
+  a frame that only another path makes is recorded and loaded by nobody, unless the person widened its origin.
+
+**In which order it is built.** Each is whole for what it covers, and names at its site what the next adds.
+
+1. The tree, the record and the refusals in the zone; a renderer for each such document of the visit; `load`; the budget. Until the next:
+   the frame runs, and its place is empty.
+2. `Post`, the copy of the tree and its members, and navigation from outside of the frame. The solver's unforced path has the visit's messages.
+   Until a later one: a message with a port is not delivered, and says so as a gap.
+3. Picture and size, then the pointer, the wheel, the keys and the focus. Until a later one: Tab does not cross the edge, an
+   IntersectionObserver sees no more than its own window, and a filter or a mask on an ancestor of the frame is not applied to it.
+4. One renderer for a cluster, and ports. Until then two frames of one origin, and a frame of the page's own origin inside of another's, are
+   apart as if they were of two: `parent.frames[1].document` throws where Chrome has it.
+5. The solver of such documents, forced worlds' messages and relays. Until then the results name the document as not solved.
+6. What the third left out; then popups, whose windows are roots of the same tree with an opener.
 
 ### Two loops
 
