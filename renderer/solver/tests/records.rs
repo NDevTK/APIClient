@@ -199,7 +199,7 @@ fn a_request_behind_a_condition_says_what_it_needs() {
     let [record] = &records[..] else {
         panic!("one request: {records:?}")
     };
-    let needs: Vec<_> = record.needs.iter().map(|of| need(of)).collect();
+    let needs: Vec<_> = record.needs.iter().map(need).collect();
     let expected = [
         "{admin: window.name 0..5} is \"admin\"",
         "{x: location.hash 1..2} is \"x\"",
@@ -286,7 +286,7 @@ fn of_json(script: &str, name: &str) -> Vec<String> {
                 .all(|run| run.from.iter().all(|of| of.path.is_some()))
         };
         let needs = record.needs.iter().filter(of_value);
-        let needs: Vec<_> = needs.map(|of| need(of)).collect();
+        let needs: Vec<_> = needs.map(need).collect();
         assert_eq!(record.unexplained, 0, "{address}");
         format!("{address} where {}", needs.join(" and "))
     });

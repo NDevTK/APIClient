@@ -277,20 +277,17 @@ fn solves(
                 let mut say_long = |long| records::said(document, long).iter().for_each(say);
                 for question in &questions {
                     let long = records::question(question, &mut of.texts);
-                    of.texts.new().into_iter().map(Some).for_each(&mut say_long);
-                    say_long(long);
+                    of.texts.before(long).for_each(&mut say_long);
                 }
                 for record in &records {
                     let asked = record.asked;
                     let asked = asked.and_then(|number| requests.number(document, number));
                     let long = records::record(record, asked, &mut of.texts);
-                    of.texts.new().into_iter().map(Some).for_each(&mut say_long);
-                    say_long(long);
+                    of.texts.before(long).for_each(&mut say_long);
                 }
                 for sighting in &sightings {
                     let long = records::sighting(sighting, &mut of.texts);
-                    of.texts.new().into_iter().map(Some).for_each(&mut say_long);
-                    say_long(long);
+                    of.texts.before(long).for_each(&mut say_long);
                 }
                 let findings = of.findings();
                 findings.iter().map(records::finding).for_each(say_long);

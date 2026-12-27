@@ -76,9 +76,10 @@ impl Texts {
         }
     }
 
-    /// The texts that a record named and that are not said yet, which go before it.
-    pub fn new(&mut self) -> Vec<Long> {
-        std::mem::take(&mut self.new)
+    /// The message that was just made, behind the texts that it names and that were not said yet.
+    pub fn before(&mut self, long: Option<Long>) -> impl Iterator<Item = Option<Long>> + use<> {
+        let new = std::mem::take(&mut self.new);
+        new.into_iter().map(Some).chain([long])
     }
 }
 
@@ -241,13 +242,10 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
                     SourceClass::Other => Class::Other,
                 },
                 is_visits: of.is_visits,
-                texts: match &of.texts {
-                    None => None,
-                    Some((visit, held)) => Some(TextsOf {
-                        visit: texts.words(visit),
-                        held: texts.words(held),
-                    }),
-                },
+                texts: of.texts.as_ref().map(|(visit, held)| TextsOf {
+                    visit: texts.words(visit),
+                    held: texts.words(held),
+                }),
                 bound: match of.bound {
                     solver::Bound::Nothing => Bound::Nothing,
                     solver::Bound::Something => Bound::Something,
