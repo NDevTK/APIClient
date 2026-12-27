@@ -193,7 +193,6 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
     let Some(r) = v.as_object() else {
         return Ok(v);
     };
-    let copies = seen;
     let seen = s
         .at(seen)
         .as_handle::<{ tag::STATE }, Map>()
@@ -316,11 +315,7 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             (new, None, Value::HOLE)
         }
         Class::Platform if platform::implements(store, s.mem, r, Home::Blob) => {
-            let (state, home) = (
-                platform::state(s.mem, r),
-                platform::interface_of(store, s.mem, r),
-            );
-            let new = platform::make(s.interpreter, s.mem, home.expect("a Blob"), state);
+            let new = same_blob(s, r).as_object().expect("a Blob");
             (new, None, Value::HOLE)
         }
         Class::Platform if platform::implements(store, s.mem, r, Home::CryptoKey) => {
@@ -364,7 +359,13 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             let files = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
             let mut all = Vec::new();
             for file in Vec::from_iter(files.iter(s.mem)) {
-                all.push(copy(s, copies, open, file)?);
+                if let Some(known) = Map::get(store, s.mem, seen, file) {
+                    all.push(known.value);
+                    continue;
+                }
+                let copy = same_blob(s, file.as_object().expect("a File"));
+                Map::add(store, s.mem, seen, file, copy, Value::HOLE);
+                all.push(copy);
             }
             let new = blob::list(s.interpreter, s.mem, &all);
             (new.as_object().expect("a FileList"), None, Value::HOLE)
@@ -398,6 +399,16 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
     }
     s.work.charge(4);
     Ok(new)
+}
+
+/// A Blob or a File with the same bytes.
+fn same_blob(s: &mut Step<'_, '_>, r: Ref<Object>) -> Value {
+    let (state, home) = (
+        platform::state(s.mem, r),
+        platform::interface_of(s.interpreter.store, s.mem, r),
+    );
+    let new = platform::make(s.interpreter, s.mem, home.expect("a Blob"), state);
+    Value::object(new)
 }
 
 /// The buffer that stands for this one: what was transferred, or a copy.
