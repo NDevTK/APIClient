@@ -26,17 +26,20 @@ const ORIGIN = 'https://app.test';
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* Where the scripts spell an endpoint: the own parts of its path, an expression or a name in braces for each parameter, behind the base
- * that they put before it, with its method beside that, which is GET where they say none. */
+ * that they put before it, with its method beside that: that of the function of a client which takes it, or a member, and GET where they say none. */
 function spelledAt([method, path], scripts) {
   const segments = path.split('/').slice(1);
   const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
   const spelled = segments.slice(Math.max(own, 0))
     .map((of) => (of.startsWith('{') ? '(?:\\$\\{[^`]{1,80}?\\}|\\{\\w+\\})' : escaped(of)));
-  /* Some spell a path without the slash that it begins with, behind a base that ends in one. */
+  /* Some spell a path without the slash that it begins with, behind a base that ends in one: a word alone is a path only where a client is given it. */
   const pattern = new RegExp(`(?:/|(?<=["'\`]))${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`, 'g');
   const says = /(?:method: ?|\.open\()["'`](\w+)["'`]/;
+  const client = /\.(get|post|put|patch|delete)\(["'`][^"'`]{0,60}$/;
   return scripts.flatMap(({ file, text }) => [...text.matchAll(pattern)].map((of) => of.index).filter((at) => {
-    const beside = says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
+    const taken = client.exec(text.slice(Math.max(0, at - 80), at));
+    if (text[at] !== '/' && spelled.length === 1 && !taken) return false;
+    const beside = taken ?? says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
     return (beside?.[1].toUpperCase() ?? 'GET') === method;
   }).map((at) => ({ file, at })));
 }
