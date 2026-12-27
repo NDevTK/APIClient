@@ -41,9 +41,9 @@ use renderer_layout::order;
 pub use renderer_layout::place::Rect;
 use renderer_layout::place::{Advances, Laid, Own};
 use renderer_layout::store::Contents;
-use renderer_layout::style::PageFaces;
 use renderer_layout::style::{
-    BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Overflow, Position, RIGHT, TOP, word,
+    BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT, TOP,
+    word,
 };
 use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Pictured, Source, Wants};
 use renderer_layout::unit::LayoutUnit;
@@ -294,11 +294,25 @@ impl Source for Sized<'_> {
         if size.is_none() && mem.get(element).name() != QName::html(Name::IMG) {
             return tree::natural(store, mem, element);
         }
-        let size = size.unwrap_or_default();
-        Natural {
-            shows: image::shown_name(store, mem, element, self.image)
-                .map_or(Pictured::Nothing, Pictured::Image),
-            ..Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
+        let size = size.unwrap_or_default().map(|side| side as f32);
+        let own = image::shown(store, mem, element, self.image);
+        let Some((file, density)) = own else {
+            return Natural::of(size.map(|side| Some(LayoutUnit::of(side))));
+        };
+        let shows = Pictured::Image(file.name);
+        match file.sides {
+            Some(sides) if size.contains(&0.0) || sides.size.contains(&None) => {
+                let of = |side: f32| LayoutUnit::of(side / density as f32);
+                Natural {
+                    shows,
+                    ratio: sides.ratio.map(|ratio| Float::of(ratio.into())),
+                    ..Natural::of(sides.size.map(|side| side.map(of)))
+                }
+            }
+            _ => Natural {
+                shows,
+                ..Natural::of(size.map(|side| Some(LayoutUnit::of(side))))
+            },
         }
     }
 
@@ -730,9 +744,17 @@ pub fn images(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Map> {
     mem.get(window::site(interpreter, mem)).images
 }
 
-/// What who draws the page knows of an image that a style names: its number and its size.
-pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<(u32, [f64; 2])> {
-    image::named(store, mem, images, address)
+/// An image that a style names.
+pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: &str) -> Option<Natural> {
+    let file = image::named(store, mem, images, address)?;
+    let whole = file.size.map(|side| Some(side as f32));
+    let size = file.sides.map_or(whole, |sides| sides.size);
+    let ratio = file.sides.and_then(|sides| sides.ratio);
+    Some(Natural {
+        shows: Pictured::Image(file.name),
+        ratio: ratio.map(|ratio| Float::of(ratio.into())),
+        ..Natural::of(size.map(|side| side.map(LayoutUnit::of)))
+    })
 }
 
 /// Has the box of an element be scrolled so far, or the window for the document.

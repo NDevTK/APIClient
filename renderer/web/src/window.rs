@@ -731,6 +731,12 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// The window has this size from the beginning on: nothing was made that goes by it.
+pub fn begin_with(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    mem.edit(extent).set(to);
+}
+
 /// What goes by the window's size is made again, and a frame comes that tells of it.
 pub fn is_resized(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let document = document(interpreter, mem);

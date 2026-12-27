@@ -46,7 +46,7 @@ use std::task::Poll;
 type In = (Space, Option<u32>);
 
 /// What says the number and the size of an image by its address.
-pub type Images<'a> = &'a dyn Fn(&str) -> Option<(u32, [f64; 2])>;
+pub type Images<'a> = &'a dyn Fn(&str) -> Option<Natural>;
 
 /// A page that is laid out.
 #[derive(Clone, Copy)]
@@ -126,46 +126,10 @@ impl Painted {
             self.gaps.extend(inner.gaps);
             let Hole { place, area, .. } = hole;
             let (space, clip) = place;
-            let [transforms, clips] = [list.transforms.len(), list.clips.len()].map(|n| n as u32);
-            let groups = list.groups.len() as u32;
             let [x, y] = scrolled.map(|by| by as f32);
-            list.transforms.push(list::Transform {
-                parent: space.transform,
-                matrix: Matrix::shift(area.left - x, area.top - y),
-            });
-            list.clips.push(list::Clip {
-                parent: clip,
-                transform: space.transform,
-                shape: Shape::Rect(area),
-            });
-            // Behind the one that stands for the whole of it.
-            let within = |of: list::Node, base: u32| Some(of.map_or(base, |of| base + 1 + of));
-            let group = |of: list::Node| of.map(|of| groups + of).or(space.group);
-            let inner = inner.list;
-            let all = inner.transforms.into_iter().map(|of| list::Transform {
-                parent: within(of.parent, transforms),
-                ..of
-            });
-            list.transforms.extend(all);
-            let all = inner.clips.into_iter().map(|of| list::Clip {
-                parent: within(of.parent, clips),
-                transform: within(of.transform, transforms),
-                ..of
-            });
-            list.clips.extend(all);
-            let all = inner.groups.into_iter().map(|of| list::Group {
-                parent: group(of.parent),
-                clip: of.clip.and_then(|clip| within(Some(clip), clips)),
-                ..of
-            });
-            list.groups.extend(all);
-            let all = inner.items.into_iter().map(|of| Item {
-                transform: within(of.transform, transforms),
-                clip: within(of.clip, clips),
-                group: group(of.group),
-                ..of
-            });
-            list.items.extend(all);
+            let matrix = Matrix::shift(area.left - x, area.top - y);
+            let place = (space.transform, clip, space.group);
+            list.lay(inner.list, place, Shape::Rect(area), matrix);
         }
         list.items.extend(own);
     }
