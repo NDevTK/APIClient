@@ -42,6 +42,12 @@ impl Uses {
         })
     }
 
+    pub fn add(&mut self, more: &Uses) {
+        let new = more.0.iter().filter(|new| !self.0.contains(new));
+        let new: Vec<Use> = new.cloned().collect();
+        self.0.extend(new);
+    }
+
     /// Whether each is the same, and nothing in it changed. The elements in the drawing are.
     pub fn stand(&self, laid: Laid<'_>) -> bool {
         self.0.iter().all(|own| {

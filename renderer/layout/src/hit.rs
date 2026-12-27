@@ -166,7 +166,7 @@ impl Places {
                 ClipTo::Sides([left, top, right, bottom]) => {
                     [[left, top], [right - left, bottom - top]]
                 }
-                ClipTo::Port | ClipTo::Content => port(),
+                ClipTo::Port => port(),
             };
             let area = Area::of(clip.of, corner, size);
             (area, clip.parent)
@@ -358,7 +358,7 @@ impl Eye for Places {
         }
     }
 
-    fn whole(&mut self, laid: Laid<'_>, _: &mut Found, unit: Unit) {
+    fn whole(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
         if !is_drawing(laid, unit) {
             return self.put_box(laid, unit);
         }

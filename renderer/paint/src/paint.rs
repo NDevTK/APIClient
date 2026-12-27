@@ -16,7 +16,7 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
-use crate::parts::{Key, Parts, Recording};
+use crate::parts::{Key, Parts, Recording, caret_in};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
 use crate::shadow;
@@ -43,7 +43,7 @@ use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
 use renderer_layout::lists;
 use renderer_layout::order::{
-    Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Unit,
+    Along, Clip, ClipTo, Eye, Found, Lines, Order, PieceOf, Ringed, Space, Span, Unit,
 };
 use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
@@ -55,6 +55,7 @@ use renderer_svg::figure::shape_of;
 use renderer_svg::tree::Tree;
 use renderer_svg::uses::Uses;
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -251,7 +252,8 @@ pub(crate) struct Drawing {
     pub(crate) held: Vec<Held>,
     pub(crate) has_text: bool,
     pub(crate) parts: Parts,
-    pub(crate) recording: Option<Recording>,
+    /// The parts that are being painted, each in the one before. None for one that is not noted.
+    pub(crate) recordings: Vec<Option<Recording>>,
     /// The `svg` that is being painted, the box that it met last, and those which wait for one, if there is more of them.
     walk: Option<svg::Walk>,
     foreign: Option<Unit>,
@@ -599,19 +601,11 @@ fn below_canvas(page: Page<'_>, unit: Unit, style: &Style) -> Option<[u8; 4]> {
     (is_drawn && fits && is_plain).then_some(color)
 }
 
-/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
-fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Option<u32> {
-    let size = of.fragment(laid).size;
-    let shape = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
-    if shape.is_square() {
-        return of.clip;
-    }
-    found.clips.push(Clip {
-        parent: of.clip,
-        of,
-        to: ClipTo::Content,
-    });
-    Some(found.clips.len() as u32 - 1)
+/// What is inside of the paddings of a box, whose corners may be round.
+fn content(laid: Laid<'_>, unit: Unit) -> Shape {
+    let (own, fragment) = (unit.style(laid), unit.fragment(laid));
+    let edge = |side: usize| own.border[side] + fragment.padding[side];
+    inside(laid, unit, [0, 1, 2, 3].map(edge)).shape()
 }
 
 /// What is inside of the border of a box, with its corners, by how far it is from each edge.
@@ -689,9 +683,12 @@ impl Painter {
         faces: &mut FaceTable,
         work: &mut Work,
     ) -> Poll<Painted> {
+        parts.spans.get_or_insert_default();
+        self.order.exchange(&mut parts.spans);
         std::mem::swap(&mut self.drawing.parts, parts);
         let step = self.go_on(page, faces, work);
         std::mem::swap(&mut self.drawing.parts, parts);
+        self.order.exchange(&mut parts.spans);
         step
     }
 
@@ -709,15 +706,10 @@ impl Painter {
                 work.charge(1);
                 let letters = (&mut *faces, page.pictures);
                 let mut uses = Uses::default();
-                if let Some(known) = drawing.part_uses() {
-                    uses = std::mem::take(known);
-                }
                 let has_more = uses.of(page.laid, |laid| {
                     walk.step(&Tree { laid }, drawing, letters)
                 });
-                if let Some(known) = drawing.part_uses() {
-                    *known = uses;
-                }
+                drawing.part_goes_by(|beside| beside.uses.add(&uses));
                 if !has_more && walk.is_part {
                     drawing.ends_part();
                 }
@@ -742,12 +734,7 @@ impl Painter {
             }
         }
         let clip = |clip: &Clip| {
-            let (own, fragment) = (clip.of.style(page.laid), clip.of.fragment(page.laid));
             let shape = match clip.to {
-                ClipTo::Content => {
-                    let edge = |side: usize| own.border[side] + fragment.padding[side];
-                    inside(page.laid, clip.of, [0, 1, 2, 3].map(edge)).shape()
-                }
                 ClipTo::Port => port(page.laid, clip.of).shape(),
                 ClipTo::Sides([left, top, right, bottom]) => {
                     let [x, y] = clip.of.at;
@@ -888,15 +875,15 @@ impl Eye for Hand<'_> {
         let Some(key) = Key::block(page, unit, is_canvas) else {
             return;
         };
-        if !drawing.has_part(page, unit, (unit.space, unit.clip), key) {
+        if !drawing.has_part(page, (unit.space, unit.clip), key) {
             drawing.paint_block(page, found, unit);
             drawing.ends_part();
         }
     }
 
-    fn whole(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
+    fn whole(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
         self.drawing.meets(self.page, found, unit);
-        self.drawing.paint_whole(self.page, found, unit);
+        self.drawing.paint_whole(self.page, unit);
     }
 
     fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
@@ -920,13 +907,24 @@ impl Eye for Hand<'_> {
     fn text(&mut self, _: Laid<'_>, found: &Found, own: &Lines, from: [usize; 2]) -> bool {
         let key = Key::text(self.page, found, own, from);
         let place = (own.unit.space, own.unit.clip);
-        let is_there = self.drawing.has_part(self.page, own.unit, place, key);
-        let around = own.unit.decoration.map(|of| found.decorations[of as usize]);
+        let is_there = self.drawing.has_part(self.page, place, key);
+        let around = own.unit.decoration.map(|of| found.decorations[of]);
         if around.is_some_and(|of| of.has_ground) {
             debug_assert!(!is_there, "a background asks what this covers");
             self.drawing.part_is_not_kept();
         }
         is_there
+    }
+
+    fn span(&mut self, laid: Laid<'_>, found: &Found, span: &Rc<Span>, is_contents: bool) -> bool {
+        let canvas = self.drawing.canvas.flatten();
+        let key = Key::span(laid, found, (span, is_contents), canvas);
+        let place = (span.unit.space, span.unit.clip);
+        self.drawing.has_part(self.page, place, key)
+    }
+
+    fn span_ends(&mut self) {
+        self.drawing.ends_part();
     }
 
     fn text_ends(&mut self) {
@@ -1116,7 +1114,11 @@ impl Drawing {
         let style = style.expect("what has an outline has a style");
         let look = match is(style.named("appearance"), "none") {
             true => None,
-            false => (page.look)(shown.of),
+            false => {
+                let look = (page.look)(shown.of);
+                self.part_goes_by(|beside| beside.looks.push((shown.of, look)));
+                look
+            }
         };
         match outline.step(laid, (style, look), work) {
             Some(drawn) => {
@@ -1509,6 +1511,9 @@ impl Drawing {
         }
         let is_canvas = self.canvas == Some(Some(shown.of));
         let place_in = (unit.space, unit.clip);
+        if page.canvases.contains_key(&shown.of) {
+            self.part_is_not_kept();
+        }
         if below_canvas(page, unit, style).is_some() {
             return;
         }
@@ -1557,7 +1562,7 @@ impl Drawing {
             true => None,
             false => {
                 let look = (page.look)(shown.of);
-                self.part_goes_by(|beside| beside.look = Some(look));
+                self.part_goes_by(|beside| beside.looks.push((shown.of, look)));
                 look
             }
         };
@@ -1642,8 +1647,18 @@ impl Drawing {
         }
     }
 
+    /// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
+    fn image_clip(&mut self, style: &Style, laid: Laid<'_>, unit: Unit) -> Option<u32> {
+        let size = unit.fragment(laid).size;
+        let shape = Rounded::of(style, pixels(unit.at, size), size.map(LayoutUnit::float));
+        match shape.is_square() {
+            true => unit.clip,
+            false => self.clipped(unit.space, unit.clip, content(laid, unit)),
+        }
+    }
+
     /// What a replaced element shows. The elements of a drawing say themselves whether they are visible.
-    fn paint_whole(&mut self, page: Page<'_>, found: &mut Found, unit: Unit) {
+    fn paint_whole(&mut self, page: Page<'_>, unit: Unit) {
         let (laid, shown) = (page.laid, unit.shown(page.laid));
         let Content::Replaced(natural, _) = &laid.contents.get(unit.of).content else {
             unreachable!("only a replaced element is shown as a whole");
@@ -1656,9 +1671,9 @@ impl Drawing {
         if !is_drawing && !is_visible(style) {
             return;
         }
-        let clip = image_clip(style, laid, found, unit);
+        let clip = self.image_clip(style, laid, unit);
         match is_drawing {
-            true => self.begin_svg(page, &tree, found, (unit, clip), shown.of),
+            true => self.begin_svg(page, &tree, (unit, clip), shown.of),
             false => self.paint_image(page, (unit, clip), style, natural),
         }
     }
@@ -1668,7 +1683,6 @@ impl Drawing {
         &mut self,
         page: Page<'_>,
         tree: &Tree<'_>,
-        found: &mut Found,
         (unit, clip): (Unit, Option<u32>),
         element: Ref<Node>,
     ) {
@@ -1679,18 +1693,11 @@ impl Drawing {
         let inner = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
         let is_open = has(&tree.style(element), "overflow-x", "visible");
         let clip = match clip == unit.clip && !is_open {
-            true => {
-                found.clips.push(Clip {
-                    parent: clip,
-                    of: unit,
-                    to: ClipTo::Content,
-                });
-                Some(found.clips.len() as u32 - 1)
-            }
+            true => self.clipped(unit.space, clip, content(tree.laid, unit)),
             false => clip,
         };
         let key = Key::drawing(tree.laid, (unit, clip));
-        if !self.has_part(page, unit, (unit.space, clip), key) {
+        if !self.has_part(page, (unit.space, clip), key) {
             self.walk = svg::Walk::new(tree, element, (unit, clip), [corner, inner], self);
             if self.walk.is_none() {
                 self.ends_part();
@@ -1748,6 +1755,10 @@ impl Drawing {
         let less = [edge(LEFT) + edge(RIGHT), edge(TOP) + edge(BOTTOM)];
         let size = [0, 1].map(|axis| fragment.size[axis] - less[axis]);
         let own = page.canvases.get(&unit.shown(laid).of);
+        if own.is_some() {
+            // It is drawn on without a change of the page.
+            self.part_is_not_kept();
+        }
         let image = match (own, natural.shows) {
             (Some(None), _) => return,
             (Some(Some(own)), _) => Source::Own(own.clone()),
@@ -1764,6 +1775,7 @@ impl Drawing {
             (None, Pictured::Document) => {
                 self.holds(unit.space.group, Has::More);
                 self.seal();
+                self.part_is_not_kept();
                 self.painted.holes.push(Hole {
                     of: unit.shown(laid).of,
                     before: self.painted.list.runs.len(),
@@ -1912,7 +1924,7 @@ impl Drawing {
         let (mut under, mut over) = (Vec::new(), Vec::new());
         let (mut grounds, mut has_lines) = (Vec::new(), true);
         while let Some(of) = decoration {
-            let of = found.decorations[of as usize];
+            let of = found.decorations[of];
             decoration = of.parent.filter(|_| has_lines || of.has_ground);
             match of.kind {
                 Along::Lines if has_lines => {}
@@ -2052,6 +2064,11 @@ impl Drawing {
         let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
         self.reaches(found, unit, pixels(at, piece.size), None);
         let place_in = (unit.space, unit.clip);
+        let element = unit.shown(laid).of;
+        // One that comes to a field changes it.
+        if let Some(at) = caret_in(page, element) {
+            self.part_goes_by(|beside| beside.caret = Some((element, at)));
+        }
         let kids = &unit.shown(laid).kids;
         let shown = kids[piece.item as usize].expect("what is seen says how");
         let Some(style) = laid.boxes.shown(shown).style.as_deref() else {
