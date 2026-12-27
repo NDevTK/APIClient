@@ -85,6 +85,6 @@ On the Firing Range's Angular page the C engine spent 57,492 of 80,779 forks in 
 
 ## Level 1: pages
 
-Each page that is solved has a renderer of its own, which is given work in slices and rests behind each (host/src/solving, `give_work` in session.rs). As many work at once as there are processors, less one for the page the person sees. The page in view goes first, then the one that was given the fewest slices. A page is taken to have nothing left once it has no path that is new, no answer is owed to it, and its searches were given eight texts in vain. One that the person left ends then; when the system's room is short the oldest of those ends first, and the page in view last.
+Each page that is solved has a renderer of its own, which is given work in slices and rests behind each (host/src/solving, `give_work` in session.rs). As many work at once as there are processors, less one for the page the person sees. The page in view goes first, then the one that did the least work. A page is taken to have nothing left once it has no path that is new, no answer is owed to it, and its searches were given eight texts in vain. One that the person left ends then; when the system's room is short the oldest of those ends first, and the page in view last.
 
 The slice, the number of texts and the order are placeholders without evidence from real sites. What a page found is not weighed yet: the next policy divides the work by it, and `docs/spec/scheduler.md` says what that one has to keep.
