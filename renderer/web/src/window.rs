@@ -150,6 +150,9 @@ record! {
         pub dialogs: u32,
         /// How many documents hear at this moment that they are left: see `unload`.
         pub leaving: u32,
+        /// How many files the page had the person keep: see `saving`.
+        pub saved: u32,
+        gap2: u32,
         /// The picker that is open.
         pub picker: Ref<Picker>,
         /// How many cookies its scripts set: see `cookie::sets`.

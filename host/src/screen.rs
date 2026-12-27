@@ -6,6 +6,8 @@ use std::cell::RefCell;
 
 use raster::path::{Area, Rect};
 
+use crate::download_box;
+use crate::downloads;
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog;
 use crate::page_view::Place;
@@ -35,6 +37,7 @@ pub struct Shown {
     pub is_panel_gone: bool,
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
+    pub downloads: Vec<downloads::Line>,
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
@@ -74,8 +77,6 @@ pub enum Page {
     Runs,
     /// Its renderer ended before its work was done.
     Crashed,
-    /// A document of another type than HTML, by its MIME type.
-    Other(String),
     /// Why the address shows none.
     Failed(String),
 }
@@ -93,6 +94,8 @@ pub enum Act {
     NewTab,
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
+    /// Ends the download of this number, or takes the line of one that is over away.
+    EndsDownload(u32),
     /// Answers the dialog over the page, by OK or not.
     Answers(bool),
 }
@@ -195,6 +198,7 @@ pub struct Screen {
     bar: toolbar::Places,
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
+    downloads: Option<download_box::Layout>,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -208,20 +212,18 @@ impl Screen {
             bar,
             sheet,
             dialog: None,
+            downloads: None,
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
+        screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale);
         let (title, said) = match &shown.page {
             Page::None | Page::Runs => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
-            ),
-            Page::Other(kind) => (
-                "",
-                format!("A document of the type {kind} is not shown yet."),
             ),
             // Chrome's words for a refused connection.
             Page::Failed(why) => ("This site can\u{2019}t be reached", why.clone()),
@@ -267,6 +269,12 @@ impl Screen {
 
     /// What the person's act at this window pixel asks.
     pub fn at(&self, (x, y): (f64, f64)) -> Option<Act> {
+        if self.is_over_page((x, y)) {
+            let downloads = self.downloads.as_ref();
+            return downloads
+                .and_then(|of| of.at((x, y)))
+                .map(Act::EndsDownload);
+        }
         if let Some(is_ok) = self.dialog.as_ref().and_then(|of| of.at((x, y))) {
             return Some(Act::Answers(is_ok));
         }
@@ -282,10 +290,23 @@ impl Screen {
         self.dialog.is_some()
     }
 
-    /// Draws the dialog over what is there.
-    pub fn paint_dialog(&self, target: &mut [u32], page: Place) {
+    /// Whether something of the browser's own stands over the page.
+    pub fn covers(&self) -> bool {
+        self.dialog.is_some() || self.downloads.is_some()
+    }
+
+    /// Whether what is at this place over the page hears nothing of the page's.
+    pub fn is_over_page(&self, at: (f64, f64)) -> bool {
+        self.downloads.as_ref().is_some_and(|of| of.holds(at))
+    }
+
+    /// Draws what stands over the page over what is there.
+    pub fn paint_over(&self, target: &mut [u32], page: Place) {
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
+        }
+        if let Some(downloads) = &self.downloads {
+            downloads.paint(target, self.parts.width);
         }
     }
 
@@ -347,6 +368,7 @@ mod tests {
             is_panel_open: true,
             is_panel_gone: false,
             dialog: None,
+            downloads: Vec::new(),
             findings: 0,
             requests: 2,
             is_early: false,
@@ -398,6 +420,12 @@ mod tests {
         ] {
             let shown = Shown {
                 editing: Some(TextEdit::of("https://b.test/")),
+                downloads: vec![downloads::Line {
+                    number: 1,
+                    name: "a.txt".to_owned(),
+                    said: "1.0 KB".to_owned(),
+                    is_running: false,
+                }],
                 page: Page::Crashed,
                 is_panel_gone: true,
                 dialog: Some(page_dialog::Shown {
@@ -412,7 +440,7 @@ mod tests {
             let screen = Screen::of(&shown, Parts::of(size, scale, None));
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
-            screen.paint_dialog(&mut target, screen.parts.page(true));
+            screen.paint_over(&mut target, screen.parts.page(true));
             assert!(!target.contains(&0), "{size:?}");
         }
     }

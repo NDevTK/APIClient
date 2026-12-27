@@ -296,14 +296,25 @@ pub const URL: &[Built] = &[
     }),
 ];
 
-/// What a request for an address of the store is answered with, or none for one that is not in it: Fetch §4.3 "scheme fetch".
-pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str) -> Option<Reply> {
+/// The bytes, a unit for each, and the type of what an address of the store stands for.
+pub fn found(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    address: &str,
+) -> Option<(Value, Value)> {
     let store = interpreter.store;
     let all = addresses(interpreter, mem);
     let bare = address.split('#').next().expect("a first part");
     let entry = Map::get(store, mem, all, Value::name(store.name(bare).0))?;
     let blob = of(store, mem, entry.value).expect("what an address stands for");
-    let (bytes, kind) = (mem.get(blob).bytes, mem.get(blob).kind);
+    let of = mem.get(blob);
+    Some((of.bytes, of.kind))
+}
+
+/// What a request for an address of the store is answered with, or none for one that is not in it: Fetch §4.3 "scheme fetch".
+pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str) -> Option<Reply> {
+    let store = interpreter.store;
+    let (bytes, kind) = found(interpreter, mem, address)?;
     let body = body::bytes(store, mem, bytes);
     Some(Reply {
         url: address.to_owned(),
