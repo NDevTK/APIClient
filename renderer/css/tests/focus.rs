@@ -106,7 +106,7 @@ fn the_focus_goes_up_the_flat_tree() {
     let mut within = Vec::new();
     for new in [shown, inner, last, shown, other, Ref::NONE, inner] {
         focus::set(&mut page.world.mem, document, new, false);
-        let changed = Changes::since(&page.world.mem, document, seen).expect("few");
+        let changed = Changes::since(&page.world.mem, document, seen);
         seen = Changes::count(&page.world.mem, document);
         resolver.changed(changed);
         let (none, focused) = (

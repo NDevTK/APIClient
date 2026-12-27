@@ -25,6 +25,7 @@ members = [
     "math",
     "media",
     "messages",
+    "mime_sniff",
     "raster",
     "renderer/*",
     "renderer_process",
@@ -61,7 +62,7 @@ http_cache = { path = "host/modules/http_cache" }
 audio = { path = "audio" }
 math = { path = "math" }
 media = { path = "media" }
-mime_sniff = { path = "host/modules/mime_sniff" }
+mime_sniff = { path = "mime_sniff" }
 public_suffix = { path = "host/modules/public_suffix" }
 raster = { path = "raster" }
 renderer-base = { path = "renderer/base" }
@@ -109,11 +110,6 @@ lto = "fat"
 [profile.dev]
 debug = false
 opt-level = 1
-
-[profile.dev.package.raster]
-opt-level = 3
-debug-assertions = false
-overflow-checks = false
 
 # For a corpus (renderer/js/examples/test262.rs): fast, with every assert, and a panic ends one test and not the run.
 [profile.corpus]

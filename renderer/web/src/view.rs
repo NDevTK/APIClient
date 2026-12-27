@@ -51,10 +51,14 @@ fn asked<R>(
     Ok(boxes::view(s.interpreter, s.mem, &styled, view))
 }
 
+/// The rectangle around the boxes of an element, or none for one that has none.
+pub fn rect_of(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<Rect>> {
+    asked(s, r, |view| view.rect(r))
+}
+
 /// Whether a point of the window lies in the rectangle around the boxes of an element.
 pub fn is_within(s: &mut Step<'_, '_>, r: Ref<Node>, point: [f64; 2]) -> Early<bool> {
-    let rect = asked(s, r, |view| view.rect(r))?;
-    Ok(rect.is_some_and(|[left, top, width, height]| {
+    Ok(rect_of(s, r)?.is_some_and(|[left, top, width, height]| {
         let sides = [(left, width), (top, height)];
         let mut sides = sides.iter().zip(point);
         sides.all(|((from, size), at)| (*from..=from + size).contains(&at))

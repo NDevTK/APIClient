@@ -15,14 +15,15 @@ use crate::image;
 use crate::imports;
 use crate::links;
 use crate::member::{Played, Thread, web};
-use crate::mime::Mime;
 use crate::module;
+use crate::picture_document;
 use crate::player;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
+use mime_sniff::MimeType;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Record, Ref, Value, record};
@@ -460,6 +461,8 @@ pub struct Reply {
     /// Whether a redirect led there.
     pub redirected: bool,
     pub kind: Filter,
+    /// Nobody sent it: a path has it to see what the page does with one.
+    pub is_made: bool,
 }
 
 impl Reply {
@@ -472,8 +475,8 @@ impl Reply {
 
     /// Whether its body is an SVG file where an image was asked for, which Chrome 159 goes by the type alone for.
     pub fn is_drawing(&self) -> bool {
-        let kind = Mime::parse(&self.kind_of_content());
-        kind.is_some_and(|kind| kind.essence == "image/svg+xml")
+        let kind = MimeType::parse(&self.kind_of_content());
+        kind.is_some_and(|kind| kind.essence() == "image/svg+xml")
     }
 }
 
@@ -573,10 +576,12 @@ pub fn of_element(
     let r = Request::new(interpreter, mem, address, how);
     let is_checked = !matches!(purpose, Use::Image | Use::LazyImage);
     let integrity = QName::plain(interpreter.store.name("integrity"));
-    let integrity = attributes::get(mem, element, integrity).filter(|_| is_checked);
+    // A processing instruction that names a sheet has none.
+    let is_checked = is_checked && mem.get(element).is_a(renderer_dom::Kind::Element);
+    let integrity = is_checked.then(|| attributes::get(mem, element, integrity));
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
-    new.integrity = integrity.unwrap_or(new.integrity);
+    new.integrity = integrity.flatten().unwrap_or(new.integrity);
     new.written = written.unwrap_or(Value::HOLE);
     Some(r)
 }
@@ -734,11 +739,15 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     // The document of a `data:` address has an origin of its own, and so is none for a frame here.
     let is_away =
         matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
-    if !(is_blob || is_data) || is_away {
+    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
+    let own = is_image.then(|| picture_document::reply(interpreter, mem, r));
+    let own = own.flatten();
+    if own.is_none() && !(is_blob || is_data) || is_away {
         return None;
     }
     let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
     let reply = match is_blob {
+        _ if own.is_some() => own,
         true => blob::reply(interpreter, mem, &address).filter(|_| is_get),
         false => of_data(&address),
     };
@@ -784,7 +793,7 @@ fn of_data(address: &str) -> Option<Reply> {
         true => format!("text/plain{kind}"),
         false => kind.to_owned(),
     };
-    let kind = match Mime::parse(&whole) {
+    let kind = match MimeType::parse(&whole) {
         Some(_) => whole,
         None => "text/plain;charset=US-ASCII".to_owned(),
     };

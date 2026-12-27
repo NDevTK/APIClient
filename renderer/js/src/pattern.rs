@@ -4,6 +4,7 @@ use crate::store::{Name, Store};
 use renderer_base::{Shelf, Text, Work};
 use renderer_regexp::{Compiler, Program, Step, SyntaxError};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// ECMAScript §22.2.3.2 RegExpInitialize ( obj, pattern, flags ), of a pattern and flags that are texts.
@@ -36,6 +37,8 @@ impl Pattern {
 pub struct Patterns {
     all: Shelf<Pattern>,
     index: Mutex<HashMap<(Name, Name, u32), u32>>,
+    /// See `one_of`.
+    choices: Mutex<HashMap<Box<[Name]>, u32>>,
 }
 
 impl Store {
@@ -73,7 +76,77 @@ impl Store {
 
 /// What a pattern says for this text and no other.
 pub fn literal(text: &Text) -> String {
-    text.units().map(|unit| format!("\\u{unit:04x}")).collect()
+    let mut out = String::new();
+    spells(&mut out, text.units());
+    out
+}
+
+fn spells(out: &mut String, units: impl Iterator<Item = u16>) {
+    for unit in units {
+        match u8::try_from(unit) {
+            Ok(unit) if unit.is_ascii_alphanumeric() => out.push(unit.into()),
+            _ => out.push_str(&format!("\\u{unit:04x}")),
+        }
+    }
+}
+
+/// The pattern of the texts that are one of these, with its program. It is found by the names, so that it is written once.
+pub fn one_of(store: &Store, names: &[Name]) -> u32 {
+    let choices = &store.patterns.choices;
+    let lock = || choices.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = lock().get(names) {
+        return *known;
+    }
+    let texts = names.iter().map(|name| store.text(*name).units().collect());
+    let id = ready(store, &choice(texts.collect()), "");
+    lock().insert(names.into(), id);
+    id
+}
+
+/// What texts begin with alike is written once, so that whoever runs the pattern is at one place of it behind each unit and not at one
+/// of each text.
+fn choice(mut texts: Vec<Vec<u16>>) -> String {
+    enum Part {
+        Says(&'static str),
+        /// These texts from this unit on.
+        Rest(Range<usize>, usize),
+    }
+    texts.sort();
+    texts.dedup();
+    let mut out = "^".to_owned();
+    let mut left = vec![Part::Says("$"), Part::Rest(0..texts.len(), 0)];
+    while let Some(part) = left.pop() {
+        let (of, from) = match part {
+            Part::Rest(of, from) => (of, from),
+            Part::Says(text) => {
+                out.push_str(text);
+                continue;
+            }
+        };
+        let (first, last) = (&texts[of.start][from..], &texts[of.end - 1][from..]);
+        let alike = first.iter().zip(last).take_while(|(a, b)| a == b).count();
+        spells(&mut out, first[..alike].iter().copied());
+        if of.len() == 1 {
+            continue;
+        }
+        let from = from + alike;
+        let mut word = "(?:";
+        let mut parts = Vec::new();
+        for all in texts[of.clone()].chunk_by(|a, b| a.get(from) == b.get(from)) {
+            let start = parts
+                .last()
+                .map_or(of.start, |last: &Range<usize>| last.end);
+            parts.push(start..start + all.len());
+        }
+        let mut ways = Vec::new();
+        for part in parts {
+            ways.extend([Part::Says(word), Part::Rest(part, from)]);
+            word = "|";
+        }
+        left.push(Part::Says(")"));
+        left.extend(ways.into_iter().rev());
+    }
+    out
 }
 
 /// The pattern of these texts with its program, made in one go: the solver's own patterns are short.
@@ -118,8 +191,20 @@ pub fn make(store: &Store, id: u32, quantum: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::make;
+    use super::{choice, make};
     use crate::store::Store;
+
+    #[test]
+    fn texts_that_begin_alike_are_written_once() {
+        let of =
+            |texts: &[&str]| choice(texts.iter().map(|s| s.encode_utf16().collect()).collect());
+        assert_eq!(of(&["ab"]), "^ab$");
+        assert_eq!(of(&["b", "", "a", "b"]), "^(?:|a|b)$");
+        assert_eq!(
+            of(&["p-12", "p-1", "p-20", "q"]),
+            "^(?:p\\u002d(?:1(?:|2)|20)|q)$"
+        );
+    }
 
     #[test]
     fn a_pattern_is_found_and_made_once_with_one_charge() {

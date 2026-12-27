@@ -243,8 +243,12 @@ pub fn change_of(
     handler::changed(interpreter, mem, element, name, value);
 }
 
-/// What an element that a parser or a clone made does for the attributes that it came with.
+/// What an element that a parser or a clone made does for the attributes that it came with, or a processing instruction for its data.
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Frame>> {
+    if sheets::is_instruction(mem, r) {
+        sheets::load(interpreter, mem, r, true);
+        return None;
+    }
     if mem.get(r).is_a(Kind::Element) {
         let style = QName::plain(interpreter.store.name("style"));
         if let Some(text) = attributes::get(mem, r, style) {

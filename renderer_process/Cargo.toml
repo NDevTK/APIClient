@@ -16,6 +16,7 @@ apiclient-messages.workspace = true
 apiclient-sandbox.workspace = true
 fonts.workspace = true
 media.workspace = true
+mime_sniff.workspace = true
 raster.workspace = true
 renderer-base.workspace = true
 renderer-faces.workspace = true

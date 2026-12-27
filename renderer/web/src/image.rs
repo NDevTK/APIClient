@@ -4,6 +4,7 @@
 use crate::address::{self, Resolved};
 use crate::given::Given;
 use crate::member::{Act, Built, FACTORY, ReadsImage, Thread, does, steps, thread, web};
+use crate::picture_document;
 use crate::rendering;
 use crate::request::{self, How, ImageFile, Request, Use, request};
 use crate::script::{self, attribute_of, trimmed};
@@ -729,6 +730,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     if let Some(kept) = kept.filter(|kept| mem.get(*kept).content == r) {
         mem.edit(kept).shown = r;
         Changes::note(mem, element);
+        picture_document::is_answered(interpreter, mem, element);
     }
     let decodes = std::mem::take(&mut mem.edit(r).decodes);
     for promise in Vec::from_iter(decodes.iter(mem)) {

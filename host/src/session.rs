@@ -28,6 +28,7 @@ use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use mime_sniff::Comes;
 use url::Url;
 
 use crate::fetch::{
@@ -416,16 +417,17 @@ impl Session {
     /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
     fn solve(&mut self, document: visit::Document, state: &[u8]) {
         // MIME Sniffing §4 its essence, before its parameters.
-        let essence = document.computed_type.split(';').next();
-        if essence != Some("text/html") {
+        let essence = document.computed_type.split(';').next().unwrap_or_default();
+        let kind = Str::new(essence).filter(|_| Comes::of(essence).is_some());
+        let Some(kind) = kind else {
             if let Some(view) = &mut self.view {
-                view.page = Page::Other(essence.unwrap_or_default().to_owned());
+                view.page = Page::Other(essence.to_owned());
             }
             return;
-        }
+        };
         let url = document.record.url.clone();
         // An address that no message holds is one that no server takes.
-        if let Some(opens) = self.opens(&document, state) {
+        if let Some(opens) = self.opens(&document, kind, state) {
             let page = solving::Page {
                 top_level_site: site_of_origin(&document.record.origin),
                 document: document.record,
@@ -449,7 +451,7 @@ impl Session {
     }
 
     /// What the page finds as it opens, from the zone's own stores.
-    fn opens(&mut self, document: &visit::Document, state: &[u8]) -> Option<Opens> {
+    fn opens(&mut self, document: &visit::Document, kind: Str<256>, state: &[u8]) -> Option<Opens> {
         let origin = serialized_origin(&document.record.origin);
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.history.around();
@@ -460,6 +462,7 @@ impl Session {
             view.told = window.clone();
         }
         Some(Opens {
+            kind,
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
             local: self.storage.items(&Area::Local, &origin),

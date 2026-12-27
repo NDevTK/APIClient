@@ -464,7 +464,7 @@ impl Explorer<'_> {
     fn leads(&mut self, way: &Rc<Way>, steps: Rc<[Step]>, text: &str, at: u32) {
         let fact = Fact::holding(Text::from(text), Place::At(at), steps);
         let sought = Rc::new(way.seeking(fact.clone()));
-        let aim = Aim::fill(way.questions());
+        let aim = Aim::fill(way);
         self.seek(way, &sought, Some(&Learned::Text(fact)), aim);
     }
 

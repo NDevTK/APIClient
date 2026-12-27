@@ -792,7 +792,7 @@ impl Finding {
             }
         }
         let chain = memo.element(of, element);
-        self.row = chain.row.clone();
+        self.row = chain.row.get().cloned();
         if let Some(row) = &self.row {
             self.found.extend(&row.found);
         } else {
@@ -913,7 +913,7 @@ impl Finding {
             let mut row = std::mem::take(&mut self.making);
             settle(&mut row.found);
             let row = Arc::new(row);
-            memo.get_mut(chain).row = Some(row.clone());
+            let row = memo.found(chain, row);
             self.done = row.rest.len();
             self.row = Some(row);
         }

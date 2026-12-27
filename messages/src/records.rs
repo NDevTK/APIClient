@@ -45,6 +45,8 @@ record! {
         pub unexplained: u32,
         /// What the path did with an unknown as if it were the text at hand, unasked: other texts may never come here.
         pub assumed: List<Str<256>, 256>,
+        /// The requests, by method and address, that the path was given a reply to which no server sent, the last first.
+        pub made_up: List<Text, 256>,
     }
 }
 
@@ -390,6 +392,7 @@ mod tests {
             cut: 0,
             unexplained: 1,
             assumed: List::new(vec![Str::new("a key of a Map").unwrap()]).unwrap(),
+            made_up: List::new(vec![text("GET https://a.test/api/me")]).unwrap(),
         };
         let long = Long::Record { record };
         let bytes = long.bytes().unwrap();

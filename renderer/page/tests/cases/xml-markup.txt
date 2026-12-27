@@ -1,0 +1,73 @@
+# Google Chrome for Testing 159.0.8154.112
+names <a xmlns="u:1" xmlns:p="u:2"><p:b p:c="1" d="2"/><e xmlns="u:3"/><f xmlns=""><g/></f></a>
+two prefixes <a xmlns:p="u" xmlns:q="u"><p:b/><q:b q:c="1"/><q:d p:e="1"/></a>
+inner prefix <p:a xmlns:p="u"><p:b xmlns:p="v" xmlns:q="u"><p:c/><q:d/></p:b></p:a>
+same again <a xmlns="u"><b xmlns="u"><c xmlns="u"/></b></a>
+escapes <a b="&lt;&gt;&amp;&quot;'&#9;&#10;&#13; ">&lt;&gt;&amp;"'	 ]]&gt;</a>
+kinds <?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE a PUBLIC "p" "s"><?x y z?><!--c--><a><![CDATA[<&]]><?q ?><!-- - --></a><!--end-->
+declaration <?xml version="1.0"?><a/>
+eleven <?xml version="1.0" standalone="no"?><a/>
+system <!DOCTYPE a SYSTEM "s"><a/>
+plain type <!DOCTYPE a><a/>
+html names <html xmlns="http://www.w3.org/1999/xhtml"><head><title></title><meta a="1" /></head><body><br /><p></p><img /><script>1 &lt; 2</script><style>a &gt; b</style><input>x</input><template><i></i></template></body></html>
+svg <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#a"/><g/><foreignObject><p xmlns="http://www.w3.org/1999/xhtml">a</p></foreignObject></svg>
+xml space <a xml:lang="en" xml:space="preserve"/>
+default and prefix <a xmlns:p="u"><b xmlns="u"/><p:c xmlns="u"/></a>
+public <!DOCTYPE a PUBLIC "p"><a/>
+wrong <a><parsererror xmlns="http://www.w3.org/1999/xhtml" style="display: block; white-space: pre; border: 2px solid #c77; padding: 0 1em 0 1em; margin: 1em; background-color: #fdd; color: black"><h3>This page contains the following errors:</h3><div style="font-family:monospace;font-size:12px">error on line 1 at column 10: Unexpected closing tag: a != b</div><h3>Below is a rendering of the page up to the first error.</h3></parsererror><b/></a>
+empty document 
+no space <a/>
+space <a xmlns="u"/>
+prefix <p:a xmlns:p="u"/>
+nested <p:a xmlns:p="u"><p:b/><p:c/><p:d xmlns:p="v"/><e/></p:a>
+default and null <a xmlns="u"><b xmlns=""><d xmlns="u"/></b><c xmlns="v"/></a>
+attributes <a xmlns="u" xmlns:ns1="v" ns1:b="1" xmlns:ns2="w" ns2:c="2" ns1:d="3" xmlns:q="x" q:d="4" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="5" xlink:title="6"/>
+declared elsewhere <a xmlns="u"/>
+declared none <a><b xmlns="other"/></a>
+declared prefix <ns1:a xmlns:ns1="u" xmlns:p="other"><p:b/></ns1:a>
+empty declared <a xmlns="u" xmlns:p="v" xmlns:q=""><p:b xmlns=""/></a>
+xml prefix <xml:a/>
+ns1 taken <ns1:a xmlns:ns1="u" xmlns:ns2="v" ns2:b=""><ns2:c/></ns1:a>
+fragment a&lt;<b xmlns="u"/><!------><?x ?>
+text a&amp;b
+attr 1&lt;
+type <!DOCTYPE a SYSTEM "it"s">
+no xml <!--a--b-->
+html element <div xmlns="http://www.w3.org/1999/xhtml"><br />a <svg xmlns="http://www.w3.org/2000/svg" viewBox="0"><path/></svg><p></p><input disabled="" /></div>
+html document <!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><p title="a">b</p></body></html>
+no node TypeError: Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.
+none TypeError: Failed to execute 'serializeToString' on 'XMLSerializer': 1 argument required, but only 0 present.
+inner <p:x xmlns:p="u:p"/><br xmlns="http://www.w3.org/1999/xhtml" />
+outer <div xmlns="http://www.w3.org/1999/xhtml" id="d"><p:x xmlns:p="u:p"/><br /></div>
+set a<b xmlns="http://www.w3.org/1999/xhtml">c</b><p:y xmlns:p="u:p"/>
+names #text|undefined|undefined b|http://www.w3.org/1999/xhtml|null p:y|u:p|p
+set open SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set closed SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set prefix <q:a/>
+unbound ,,q:a,q:a,http://www.w3.org/1999/xhtml
+unbound attribute NamespaceError: Failed to set the 'innerHTML' property on 'Element': Namespace prefix q for attribute c is not declared.
+unbound and open NamespaceError: Failed to set the 'innerHTML' property on 'Element': Namespace prefix q for attribute c is not declared.
+unbound in document NamespaceError: Failed to set the 'innerHTML' property on 'Element': Namespace prefix q for attribute c is not declared.
+set entity SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set own entity SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set space SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set default <xml:a xmlns:xlink="y" xml:b="1" xlink:href="x"/>
+set xmlns <xmlns:a/>
+set lt &lt;
+set cdata <![CDATA[a]]>b<!--c--><?d e?>
+set type SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set xml SyntaxError: Failed to set the 'innerHTML' property on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+set empty 
+set outer <u xmlns="http://www.w3.org/1999/xhtml"></u>x<u xmlns="http://www.w3.org/1999/xhtml"></u>
+adjacent <u xmlns="http://www.w3.org/1999/xhtml"></u>x<u xmlns="http://www.w3.org/1999/xhtml"></u><s xmlns="http://www.w3.org/1999/xhtml"></s>
+adjacent wrong SyntaxError: Failed to execute 'insertAdjacentHTML' on 'Element': The provided markup is invalid XML, and therefore cannot be inserted into an XML document.
+range <k xmlns="http://www.w3.org/1999/xhtml"></k><script xmlns="http://www.w3.org/1999/xhtml"></script>
+loose <b/><z:c xmlns:z="u"/>
+loose plain <b/>
+names b|null|null
+lone <b xmlns="u"/>
+names b|u|null
+scoped <p:c xmlns:p="w"/><d xmlns="u"/>
+names p:c|w|p d|u|null
+template <b xmlns="http://www.w3.org/1999/xhtml"></b>
+contents 0 1
