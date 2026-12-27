@@ -785,6 +785,10 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
             answer => Some(answer),
         },
         None if is_blocked => Some(Value::NULL),
+        None if is_at_once(interpreter, mem, r) => {
+            mem.edit(r).is_here = 1;
+            None
+        }
         None => here(interpreter, mem, r),
     };
     let purpose = mem.get(r).purpose();
@@ -812,6 +816,30 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let waits = u32::from(is_heard(mem, r) && !is_joined);
     let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether `at_once` gives the answer: the sheet of a link that is in its address is there for the script that made the link.
+fn is_at_once(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    let is_sheet = matches!(
+        of.purpose(),
+        Use::Style | Use::BlockingStyle | Use::RenderBlockingStyle
+    );
+    is_sheet && {
+        let address = text::whole(interpreter.store, mem, of.address);
+        address.units().take(5).eq("data:".encode_utf16())
+    }
+}
+
+/// Gives the element of a request that was just sent the sheet that is in its address. False for any other.
+pub fn at_once(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    if mem.get(r).is_here != 1 || !is_at_once(interpreter, mem, r) {
+        return false;
+    }
+    let answer = here(interpreter, mem, r).expect("the browser answers it");
+    let id = mem.get(r).id;
+    self::answer(interpreter, mem, id, answer);
+    true
 }
 
 /// The owner of its worker asks for it, whose document has this number.

@@ -2,14 +2,17 @@
 //!
 //! What is cut stands where it stood, for whoever asks for places. Nothing of it is painted, and no pointer finds its text.
 //!
-//! Residual. Not covered: a second rectangle that Chrome 159 has a Range say for a text that is cut, that of what is left of it. The next
-//! diff builds: that piece among those of the text. Absence shows as: `getClientRects()` with one rectangle less.
+//! Residual. Not covered: a second rectangle that Chrome 159 has a Range say for a text that is cut, that of what is left of it, and an
+//! element that is edited and has the focus, which is not cut. The next diff builds: that piece among those of the text, and the focus
+//! among what makes boxes. Absence shows as: `getClientRects()` with one rectangle less, and an ellipsis in a line that is written in.
 
 use crate::fragment::{Line, Piece, Shows};
-use crate::lines::{Breaker, Faces};
+use crate::lines::{Breaker, Drawn, Faces};
+use crate::style::TextStyle;
 use crate::tree::Item;
 use crate::unit::LayoutUnit;
 use std::sync::Arc;
+use unicode::segment::{Kind, Segment};
 
 /// The sign at the end of a line, and what is left of that.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -84,8 +87,7 @@ impl Breaker<'_> {
                 sign.encode_utf16().collect()
             }
         };
-        let (_, width) = faces.line(self.style, &text);
-        let width = LayoutUnit::ceil_of(width);
+        let (_, width) = sign(faces, self.style, &text, line.is_rtl);
         // From where to where the margin box of each goes that is in the flow of the line.
         let area = |piece: &Piece| match (piece.shows, &self.inline.items[piece.item as usize]) {
             (Shows::Text(..), _) => Some([piece.at[0], piece.at[0] + piece.size[0]]),
@@ -160,20 +162,29 @@ impl Breaker<'_> {
         };
         // The text begins at the edge that the line does, or ends there.
         let is_along = piece.is_rtl() == line.is_rtl;
-        let count = self.measured.fitting(start..end, room, is_along);
-        let count = match count {
-            0 if is_first => self.measured.letter(start..end, is_along),
-            all if is_first && all == end - start => {
-                all - self.measured.letter(start..end, !is_along)
-            }
-            0 => return None,
-            all if all == end - start => return None,
-            count => count,
-        };
-        let units = match is_along {
+        let of = |count: u32| match is_along {
             true => (start, start + count),
             false => (end - count, end),
         };
+        let mut counts = self.letters(start, end);
+        if !is_along {
+            // From behind the first letter on, and all.
+            counts.pop();
+            let behind = counts.iter().rev().map(|count| end - start - count);
+            counts = behind.chain([end - start]).collect();
+        }
+        let fits = |count: &u32| {
+            let (from, to) = of(*count);
+            self.measured.width(from..to) <= room
+        };
+        let count = match counts.partition_point(fits) {
+            0 if is_first => counts[0],
+            all if is_first && all == counts.len() => all.checked_sub(2).map_or(0, |at| counts[at]),
+            0 => return None,
+            all if all == counts.len() => return None,
+            some => counts[some - 1],
+        };
+        let units = of(count);
         let width = self.measured.width(units.0..units.1);
         Some(Cut {
             units,
@@ -184,4 +195,48 @@ impl Breaker<'_> {
             width,
         })
     }
+
+    /// UAX #29 §3 Grapheme Cluster Boundaries: how many units there are to the end of each letter of a text. What has no width stands on
+    /// the one before it.
+    fn letters(&self, start: u32, end: u32) -> Vec<u32> {
+        let mut ends = Vec::new();
+        let mut segment = Segment::new(Kind::Grapheme, false);
+        let mut at = start;
+        let units = &self.inline.units[start as usize..end as usize];
+        for c in char::decode_utf16(units.iter().copied()) {
+            let c = c.map_or_else(|half| half.unpaired_surrogate().into(), u32::from);
+            if segment
+                .push(c)
+                .expect("a character is found without words")
+                .is_some()
+            {
+                if self.measured.has_width(at) {
+                    ends.push(at - start);
+                }
+                segment = Segment::new(Kind::Grapheme, false);
+                segment.push(c).expect("it begins with this one");
+            }
+            at += if c > 0xFFFF { 2 } else { 1 };
+        }
+        ends.push(end - start);
+        ends
+    }
+}
+
+/// The glyphs of a sign on its line, from the left on, and its width: each part that goes one way takes a whole number of the least units.
+/// It goes the way that the line does.
+pub fn sign(
+    faces: &mut dyn Faces,
+    style: &TextStyle,
+    text: &[u16],
+    is_rtl: bool,
+) -> (Vec<Drawn>, LayoutUnit) {
+    let mut all = Vec::new();
+    let mut end = LayoutUnit::ZERO;
+    for (glyphs, width) in faces.runs(style, text, is_rtl) {
+        let left = end.float();
+        all.extend(glyphs.into_iter().map(|glyph| glyph.moved(left)));
+        end += LayoutUnit::ceil_of(width);
+    }
+    (all, end)
 }
