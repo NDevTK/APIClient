@@ -62,7 +62,8 @@ record! {
         pub is_hidden: u32,
         /// See `sensors`: by their places those that are about to say something.
         pub senses: u32,
-        gap: u32,
+        /// What a script of its document stated for it: see `referrer`.
+        pub policy: u32,
         /// HTML §7.4.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
@@ -659,6 +660,10 @@ pub fn principal(mem: &Mem, window: Ref<Window>) -> Ref<Window> {
     let creator = |window: &Ref<Window>| mem.get(*window).creator.some();
     let all = std::iter::successors(Some(window), creator);
     all.last().expect("the window itself")
+}
+
+pub fn creator_of(mem: &Mem, window: Ref<Window>) -> Option<Ref<Window>> {
+    mem.get(window).creator.some()
 }
 
 /// The documents that a window has its origin from, each from the next.

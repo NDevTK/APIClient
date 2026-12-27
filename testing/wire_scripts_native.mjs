@@ -1,8 +1,9 @@
-// A page's module scripts and its dedicated workers against real Chrome's over HTTP/1.1: one loopback server serves a page that has modules
-// import others, now and later, by the attributes and the headers that say how, and that makes workers one behind another,
-// classic ones and modules, from its own origin, by a redirect, from a blob: and a data: address, and some that fail; each imports a script, fetches and sends a
-// synchronous XMLHttpRequest. Chrome loads it headed from a fresh profile, then apiclient-host --seed on the same port, and what each sent is
-// compared, request by request with its fields in order, and what the page was told.
+// A page's module scripts and its dedicated workers against real Chrome's over HTTP/1.1. One loopback server serves a page that has modules
+// import others, now and later, by the attributes and the headers that say how, that states a referrer policy in each way there is, and that
+// makes workers one behind another: classic ones and modules, from its own origin, by a redirect, from a blob: and a data: address, and some
+// that fail. Each imports a script, fetches and sends a synchronous XMLHttpRequest. Chrome loads it headed from a fresh profile, then
+// apiclient-host --seed on the same port, and what each sent is compared, request by request with its fields in order, and what the page was
+// told.
 //
 //   node testing/wire_scripts_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
@@ -59,7 +60,7 @@ await adds("/dir/script.js?both&policy=unsafe-url", { referrerpolicy: "no-referr
 await adds("/moves?to=/dir/script.js?moved", {});
 await adds("http://127.0.0.1:" + location.port + "/dir/script.js?other", {});
 await adds("http://127.0.0.1:" + location.port + "/dir/script.js?other,with", { crossorigin: "use-credentials" });
-const other = "http://127.0.0.1:" + location.port, base = "self.base = '" + location.href + "';";
+const other = "http://127.0.0.1:" + location.port, own = location.origin + "/", base = "self.base = '" + own + "';";
 await works("own", "/dir/worker.js?own", { name: "a name" });
 await works("own again", "/dir/worker.js?own");
 await works("states a policy", "/dir/worker.js?policy=unsafe-url");
@@ -75,9 +76,22 @@ await works("module", "/dir/module.js", { type: "module" });
 await works("module without credentials", "/dir/module.js?omit", { type: "module", credentials: "omit" });
 await works("module that states a policy", "/dir/module.js?policy=no-referrer", { type: "module" });
 await works("module, moved", "/moves?to=/dir/module.js?moved", { type: "module" });
-await works("module of a blob", URL.createObjectURL(new Blob([base + module.replaceAll("OWN", location.href).replaceAll("OTHER", other + "/")], { type: "text/javascript" })), { type: "module" });
-await works("module of data", "data:text/javascript," + encodeURIComponent(base + module.replace("OWN", other + "/").replaceAll("OWN", location.href).replaceAll("OTHER", other + "/")), { type: "module" });
+await works("module of a blob", URL.createObjectURL(new Blob([base + module.replaceAll("OWN", own).replaceAll("OTHER", other + "/")], { type: "text/javascript" })), { type: "module" });
+await works("module of data", "data:text/javascript," + encodeURIComponent(base + module.replace("OWN", other + "/").replaceAll("OWN", own).replaceAll("OTHER", other + "/")), { type: "module" });
 try { new Worker(other + "/dir/worker.js?other"); } catch (e) { said.push(["another's", e.name]); }
+const states = content => document.head.append(Object.assign(document.createElement("meta"), { name: "referrer", content }));
+const asks = async name => {
+  await fetch("/asked?" + name);
+  await fetch(other + "/asked?" + name, { mode: "no-cors" });
+  await adds("/dir/script.js?" + name, {});
+};
+await fetch("/asked?init", { referrerPolicy: "no-referrer" });
+await fetch("/asked?init,more", { referrerPolicy: "unsafe-url" });
+await fetch(other + "/asked?init,more", { referrerPolicy: "unsafe-url", mode: "no-cors" });
+await fetch("/asked?none", { referrer: "" });
+await fetch(new Request("/asked?request", { referrerPolicy: "same-origin" }));
+await fetch(new Request(new Request("/asked?request,anew", { referrerPolicy: "no-referrer" }), { cache: "no-store" }));
+for (const word of ["always", "no-such-word", "NEVER", " origin ", "origin-when-crossorigin", "same-origin"]) { states(word); await asks(encodeURIComponent(word)); }
 await fetch("/end", { method: "POST", body: JSON.stringify(said) });
 })()</script>`;
 
@@ -85,7 +99,7 @@ let run = null, asked = [];
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url, 'http://localhost');
   if (pathname === '/favicon.ico') { res.writeHead(404); return res.end(); }
-  if (pathname === '/') { res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'c=1', 'referrer-policy': 'origin' }); return res.end(PAGE); }
+  if (pathname === '/page/of') { res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'c=1', 'referrer-policy': 'origin' }); return res.end(PAGE); }
   if (pathname === '/end') {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -116,7 +130,7 @@ await import("./dependency.js${of}&later").then(() => imported(import.meta.url),
   res.end(pathname);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const seed = `http://localhost:${server.address().port}/`;
+const seed = `http://localhost:${server.address().port}/page/of?this`;
 const ended = () => run !== null;
 const all = () => [...asked.map((of) => ['sent', ...of]), ...(run ?? []).flatMap(([name, ...of]) => of.map((said) => [name, said]))];
 const c = launchChrome(args.chrome, seed, ['--no-proxy-server']);
