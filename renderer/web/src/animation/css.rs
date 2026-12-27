@@ -539,7 +539,7 @@ struct Way {
 
 /// css-transitions-1 §3.1 Faster reversing of interrupted transitions: one that goes back to where the running one came from takes as much
 /// less time as that one had not gone.
-fn reverses(interpreter: &Interpreter<'_>, mem: &Mem, row: Value, way: &mut Way) {
+fn reverses(interpreter: &mut Interpreter<'_>, mem: &Mem, row: Value, way: &mut Way) {
     let store = interpreter.store;
     if text::units(store, mem, item(mem, row, runs::START)) != way.to {
         return;
@@ -548,7 +548,8 @@ fn reverses(interpreter: &Interpreter<'_>, mem: &Mem, row: Value, way: &mut Way)
     let effect = cell(mem, animation, of::EFFECT);
     let progress = (effect != Value::NULL).then(|| {
         let timing = super::timing(store, mem, effect);
-        super::at(interpreter, mem, animation, &timing).progress
+        let at = super::at(interpreter, mem, animation, &timing);
+        super::progress(interpreter, mem, effect, &at)
     });
     let old = item(mem, row, runs::FACTOR).as_number().expect("a number");
     let progress = progress.flatten().unwrap_or_default();

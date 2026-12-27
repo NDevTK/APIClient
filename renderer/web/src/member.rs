@@ -13,6 +13,9 @@ use crate::{
     svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
+use renderer_base::Text;
+use renderer_base::hash::Seeded;
+use renderer_css::easing::Curve;
 use renderer_dom::custom::Registry;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -28,6 +31,7 @@ use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
+use std::collections::HashMap;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -333,6 +337,8 @@ pub struct Thread {
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
+    /// The curves of easing functions by their texts.
+    pub curves: HashMap<Text, Curve, Seeded>,
     pub html: Html,
     /// What the sounds of a page are made with.
     pub audio: crate::audio::Made,
@@ -1246,6 +1252,7 @@ pub fn tables() -> Tables {
             threw: Vec::new(),
             missed: Vec::new(),
             listens: Vec::new(),
+            curves: HashMap::default(),
             notes: false,
             happened: Vec::new(),
             html: Html::new(store),
