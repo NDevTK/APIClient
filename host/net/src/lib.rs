@@ -26,13 +26,12 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-use apiclient_sandbox::pump::{Peer, PeerEvent, Pump, Waker};
+use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
 use apiclient_net_stack::base::auth::AuthCredentials;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
-use apiclient_net_stack::base::net_errors::ERR_ABORTED;
 #[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_io_error;
 #[cfg(windows)]
@@ -119,18 +118,52 @@ pub enum SendError {
 /// One send's answer: the reply, or why there is none.
 pub type Answer = Result<Reply, SendError>;
 
-/// A send that is out, as the zone decided it when it issued it: its partition, privacy mode, URL and proxy, the
-/// peer its new connections reach, and whether the person's credentials may ride on it.
-struct Out {
+/// What the zone decided of a send's connections as it issued the send: its partition, privacy mode, URL and proxy, the
+/// peer they reach, and whether the person's credentials may ride on them.
+#[derive(Clone)]
+struct Route {
     partition: String,
     privacy_mode: PrivacyMode,
     url: String,
     proxy: Option<String>,
     peer: broker::Peer,
     credentials: CredentialState,
+}
+
+impl Route {
+    /// The HTTP proxy that its connections are CONNECT tunnels through.
+    fn tunnels_through(&self) -> Option<&str> {
+        let proxy = self.proxy.as_deref()?;
+        (proxy.starts_with("http:") && self.url.starts_with("https:")).then_some(proxy)
+    }
+
+    /// The server that a tunnel leads to and that a TLS session is of.
+    fn server(&self) -> HostPortPair {
+        let (host, port) = proxy::host_port(&self.url);
+        let literal = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+        HostPortPair::new(literal.unwrap_or(host), port)
+    }
+}
+
+/// A send that is out.
+struct Out {
+    route: Route,
     /// The zone gave the send up (`cancel`): its answer is dropped.
     cancelled: bool,
 }
+
+/// A connect job of the process, by the route of the send that it asked for last. Its connection may serve another of the pool's group,
+/// and stand when that send has its answer.
+struct Job {
+    route: Route,
+    cause: protocol::ConnectCause,
+    /// The connection being made for its Connect, until that is answered.
+    connecting: Option<broker::Connecting>,
+}
+
+/// The most connect jobs that a process may have, each of which can hold a thread: Chrome's pools have at most 512 connections to
+/// servers and 256 to each proxy.
+const MOST_JOBS: usize = 2048;
 
 /// The running network process, held in the zone's pump. Sends are issued without waiting: each is answered
 /// once, in whatever order its transfer ends, through an event the zone's pump reports for this process's peer
@@ -152,10 +185,11 @@ pub struct NetProcess {
     written: BTreeSet<u64>,
     /// How the zone resolves each peer it connects.
     resolver: broker::Resolver,
-    /// The connection being made for the process's Connect, which it waits on; one at a time.
-    connecting: Option<broker::Connecting>,
-    /// Wakes the zone's pump when a connection is made.
-    waker: Waker,
+    /// The process's connect jobs, by their numbers, and the number of the last.
+    jobs: BTreeMap<u64, Job>,
+    last_job: u64,
+    /// The zone's pump, which each connection's thread wakes.
+    pump: Pump,
     /// Whether the process has answered once, after which its pid is in its sandbox's list.
     answered: bool,
     /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
@@ -265,8 +299,9 @@ impl NetProcess {
             prompt_answer_for_test: None,
             written: BTreeSet::new(),
             resolver: broker::Resolver::default(),
-            connecting: None,
-            waker: pump.waker(),
+            jobs: BTreeMap::new(),
+            last_job: 0,
+            pump: pump.clone(),
             answered: false,
             broken: None,
             proxies,
@@ -360,12 +395,14 @@ impl NetProcess {
         self.out.insert(
             id,
             Out {
-                partition: partition.to_owned(),
-                privacy_mode,
-                url: request.url.clone(),
-                proxy,
-                peer,
-                credentials,
+                route: Route {
+                    partition: partition.to_owned(),
+                    privacy_mode,
+                    url: request.url.clone(),
+                    proxy,
+                    peer,
+                    credentials,
+                },
                 cancelled: false,
             },
         );
@@ -442,17 +479,17 @@ impl NetProcess {
     pub fn next_answers(&mut self) -> Vec<(u64, Answer)> {
         assert!(!self.out.is_empty(), "no send is out to be answered");
         loop {
-            // The process waits on its connection, so nothing arrives from it before the connection is made.
-            if let Some(c) = &self.connecting {
-                let made = c.wait();
-                self.hand(made);
-                continue;
-            }
-            let ev = self
-                .peer
-                .as_mut()
-                .expect("a process with a send out has its peer")
-                .next_event();
+            let ev = match self.pump.next_any(None).expect("the process is a peer") {
+                Next::Peer(peer, ev) => {
+                    assert_eq!(Some(peer), self.peer_id(), "the pump has one peer");
+                    ev
+                }
+                Next::Woken => {
+                    self.connected();
+                    continue;
+                }
+                next => panic!("{next:?} came of a pump that is asked for its peers"),
+            };
             let done = self.take(ev);
             if !done.is_empty() {
                 return done;
@@ -481,36 +518,18 @@ impl NetProcess {
                 }
                 return Ok(None);
             }
-            FromProcess::Connect { id, cause } => {
-                let Some(Out {
-                    partition, peer, ..
-                }) = self.out.get(&id)
-                else {
+            FromProcess::Connect { job, send, cause } => {
+                self.connect(job, send, cause)?;
+                return Ok(None);
+            }
+            FromProcess::JobEnded { job } => {
+                // What is being made for it closes as it comes.
+                if self.jobs.remove(&job).is_none() {
                     return Err(format!(
-                        "the network process asked a connection for id {id}, which is no send that is out"
-                    ));
-                };
-                if let Some(c) = &self.connecting {
-                    return Err(format!(
-                        "the network process asked a connection for send {id} while the one for send {} was \
-                         being made, which it waits on",
-                        c.send
+                        "the network process ended connect job {job}, which is none"
                     ));
                 }
-                if cause != protocol::ConnectCause::Job && !self.proxy_auth.may_reconnect(id) {
-                    return Err(format!(
-                        "the network process asked send {id} a connection for {cause:?}, though no challenge of \
-                         its tunnel was answered"
-                    ));
-                }
-                self.connecting = Some(broker::Connecting::start(
-                    &self.resolver,
-                    partition,
-                    id,
-                    cause,
-                    peer.clone(),
-                    self.waker.clone(),
-                ));
+                self.proxy_auth.end_job(job);
                 return Ok(None);
             }
             FromProcess::Sessions {
@@ -524,8 +543,8 @@ impl NetProcess {
                 self.tls_sessions.release(connection)?;
                 return Ok(None);
             }
-            FromProcess::ProxyAuthChallenge { id, head } => {
-                self.proxy_auth_challenge(id, &head)?;
+            FromProcess::ProxyAuthChallenge { job, send, head } => {
+                self.proxy_auth_challenge(job, send, &head)?;
                 return Ok(None);
             }
         };
@@ -540,58 +559,101 @@ impl NetProcess {
         Ok((!out.cancelled).then_some((id, answer)))
     }
 
-    /// Send `id`'s CONNECT met a 407 whose sanitized head is `head`, which is input: a send that is out through an
-    /// HTTP proxy to an https URL, and a parsed 407. The zone's controller answers it.
+    /// The process asks a connection for its connect job `job`, which is input: a job that has none under way, for a send that is out.
+    fn connect(
+        &mut self,
+        job: u64,
+        send: u64,
+        cause: protocol::ConnectCause,
+    ) -> Result<(), String> {
+        let refuse = |why: &str| {
+            Err(format!(
+                "the network process asked a connection for its connect job {job} and send {send}, {why}"
+            ))
+        };
+        let Some(out) = self.out.get(&send) else {
+            return refuse("which is no send that is out");
+        };
+        let is_known = match self.jobs.get(&job) {
+            Some(of) if of.connecting.is_some() => {
+                return refuse("while the last one is being made");
+            }
+            Some(_) => true,
+            None => false,
+        };
+        if !is_known && (job <= self.last_job || self.jobs.len() >= MOST_JOBS) {
+            return refuse("a job that is over, or one more than there may be");
+        }
+        if cause != protocol::ConnectCause::Job && !self.proxy_auth.may_reconnect(job) {
+            return refuse("again, though no challenge of its tunnel was answered");
+        }
+        self.last_job = self.last_job.max(job);
+        let route = out.route.clone();
+        let connecting = Some(broker::Connecting::start(
+            &self.resolver,
+            &route.partition,
+            route.peer.clone(),
+            self.pump.waker(),
+        ));
+        let new = Job {
+            route,
+            cause,
+            connecting,
+        };
+        self.jobs.insert(job, new);
+        Ok(())
+    }
+
+    /// The CONNECT of `job`, which `send` hears of, met a 407 whose sanitized head is `head`, which is input: a send that is out through
+    /// an HTTP proxy to an https URL, and a parsed 407. The zone's controller answers it.
     ///
     /// Named residual. Not covered: the person's answer to a prompt (Chrome's LoginHandler, shown with the
     /// AuthChallengeInfo), so a challenge only the person can answer is cancelled at once. Next diff: the panel's
     /// prompt, the send waiting with its tunnel kept until the person's ProxyAuth::set_auth or cancel_auth. Its
     /// absence shows as a send through a proxy whose credentials the cache does not hold failing
     /// ERR_TUNNEL_CONNECTION_FAILED where Chrome asks the person for them.
-    fn proxy_auth_challenge(&mut self, id: u64, head: &[u8]) -> Result<(), String> {
-        let Some(out) = self.out.get(&id) else {
-            return Err(format!(
-                "the network process stated a proxy challenge for id {id}, which is no send that is out"
-            ));
+    fn proxy_auth_challenge(&mut self, job: u64, send: u64, head: &[u8]) -> Result<(), String> {
+        let refuse = |why: &str| {
+            Err(format!(
+                "the network process stated a proxy challenge of its connect job {job} for send {send}, {why}"
+            ))
         };
-        if !(out.url.starts_with("https:")
-            && out.proxy.as_deref().is_some_and(|p| p.starts_with("http:")))
-        {
-            return Err(format!(
-                "the network process stated a proxy challenge for send {id}, which makes no CONNECT tunnel"
-            ));
+        let Some(Out { route, .. }) = self.out.get(&send) else {
+            return refuse("which is no send that is out");
+        };
+        if route.tunnels_through().is_none() {
+            return refuse("which makes no CONNECT tunnel");
         }
         let headers = HttpResponseHeaders::new(head);
-        let code = headers.response_code();
-        if code != 407 {
-            return Err(format!(
-                "the network process stated a proxy challenge for send {id} whose head has the status {code}"
+        if headers.response_code() != 407 {
+            return refuse(&format!(
+                "whose head has the status {}",
+                headers.response_code()
             ));
         }
-        let Some(answer) = self.proxy_auth.challenge(id, headers) else {
-            return Err(format!(
-                "the network process stated a proxy challenge for send {id}, which was handed no tunnel"
-            ));
+        let of = (send, route.credentials);
+        let Some(answer) = self.proxy_auth.challenge(job, of, headers) else {
+            return refuse("where the job was handed no tunnel");
         };
         let (answer, identity) = match answer {
             proxy_auth::Answer::Prompt(_) => match &self.prompt_answer_for_test {
-                Some(credentials) => (self.proxy_auth.set_auth(id, credentials), "person"),
-                None => (self.proxy_auth.cancel_auth(id), "person"),
+                Some(credentials) => (self.proxy_auth.set_auth(job, credentials), "person"),
+                None => (self.proxy_auth.cancel_auth(job), "person"),
             },
             a => (a, "cache"),
         };
         let m = match answer {
             proxy_auth::Answer::Restart(proxy_authorization) => {
                 if proxy_authorization.is_some() {
-                    record_proxy_authorization(out, identity);
+                    record_proxy_authorization(route, identity);
                 }
                 ToProcess::RestartWithAuth {
-                    id,
+                    job,
                     proxy_authorization,
                 }
             }
-            proxy_auth::Answer::Fail(error) => ToProcess::ProxyAuthFailed { id, error },
-            proxy_auth::Answer::Cancel => ToProcess::CancelAuth { id },
+            proxy_auth::Answer::Fail(error) => ToProcess::ProxyAuthFailed { job, error },
+            proxy_auth::Answer::Cancel => ToProcess::CancelAuth { job },
             proxy_auth::Answer::Prompt(_) => unreachable!("a prompt was cancelled above"),
         };
         self.peer
@@ -601,72 +663,61 @@ impl NetProcess {
         Ok(())
     }
 
-    /// Hands the process the connection made for its Connect, if it is made: called whenever the zone's pump
-    /// was woken (`Next::Woken`), which the connection's thread does once it is done.
+    /// Tells the process how far its connections are, and hands it those that are made: called whenever the zone's pump
+    /// was woken (`Next::Woken`), which each connection's thread does.
     pub fn connected(&mut self) {
-        if let Some(made) = self.connecting.as_ref().and_then(broker::Connecting::poll) {
-            self.hand(made);
+        let making = self.jobs.iter().filter(|(_, job)| job.connecting.is_some());
+        let making: Vec<u64> = making.map(|(job, _)| *job).collect();
+        for job in making {
+            let of = &self.jobs[&job];
+            let connecting = of.connecting.as_ref().expect("filtered on it");
+            let mut made = None;
+            while let Some(step) = connecting.poll() {
+                match step {
+                    broker::Step::Resolved => {
+                        let peer = self.peer.as_ref().expect("a process with a job lives");
+                        peer.send(ToProcess::Resolved { job }.encode());
+                    }
+                    broker::Step::Made(last) => {
+                        made = Some(last);
+                        break;
+                    }
+                }
+            }
+            if let Some(made) = made {
+                self.hand(job, made);
+            }
         }
     }
 
-    /// Answers the process's Connect with `made`: the socket handed beside the answer, or why there is none.
-    fn hand(&mut self, made: Result<broker::Made, protocol::NoConnection>) {
-        let c = self
-            .connecting
-            .take()
-            .expect("a connection is handed once it was being made");
-        let Some(peer) = &self.peer else {
-            // The process broke or ended meanwhile; the socket closes here.
-            return;
-        };
-        let Some(out) = self.out.get(&c.send) else {
-            // An HTTP/2 session that stood meanwhile served the send, and the pool gave its connect job up
-            // (cancel_connect_job): the socket closes here, and the pool, which asks one Connect at a time, is told.
-            let why = protocol::NoConnection {
-                error: ERR_ABORTED,
-                why: "its send was served over another connection".to_owned(),
-            };
-            let m = ToProcess::Connected {
-                id: c.send,
-                socket: Err(why),
-            };
-            peer.send(m.encode());
-            return;
-        };
-        // The broker reaches only the peer the zone decided for the send, at one of the addresses it resolved.
-        let decided = &out.peer;
-        assert!(
-            *decided == c.peer,
-            "a connection for send {} was made to {:?}, where the zone decided {decided:?}",
-            c.send,
-            c.peer
-        );
+    /// Answers the Connect of `job` with `made`: the socket handed beside the answer, or why there is none.
+    fn hand(&mut self, job: u64, made: Result<broker::Made, protocol::NoConnection>) {
+        let of = self.jobs.get_mut(&job).expect("its connection was made");
+        of.connecting = None;
+        let (route, cause) = (&of.route, of.cause);
+        let peer = self.peer.as_ref().expect("a process with a job lives");
         let socket = made.and_then(|m| -> Result<_, protocol::NoConnection> {
             let at = m.stream.peer_addr().map_err(|e| protocol::NoConnection {
                 error: map_io_error(&e),
                 why: format!("the connection closed: {e}"),
             })?;
+            // The broker reaches only the peer the zone decided for the send, at one of the addresses it resolved.
             assert!(
-                m.resolved.contains(&at) && at.port() == decided.port,
-                "the connection for send {} reached {at}, none of {:?} its peer {decided:?} resolved to",
-                c.send,
-                m.resolved
+                m.resolved.contains(&at) && at.port() == route.peer.port,
+                "the connection of job {job} reached {at}, none of {:?} its peer {:?} resolved to",
+                m.resolved,
+                route.peer
             );
-            let tls = if out.url.starts_with("https:") {
-                let (host, port) = proxy::host_port(&out.url);
-                let host = host
-                    .strip_prefix('[')
-                    .and_then(|h| h.strip_suffix(']'))
-                    .unwrap_or(host);
+            let tls = if route.url.starts_with("https:") {
                 let address = match at.ip() {
                     std::net::IpAddr::V4(a) => IpAddress::from_bytes(&a.octets()),
                     std::net::IpAddr::V6(a) => IpAddress::from_bytes(&a.octets()),
                 };
                 let (connection, session) = self.tls_sessions.offer(
-                    HostPortPair::new(host, port),
-                    &out.partition,
-                    out.privacy_mode,
-                    &proxy::proxy_chain(out.proxy.as_deref()),
+                    route.server(),
+                    &route.partition,
+                    route.privacy_mode,
+                    &proxy::proxy_chain(route.proxy.as_deref()),
                     address,
                 );
                 protocol::Tls::Offer {
@@ -677,28 +728,20 @@ impl NetProcess {
                 protocol::Tls::Cleartext
             };
             // A tunnel's first CONNECT on this connection carries the field the controller has now.
-            let proxy_authorization = match out.proxy.as_deref() {
-                Some(proxy) if proxy.starts_with("http:") && out.url.starts_with("https:") => {
-                    let (host, port) = proxy::host_port(&out.url);
-                    let host = host
-                        .strip_prefix('[')
-                        .and_then(|h| h.strip_suffix(']'))
-                        .unwrap_or(host);
-                    let field = self.proxy_auth.round(
-                        c.send,
-                        proxy,
-                        HostPortPair::new(host, port),
-                        &out.partition,
-                        out.credentials,
-                        c.cause,
-                    );
-                    field.map(|f| {
-                        record_proxy_authorization(out, f.identity);
-                        f.value
-                    })
-                }
-                _ => None,
-            };
+            let field = route.tunnels_through().and_then(|proxy| {
+                self.proxy_auth.round(
+                    job,
+                    proxy,
+                    route.server(),
+                    &route.partition,
+                    route.credentials,
+                    cause,
+                )
+            });
+            let proxy_authorization = field.map(|f| {
+                record_proxy_authorization(route, f.identity);
+                f.value
+            });
             let h = peer
                 .hand_off(m.stream)
                 .map_err(|e| protocol::NoConnection {
@@ -707,11 +750,10 @@ impl NetProcess {
                 })?;
             Ok((h, tls, proxy_authorization))
         });
-        let id = c.send;
         match socket {
             Ok((h, tls, proxy_authorization)) => {
                 let m = ToProcess::Connected {
-                    id,
+                    job,
                     socket: Ok(protocol::Handed {
                         socket: h.bytes.clone(),
                         tls,
@@ -722,7 +764,7 @@ impl NetProcess {
             }
             Err(why) => peer.send(
                 ToProcess::Connected {
-                    id,
+                    job,
                     socket: Err(why),
                 }
                 .encode(),
@@ -750,7 +792,9 @@ impl NetProcess {
 
     /// Every send still out, answered `why`.
     fn answer_all(&mut self, why: &str, done: &mut Vec<(u64, Answer)>) {
-        self.connecting = None;
+        for job in std::mem::take(&mut self.jobs).into_keys() {
+            self.proxy_auth.end_job(job);
+        }
         self.written.clear();
         for (id, out) in std::mem::take(&mut self.out) {
             self.proxy_auth.end(id);
@@ -806,11 +850,12 @@ impl NetProcess {
 
 /// A send's record of a CONNECT that carried a `Proxy-Authorization` field: the identity it came from, never the
 /// field (docs/net-stack-design.md §3, Recording), beside the send's `@SEND` line.
-fn record_proxy_authorization(out: &Out, identity: &str) {
+fn record_proxy_authorization(route: &Route, identity: &str) {
     eprintln!(
         "[host] @PROXY_AUTHORIZATION {{\"url\":{:?},\"proxy\":{:?},\"identity\":{:?}}}",
-        out.url,
-        out.proxy
+        route.url,
+        route
+            .proxy
             .as_deref()
             .expect("a tunnelling send has its proxy"),
         identity
