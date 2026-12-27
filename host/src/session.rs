@@ -469,7 +469,8 @@ impl Session {
         let from = of.solved.filter(|_| of.history.is_from_page());
         self.is_changed();
         let stream = response.as_ref().ok().and_then(|of| of.stream);
-        match response.map(|response| visit::document(&entry.address, response)) {
+        let opaque = self.zone.opaque();
+        match response.map(|response| visit::document(&entry.address, response, opaque)) {
             Ok(None) => {
                 self.tabs[tab].history.stop();
                 self.lets_go(stream);
@@ -1170,7 +1171,7 @@ impl Session {
                     "[host] @FOUND {}",
                     json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
-                                 "policies": row.policies.join(", "))
+                                 "isApart": row.is_apart, "isSilent": row.is_silent)
                 );
                 self.store.found(*row);
             }
@@ -1631,9 +1632,7 @@ impl Session {
             (Page::None, Some(_)) => Page::Crashed,
             (page, _) => page.clone(),
         };
-        let panel = view
-            .panel
-            .state(self.store.feed(), &self.zone, &self.speakers);
+        let panel = view.panel.state(&self.store, &self.zone, &self.speakers);
         let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
         let is_early = panel.solver.is_early();
         let is_panel_gone = view.panel_page.own.is_gone();

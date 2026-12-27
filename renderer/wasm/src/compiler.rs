@@ -431,12 +431,11 @@ impl Compiler {
         if form == 0x50 || form == 0x4F {
             let count = reader.count("supertype count", 1)?;
             if count == 1 {
-                let at = reader.at;
                 let index = reader.number("supertype")?;
                 if index as usize >= first + place {
                     let own = first + place;
                     let why = format!("type {own}: invalid supertype {index}");
-                    return wrong(at, why);
+                    return wrong(reader.at, why);
                 }
                 above = Some(index);
             }
@@ -490,7 +489,7 @@ impl Compiler {
                 .module
                 .defined
                 .is_valid(number + i as u32, (first + i, over));
-            is.or_else(|why| wrong(begins, why))?;
+            is.or_else(|why| wrong(reader.at, why))?;
         }
         Ok(())
     }
@@ -514,29 +513,29 @@ impl Compiler {
         let any = Type::Ref(Heap::Any, true);
         Ok(match reader.number("prefixed opcode index")? {
             0 => {
-                let number = struct_index(reader, module)?;
+                let (_, number) = struct_index(reader, module)?;
                 let fields = types.fields(number).map(|(field, _)| field.of.unpacked());
                 takes(&fields.collect::<Vec<_>>())?;
                 (of(number), Constant::Struct(number))
             }
             1 => {
-                let number = struct_index(reader, module)?;
-                has_defaults(at, number, types)?;
+                let (index, number) = struct_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
                 (of(number), Constant::StructOfDefaults(number))
             }
             6 => {
-                let number = array_index(reader, module)?;
+                let (_, number) = array_index(reader, module)?;
                 takes(&[types.element(number).of.unpacked(), Type::I32])?;
                 (of(number), Constant::Array(number))
             }
             7 => {
-                let number = array_index(reader, module)?;
-                has_defaults(at, number, types)?;
+                let (index, number) = array_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
                 takes(&[Type::I32])?;
                 (of(number), Constant::ArrayOfDefaults(number))
             }
             8 => {
-                let number = array_index(reader, module)?;
+                let (_, number) = array_index(reader, module)?;
                 let count = reader.count("array.new_fixed length", MOST_FIXED)?;
                 takes(&vec![types.element(number).of.unpacked(); count as usize])?;
                 (of(number), Constant::ArrayOf(number, count))

@@ -51,11 +51,18 @@ struct Known {
     count: u16,
 }
 
+#[derive(Default)]
+struct Groups {
+    /// The number of the first type of each.
+    first: HashMap<Box<[SubType]>, u32>,
+    /// How many types there are.
+    count: u32,
+}
+
 /// What all modules have defined.
 #[derive(Default)]
 pub struct Types {
-    /// The number of the first of each group, and how many types there are.
-    groups: Mutex<(HashMap<Box<[SubType]>, u32>, u32)>,
+    groups: Mutex<Groups>,
     all: Shelf<Known>,
 }
 
@@ -179,14 +186,13 @@ fn places(kind: &Composite) -> (Box<[u16]>, u16) {
 impl Types {
     /// The number of the first type of a recursive group, whose types refer to each other as `WITHIN` it.
     pub(crate) fn group(&self, group: Vec<SubType>) -> u32 {
-        let mut held = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
-        let (groups, all) = &mut *held;
-        if let Some(first) = groups.get(&group[..]) {
+        let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(first) = groups.first.get(&group[..]) {
             return *first;
         }
-        let first = *all;
-        *all += group.len() as u32;
-        assert!(*all < WITHIN, "2^30 types");
+        let first = groups.count;
+        groups.count += group.len() as u32;
+        assert!(groups.count < WITHIN, "2^30 types");
         for (number, of) in (first..).zip(&group) {
             let of = of.within(first);
             // One that names itself or a later one is refused by who reads the group.
@@ -202,7 +208,7 @@ impl Types {
             };
             self.all.put(number, known);
         }
-        groups.insert(group.into(), first);
+        groups.first.insert(group.into(), first);
         first
     }
 

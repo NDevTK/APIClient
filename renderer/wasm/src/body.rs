@@ -841,13 +841,7 @@ impl Body {
                 self.push(of);
             }
             0xD1 => {
-                match self.pop_any(at)? {
-                    Some(of) if !of.is_reference() => {
-                        let found = self.name(of);
-                        return wrong(at, format!("expected reference type, found type {found}"));
-                    }
-                    _ => {}
-                }
+                self.pop_reference(at)?;
                 self.emit(|to| to.one(What::IsNull, Type::I32, 0));
                 self.push(Type::I32);
             }
@@ -1018,7 +1012,8 @@ impl Body {
         Ok(())
     }
 
-    /// Any reference: its heap type, or none where it may be any.
+    /// Any reference: its heap type, or none where it may be any. Behind what is never reached the operand is of any type, a number's too, as
+    /// Chrome 159 has it: §3.4.5 of the standard gives that place a reference of the bottom type.
     fn pop_reference(&mut self, at: usize) -> Result<Option<Heap>, Invalid> {
         match self.pop_any(at)? {
             None => Ok(None),
@@ -1063,7 +1058,7 @@ impl Body {
         match reader.number("prefixed opcode index")? {
             // struct.new and struct.new_default.
             0 => {
-                let number = struct_index(reader, module)?;
+                let (_, number) = struct_index(reader, module)?;
                 let fields = types.fields(number).map(|(field, _)| field.of.unpacked());
                 let fields: Vec<Type> = fields.collect();
                 self.pop_all(at, &fields)?;
@@ -1071,25 +1066,24 @@ impl Body {
                 self.push(of(number));
             }
             1 => {
-                let number = struct_index(reader, module)?;
-                has_defaults(at, number, types)?;
+                let (index, number) = struct_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
                 self.emit(|to| to.none(What::StructOfDefaults, of(number), number.into()));
                 self.push(of(number));
             }
             // struct.get, struct.get_s and struct.get_u, and struct.set.
             code @ 2..=5 => {
-                let number = struct_index(reader, module)?;
-                let index = reader.number("field index")?;
-                let Some((field, place)) = types.fields(number).nth(index as usize) else {
-                    return wrong(at, format!("invalid field index: {index}"));
+                let (index, number) = struct_index(reader, module)?;
+                let at_place = reader.at;
+                let place = reader.number("field index")?;
+                let whose = || format!("Field {place} of type {index}");
+                let Some((field, place)) = types.fields(number).nth(place as usize) else {
+                    return wrong(at_place, format!("invalid field index: {place}"));
                 };
                 let value = field.of.unpacked();
                 if code == 5 {
                     if !field.is_mutable {
-                        return wrong(
-                            at,
-                            format!("struct.set: Field {index} of type is immutable."),
-                        );
+                        return wrong(at, format!("struct.set: {} is immutable.", whose()));
                     }
                     let what = match value {
                         Type::V128 => What::SetVector,
@@ -1100,7 +1094,7 @@ impl Body {
                     let k = cell(field.of, place, false);
                     return self.takes(at, what, &[null(number), value], k);
                 }
-                is_read(at, field.of, code - 2)?;
+                is_read(at, module, field.of, ("struct", code - 2), whose)?;
                 let what = match value {
                     Type::V128 => What::GetVector,
                     Type::I64 | Type::F64 => What::GetWord,
@@ -1114,21 +1108,21 @@ impl Body {
             }
             // array.new, array.new_default and array.new_fixed.
             6 => {
-                let number = array_index(reader, module)?;
+                let (_, number) = array_index(reader, module)?;
                 let value = types.element(number).of.unpacked();
                 self.pop_all(at, &[value, Type::I32])?;
                 self.emit(|to| to.reads(What::Array, 2, of(number), number.into()));
                 self.push(of(number));
             }
             7 => {
-                let number = array_index(reader, module)?;
-                has_defaults(at, number, types)?;
+                let (index, number) = array_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
                 self.pop(at, Type::I32)?;
                 self.emit(|to| to.one(What::ArrayOfDefaults, of(number), number.into()));
                 self.push(of(number));
             }
             8 => {
-                let number = array_index(reader, module)?;
+                let (_, number) = array_index(reader, module)?;
                 let count = reader.count("array.new_fixed length", MOST_FIXED)?;
                 let value = types.element(number).of.unpacked();
                 self.pop_all(at, &vec![value; count as usize])?;
@@ -1138,39 +1132,44 @@ impl Body {
             }
             // array.new_data and array.new_elem.
             code @ (9 | 10) => {
-                let number = array_index(reader, module)?;
+                let (index, number) = array_index(reader, module)?;
                 let element = types.element(number).of;
-                let (what, index) = match code {
+                let (what, segment) = match code {
                     9 => {
                         if element.size().is_none() {
-                            let why = "array.new_data can only be used with numeric-type arrays";
+                            let why = format!(
+                                "array.new_data can only be used with numeric-type arrays, found array type #{index} instead"
+                            );
                             return wrong(at, why);
                         }
-                        (What::ArrayOfData, data_index(at, reader, around)?)
+                        (What::ArrayOfData, data_index(reader, around)?)
                     }
                     _ => {
-                        let (index, has) = segment_index(at, reader, module)?;
-                        self.fits(at, has, element.unpacked())?;
-                        (What::ArrayOfElements, index)
+                        let (segment, has) = segment_index(reader, module)?;
+                        self.fits_elements(at, "array.new_elem", has, element.unpacked())?;
+                        (What::ArrayOfElements, segment)
                     }
                 };
                 self.pop_all(at, &[Type::I32; 2])?;
-                let k = Op::both(number, index);
+                let k = Op::both(number, segment);
                 self.emit(|to| to.reads(what, 2, of(number), k));
                 self.push(of(number));
             }
             // array.get, array.get_s and array.get_u, and array.set.
             code @ 11..=14 => {
-                let number = array_index(reader, module)?;
+                let (index, number) = array_index(reader, module)?;
                 let element = types.element(number);
                 let value = element.of.unpacked();
                 if code == 14 {
-                    is_written(at, element)?;
+                    is_written(at, element, || {
+                        format!("array.set: Array type {index} is immutable")
+                    })?;
                     let what = What::ArraySet;
                     let params = [null(number), Type::I32, value];
                     return self.takes(at, what, &params, number.into());
                 }
-                is_read(at, element.of, code - 11)?;
+                let whose = || format!("Array type {index}");
+                is_read(at, module, element.of, ("array", code - 11), whose)?;
                 self.pop_all(at, &[null(number), Type::I32])?;
                 let what = match value {
                     Type::V128 => What::ArrayGetVector,
@@ -1188,51 +1187,65 @@ impl Body {
             }
             // array.fill, array.copy, array.init_data and array.init_elem.
             16 => {
-                let number = array_index(reader, module)?;
+                let (index, number) = array_index(reader, module)?;
                 let element = types.element(number);
-                is_written(at, element)?;
+                is_written(at, element, || {
+                    format!("array.init: Array type #{index} is immutable")
+                })?;
                 let value = element.of.unpacked();
                 let params = [null(number), Type::I32, value, Type::I32];
                 self.pop_all(at, &params)?;
                 self.emit(|to| to.lists(What::ArrayFill, 4, &[number]));
             }
             17 => {
-                let into = array_index(reader, module)?;
-                let from = array_index(reader, module)?;
-                is_written(at, types.element(into))?;
+                let (to, into) = array_index(reader, module)?;
+                is_written(at, types.element(into), || {
+                    format!("array.copy: immediate destination array type #{to} is immutable")
+                })?;
+                let (source, from) = array_index(reader, module)?;
                 let (one, other) = (types.element(from).of, types.element(into).of);
                 let fits = one == other
                     || !one.is_packed()
                         && !other.is_packed()
                         && self.is(one.unpacked(), other.unpacked());
                 if !fits {
-                    return wrong(at, "array.copy: the elements of the arrays differ");
+                    let why = format!(
+                        "array.copy: source array's #{source} element type is not a subtype of destination array's #{to} element type"
+                    );
+                    return wrong(at, why);
                 }
                 let params = [null(into), Type::I32, null(from), Type::I32, Type::I32];
                 self.pop_all(at, &params)?;
                 self.emit(|to| to.lists(What::ArrayCopy, 5, &[into]));
             }
             code @ (18 | 19) => {
-                let number = array_index(reader, module)?;
+                let (index, number) = array_index(reader, module)?;
                 let element = types.element(number);
-                is_written(at, element)?;
-                let (what, index) = match code {
+                is_written(at, element, || {
+                    let what = if code == 18 { "data" } else { "elem" };
+                    format!(
+                        "array.init_{what} can only be used with mutable arrays, found array type #{index} instead"
+                    )
+                })?;
+                let (what, segment) = match code {
                     18 => {
                         if element.of.size().is_none() {
-                            let why = "array.init_data can only be used with numeric-type arrays";
+                            let why = format!(
+                                "array.init_data can only be used with numeric-type arrays, found array type #{index} instead"
+                            );
                             return wrong(at, why);
                         }
-                        (What::ArrayInitData, data_index(at, reader, around)?)
+                        (What::ArrayInitData, data_index(reader, around)?)
                     }
                     _ => {
-                        let (index, has) = segment_index(at, reader, module)?;
-                        self.fits(at, has, element.of.unpacked())?;
-                        (What::ArrayInitElements, index)
+                        let (segment, has) = segment_index(reader, module)?;
+                        self.fits_elements(at, "array.init_elem", has, element.of.unpacked())?;
+                        (What::ArrayInitElements, segment)
                     }
                 };
                 let params = [null(number), Type::I32, Type::I32, Type::I32];
                 self.pop_all(at, &params)?;
-                self.emit(|to| to.lists(what, 4, &[number, index]));
+                self.emit(|to| to.lists(what, 4, &[number, segment]));
             }
             // ref.test and ref.cast, each of what may be null too.
             code @ 20..=23 => {
@@ -1287,6 +1300,16 @@ impl Body {
             number => return wrong(at, format!("invalid gc opcode 0xfb{number:02x}")),
         }
         Ok(())
+    }
+
+    fn fits_elements(&self, at: usize, what: &str, found: Type, wanted: Type) -> Checked {
+        if self.is(found, wanted) {
+            return Ok(());
+        }
+        let (wanted, found) = (self.name(wanted), self.name(found));
+        let why =
+            format!("{what}: segment type {found} is not a subtype of array element type {wanted}");
+        wrong(at, why)
     }
 
     fn fits(&self, at: usize, found: Type, wanted: Type) -> Checked {
@@ -1364,8 +1387,8 @@ impl Body {
         if let Some(found) = saturation(number) {
             return self.numeric(at, found, reader, around);
         }
-        let segment = |reader: &mut Reader<'_>| segment_index(at, reader, module);
-        let data = |reader: &mut Reader<'_>| data_index(at, reader, around);
+        let segment = |reader: &mut Reader<'_>| segment_index(reader, module);
+        let data = |reader: &mut Reader<'_>| data_index(reader, around);
         match number {
             // memory.init, data.drop, memory.copy and memory.fill.
             8 => {
@@ -1447,7 +1470,10 @@ pub(crate) fn value_type(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<Ty
         0x7C => Ok(Type::F64),
         0x7B => Ok(Type::V128),
         // §5.3.4 "Reference Types": may it be null or not, of the heap type behind it.
-        byte @ (0x63 | 0x64) => Ok(Type::Ref(heap_type(reader, scope)?, byte == 0x63)),
+        byte @ (0x63 | 0x64) => {
+            let heap = heap_type(reader, scope).map_err(|why| Invalid { at, ..why })?;
+            Ok(Type::Ref(heap, byte == 0x63))
+        }
         byte => match Heap::of_byte(byte) {
             Some(heap) => Ok(Type::Ref(heap, true)),
             None => wrong(at, format!("invalid value type 0x{byte:x}")),
@@ -1510,48 +1536,56 @@ fn type_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Invalid> 
     }
 }
 
-/// The same of a structure, and of an array.
-pub(crate) fn struct_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Invalid> {
+/// Of a structure, and of an array: the number in the module, and that in the store.
+pub(crate) fn struct_index(
+    reader: &mut Reader<'_>,
+    module: &Module,
+) -> Result<(u32, u32), Invalid> {
     let at = reader.at;
     let index = reader.number("struct index")?;
     match module.defines(index) {
-        Some((number, Composite::Struct(_))) => Ok(number),
+        Some((number, Composite::Struct(_))) => Ok((index, number)),
         _ => wrong(at, format!("invalid struct index: {index}")),
     }
 }
 
-pub(crate) fn array_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Invalid> {
+pub(crate) fn array_index(reader: &mut Reader<'_>, module: &Module) -> Result<(u32, u32), Invalid> {
     let at = reader.at;
     let index = reader.number("array index")?;
     match module.defines(index) {
-        Some((number, Composite::Array(_))) => Ok(number),
+        Some((number, Composite::Array(_))) => Ok((index, number)),
         _ => wrong(at, format!("invalid array index: {index}")),
     }
 }
 
-/// Whether each field of a structure, or the elements of an array, have a default.
-pub(crate) fn has_defaults(at: usize, number: u32, types: &Types) -> Checked {
+/// Whether each field of the structure, or the elements of the array, of this number in the module and that in the store have a default.
+pub(crate) fn has_defaults(at: usize, module: &Module, (index, number): (u32, u32)) -> Checked {
+    let kind = module.defined.kind(number);
     let has = |of: &Field| of.of.unpacked().has_default();
-    let is = match types.kind(number) {
-        Composite::Struct(all) => all.iter().all(has),
-        Composite::Array(of) => has(of),
+    let (what, place) = match kind {
+        Composite::Struct(all) => ("struct", all.iter().position(|of| !has(of))),
+        Composite::Array(of) => ("array", (!has(of)).then_some(0)),
         Composite::Func(_) => unreachable!("one with fields"),
     };
-    match is {
-        true => Ok(()),
-        false => wrong(
-            at,
-            "immediate type has a field or element of a non-defaultable type",
+    let Some(place) = place else {
+        return Ok(());
+    };
+    let (part, of) = match kind {
+        Composite::Struct(all) => (
+            format!("field {place} of non-defaultable type"),
+            &all[place],
         ),
-    }
+        Composite::Array(of) => ("non-defaultable element type".to_owned(), of),
+        Composite::Func(_) => unreachable!("one with fields"),
+    };
+    let of = module.name(of.of.unpacked());
+    let why = format!("{what}.new_default: {what} type {index} has {part} {of}");
+    wrong(at, why)
 }
 
 /// The number of an element segment, and the type of what it has.
-fn segment_index(
-    at: usize,
-    reader: &mut Reader<'_>,
-    module: &Module,
-) -> Result<(u32, Type), Invalid> {
+fn segment_index(reader: &mut Reader<'_>, module: &Module) -> Result<(u32, Type), Invalid> {
+    let at = reader.at;
     let index = reader.number("element segment index")?;
     let of = module
         .elements
@@ -1563,7 +1597,8 @@ fn segment_index(
     )
 }
 
-fn data_index(at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Result<u32, Invalid> {
+fn data_index(reader: &mut Reader<'_>, around: &Around<'_>) -> Result<u32, Invalid> {
+    let at = reader.at;
     let index = reader.number("data segment index")?;
     match around.data {
         None => wrong(at, "data count section required"),
@@ -1583,19 +1618,34 @@ fn cell(of: Storage, at: u16, is_signed: bool) -> u64 {
     u64::from(at) | bits << 16 | u64::from(is_signed) << 32
 }
 
-/// Whether a field is read by the instruction that says how it is extended, 1 or 2, or by that which does not.
-fn is_read(at: usize, of: Storage, code: u32) -> Checked {
-    match (of.is_packed(), code) {
-        (true, 1 | 2) | (false, 0) => Ok(()),
-        (true, _) => wrong(at, "a packed field is read with _s or _u"),
-        (false, _) => wrong(at, "a field that is not packed is read without _s and _u"),
+/// Whether a field is read by the get, get_s or get_u of a structure or an array, 0 to 2, that is of what it keeps.
+fn is_read(
+    at: usize,
+    module: &Module,
+    of: Storage,
+    (what, code): (&str, u32),
+    whose: impl Fn() -> String,
+) -> Checked {
+    if of.is_packed() == (code != 0) {
+        return Ok(());
     }
+    let own = ["get", "get_s", "get_u"][code as usize];
+    let (of, others) = match of {
+        Storage::I8 => ("i8".to_owned(), format!("{what}.get_s or {what}.get_u")),
+        Storage::I16 => ("i16".to_owned(), format!("{what}.get_s or {what}.get_u")),
+        Storage::Value(of) => (module.name(of), format!("{what}.get")),
+    };
+    let whose = whose();
+    wrong(
+        at,
+        format!("{what}.{own}: {whose} has type {of}. Use {others} instead."),
+    )
 }
 
-fn is_written(at: usize, of: Field) -> Checked {
+fn is_written(at: usize, of: Field, why: impl Fn() -> String) -> Checked {
     match of.is_mutable {
         true => Ok(()),
-        false => wrong(at, "immediate array type is immutable"),
+        false => wrong(at, why()),
     }
 }
 

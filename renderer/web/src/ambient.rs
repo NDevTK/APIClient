@@ -199,8 +199,9 @@ pub const WINDOW: &[Built] = &[
     }),
     // HTML §8.9.1 Simple dialogs. Who drives the page is told the text, and nobody waits for an answer.
     //
-    // Residual: a `beforeunload` listener and a frame in a sandbox may not open one. The diff that has those tells the two apart; until then the
-    // program of an attack in such a frame is proven by a dialog that Chrome does not show.
+    // In a sandbox without `allow-modals` Chrome shows none and says so on the console, and the program that called it ran as well: see
+    // `Pages::sandbox`. Residual. Not covered: a listener of `beforeunload`, which may not open one either. The next diff builds: the
+    // same said of it. Absence shows as: a finding in such a listener that promises a dialog.
     does("alert", |call| {
         let said = match call.given(0) {
             Value::HOLE => Value::name(Name::EMPTY.0),

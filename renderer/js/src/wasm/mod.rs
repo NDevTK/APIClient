@@ -9,7 +9,7 @@ mod modules;
 mod run;
 mod thrown;
 
-use aggregate::{Array, Struct};
+pub use aggregate::{Array, Struct};
 pub use call::{Into, NATIVE, exported, give, give_to, places, reference, runs, shown};
 pub use link::{held, instantiate, object_under};
 pub use modules::{Compiled, Made, Modules};

@@ -1795,7 +1795,8 @@ impl Drawing {
             (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
             (None, Pictured::Nothing) => {
                 // Its box is all that a check box shows.
-                let look = (page.look)(unit.shown(laid).of, None);
+                let shown = unit.shown(laid);
+                let look = (page.look)(shown.of, shown.drawn);
                 if !look.is_some_and(|look| control::is_own(look.kind, style)) {
                     self.painted.gaps.insert("what a replaced element shows");
                 }

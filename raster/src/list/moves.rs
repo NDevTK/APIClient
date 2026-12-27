@@ -79,7 +79,7 @@ impl<L: Deref<Target = List>> Picture<L> {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         Picture {
-            filters: Self::filters_of(&list),
+            filters: Self::filters_of(&list, self.area),
             backdrops: Self::behind_all(&list, self.area),
             extents: list.extents(&around),
             bounds: around,

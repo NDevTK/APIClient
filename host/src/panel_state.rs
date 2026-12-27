@@ -30,7 +30,6 @@ pub const TABS: [(Tab, &str); 4] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
     Proven,
-    Unproven,
     Requests,
     Pages,
     Undetermined,
@@ -58,10 +57,6 @@ pub struct Heading {
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
-        Section::Unproven => (
-            "Under a policy",
-            "each ran here, where a part of the page's Content Security Policy is not applied: Chrome may block it",
-        ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (
@@ -160,6 +155,8 @@ pub struct RowView {
 pub struct Detail {
     pub title: String,
     pub lines: Vec<DetailLine>,
+    /// The rows that `Act::List` lines go to.
+    pub lists: Vec<RowKey>,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
     /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.

@@ -2,7 +2,8 @@
 // localhost that holds frames of 127.0.0.1, of `data:` addresses and in sandboxes: some that refuse to be framed, some that fail, some with
 // another frame inside. Each document says itself to the server what it finds: its origin, its windows, its size, its cookies and its
 // storage, since no script of the page can see that. Chrome loads it headed from a fresh profile, then apiclient-host --seed on the same port,
-// and what is compared is what each document said, the fields of each request, and which containers heard `load`.
+// and what is compared is what each document said, the fields of each request, and which containers heard `load`. The same then for a page
+// whose own policy puts it in a sandbox, with what it holds.
 //
 //   node testing/wire_frames_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
@@ -15,6 +16,8 @@ const args = hostArguments('wire_frames_native.mjs', ['chrome', 'host']);
 /* What a document says of itself, by the name that it was given. PORT stands for the server's. */
 const TELLS = `const said = [], own = document.currentScript.dataset.name, port = "PORT", top_ = "http://localhost:" + port;
 const says = (what, f) => { try { const v = f(); said.push([what, String(v).replaceAll(port, "P")]); } catch (e) { said.push([what, e.name, e.message.replaceAll(port, "P")]); } };
+// Of a window of its own origin it finds all properties, and those that nobody built differ.
+const sees = (() => { try { return !!top.document; } catch { return false; } })();
 says("origin", () => [origin, location.origin, location.href.slice(0, 60)]);
 says("ancestors", () => location.ancestorOrigins.length + " " + [...location.ancestorOrigins]);
 says("referrer", () => document.referrer);
@@ -27,10 +30,10 @@ says("cookie", cookies);
 says("sets a cookie", () => { document.cookie = "own_" + own + "=1"; document.cookie = "wide_" + own + "=1; SameSite=None; Secure"; return cookies(); });
 says("storage", () => { localStorage.setItem(own, 1); sessionStorage.setItem("s", 1); return [localStorage.getItem(own), sessionStorage.length]; });
 says("secure", () => isSecureContext);
-says("other windows", () => [parent.length, top.length, top[0] === top.plain, top.frames.length, 1 in top, "plain" in top, "nothing" in parent, Object.keys(top).length]);
+says("other windows", () => [parent.length, top.length, top[0] === top.plain, top.frames.length, 1 in top, "plain" in top, "nothing" in parent, !sees && Object.keys(top).length]);
 says("no such window", () => top.nothing);
 says("no such place", () => top[99]);
-if (own !== "within") says("keys", () => Reflect.ownKeys(top).slice(-19).map(String));
+if (!sees) says("keys", () => Reflect.ownKeys(top).slice(-19).map(String));
 says("a wrong target", () => parent.postMessage(1, "nothing"));
 const heard = [];
 addEventListener("message", (e) => heard.push([JSON.stringify(e.data), e.origin.replaceAll(port, "P"), e.source === parent, e.source === top, e.ports.length].join()));
@@ -38,7 +41,7 @@ parent.postMessage({ who: own, when: new Date(5), bytes: new Uint8Array([1, 2]),
 for (const n of [1, 2, 3]) top.postMessage({ who: own + " to top", n }, top_);
 top.postMessage({ who: own + " to nobody" }, "http://wrong.test");
 top.postMessage({ who: own + " to its own" });
-addEventListener("load", () => setTimeout(() => { says("loaded", () => [document.readyState, innerWidth, innerHeight, matchMedia("(max-width: 320px)").matches, document.documentElement.clientWidth]);
+addEventListener("load", () => setTimeout(() => { says("loaded", () => [document.readyState, matchMedia("(max-width: 320px)").matches, ...(top === self ? [] : [innerWidth, innerHeight, document.documentElement.clientWidth])]);
   // What is said again until it is loaded counts once.
   said.push(["hears", ...new Set(heard.sort())]);
   new Image().src = top_ + "/said?" + encodeURIComponent(JSON.stringify([own, said])); }, 1000));`;
@@ -61,7 +64,8 @@ const FRAMES = `<iframe name=plain src="http://127.0.0.1:PORT/frame?plain"></ifr
 <iframe src="http://127.0.0.1:PORT/frame?policed&holds&csp=img-src 'self' http://localhost:PORT/said"></iframe>
 <iframe src="/frame?alone&csp=sandbox allow-scripts"></iframe>
 <iframe sandbox="allow-same-origin" src="/frame?quiet"></iframe>
-<iframe src="http://127.0.0.1:PORT/frame?missing&status=404"></iframe>`;
+<iframe src="http://127.0.0.1:PORT/frame?missing&status=404"></iframe>
+<iframe src="/frame?near&csp=sandbox allow-scripts allow-same-origin"></iframe>`;
 
 const PAGE = `<!doctype html><title>frames</title><body style="width: 700px">
 <style>iframe { width: 310px; height: 120px; border: 3px solid } .hidden { display: none } .wide { width: 50%; height: 90px }</style>
@@ -121,24 +125,29 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 port = String(server.address().port);
-const seed = `http://localhost:${port}/`;
-/* Those that say something, in any order: a frame is refused, two have no document, and one runs no script. */
-const ended = () => said.size === 16 && said.has('the page');
+/* Each address with how many documents of it say something, in any order. Of the first's a frame is refused, two have no document, and one
+   runs no script. */
+const SEEDS = [['/', 17], ['/frame?tab&holds&inner=http://localhost:PORT/frame?below&csp=sandbox%20allow-scripts', 3]];
 const all = () => [...[...said].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([who, what]) => what.map((of) => [who, ...of])), ...asked.map(([of, field]) => [of, ...field.split(/: (.*)/)]).toSorted()];
-const c = launchChrome(args.chrome, seed, ['--no-proxy-server']);
-for (const until = Date.now() + 20000; !ended() && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
-const chrome = all(), isThere = ended();
-await c.stop();
-[said, asked] = [new Map(), []];
-let host = null;
-const last = await hostSession(args, seed, { done: () => { if (ended()) host ??= all(); return ended(); }, ms: 20000 });
-host ??= all();
-server.close();
-
-const rows = [['every document of Chrome said something', isThere, `${chrome.length} things`]];
 const key = (of) => JSON.stringify(of.slice(0, 2)), has = (list, of) => list.filter((one) => key(one) === key(of));
-for (const of of new Map([...chrome, ...host].map((one) => [key(one), one])).values()) {
-  const [want, got] = [chrome, host].map((list) => JSON.stringify(has(list, of)));
-  rows.push([of.slice(0, 2).join(' ').slice(0, 90), want === got, want === got ? want.slice(0, 200) : `Chrome ${want}, host ${got}`]);
+const rows = [];
+let last;
+for (const [address, count] of SEEDS) {
+  const seed = filled(`http://localhost:PORT${address}`), ended = () => said.size === count;
+  [said, asked] = [new Map(), []];
+  const c = launchChrome(args.chrome, seed, ['--no-proxy-server']);
+  for (const until = Date.now() + 20000; !ended() && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
+  const chrome = all(), isThere = ended();
+  await c.stop();
+  [said, asked] = [new Map(), []];
+  let host = null;
+  last = await hostSession(args, seed, { done: () => { if (ended()) host ??= all(); return ended(); }, ms: 20000 });
+  host ??= all();
+  rows.push([`every document of ${address} said something in Chrome`, isThere, `${chrome.length} things`]);
+  for (const of of new Map([...chrome, ...host].map((one) => [key(one), one])).values()) {
+    const [want, got] = [chrome, host].map((list) => JSON.stringify(has(list, of)));
+    rows.push([of.slice(0, 2).join(' ').slice(0, 90), want === got, want === got ? want.slice(0, 200) : `Chrome ${want}, host ${got}`]);
+  }
 }
+server.close();
 report(rows, last);

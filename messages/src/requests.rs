@@ -61,8 +61,9 @@ record! {
         pub window: Navigable,
         /// §7.3.1 "target name", which `window.name` begins with.
         pub name: Str<{ 4 * 1024 }>,
-        /// The words that its `sandbox` attribute and those of the containers around it in this renderer allow: §7.1.5 Sandboxing.
-        pub sandbox: Option<Str<1024>>,
+        /// §7.1.5 Sandboxing: what its `sandbox` attribute forbids the document, and what stands around it in this renderer, as the number of
+        /// `csp::sandbox::Flags`.
+        pub sandbox: u32,
         /// The `allow` attribute: Permissions Policy §9.5.
         pub allow: Str<{ 8 * 1024 }>,
         /// The history entry that it has takes the place of the one that was.
