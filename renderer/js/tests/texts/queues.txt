@@ -1,0 +1,27 @@
+480 0
+empty undefined[]00[]0[]0
+hole first undefined[1,-,2]3[-]1[1,2]2
+hole last 1[2,-,-]3[2,-]2[-]1
+longer than its elements 1[-,-,-]35[5,6,-,-,-]5[6,-,-]3[5,7,-]3
+value above 1[up,3]23[0,up,3]3[0,up]2[3]1
+getter above got1false2
+getter TypeError: Cannot set property 1 of [object Array] which has only a getter
+getter and setter 1[g,g]23
+not writable TypeError: Cannot assign to read only property '0' of object '[object Array]'
+not configurable Cannot delete property '2' of [object Array][2,3,3]3
+frozen TypeError: Cannot assign to read only property '0' of object '[object Array]'
+frozen, unshift TypeError: Cannot add property 2, object is not extensible
+sealed Cannot delete property '1' of [object Array][2,2]2
+sealed, unshift Cannot add property 2, object is not extensible[1,2]2
+no more keys Cannot add property 2, object is not extensible[1,2]2
+no more keys, shift 1[2]1
+length is fixed Cannot assign to read only property 'length' of object '[object Array]'[2,-]2
+a subclass 4[1,2]2[]0
+itself for what is taken true[2,-]2
+a kept array for what is taken [2,3]2[2,3]2[1,4]2
+shorter by its species [1,-]2[-,-]2
+shorter by an argument [1,-]2[x,-,-]3
+a proxy 5shift,length,0,1,length
+an iterator goes on 1,3,5
+a queue 22350 300 150 299
+two ends 0undefined15231046157208925111230133514164017184519502122552324602665272870293175328033348536379038953941100424310544110464711548491205112552531305456135571405859145616215063155646616067681656917071721757374180761857778190798119582365

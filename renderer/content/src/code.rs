@@ -32,7 +32,7 @@ pub enum Compare {
     StrictNotEqual,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Math {
     Add,

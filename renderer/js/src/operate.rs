@@ -171,9 +171,17 @@ pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Res
         }
         return Err(Fault::MIXED);
     }
-    let (a, b) = (number(store, mem, a)?, number(store, mem, b)?);
+    Ok(numbers(
+        math,
+        number(store, mem, a)?,
+        number(store, mem, b)?,
+    ))
+}
+
+/// The operator on two numbers: ECMAScript §6.1.6.1 The Number Type.
+pub fn numbers(math: Math, a: f64, b: f64) -> Value {
     let (x, y) = (int32(a), int32(b));
-    Ok(match math {
+    match math {
         Math::Add => Value::number(a + b),
         Math::Sub => Value::number(a - b),
         Math::Mul => Value::number(a * b),
@@ -186,7 +194,7 @@ pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Res
         Math::Shl => Value::int(x.wrapping_shl(y as u32)),
         Math::Sar => Value::int(x.wrapping_shr(y as u32)),
         Math::Shr => Value::number(f64::from((x as u32).wrapping_shr(y as u32))),
-    })
+    }
 }
 
 /// ECMAScript §7.1.3 ToNumeric ( value ).

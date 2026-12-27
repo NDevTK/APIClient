@@ -56,6 +56,30 @@ function ofJson(file) {
   return Object.entries(paths).flatMap(([path, of]) => METHODS.filter((method) => of[method]).map((method) => [method.toUpperCase(), path, !!of[method].requestBody]));
 }
 
+/* The endpoints of an MLflow server: those of its services, whose descriptors spell the method, the path and the version that it came with, and those
+ * that it adds by name. Its front end asks for them under `ajax-api`. */
+function ofMlflow(root) {
+  const all = new Map();
+  const add = (method, path) => all.set(`${method} ${path}`, [method, path, method !== 'GET' && method !== 'DELETE']);
+  for (const name of ['service', 'model_registry', 'mlflow_artifacts', 'webhooks']) {
+    const text = readFileSync(join(root, 'protos', `${name}_pb2.py`), 'utf8');
+    const spelled = /(GET|POST|PUT|PATCH|DELETE)\\x12(?:\\x[0-9a-f]{2}|\\[nrt'"\\]|[^\\/])?(\/[\w/{}.:=*-]+?)\\x1a\\x04\\x08\\x0(\d)/g;
+    for (const [, method, path, version] of text.matchAll(spelled)) add(method, `/ajax-api/${version}.0${path}`);
+  }
+  const text = readFileSync(join(root, 'server/handlers.py'), 'utf8') + readFileSync(join(root, 'server/__init__.py'), 'utf8');
+  const named = /_get_ajax_path\(\s*"([^"]+)"(?:, version=(\d))?\),\s*\w+,\s*\[([^\]]+)\]/g;
+  for (const [, path, version, methods] of text.matchAll(named)) {
+    for (const [, method] of methods.matchAll(/"(\w+)"/g)) add(method, `/ajax-api/${version ?? 2}.0${path}`);
+  }
+  const routed = /@app\.route\(\s*_add_static_prefix\("(\/[^"]+)"\),?(?:\s*methods=\[([^\]]+)\])?/g;
+  for (const [, path, methods] of text.matchAll(routed)) {
+    for (const [, method] of (methods ?? '"GET"').matchAll(/"(\w+)"/g)) add(method, path.replace(/<(?:\w+:)?(\w+)>/g, '{$1}'));
+  }
+  add('POST', '/graphql');
+  if (all.size < 100) die(`${root} states ${all.size} endpoints`);
+  return [...all.values()];
+}
+
 /* Each app: its archives, by their addresses and SHA-256, with the parts of each that are wanted; the site as its server gives it, made in
  * `site` of what they hold; where its page is, if not at the root; its endpoints; and which paths are of its API. */
 export const APPS = {
@@ -114,6 +138,20 @@ export const APPS = {
       return text.split('@request ').slice(1).map((of) => [...of.match(/^([A-Z]+):(\S+)/).slice(1), /^\s*body:/m.test(of)]);
     },
     api: /^\/(?!dashboard\/)/,
+  },
+  /* React, packed by webpack. */
+  mlflow: {
+    archives: [[
+      'https://files.pythonhosted.org/packages/73/3f/d2d8b712b02be6f8dad7c8d8ef943c13c438aa21b3b8c86e8e9089d7d565/mlflow-3.19.0-py3-none-any.whl',
+      'd2886a303ba9b3d6c1704fbe20c79b78f3fc0bf1653b4d87cdb0250f5a0a2f71',
+      ['mlflow/server/js/build/*', 'mlflow/protos/*', 'mlflow/server/__init__.py', 'mlflow/server/handlers.py'],
+    ]],
+    site: (of, site) => {
+      cpSync(join(of, 'mlflow/server/js/build'), join(site, 'static-files'), { recursive: true });
+      cpSync(join(site, 'static-files/index.html'), join(site, 'index.html'));
+    },
+    endpoints: (of) => ofMlflow(join(of, 'mlflow')),
+    api: /^\/(ajax-api|graphql|get-artifact|model-versions|version|health)\b/,
   },
 };
 

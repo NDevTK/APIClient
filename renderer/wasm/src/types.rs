@@ -67,6 +67,8 @@ pub enum Type {
     I64,
     F32,
     F64,
+    /// A vector of 128 bits, which lies in two registers, the lower half first.
+    V128,
     /// With whether it may be null.
     Ref(Heap, bool),
 }
@@ -78,6 +80,11 @@ impl Type {
     /// Whether it is no number: a frame has these in registers of their own, which a trace reads.
     pub fn is_reference(self) -> bool {
         matches!(self, Type::Ref(..))
+    }
+
+    /// How many registers a value of it lies in.
+    pub fn width(self) -> u32 {
+        1 + u32::from(self == Type::V128)
     }
 
     /// §3.3.4 "Reference Types" and §3.3.5 "Value Types": whether each value of this type is one of that.
@@ -100,6 +107,7 @@ impl Type {
             Type::I64 => "i64".to_owned(),
             Type::F32 => "f32".to_owned(),
             Type::F64 => "f64".to_owned(),
+            Type::V128 => "v128".to_owned(),
             Type::Ref(heap, true) => match heap {
                 Heap::NoFunc => "nullfuncref".to_owned(),
                 Heap::NoExtern => "nullexternref".to_owned(),
@@ -117,7 +125,8 @@ impl Type {
             Type::I64 => 1,
             Type::F32 => 2,
             Type::F64 => 3,
-            Type::Ref(heap, null) => 4 + heap as u16 * 2 + u16::from(null),
+            Type::V128 => 4,
+            Type::Ref(heap, null) => 5 + heap as u16 * 2 + u16::from(null),
         }
     }
 
@@ -127,7 +136,8 @@ impl Type {
             1 => Type::I64,
             2 => Type::F32,
             3 => Type::F64,
-            _ => Type::Ref(HEAPS[usize::from(number - 4) / 2].0, number % 2 == 1),
+            4 => Type::V128,
+            _ => Type::Ref(HEAPS[usize::from(number - 5) / 2].0, number % 2 == 0),
         }
     }
 }
