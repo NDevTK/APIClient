@@ -182,6 +182,11 @@ pub const INPUT: &[Built] = &[
                     let why = "This input element accepts a filename, which may only be programmatically set to the empty string.";
                     return Err(invalid(call, why));
                 }
+                blob::empty(
+                    call.mem,
+                    node::control(call.mem, this).map(|held| held.value),
+                );
+                Changes::note(call.mem, this);
             }
         }
         Ok(Value::UNDEFINED)
@@ -206,6 +211,7 @@ pub const INPUT: &[Built] = &[
             let (this, given) = (call.this_node(), call.given(0));
             if states(call).is_input(this, &["file"]) && given != Value::NULL {
                 node::control_mut(call.mem, this).value = given;
+                Changes::note(call.mem, this);
             }
             Ok(Value::UNDEFINED)
         },

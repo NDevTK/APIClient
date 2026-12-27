@@ -615,7 +615,7 @@ impl SelectorParser {
                 .ok_or(Invalid)
         };
         let argument = match element.argument() {
-            Argument::None if element == Element::Webkit => reading.store.name(name).0,
+            Argument::None if element.name() != name => reading.store.name(name).0,
             Argument::None => 0,
             Argument::Name => {
                 let token = Some(one(&inside)?).filter(|t| t.kind == Kind::Ident);

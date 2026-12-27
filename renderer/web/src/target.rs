@@ -361,6 +361,12 @@ pub fn is_passive(
     target == document || Some(target) == root || crate::document::body(mem, document) == target
 }
 
+/// The path of the event has these items behind those that it has.
+fn lengthens(mem: &mut Mem, event: Ref<Occurrence>, items: Vec<Value>) {
+    let path = std::mem::take(&mut mem.edit(event).path).extend(mem, items);
+    mem.edit(event).path = path;
+}
+
 /// The object an event goes to behind `at`: DOM §2.7 "get the parent", as nodes, documents and shadow roots have it.
 fn parent(
     interpreter: &Interpreter<'_>,
@@ -482,7 +488,8 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         }
         WALK => {
             let mut at = s.object(AT);
-            let mut path = std::mem::take(&mut s.mem.edit(event).path);
+            // They come onto the path behind the piece: `parent` reads where it begins.
+            let mut path = Vec::new();
             for _ in 0..PIECE {
                 let next = parent(s.interpreter, s.mem, event, at).some();
                 let related = event::related(s.mem, object).map(|(_, _, related)| related);
@@ -496,8 +503,8 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     });
                 let next = next.filter(|next| !is_root || related != Some(*next));
                 let Some(next) = next else {
-                    let clears = clears(s.mem, *path);
-                    s.mem.edit(event).path = path;
+                    lengthens(s.mem, event, path);
+                    let clears = clears(s.mem, *s.mem.get(event).path);
                     s.set(CLEARS, Value::boolean(clears));
                     if let Some(active) = s.at(ACTIVE).as_object() {
                         let found = activation::before(s.interpreter, s.mem, active);
@@ -526,10 +533,10 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     && !s.mem.get(at).is(Class::ShadowRoot);
                 let bits = bits_of(s.mem, next, is_shown);
                 let related = node::value(related.unwrap_or(Ref::NONE));
-                path = path.extend(s.mem, [Value::object(next), seen, related, bits]);
+                path.extend([Value::object(next), seen, related, bits]);
                 at = next;
             }
-            s.mem.edit(event).path = path;
+            lengthens(s.mem, event, path);
             s.work.charge(PIECE as u64);
             s.give(AT, Value::object(at), WALK)
         }

@@ -10,7 +10,7 @@ use crate::focus;
 use crate::fonts;
 use crate::frames;
 use crate::gauges;
-use crate::hits::Hits;
+use crate::hits::{Drawings, Hits};
 use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
@@ -31,13 +31,14 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
 use renderer_js::map::Map;
+use renderer_js::object::ObjectValue;
 use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::fields::{self, Drawn, Look};
+use renderer_layout::fields::{self, Drawn, Look, PartName};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::On;
@@ -124,7 +125,7 @@ pub struct Making {
 /// Where the boxes of the documents stand that were asked for a point last: a list of all of them for each, which paths do not share, and which
 /// is made again in one walk. So those that wait for long have none.
 #[derive(Clone, Default)]
-struct Recent(Arc<Mutex<Vec<Listed>>>);
+struct Recent(Arc<Mutex<Vec<Listed>>>, Drawings);
 
 type Listed = (Weak<()>, Arc<Hits>);
 
@@ -301,6 +302,7 @@ impl Making {
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
                         file: &|_| unreachable!("nothing is drawn"),
+                        named: &|_, _| unreachable!("nothing is drawn"),
                         natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
@@ -434,6 +436,10 @@ impl Source for Sized<'_> {
         self.styled.letter(self.answers, element, around)
     }
 
+    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style> {
+        self.styled.part(self.answers, element, name, around)
+    }
+
     fn natural(&mut self, element: Ref<Node>) -> Natural {
         let (store, mem) = (self.store(), self.mem());
         let size = match image::may_show(mem, element) {
@@ -490,11 +496,19 @@ impl Source for Sized<'_> {
 
     fn value(&mut self, element: Ref<Node>) -> Vec<u16> {
         let states = self.answers.states;
+        if states.is_input(element, &["file"]) {
+            return files(states, element);
+        }
         if !states.is_one(element, &["select"]) {
             return states.written_in(element);
         }
         let options = states.options(element);
-        let place = states.selected(element, &options).iter().position(|is| *is);
+        let selected = states.selected(element, &options);
+        let count = selected.iter().filter(|is| **is).count();
+        if count != 1 && states.has(element, "multiple") {
+            return format!("{count} selected").encode_utf16().collect();
+        }
+        let place = selected.iter().position(|is| *is);
         let label = |place: usize| fields::label(states.store, states.mem, options[place]);
         place.map_or(Vec::new(), label)
     }
@@ -854,6 +868,7 @@ pub fn view<R>(
     let kept = |r| kept(store, mem, scrolled, r);
     let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
     let file = |r| svg_files::document(store, mem, r, drawing);
+    let named = |near, id: &str| styled.named(&answers, near, id);
     let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
@@ -867,6 +882,7 @@ pub fn view<R>(
             style_in: &style_in,
             drawn: renderer_svg::place::foreign,
             file: &file,
+            named: &named,
             natural: &natural,
             scrolled: &kept,
             base: Point::default(),
@@ -929,13 +945,27 @@ pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>
     })
 }
 
-/// What the element is drawn as, if it is a control that the browser has a look for.
-pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
+/// What an upload control says of the files that are chosen: FileInputType::FileStatusText.
+fn files(states: States<'_>, r: Ref<Node>) -> Vec<u16> {
+    let (store, mem) = (states.store, states.mem);
+    match &states.files(r)[..] {
+        [] => "No file chosen".encode_utf16().collect(),
+        [one] => {
+            let one = one.as_object().expect("a file");
+            text::units(store, mem, crate::blob::name(mem, one)).to_vec()
+        }
+        all => format!("{} files", all.len()).encode_utf16().collect(),
+    }
+}
+
+/// What a control is drawn as by itself.
+fn own_kind(states: States<'_>, r: Ref<Node>) -> Option<Drawn> {
+    // The round corners that the browser's sheet gives a list box leave it to its style: ThemePainterDefault::PaintTextField.
     const OTHERS: [&str; 4] = ["color", "file", "hidden", "image"];
-    let states = States { store, mem };
-    let kind = match () {
+    Some(match () {
         () if states.is_one(r, &["button"]) => Drawn::Button,
-        () if states.is_one(r, &["select"]) => Drawn::Select,
+        () if states.is_one(r, &["select"]) && states.is_menu(r) => Drawn::Select,
+        () if states.is_one(r, &["select"]) => return None,
         () if states.is_one(r, &["textarea"]) => Drawn::Field,
         () if states.is_one(r, &["progress"]) => Drawn::Progress,
         () if !states.is_one(r, &["input"]) || states.is_input(r, &OTHERS) => return None,
@@ -944,6 +974,15 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Look> {
         () if states.is_input(r, &["range"]) => Drawn::Range,
         () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
         () => Drawn::Field,
+    })
+}
+
+/// What the element is drawn as, or the part of it, if the browser has a look for that.
+pub fn look(store: &Store, mem: &Mem, r: Ref<Node>, part: Option<Drawn>) -> Option<Look> {
+    let states = States { store, mem };
+    let kind = match part {
+        Some(drawn) => drawn,
+        None => own_kind(states, r)?,
     };
     let is_marked = matches!(kind, Drawn::Checkbox | Drawn::Radio);
     Some(Look {
@@ -1146,10 +1185,11 @@ impl<'a> View<'a> {
         let last = last.map(|at| kept.remove(at).1);
         let mut last = last.and_then(|last| Arc::try_unwrap(last).ok());
         if let Some(last) = last.as_mut().filter(|_| is_other) {
-            last.of_others();
+            last.of_others(self.laid);
         }
         let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
-        let hits = Arc::new(last.unwrap_or_else(|| Hits::new(self.laid)));
+        let hits =
+            Arc::new(last.unwrap_or_else(|| Hits::new(self.laid, self.making.places.1.clone())));
         kept.truncate(RECENT - 1);
         kept.insert(0, (Arc::downgrade(this), hits.clone()));
         work.charge(hits.places.work());
