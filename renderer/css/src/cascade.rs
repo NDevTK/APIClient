@@ -1,7 +1,7 @@
 //! css-cascade-6 §3 Cascading: which declaration each longhand of an element has its value from.
 //!
-//! Residual. Not covered: `revert-rule`, which goes as `revert-layer`, and the user's own sheets. The next diffs build: the rule as a
-//! place of its own, and a host that has such sheets. Absence shows as: a rule that is reverted takes its layer along.
+//! Residual. Not covered: the user's own sheets. The next diff builds: a host that has such. Absence shows as: a person's own font size
+//! that no page has.
 
 use crate::block::{Block, Declaration, Of};
 use crate::keywords::kw;
@@ -69,11 +69,17 @@ impl<'a> Declared<'a> {
     pub fn reverted(&self, value: &[Item]) -> Option<Reverted> {
         match value {
             [Item::Keyword(kw::REVERT)] => Some(Reverted::Origin(self.origin)),
-            [Item::Keyword(kw::REVERT_LAYER | kw::REVERT_RULE)] => {
+            [Item::Keyword(kw::REVERT_LAYER)] => {
                 Some(Reverted::Layer(self.origin, self.context, self.layer))
             }
+            [Item::Keyword(kw::REVERT_RULE)] => Some(Reverted::Rule(self.place())),
             _ => None,
         }
+    }
+
+    /// Which rule it is, by where its declarations are kept.
+    fn place(&self) -> usize {
+        self.declarations.as_ptr() as usize
     }
 
     pub fn of_block(block: &'a Block, origin: Origin, base: Option<&'a Base>) -> Declared<'a> {
@@ -99,11 +105,13 @@ pub struct Winner {
     pub strength: u32,
 }
 
-/// css-cascade-5 §7.3.4 to §7.3.6: whose declarations are passed over from here on.
+/// css-cascade-5 §7.3.4 and §7.3.5, and css-cascade-6 `revert-rule`: whose declarations are passed over from here on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reverted {
     Origin(Origin),
     Layer(Origin, u8, u16),
+    /// See `Declared::place`.
+    Rule(usize),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -143,6 +151,15 @@ impl Cascade {
         slot.winner.filter(|_| slot.round == self.round)
     }
 
+    pub fn custom_winner(&self, name: Name) -> Option<Winner> {
+        let at = self.customs.get(&name)?.0?;
+        Some(self.custom[at as usize].1)
+    }
+
+    pub fn has_custom(&self, name: Name) -> bool {
+        self.customs.get(&name).is_some_and(|own| own.0.is_some())
+    }
+
     /// Gives a longhand the value of another one, or none.
     pub fn put(&mut self, longhand: u16, winner: Option<Winner>) {
         let round = self.round;
@@ -158,11 +175,11 @@ impl Cascade {
         };
     }
 
-    /// The next one for the longhand where the winner turned out to be reverted.
+    /// The next one for a longhand or a custom property whose winner turned out to be reverted.
     pub fn below(
         &self,
         all: &[Declared<'_>],
-        longhand: u16,
+        what: Of,
         winner: Winner,
         reverted: Reverted,
     ) -> Option<Winner> {
@@ -172,10 +189,12 @@ impl Cascade {
             if is_passed(reverted, of) {
                 continue;
             }
-            let is = |declaration: &&Declaration| match declaration.of {
-                Of::Property(property) if property.longhand().is_some() => property.0 == longhand,
-                Of::Property(all) => all.longhands().contains(&longhand),
-                Of::Custom(_) => false,
+            let is = |declaration: &&Declaration| match (declaration.of, what) {
+                (Of::Property(own), Of::Property(_)) if own.longhand().is_some() => {
+                    declaration.of == what
+                }
+                (Of::Property(all), Of::Property(own)) => all.longhands().contains(&own.0),
+                _ => declaration.of == what,
             };
             let mut plain = of.declarations.iter().rev().filter(|d| !d.important);
             let Some(declaration) = plain.find(is) else {
@@ -296,6 +315,7 @@ fn is_passed(reverted: Reverted, of: &Declared<'_>) -> bool {
         Reverted::Layer(origin, context, layer) => {
             (of.origin, of.context, of.layer) == (origin, context, layer)
         }
+        Reverted::Rule(place) => of.place() == place,
     }
 }
 

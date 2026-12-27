@@ -3,6 +3,7 @@
 
 use crate::compute::{Computing, Context, Environment};
 use crate::grammar::Grammar;
+use crate::keywords;
 use crate::parser::Text as Read;
 use crate::reader::{Reader, Reading};
 use crate::token::{Kind, Source};
@@ -108,7 +109,9 @@ impl Syntax {
             let [token] = tokens.list[..] else {
                 return None;
             };
-            let is_word = read && token.kind == Kind::Ident && !is_wide(&source.name(token));
+            let is_word = read
+                && token.kind == Kind::Ident
+                && !keywords::is_reserved(&String::from_utf16_lossy(&source.name(token)));
             is_word.then(|| Component::Word(Text::from_units(&source.name(token)), multiplier))
         };
         let all: Option<Vec<Component>> = text.split('|').map(component).collect();
@@ -175,19 +178,6 @@ impl Syntax {
             Text::Units(units) => computed(components, store, context, &units[..]),
         }
     }
-}
-
-fn is_wide(name: &[u16]) -> bool {
-    let name = String::from_utf16_lossy(name).to_ascii_lowercase();
-    let words = [
-        "initial",
-        "inherit",
-        "unset",
-        "revert",
-        "revert-layer",
-        "default",
-    ];
-    words.contains(&name.as_str())
 }
 
 fn computed<U: Unit>(

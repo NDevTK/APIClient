@@ -135,12 +135,6 @@ impl Timing {
     }
 }
 
-/// css-values-4 §4.1.1 CSS-wide keywords, which are no easing functions.
-fn is_wide(word: Keyword) -> bool {
-    let name = Grammar::get().keywords.name(word);
-    ["inherit", "initial", "unset"].contains(&name) || name.starts_with("revert")
-}
-
 /// An easing function as a script writes one, and its text as Chrome 159 has it computed, with all that its numbers say. None for what is
 /// no such, or more than one.
 pub fn read_easing(store: &Store, text: &Text) -> Option<(Curve, Vec<u16>)> {
@@ -153,7 +147,7 @@ pub fn read_easing(store: &Store, text: &Text) -> Option<(Curve, Vec<u16>)> {
     let is_one = !declaration.important
         && value_text::behind(items, 0) == items.len()
         && !matches!(items[0], Item::Tokens(_))
-        && !matches!(items[0], Item::Keyword(word) if is_wide(word));
+        && !matches!(items[0], Item::Keyword(word) if word < kw::DEFAULT);
     is_one.then(|| {
         let curve = Curve::of(&block.values, items);
         // As Chrome 159 has them computed.
