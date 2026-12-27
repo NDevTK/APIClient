@@ -83,6 +83,7 @@ impl<'a> Found<'a> {
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,
+            is_apart: self.of.apart,
         }
     }
 }

@@ -38,7 +38,10 @@ const WORK: u32 = 1_000_000;
 const WITNESS: &str = "alert(1)";
 
 /// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
-const FOUND: [&str; 8] = [
+const FOUND: [&str; 11] = [
+    "apart-hash",
+    "apart-message-none",
+    "apart-name-reports",
     "hash-decoded",
     "hash-srcdoc",
     "helper-hash",
@@ -132,8 +135,14 @@ impl Heard {
     }
 
     fn commit(&mut self, number: u32, address: &str, name: &str, bytes: &[u8]) {
+        self.commit_apart(number, address, name, false, bytes);
+    }
+
+    /// `apart`: who opened the page has no hold on its window.
+    fn commit_apart(&mut self, number: u32, address: &str, name: &str, apart: bool, bytes: &[u8]) {
         let opens = Opens {
             name: Str::new(name).expect("a short name"),
+            apart,
             ..opens(address)
         };
         self.renderer
@@ -257,7 +266,7 @@ fn spelled(text: &str, more: &str) -> String {
     text.chars().map(spell).collect()
 }
 
-/// A row's visit of its page without an attack, and its attack, or `None` where it takes more than opening one page.
+/// A row's visit of its page without an attack, and its attack, or `None` where it takes more than one page.
 fn row(of: &Value) -> (String, Option<Attack>) {
     let text = |value: &Value| value.as_str().expect("rows.json has a text").to_owned();
     let steps = of["steps"].as_array().expect("a row has steps");
@@ -288,7 +297,17 @@ fn row(of: &Value) -> (String, Option<Attack>) {
     };
     let attack = (set, format!("{page}?{sent}#{fragment}"), name);
     let visit = format!("{page}?{visited}#a");
-    (visit, (steps.len() == 1).then_some(attack))
+    let attack = match &steps[..] {
+        [_] => Some(attack),
+        // A message to the page itself.
+        [_, post] if post["post"].is_string() && post["frame"].is_null() => {
+            let (mut set, address, name) = attack;
+            set.insert("message 1");
+            Some((set, address, name))
+        }
+        _ => None,
+    };
+    (visit, attack)
 }
 
 /// The rows of one visit of a page.
@@ -304,6 +323,16 @@ fn rows_are_as_stated() {
     };
     let directory = findings_directory();
     let rows: Value = serde_json::from_slice(&read(&directory.join("rows.json"))).expect("JSON");
+    // The tokens of host/src/opener_policy.rs, whose tests say when they count.
+    const APART: [&str; 3] = [
+        "same-origin",
+        "same-origin-allow-popups",
+        "noopener-allow-popups",
+    ];
+    let is_apart = |page: &str| {
+        let policy = &rows["headers"][page]["Cross-Origin-Opener-Policy"];
+        policy.as_str().is_some_and(|of| APART.contains(&of))
+    };
     let rows = rows["rows"].as_array().expect("rows.json has rows");
     let mut visits: BTreeMap<String, Visit> = BTreeMap::new();
     for of in rows {
@@ -326,10 +355,9 @@ fn rows_are_as_stated() {
         let file = address
             .split(['?', '/'])
             .find(|part| part.ends_with(".html"));
-        let page = directory
-            .join("pages")
-            .join(file.expect("a page of the rows"));
-        heard.commit(number, address, "", &read(&page));
+        let file = file.expect("a page of the rows");
+        let page = read(&directory.join("pages").join(file));
+        heard.commit_apart(number, address, "", is_apart(file), &page);
         let said = solve(&mut heard, number);
         for finding in &said.findings {
             // Which text runs is the renderer's to choose; that one from these sources does at this sink is the row's to say.
@@ -355,7 +383,11 @@ fn rows_are_as_stated() {
                 None => wrong.push(format!("{address}: no row states {finding:?}")),
             }
             for (id, attack) in &visit.none {
-                let same = |attack: &Attack| (&attack.1, &attack.2) == (&opened.0, &opened.1);
+                // Which message a finding takes no address says: one by a message has to be a row's that is a finding.
+                let same = |attack: &Attack| {
+                    let is_opened = (&attack.1, &attack.2) == (&opened.0, &opened.1);
+                    is_opened && !attack.0.contains("message 1")
+                };
                 if attack.as_ref().is_some_and(same) {
                     wrong.push(format!("{id}: refused by the row and found"));
                 }
@@ -363,7 +395,7 @@ fn rows_are_as_stated() {
         }
         for (id, _, attack) in &visit.finding {
             if !found.contains(id) {
-                // An attack of more steps than opening one page: no renderer performs it yet.
+                // No renderer performs an attack that takes another page yet.
                 let steps = if attack.is_none() { "more steps, " } else { "" };
                 let Said { gaps, threw, .. } = &said;
                 println!("unbuilt {id}: {steps}{gaps:?}, threw {threw:?}");

@@ -27,7 +27,7 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
-use renderer_page::source::source as source_of;
+use renderer_page::source::{Class, source as source_of};
 use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -274,6 +274,13 @@ const ACTS: [&str; 34] = [
 /// How many turns the visit has for one of all other paths until its page stands: docs/scheduler-policy.md.
 const BEFORE_IT_STANDS: u32 = 15;
 
+/// The wall between a page that is apart and who opens it.
+///
+/// Residual. Not covered: a page that has it in a frame, where the policy does not count. The next diff builds: a run of the page as a frame
+/// of the attacker's, with the cookies and the storage of a third party, where its headers let it be one. Absence shows as: this text
+/// beside a page that another site can frame.
+const APART: &str = "Cross-Origin-Opener-Policy keeps from another site that opens the page, and none was tried that has it in a frame";
+
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
 
@@ -364,6 +371,9 @@ pub struct Explorer<'s> {
     spent: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
+    /// See `Visit::is_apart`, and whether the page reads the name of its window.
+    pub(crate) is_apart: bool,
+    reads_name: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
@@ -463,6 +473,8 @@ impl<'s> Explorer<'s> {
             spent: 0,
             queue: Queue::default(),
             again: VecDeque::new(),
+            is_apart: visit.is_apart,
+            reads_name: false,
             has_posted: false,
             has_clicked: false,
             unreached: BTreeSet::new(),
@@ -525,6 +537,7 @@ impl<'s> Explorer<'s> {
             let kind = self.store.text(*kind).to_string();
             let waits = |what| format!("{what} had no turn yet, and the page hears it");
             match &kind[..] {
+                "message" if self.is_apart => Some(format!("{APART}: a message to the page")),
                 "message" => (!self.has_posted).then(|| waits("a message of another page")),
                 kind if CLICKS.contains(&kind) => {
                     (!self.has_clicked).then(|| waits("a click of the person"))
@@ -536,7 +549,9 @@ impl<'s> Explorer<'s> {
                 }),
             }
         });
-        let events: BTreeSet<String> = events.collect();
+        let name = (self.is_apart && self.reads_name)
+            .then(|| format!("{APART}: the name of the page's window"));
+        let events: BTreeSet<String> = events.chain(name).collect();
         let unreached = self.unreached.difference(&self.reached).map(|on| {
             format!("a click does something at {on}, and neither a pointer nor the keys come to it")
         });
@@ -1343,7 +1358,7 @@ impl<'s> Explorer<'s> {
             None => text::whole(self.store, &self.world.mem, example),
         };
         let visit = text::whole(self.store, &self.world.mem, example);
-        let class = source_of(&self.store.text(source).to_string()).class;
+        let class = self.class_of(source);
         here.way.reads(Source {
             name: source,
             held,
@@ -1354,6 +1369,17 @@ impl<'s> Explorer<'s> {
             read,
             within: None,
         });
+    }
+
+    /// Whether the attacker sets the source, who has no hold on the window of a page that is apart.
+    fn class_of(&mut self, source: Name) -> Class {
+        let name = self.store.text(source).to_string();
+        let is_name = name == "window.name";
+        self.reads_name |= is_name;
+        match self.is_apart && is_name {
+            true => Class::Other,
+            false => source_of(&name).class,
+        }
     }
 
     /// The program of the pattern that all texts of a source match, if not every text is one.
