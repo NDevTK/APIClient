@@ -1832,3 +1832,33 @@ fn a_page_asks_where_an_unknown_match_lies() {
         "{printed:?}"
     );
 }
+
+/// A piece of a text is a text, whatever the page compares it with.
+#[test]
+fn a_piece_of_a_text_is_no_other_value() {
+    let script = "var v = JSON.parse(unknown('h', '7'));
+        print(typeof String(v).replace(/[^a-z]+/g, one => one === undefined ? 'none' : 'one'))";
+    let (ends, _) = explore_for(script, 1000, 200);
+    let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    assert!(
+        printed.len() > 2 && printed.iter().all(|of| of == "string" || of.is_empty()),
+        "{printed:?}"
+    );
+}
+
+/// HTML §12.2.1 getItem ( key ) gives a text or null: an item that the page took to be there is no null where it asks which name that is.
+#[test]
+fn an_item_that_is_not_null_is_a_text() {
+    let script = "var v = localStorage.getItem('a'); if (v) print(v in { b: 1 } ? 'has' : 'lacks'); else print('none');";
+    let store = renderer_page::store();
+    let markup = document(script);
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[]));
+    for _ in 0..200 {
+        explorer.turn(1000);
+        explorer.asks();
+    }
+    let printed = explorer.ended.iter().map(|end| end.printed.join(" "));
+    let printed: std::collections::BTreeSet<_> = printed.collect();
+    let expected = ["has", "lacks", "none"].map(str::to_owned);
+    assert_eq!(printed, expected.into());
+}
