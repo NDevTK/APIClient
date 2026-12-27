@@ -67,7 +67,18 @@ fn main() {
                 .get(&ask.sent.address)
                 .map(|file| std::fs::read(file).expect("a file that is read"));
             let answer = body.map_or(Answer::Failed, |body| {
-                let kind = ("content-type".to_owned(), "text/javascript".to_owned());
+                let is_sheet = ask
+                    .sent
+                    .address
+                    .split('?')
+                    .next()
+                    .is_some_and(|of| of.ends_with(".css"));
+                let kind = if is_sheet {
+                    "text/css"
+                } else {
+                    "text/javascript"
+                };
+                let kind = ("content-type".to_owned(), kind.to_owned());
                 Answer::Reply(Reply {
                     status: 200,
                     body,
