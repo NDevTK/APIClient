@@ -1,7 +1,7 @@
 //! Random programs over many worlds, each held against a plain model that copies everything at a fork. The model knows no
 //! block, no table and no window, so what the heap shares, copies, remembers or reclaims wrongly shows as a difference.
 
-use renderer_heap::{Heap, Item, Kind, List, Ref, Root, Value, World, record};
+use renderer_heap::{Heap, Item, Kind, List, Mem, Ref, Root, Value, World, record};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +24,7 @@ record! {
 
 const NODE: u64 = 1;
 const WIDE: u64 = 2;
+const LISTS: u64 = 3;
 /// So many that their record fills its block, which is then shared whole and not packed.
 const GLOBALS: usize = 30;
 
@@ -480,6 +481,14 @@ fields! {
 
 /// Lists against vectors, in two worlds that change them in turn, through traces and forks.
 fn lists_equal_vectors<T: Field>(seed: u64) {
+    lists_equal_vectors_with::<T>(seed, |_, list, _| (list, 0));
+}
+
+/// Lets go of some of the first items, and says of how many.
+type Shift<T> = fn(&mut Mem, List<T>, &mut Random) -> (List<T>, usize);
+
+/// The same, with a change of its own that lets go of so many of the first items.
+fn lists_equal_vectors_with<T: Field>(seed: u64, shift: Shift<T>) {
     let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 32);
     let mut random = Random(seed);
     let mut world = World::new(&heap);
@@ -490,7 +499,7 @@ fn lists_equal_vectors<T: Field>(seed: u64) {
     for turn in 0..sized(4000, 80) {
         let mem = &mut world.mem;
         let mut list = *T::field(mem.edit(owner));
-        match random.below(40) {
+        match random.below(41) {
             0..=24 => {
                 let item = T::of(random.next());
                 list = list.push(mem, item);
@@ -507,6 +516,11 @@ fn lists_equal_vectors<T: Field>(seed: u64) {
                 plain.truncate(len);
             }
             35 => world.collect_all(),
+            40 => {
+                let count;
+                (list, count) = shift(mem, list, &mut random);
+                plain.drain(..count);
+            }
             36 => {
                 let more: Vec<T> = (0..random.below(100))
                     .map(|_| T::of(random.next()))
@@ -542,6 +556,80 @@ fn lists_equal_plain_vectors() {
         lists_equal_vectors::<u32>(seed);
         lists_equal_vectors::<Value>(seed);
     }
+}
+
+/// Values are taken out of the middle of a list, and others are put there.
+#[test]
+fn a_list_is_opened_and_closed() {
+    let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 32);
+    let mut random = Random(7);
+    let mut world = World::new(&heap);
+    let (mut list, mut plain) = (List::default(), Vec::new());
+    for i in 0..sized(20_000, 400) as i32 {
+        let at = random.below(plain.len() + 1);
+        let count = random.below(6);
+        if random.below(2) == 0 {
+            list = list.opened(&mut world.mem, at as u32, count as u32);
+            plain.splice(at..at, vec![Value::HOLE; count]);
+            if count > 0 {
+                list.set(&mut world.mem, at as u32, Value::int(i));
+                plain[at] = Value::int(i);
+            }
+        } else {
+            let count = count.min(plain.len() - at);
+            list = list.closed(&mut world.mem, at as u32, count as u32);
+            plain.drain(at..at + count);
+        }
+        let read: Vec<Value> = list.iter(&world.mem).collect();
+        assert_eq!(read, plain);
+    }
+}
+
+/// A list that is a queue: its first values go one by one or many at once.
+#[test]
+fn a_list_lets_go_of_its_first_values() {
+    for seed in 0..sized(200, 4) as u64 {
+        lists_equal_vectors_with::<Value>(seed, |mem, list, random| {
+            let most = list.len() as usize + 1;
+            let most = if random.below(3) == 0 {
+                most
+            } else {
+                most.min(40)
+            };
+            let count = random.below(most);
+            (list.without_first(mem, count as u32), count)
+        });
+    }
+}
+
+/// What a queue let go of is reclaimed while the queue goes on, and what it holds stays.
+#[test]
+fn a_queue_keeps_the_room_that_it_needs() {
+    let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 32);
+    let mut world = World::new(&heap);
+    let (owner, _) = world.mem.make::<Lists>(0);
+    world.set_anchor(owner);
+    let mut held = Vec::new();
+    for i in 0..sized(200_000, 2_000) as i32 {
+        let mem = &mut world.mem;
+        let mut list = mem.get(owner).values;
+        let (r, _) = mem.make::<Lists>(0);
+        mem.edit(r).words = List::default().push(mem, i as u32);
+        list = list.push(mem, Value::handle::<LISTS, _>(r));
+        if list.len() > 100 {
+            let first = list.get(mem, 0).expect("the first of many");
+            let first = first.as_handle::<LISTS, Lists>().expect("a record");
+            let number = mem.get(first).words.get(mem, 0);
+            assert_eq!(number, Some(i as u32 - 100));
+            list = list.without_first(mem, 1);
+        }
+        mem.edit(owner).values = list;
+        if i % sized(10_000, 500) as i32 == 0 {
+            world.collect_all();
+            held.push(heap.held());
+        }
+    }
+    assert!(held[held.len() - 1] <= held[1] * 2, "{held:?}");
 }
 
 /// A block that is copied and then dies leaves nothing in the table for the next fork to share: the other side, whose
