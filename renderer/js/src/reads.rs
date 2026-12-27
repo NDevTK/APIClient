@@ -546,11 +546,20 @@ fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
 /// then the page goes on as with any value of that sort. The value and the key.
 pub(crate) fn of_spot(step: &mut Step<'_, '_>) -> Next {
     let (from, key) = (step.at(A), step.key(B));
-    let sort = step.interpreter.expected(step.mem, key);
+    let mut sort = step.interpreter.expected(step.mem, key);
     let is_it = Question::Is(from, sort);
-    let Some(is_it) = unknown::fixed(step.interpreter.store, step.mem, is_it) else {
+    let Some(mut is_it) = unknown::fixed(step.interpreter.store, step.mem, is_it) else {
         return Next::Ask(is_it);
     };
+    // Where no list stands, an object may have a member of its own that is called as one of a list is: `sort`, `filter`.
+    if !is_it && sort == Sort::List && matches!(key, Key::Name(name) if name != Name::LENGTH) {
+        sort = Sort::Members;
+        let has_own = Question::Is(from, sort);
+        let Some(has_own) = unknown::fixed(step.interpreter.store, step.mem, has_own) else {
+            return Next::Ask(has_own);
+        };
+        is_it = has_own;
+    }
     let example = example(step.mem, from);
     let nothing = example.filter(|v| *v == Value::UNDEFINED || *v == Value::NULL);
     if let Some(nothing) = nothing.filter(|_| !is_it) {

@@ -103,6 +103,19 @@ fn sources(steps: &[Step]) -> impl Iterator<Item = Name> {
 }
 
 impl Wanted {
+    /// The same as [`Fact::is_sought`] for a value that is no text.
+    pub fn is_found(&self) -> bool {
+        let equals = matches!(
+            self.what,
+            Asks::Compare(Compare::Equal | Compare::StrictEqual, _)
+        );
+        let differs = matches!(
+            self.what,
+            Asks::Compare(Compare::NotEqual | Compare::StrictNotEqual, _)
+        );
+        !self.given && (equals && self.yes || differs && !self.yes)
+    }
+
     pub fn digest(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         let what = format!("{:?}", self.what);
@@ -242,6 +255,15 @@ impl Fact {
     pub fn each_source(&self) -> Vec<Name> {
         let mut seen = HashSet::new();
         self.sources().filter(|of| seen.insert(*of)).collect()
+    }
+
+    /// Whether the page asked for the text that the source holds: a value that it has a use for.
+    pub fn is_sought(&self) -> bool {
+        let asks_for = match &self.test {
+            Test::Equal(_) | Test::Holds { .. } | Test::Number { .. } | Test::Pattern(_) => true,
+            Test::Length { .. } | Test::Unit { .. } | Test::Json => false,
+        };
+        asks_for && self.yes && !self.given && self.number.is_some()
     }
 
     pub fn digest(&self) -> u64 {
