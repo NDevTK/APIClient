@@ -53,7 +53,7 @@ pub const ACTS: &[Act] = &[
 
 /// Every system call the renderer role's list names (host/sandbox/src/linux/policy.rs). A number added there is added here,
 /// and an argument it is held to has a row in `sweeps`.
-const ALLOWED: [c_long; 23] = [
+const ALLOWED: [c_long; 24] = [
     libc::SYS_close,
     libc::SYS_brk,
     libc::SYS_munmap,
@@ -70,6 +70,7 @@ const ALLOWED: [c_long; 23] = [
     libc::SYS_getpid,
     libc::SYS_exit,
     libc::SYS_exit_group,
+    libc::SYS_sched_yield,
     libc::SYS_mmap,
     libc::SYS_mprotect,
     libc::SYS_tgkill,
