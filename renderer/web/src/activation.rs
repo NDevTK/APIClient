@@ -12,7 +12,6 @@ use crate::member::{Built, steps, web};
 use crate::mouse;
 use crate::picture_document;
 use crate::request::Aim;
-use crate::smil;
 use crate::state::{self, States};
 use crate::window;
 use renderer_dom::control::flag;
@@ -50,10 +49,7 @@ fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let is = |space, local: &str| name.space() == space && name.local() == store.name(local);
     let own = || attributes::get(mem, r, QName::plain(href));
     if is(Space::Svg, "a") {
-        let old = || attributes::get(mem, r, QName::new(Space::XLink, href));
-        return attributes::animated(store, mem, r, href)
-            .or_else(own)
-            .or_else(old);
+        return own().or_else(|| attributes::get(mem, r, QName::new(Space::XLink, href)));
     }
     own().filter(|_| is(Space::Html, "a") || is(Space::Html, "area"))
 }
@@ -63,8 +59,6 @@ fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
 enum Does {
     /// Follows this address.
     Goes(Value),
-    /// SVGAElement::DefaultEventHandler: has this animation begin.
-    Begins(Ref<Node>),
     /// HTML §4.10.5.1.15 Checkbox state and §4.10.5.1.16 Radio Button state.
     Checks,
     Chooses,
@@ -88,10 +82,7 @@ enum Does {
 fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node>) -> Option<Does> {
     let store: &Store = interpreter.store;
     if let Some(address) = link(store, mem, r) {
-        return Some(match smil::named(store, mem, r, address) {
-            Some(animation) => Does::Begins(animation),
-            None => Does::Goes(address),
-        });
+        return Some(Does::Goes(address));
     }
     if !mem.get(r).is_node() || !mem.get(r).is_a(Kind::Element) {
         return None;
@@ -257,10 +248,6 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                 history::tell_host(s, "href", href, OWN, 1)
             }
             Some(Does::Goes(_)) => s.to(1),
-            Some(Does::Begins(animation)) => {
-                smil::begins_by_link(s.interpreter, s.mem, animation);
-                Next::Return(Value::UNDEFINED)
-            }
             Some(Does::Resets(form)) => s.run_last(web(store).reset, [Value::object(form)]),
             Some(Does::Submits(form)) => {
                 let given = [Value::object(form), Value::object(this), Value::TRUE];

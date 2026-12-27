@@ -4,7 +4,7 @@ use crate::figure::{Figure, moves};
 use crate::length::length;
 use crate::text::Laid;
 use crate::tree::Tree;
-use crate::view::{aligned, fitted, flat, is_open, matrix, sized, view_box};
+use crate::view::{aligned, fitted, flat, matrix, sized, view_box};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_css::style::Style;
@@ -123,21 +123,7 @@ pub fn own_map(tree: &Tree<'_>, r: Ref<Node>, style: &Style, port: [f32; 2]) -> 
         Some("image" | "foreignObject") => Some(Figure::Rect(boxed(tree, r, style, port))),
         _ => Figure::of(tree, r, style, port),
     };
-    let own = moves(style, port, figure.as_ref());
-    match motion(tree, r) {
-        Some(motion) => Some(motion.after(&own.unwrap_or(Flat::IDENTITY))),
-        None => own,
-    }
-}
-
-/// §19.2.13 The animateMotion element of SVG 1.1: the maps that they have stand before the element's own, each as six numbers.
-fn motion(tree: &Tree<'_>, r: Ref<Node>) -> Option<Flat> {
-    let text = tree.attribute(r, "animateMotion")?;
-    let numbers = text.split(' ').map(|number| number.parse().ok());
-    let numbers = numbers.collect::<Option<Vec<f64>>>()?;
-    let maps = numbers.as_chunks::<6>().0.iter();
-    let maps = maps.map(|[a, b, c, d, x, y]| Flat([[*a, *b, 0.0], [*c, *d, 0.0], [*x, *y, 1.0]]));
-    maps.reduce(|all, map| all.after(&map))
+    moves(style, port, figure.as_ref())
 }
 
 /// Where a `foreignObject` stands in the content box of its drawing: `renderer_layout::place::Drawn`.
@@ -289,7 +275,7 @@ fn viewport(
     }
     Some(Inside {
         shift,
-        area: (!is_open(style)).then_some(area),
+        area: (!style.has("overflow-x", "visible")).then_some(area),
         map,
         around,
         first: tree.children(r).next(),

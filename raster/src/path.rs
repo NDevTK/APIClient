@@ -113,16 +113,6 @@ impl Rect {
         .map(|(x, y)| matrix.map(Point::new(x, y)))
     }
 
-    /// The smallest around both.
-    pub fn with(self, other: Rect) -> Rect {
-        Rect {
-            left: self.left.min(other.left),
-            top: self.top.min(other.top),
-            right: self.right.max(other.right),
-            bottom: self.bottom.max(other.bottom),
-        }
-    }
-
     pub fn meet(self, other: Rect) -> Rect {
         Rect {
             left: self.left.max(other.left),

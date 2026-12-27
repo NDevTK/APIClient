@@ -58,13 +58,6 @@ fn scaled([x, y]: [f64; 2]) -> Flat {
     Flat([[x, 0.0, 0.0], [0.0, y, 0.0], [0.0, 0.0, 1.0]])
 }
 
-/// SVGLayoutSupport::IsOverflowHidden: whether what is beside its viewport is seen, for any but the outermost `svg`.
-pub fn is_open(style: &Style) -> bool {
-    ["visible", "auto"]
-        .iter()
-        .any(|word| style.has("overflow-x", word))
-}
-
 /// The size that `width` and `height` say, all of the viewport where they are `auto`.
 pub fn sized(style: &Style, port: [f32; 2]) -> [f32; 2] {
     let of = |name: &str, whole: f32| length(style, name, whole).unwrap_or(whole);

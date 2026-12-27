@@ -53,13 +53,6 @@ impl Swatches {
         next
     }
 
-    /// Whether it is the transform of the one that is being painted.
-    pub fn is_root(&self, transform: u32) -> bool {
-        self.roots
-            .last()
-            .is_some_and(|(_, root)| *root == transform)
-    }
-
     /// The last one that `next` gave is painted in this group and this transform.
     pub fn begin(&mut self, group: u32, transform: u32) {
         self.roots.push((group, transform));

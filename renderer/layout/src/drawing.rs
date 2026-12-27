@@ -36,9 +36,7 @@ const UNSEEN: [&str; 18] = [
 
 /// What an attribute without a namespace says.
 pub fn attribute(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
-    let name = store.name(name);
-    let value = attributes::animated(store, mem, r, name)
-        .or_else(|| attributes::get(mem, r, QName::plain(name)))?;
+    let value = attributes::get(mem, r, QName::plain(store.name(name)))?;
     Some(text::whole(store, mem, value).to_string())
 }
 

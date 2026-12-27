@@ -41,8 +41,6 @@
   for (const of of shapes) id(of).style.cssText = '';
   const place = (r) => { const { x, y, width, height } = r.getBoundingClientRect(); return [x, y, width, height].map((v) => +v.toFixed(1)).join(); };
   for (const of of ['foreign', 'p', 'b', 'far', 'inner', 'deep', 'moved', 'wide']) print(of, place(id(of)), id(of).getClientRects().length, id(of).offsetWidth, id(of).clientWidth);
-  // A line that does not scale is ten pixels wide on the screen, which has half as many as the drawing.
-  id('empty').setAttribute('vector-effect', 'non-scaling-stroke'); print(all([[52, 30], [69, 30], [71, 30], [80, 30]])); id('empty').removeAttribute('vector-effect');
   // What a script changes counts at once.
   id('plain').setAttribute('transform', 'translate(0 5)'); print(all([[30, 12], [30, 52]])); id('foreign').setAttribute('x', 30); print(place(id('p'))); id('foreign').setAttribute('width', '50%'); print(place(id('p')), place(id('far')));
   id('foreign').remove(); print(all([[50, 105]])); id('g').append(document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject')); id('g').lastChild.innerHTML = '<i>x</i>'; id('g').lastChild.style.cssText = 'width: 10px; height: 10px; x: 20px'; print(place(id('g').lastChild), place(id('g').lastChild.firstChild));

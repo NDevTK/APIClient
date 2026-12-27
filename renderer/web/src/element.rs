@@ -21,7 +21,6 @@ use crate::refresh;
 use crate::script;
 use crate::sheets;
 use crate::shown;
-use crate::smil;
 use crate::svg_files;
 use crate::tokens;
 use crate::tree::{self, Mode};
@@ -233,7 +232,6 @@ pub fn change_of(
     details::changed(interpreter, mem, element, name, was_open);
     dialog::changed(interpreter, mem, element, name, was_open);
     popover::changed(interpreter, mem, element, name, was_popover);
-    smil::changed(interpreter, mem, element, name);
     node::set_named(mem, element, name.local(), Ref::NONE);
     if refresh::is_meta(mem, element) {
         refresh::meta(interpreter, mem, element);
@@ -262,7 +260,6 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> O
     if player::is_one(mem, r) {
         player::made(interpreter, mem, r);
     }
-    smil::entered(interpreter, mem, r);
     match mem.get(r).name() {
         _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
         _ if svg_files::is_one(interpreter.store, mem, r) => {

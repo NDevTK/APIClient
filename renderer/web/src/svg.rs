@@ -501,20 +501,6 @@ fn text_of(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Option<V
     })
 }
 
-/// The same as an animation has it be, of an object that says so.
-fn text_in(
-    store: &Store,
-    mem: &Mem,
-    element: Ref<Node>,
-    name: Name,
-    is_animated: bool,
-) -> Option<Value> {
-    let animated = is_animated.then(|| attributes::animated(store, mem, element, name));
-    animated
-        .flatten()
-        .or_else(|| text_of(store, mem, element, name))
-}
-
 fn string(store: &Store, mem: &Mem, v: Value) -> String {
     text::whole(store, mem, v).to_string()
 }
@@ -556,7 +542,7 @@ fn animated(call: &Call<'_, '_>) -> (Ref<Node>, Name, What) {
 fn value(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     let (element, content, what) = animated(call);
     let store = call.interpreter.store;
-    let given = text_in(store, call.mem, element, content, name == "animVal");
+    let given = text_of(store, call.mem, element, content);
     if let What::Object(_) | What::List = what {
         let this = call.this_node();
         let of = base(home_of(call.mem, this));
@@ -980,8 +966,7 @@ fn load_own(store: &Store, mem: &Mem, r: Ref<Object>) -> Values {
     let owner = cell(mem, r, OWNER).as_object();
     if let Some(element) = owner.filter(|r| mem.get(*r).is_node()) {
         let name = Name(cell(mem, r, ATTRIBUTE).as_name().expect("its attribute"));
-        let is_animated = cell(mem, r, FIXED) == Value::TRUE;
-        let given = text_in(store, mem, element, name, is_animated);
+        let given = text_of(store, mem, element, name);
         let given = given.map(|given| string(store, mem, given));
         let read = |text: &str| read_whole(home, text.trim_matches(is_space));
         let mut found = given.as_deref().and_then(read);
@@ -1444,9 +1429,7 @@ fn items(interpreter: &mut Interpreter<'_>, mem: &mut Mem, list: Ref<Object>) ->
         .as_object()
         .expect("a list is of an element");
     let name = Name(cell(mem, list, ATTRIBUTE).as_name().expect("its attribute"));
-    let is_animated = cell(mem, list, FIXED) == Value::TRUE;
-    let given = text_in(store, mem, element, name, is_animated);
-    let given = given.unwrap_or(Value::name(Name::EMPTY.0));
+    let given = text_of(store, mem, element, name).unwrap_or(Value::name(Name::EMPTY.0));
     let (seen, held) = (cell(mem, list, SEEN), cell(mem, list, ITEMS));
     let is_same = |a: Value, b: Value| a == b || string(store, mem, a) == string(store, mem, b);
     if held != Value::HOLE && is_same(seen, given) {

@@ -62,28 +62,6 @@ fn moved(of: Rounded, [x, y]: [f32; 2]) -> Rounded {
     of.with(Rect::new(left + x, top + y, right + x, bottom + y))
 }
 
-/// ShadowList::RectOutsetsIncludingOriginal: a box with the shadows that it casts outside.
-pub(crate) fn around(style: &Style, area: Rect) -> Rect {
-    let value = style.named("box-shadow");
-    if matches!(value.items(), [Item::Keyword(_)]) {
-        return area;
-    }
-    let all = between_commas(value.items());
-    let casts = all
-        .iter()
-        .filter_map(|items| cast(items, value.values(), [0; 4]));
-    let casts = casts.filter(|cast| !cast.is_inside);
-    casts.fold(area, |all, cast| {
-        let (by, [x, y]) = ((cast.blur * 1.5).ceil() + cast.spread, cast.at);
-        all.with(Rect::new(
-            area.left + x - by,
-            area.top + y - by,
-            area.right + x + by,
-            area.bottom + y + by,
-        ))
-    })
-}
-
 /// css-text-decor-3 §4: the shadows of glyphs, the lowest first, which is the last. Each glyph has one of its own.
 pub fn of_text(style: &Style, glyphs: &[Path], current: Color) -> Vec<(Shape, Paint)> {
     let value = style.named("text-shadow");

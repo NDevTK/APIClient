@@ -163,8 +163,6 @@ pub enum Shape {
     /// All of each pixel whose middle is in the rectangle.
     Whole(Rect),
     Path(Path, Rule),
-    /// The same, where all of each pixel whose middle is in it is.
-    Sharp(Path, Rule),
     /// A line along a path.
     Line(Path, Pen),
     /// A line around a rectangle.
@@ -176,7 +174,7 @@ impl Shape {
     pub(crate) fn on_screen(&self, matrix: &Matrix) -> (Path, Rule) {
         match self {
             Shape::Rect(of) | Shape::Whole(of) => (Path::rect(*of).mapped(matrix), Rule::NonZero),
-            Shape::Path(path, rule) | Shape::Sharp(path, rule) => (path.mapped(matrix), *rule),
+            Shape::Path(path, rule) => (path.mapped(matrix), *rule),
             Shape::Line(path, pen) => {
                 let outline = path.stroked(pen, pen_scale(matrix));
                 (outline.mapped(matrix), Rule::NonZero)
@@ -192,7 +190,7 @@ impl Shape {
     fn bounds(&self) -> Option<Rect> {
         let (of, pen) = match self {
             Shape::Rect(of) | Shape::Whole(of) => return Some(*of),
-            Shape::Path(path, _) | Shape::Sharp(path, _) => return path.bounds(),
+            Shape::Path(path, _) => return path.bounds(),
             Shape::Line(path, pen) => (path.bounds()?, pen),
             Shape::Frame(of, pen) => (*of, pen),
         };
@@ -430,9 +428,8 @@ impl<L: Deref<Target = List>> Picture<L> {
     /// Whether any of these items may show in the area.
     pub fn is_near(&self, items: Range<usize>, area: Area) -> bool {
         let is_in = |at: usize| {
-            let group = self.list.items[at].group;
-            let is_near = |bounds| is_near(bounds, self.needed(group, area));
-            self.bounds[at].is_none_or(is_near) || self.fills(group, area)
+            let area = || self.needed(self.list.items[at].group, area);
+            self.bounds[at].is_none_or(|bounds| is_near(bounds, area()))
         };
         items.into_iter().any(is_in)
     }
@@ -448,17 +445,6 @@ impl<L: Deref<Target = List>> Picture<L> {
             .rev()
             .filter_map(|at| self.filters[*at as usize].as_ref());
         made.fold(area, |area, made| made.needs(area))
-    }
-
-    /// Whether a group shows something in an area where none of its items is.
-    fn fills(&self, group: Node, area: Area) -> bool {
-        let mut all = self.list.chain(group);
-        !self.filters.is_empty()
-            && all.any(|at| {
-                let made = self.filters[at as usize].as_ref();
-                let around = || self.needed(self.list.groups[at as usize].parent, area);
-                made.is_some_and(|made| made.fills(around()))
-            })
     }
 
     /// Draws a part of the picture with the origin of its coordinates here. `open`: the groups that are begun.
@@ -489,7 +475,7 @@ impl<L: Deref<Target = List>> Picture<L> {
         };
         for number in numbers {
             let (item, bounds) = (&self.list.items[number], self.bounds[number]);
-            if self.list.reaches_outside(item.group) || self.fills(item.group, tile_area) {
+            if self.list.reaches_outside(item.group) {
                 layers.of(item.group);
             }
             if near.0 != item.group {
@@ -978,9 +964,6 @@ fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut
     match shape {
         Shape::Whole(of) => {
             middle::fill(of.corners(matrix), area, sink);
-        }
-        Shape::Sharp(path, rule) => {
-            middle::fill_path(&path.mapped(matrix), *rule, area, sink);
         }
         Shape::Rect(of) if matrix.keeps_rects() => {
             rect::fill(matrix.map_rect(*of).meet(area.into()), sink);

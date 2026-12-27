@@ -1,6 +1,7 @@
 //! Web IDL §2.12 Objects implementing interfaces: which interface an object of the web is of, and the ones that are no nodes.
 
 use crate::member::web;
+use renderer_content::store::{Symbol, SymbolSort};
 use renderer_dom::node::{self, prototype_home};
 use renderer_dom::{Kind, Tree, element_interface};
 use renderer_heap::{Mem, Ref, Value};
@@ -9,7 +10,7 @@ use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, D, Next, Step};
 use renderer_js::object::{Class, Object, ObjectValue};
-use renderer_js::property::{self, Got, Key};
+use renderer_js::property::{Got, Key};
 use renderer_js::realm::Realm;
 use renderer_js::store::{CONFIGURABLE, HIDDEN, Name, Store};
 
@@ -157,7 +158,9 @@ pub fn set(mem: &mut Mem, r: Ref<Object>, home: Home, state: Value) {
 
 /// A key that no script can spell, for what an object of the web keeps as a property.
 pub fn own_name(store: &Store, name: &str) -> Name {
-    property::own_key(store, name)
+    let description = Some(store.name(name));
+    let sort = SymbolSort::Private(None);
+    store.symbol_of(Symbol { description, sort })
 }
 
 /// Has an object keep a value under such a key, which it does not have, whether or not a script made it take no more.

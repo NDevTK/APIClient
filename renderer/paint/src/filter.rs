@@ -1,21 +1,18 @@
 //! filter-effects-1 §5 Graphic filters: the filter property, by what each function is in §13.1 Shorthands defined in terms of the filter
 //! element.
 //!
-use crate::filter_element;
+//! Residual. Not covered: a `filter` element of SVG, by `url()`. The next diff builds: its primitives as steps of the raster. Absence shows
+//! as: a picture that such a filter colours and that has its own colours.
+
 use crate::shadow::cast;
-use crate::style::{Color, color};
+use crate::style::Color;
 use raster::filter::Filter;
-use raster::path::{Point, Rect};
 use renderer_css::grammar::Grammar;
 use renderer_css::numeric::Unit;
 use renderer_css::style::Style;
-use renderer_css::transform::Flat;
 use renderer_css::value::{Item, Values};
 use renderer_css::value_text::behind;
-use renderer_dom::Node;
-use renderer_heap::Ref;
 use renderer_layout::stacking::is;
-use renderer_svg::tree::Tree;
 
 type Colors = [[f32; 5]; 4];
 
@@ -63,6 +60,7 @@ fn sepia(amount: f32) -> Colors {
     mixed(rows, by, 1.0 - amount)
 }
 
+/// §9.6 feColorMatrix, `saturate` and `hueRotate`.
 const LIGHT: [f32; 3] = [0.213, 0.715, 0.072];
 const COLORFUL: [[f32; 3]; 3] = [
     [0.787, -0.715, -0.072],
@@ -70,13 +68,7 @@ const COLORFUL: [[f32; 3]; 3] = [
     [-0.213, -0.715, 0.928],
 ];
 
-/// §9.6 feColorMatrix, `saturate`.
-pub fn saturated(by: f32) -> Colors {
-    mixed([LIGHT; 3], COLORFUL, by)
-}
-
-/// The same, `hueRotate`.
-pub fn hue(degrees: f32) -> Colors {
+fn hue(degrees: f32) -> Colors {
     let turn = f64::from(degrees.to_radians());
     let (sin, cos) = (math::sin(turn) as f32, math::cos(turn) as f32);
     let turned = [
@@ -116,50 +108,18 @@ fn step(function: &str, items: &[Item], values: &Values, current: Color) -> Opti
             all[3][3] = amount?;
             Filter::Colors(all)
         }
-        "saturate" => Filter::Colors(saturated(amount?)),
+        "saturate" => Filter::Colors(mixed([LIGHT; 3], COLORFUL, amount?)),
         "sepia" => Filter::Colors(sepia(amount?)),
         _ => return None,
     })
-}
-
-/// What is around an area that is mapped.
-pub(crate) fn mapped(map: &Flat, area: Rect) -> Rect {
-    let [x, y, shift] = map.0;
-    let of = |[a, b]: [f32; 2]| {
-        let of = |row: usize| x[row] * f64::from(a) + y[row] * f64::from(b) + shift[row];
-        let far = of(2);
-        Point::new((of(0) / far) as f32, (of(1) / far) as f32)
-    };
-    let corners = [
-        [area.left, area.top],
-        [area.right, area.top],
-        [area.right, area.bottom],
-        [area.left, area.bottom],
-    ];
-    let [a, b, c, d] = corners.map(of);
-    Rect::of(a, b).with(Rect::of(c, d))
-}
-
-/// What a filter is of.
-pub struct Subject<'a> {
-    pub tree: &'a Tree<'a>,
-    pub element: Ref<Node>,
-    /// Its box, or for an element of a drawing what is around its shapes, and the size that percentages are of.
-    pub bounds: &'a mut dyn FnMut() -> Rect,
-    /// Where its own coordinates begin.
-    pub corner: [f32; 2],
-    pub port: [f32; 2],
-    /// Whether it is of a drawing.
-    pub is_drawn: bool,
 }
 
 /// The steps of a style's filter, or none where it has none. An error is what of it is not built.
 pub fn steps(
     style: &Style,
     longhand: &str,
-    of: &mut Subject<'_>,
+    current: Color,
 ) -> Result<Option<Vec<Filter>>, &'static str> {
-    let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
     let value = style.named(longhand);
     if is(value, "none") {
         return Ok(None);
@@ -167,27 +127,15 @@ pub fn steps(
     let (items, values) = (value.items(), value.values());
     let names = &Grammar::get().keywords;
     let mut all = Vec::new();
-    let mut is_linear = false;
     let mut at = 0;
     while at < items.len() {
         let end = behind(items, at);
-        match items[at] {
-            Item::Function(of, _) => {
-                let own = step(names.name(of), &items[at + 1..end], values, current);
-                all.push(own.ok_or("a function of `filter`")?);
-            }
-            Item::Url(address) => {
-                let address = values.texts[address as usize].to_string();
-                let steps = filter_element::steps(of, &address, &mut is_linear)?;
-                all.extend(steps.map(|steps| Filter::Element(steps.into())));
-            }
-            _ => return Err("a function of `filter`"),
-        }
+        let own = match items[at] {
+            Item::Function(of, _) => step(names.name(of), &items[at + 1..end], values, current),
+            _ => None,
+        };
+        all.push(own.ok_or("a `filter` by `url()`")?);
         at = end;
     }
-    if is_linear {
-        // As in Chrome 159 a function behind an element has the colours as that left them.
-        all.push(Filter::Element(filter_element::to_srgb().into()));
-    }
-    Ok(Some(all).filter(|all| !all.is_empty()))
+    Ok(Some(all))
 }

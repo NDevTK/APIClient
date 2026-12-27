@@ -16,7 +16,6 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
-use crate::reach::Reach;
 use crate::shadow;
 use crate::style::{color, has, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -172,9 +171,8 @@ pub struct Painter {
 }
 
 #[derive(Default)]
-pub(crate) struct Drawing {
-    pub(crate) painted: Painted,
-    pub(crate) reaches: Vec<Reach>,
+struct Drawing {
+    painted: Painted,
     /// Whether the page's own background was painted, and whose it was.
     canvas: Option<Option<Ref<Node>>>,
     /// What each group of the list has.
@@ -270,8 +268,7 @@ impl Canvas for Drawing {
     }
 
     fn matrix(&self, within: Space) -> Matrix {
-        let is_own = |at: &u32| at & OWN != 0 && !self.swatches.is_root(*at);
-        let own = |at: Option<u32>| at.filter(is_own).map(|at| (at & !OWN) as usize);
+        let own = |at: Option<u32>| at.filter(|at| at & OWN != 0).map(|at| (at & !OWN) as usize);
         let all =
             std::iter::successors(own(within.transform), |at| own(self.transforms[*at].parent));
         all.fold(Matrix::IDENTITY, |inner, at| {
@@ -281,7 +278,7 @@ impl Canvas for Drawing {
 
     fn outer(&self, within: Space) -> Space {
         let mut at = within.transform;
-        while let Some(own) = at.filter(|at| at & OWN != 0 && !self.swatches.is_root(*at)) {
+        while let Some(own) = at.filter(|at| at & OWN != 0) {
             at = self.transforms[(own & !OWN) as usize].parent;
         }
         Space {
@@ -435,29 +432,7 @@ fn background(style: &Style) -> Option<[u8; 4]> {
     color(style, "background-color").filter(|color| color[3] > 0)
 }
 
-/// What a filter of a box does.
-fn filtered(
-    page: Page<'_>,
-    unit: Unit,
-    style: &Style,
-    name: &str,
-) -> Result<Option<Vec<Filter>>, &'static str> {
-    let area = pixels(unit.at, unit.fragment(page.laid).size);
-    let subject = &mut filter::Subject {
-        tree: &Tree { laid: page.laid },
-        element: unit.shown(page.laid).of,
-        // An empty box may have something in it that the filter is of: see `reach`.
-        bounds: &mut || match area.is_empty() {
-            true => Rect::new(area.left, area.top, area.left + 1.0, area.top + 1.0),
-            false => area,
-        },
-        corner: [area.left, area.top],
-        port: [area.right - area.left, area.bottom - area.top],
-        is_drawn: false,
-    };
-    filter::steps(style, name, subject)
-}
-
+/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
 /// LayoutHTMLCanvas::DrawsBackgroundOntoContentLayer: the colour behind what was drawn on a canvas, where that is no box's but one with it, so
 /// that nothing comes between them.
 fn below_canvas(page: Page<'_>, unit: Unit, style: &Style) -> Option<[u8; 4]> {
@@ -477,7 +452,6 @@ fn below_canvas(page: Page<'_>, unit: Unit, style: &Style) -> Option<[u8; 4]> {
     (is_drawn && fits && is_plain).then_some(color)
 }
 
-/// The clip that keeps a picture inside of the round corners of its box, or that of the box where it has none.
 fn image_clip(style: &Style, laid: Laid<'_>, found: &mut Found, of: Unit) -> Option<u32> {
     let size = of.fragment(laid).size;
     let shape = Rounded::of(style, pixels(of.at, size), size.map(LayoutUnit::float));
@@ -619,7 +593,6 @@ impl Painter {
                 shape,
             }
         };
-        drawing.end_reaches(page);
         drawing.fold();
         let painted = &mut drawing.painted;
         let cuts = order.found.clips.iter();
@@ -716,12 +689,10 @@ impl Eye for Hand<'_> {
     }
 
     fn block(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
-        self.drawing.meets(self.page, found, unit);
         self.drawing.paint_block(self.page, found, unit);
     }
 
     fn whole(&mut self, _: Laid<'_>, found: &mut Found, unit: Unit) {
-        self.drawing.meets(self.page, found, unit);
         self.drawing.paint_whole(self.page, found, unit);
     }
 
@@ -812,18 +783,11 @@ impl Drawing {
             let area = enclosing(unit.at, unit.fragment(laid).size);
             clip = self.clipped(space, clip, Shape::Rect(area));
         }
-        match self::filtered(page, unit, style, "filter") {
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        match filter::steps(style, "filter", current) {
             Ok(None) => {}
             Ok(Some(steps)) => {
-                let has_element = steps.iter().any(|step| !step.is_function());
                 space = self.filtered((space, clip.take()), steps, true);
-                if has_element {
-                    self.begins_reach(Unit {
-                        space,
-                        clip,
-                        ..unit
-                    });
-                }
             }
             Err(gap) => {
                 self.painted.gaps.insert(gap);
@@ -848,9 +812,10 @@ impl Drawing {
             self.painted.gaps.insert(gap);
             return;
         }
+        let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let mut all = Vec::new();
         for name in ["backdrop-filter", "filter"] {
-            match self::filtered(page, unit, style, name) {
+            match filter::steps(style, name, current) {
                 Ok(steps) => all.extend(steps.unwrap_or_default()),
                 Err(gap) => {
                     self.painted.gaps.insert(gap);
@@ -1069,7 +1034,7 @@ impl Drawing {
         self.put_with(place, shape, Paint::Color(color));
     }
 
-    pub(crate) fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
+    fn put_with(&mut self, (space, clip): In, shape: Shape, paint: Paint) {
         let item = Has::Item(self.painted.list.items.len());
         let around = self.drawn(space.group);
         if let Some(group) = around {
@@ -1537,8 +1502,6 @@ impl Drawing {
             piece,
         } = of;
         let unit = own.unit;
-        let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
-        self.reaches(found, unit, pixels(at, piece.size), None);
         let place_in = (unit.space, unit.clip);
         let kids = &unit.shown(laid).kids;
         let shown = kids[piece.item as usize].expect("what is seen says how");

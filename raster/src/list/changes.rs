@@ -69,7 +69,6 @@ impl<L: Deref<Target = List>> Picture<L> {
             let mut behind = self.list.chain(group).filter_map(|of| self.behind(of));
             self.bounds[at].is_none_or(is_in)
                 || self.list.reaches_outside(group)
-                || self.fills(group, area)
                 || behind.any(|of| !of.bounds.meet(area).is_empty())
         })
     }

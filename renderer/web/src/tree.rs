@@ -16,7 +16,6 @@ use crate::player;
 use crate::refresh;
 use crate::script::{self, Prepared};
 use crate::sheets;
-use crate::smil;
 use crate::stylesheet;
 use crate::svg_files;
 use crate::window;
@@ -492,7 +491,6 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         }
                         kept::register(s.mem, next);
                         dialog::entered(s.interpreter, s.mem, next);
-                        smil::entered(s.interpreter, s.mem, next);
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }
