@@ -418,8 +418,8 @@ pub struct Explorer<'s> {
     heard: u32,
     pub ended: Vec<End>,
     pub counts: Counts,
-    /// How many functions of the page some path called.
-    pub called: u32,
+    /// The functions of the page that some path called, by the numbers of their codes.
+    pub called: Vec<u32>,
     pub findings: Vec<Finding>,
     /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
@@ -514,7 +514,7 @@ impl<'s> Explorer<'s> {
             heard: 0,
             ended: Vec::new(),
             counts: Counts::default(),
-            called: 0,
+            called: Vec::new(),
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
@@ -1201,7 +1201,7 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Script(Script::Missing(code)) => {
                     here.brings = true;
-                    self.called += 1;
+                    self.called.push(code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
