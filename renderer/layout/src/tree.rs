@@ -64,6 +64,27 @@ pub enum Content {
     /// An inline formatting context: css-inline-3 §2.
     Lines(Arc<Inline>),
     Replaced(Natural),
+    /// css-conditional-5 §5 Container Queries: the styles of what is in the element go by the size of this box, so the boxes of these are
+    /// made once layout knows it: see `Builder::inside`.
+    Later(Later),
+}
+
+/// The width and the height of the content box of a container, along the axes that it is one for.
+pub type InnerSize = [Option<LayoutUnit>; 2];
+
+/// What is in a container, by what it follows from together with the size.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Later {
+    pub of: Ref<Node>,
+    by: By,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum By {
+    /// The page as it was at a change, which has a number of its own.
+    Page(u64),
+    /// The container around it, and the size that this has.
+    In(BoxId, InnerSize),
 }
 
 impl Content {
@@ -75,7 +96,7 @@ impl Content {
             | Content::Grid(kids)
             | Content::Part(kids) => Some(kids),
             Content::Table(table) => Some(&table.kids),
-            Content::Lines(_) | Content::Replaced(_) => None,
+            Content::Lines(_) | Content::Replaced(_) | Content::Later(_) => None,
         }
     }
 }
@@ -228,6 +249,23 @@ struct Kept {
     id: BoxId,
     styled: Styled,
     passed: Option<Arc<[Passed]>>,
+    /// Where a container is in it, what it was made in.
+    holds: Option<Inside>,
+}
+
+/// The container that boxes are made in, and its size; none for those that are in none.
+type Inside = Option<(BoxId, InnerSize)>;
+
+/// An element that is a container for size queries.
+#[derive(Clone)]
+struct Container {
+    id: BoxId,
+    styled: Styled,
+    /// The counters ahead of it, and how deep it is.
+    counters: Arc<Counters>,
+    level: u32,
+    /// The size that what is in it was made for last.
+    made: Option<InnerSize>,
 }
 
 /// All boxes of a document. A copy shares all of them.
@@ -239,6 +277,9 @@ pub struct Boxes {
     rows: Derived<Node, Row>,
     places: Derived<Node, Place>,
     kept: Derived<Node, Kept>,
+    containers: Derived<Node, Container>,
+    /// Those that may be among them.
+    named: Arc<HashSet<Ref<Node>, Seeded>>,
     /// Those with lines of text that were made since the last change.
     pub lines: Vec<BoxId>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
@@ -315,6 +356,8 @@ impl Boxes {
             rows: Derived::new(mem.heap()),
             places: Derived::new(mem.heap()),
             kept: Derived::new(mem.heap()),
+            containers: Derived::new(mem.heap()),
+            named: Arc::default(),
             lines: Vec::new(),
             window: [Overflow::Visible; 2],
             gaps: BTreeSet::new(),
@@ -366,6 +409,12 @@ impl Boxes {
     /// Lets go of what is of an element whose boxes are to be made again.
     fn clear(&mut self, r: Ref<Node>) {
         self.places.remove(r);
+        self.kept.remove(r);
+        self.empty(r);
+    }
+
+    /// Lets go of what is in the box of an element, which stays.
+    fn empty(&mut self, r: Ref<Node>) {
         let row = self.rows.get(r).cloned().unwrap_or_default();
         for placed in row.placed.iter() {
             if self.places.get(*placed).is_some_and(|place| place.of == r) {
@@ -373,7 +422,51 @@ impl Boxes {
             }
         }
         self.rows.remove(r);
-        self.kept.remove(r);
+        self.containers.remove(r);
+    }
+
+    /// The containers, each behind those around it.
+    pub fn containers(&self) -> Vec<Ref<Node>> {
+        let depth = |r: &Ref<Node>| self.way(*r).map_or(0, |way| way.len());
+        let mut all: Vec<Ref<Node>> = self.named.iter().copied().collect();
+        all.sort_by_cached_key(depth);
+        all
+    }
+
+    /// Whether an element may be among them.
+    pub fn has_containers(&self) -> bool {
+        !self.named.is_empty()
+    }
+
+    /// The box of a container and the size that what is in it was made for last, unless the element is none.
+    pub fn container(&self, r: Ref<Node>) -> Option<(BoxId, Option<InnerSize>)> {
+        self.containers.get(r).map(|own| (own.id, own.made))
+    }
+
+    /// The element is no container any more.
+    pub fn forget(&mut self, r: Ref<Node>) {
+        Arc::make_mut(&mut self.named).remove(&r);
+    }
+
+    /// Lets go of what the same reaches of the boxes in a container, or of all in it where none are told of.
+    pub fn changed_in(
+        &mut self,
+        (store, mem): (&Store, &Mem),
+        container: Ref<Node>,
+        told: Option<&[Ref<Node>]>,
+    ) {
+        let Some(told) = told else {
+            self.kept = Derived::new(mem.heap());
+            return;
+        };
+        for r in told {
+            debug_assert_ne!(*r, container, "its own style goes by those around it");
+            self.clear(*r);
+            let above = std::iter::successors(Some(*r), |r| shadow::around(store, mem, *r));
+            for r in above.take_while(|r| *r != container) {
+                self.kept.remove(r);
+            }
+        }
     }
 
     /// Lets go of what a change of these elements reaches: see `Resolver::take_told`.
@@ -498,6 +591,8 @@ struct Open {
     how: How,
     shown: ShownId,
     begun: Begun,
+    /// As of the builder where it begins.
+    met: usize,
 }
 
 impl Open {
@@ -703,6 +798,14 @@ pub struct Builder {
     pub made: usize,
     /// That of the box which is made next.
     span: Option<Span>,
+    /// The container whose content it makes, and how deep that is.
+    inside: Inside,
+    level: u32,
+    /// How many containers it met, and whether the box which is made next holds one.
+    met: usize,
+    holds: bool,
+    /// The box of the element that was done last.
+    delivered: Option<BoxId>,
 }
 
 /// The elements of HTML that show something else than what is in them.
@@ -714,23 +817,59 @@ const REPLACED: [&str; 12] = [
 impl Builder {
     /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
     pub fn new(mem: &Mem, root: Ref<Node>, boxes: Option<Boxes>) -> Builder {
+        let mut boxes = boxes.unwrap_or_else(|| Boxes::new(mem));
+        (boxes.root, boxes.window) = (None, [Overflow::Visible; 2]);
+        Builder::of(mem, root, boxes)
+    }
+
+    fn of(mem: &Mem, root: Ref<Node>, boxes: Boxes) -> Builder {
         let document = mem.get(mem.get(root).owner());
         Builder {
-            boxes: Boxes {
-                root: None,
-                window: [Overflow::Visible; 2],
-                ..boxes.unwrap_or_else(|| Boxes::new(mem))
-            },
+            boxes,
             stack: Vec::new(),
             begun: false,
             counters: Counters::default(),
             passed: Vec::new(),
             made: 0,
             span: None,
+            inside: None,
+            level: 0,
+            met: 0,
+            holds: false,
+            delivered: None,
             root,
             is_quirky: document.has(flag::QUIRKS),
             counts_texts: document.has(flag::QUIRKS) || document.has(flag::LIMITED_QUIRKS),
         }
+    }
+
+    /// Makes what is in a container that has this size. The styles of these know it, and `Boxes::changed_in` was told whose are others.
+    pub fn inside(
+        mem: &Mem,
+        mut boxes: Boxes,
+        r: Ref<Node>,
+        id: BoxId,
+        size: InnerSize,
+    ) -> Builder {
+        let own = boxes.containers.get(r).cloned();
+        let own = own.expect("each container has its box");
+        assert!(own.id == id, "the box is that of these boxes");
+        boxes.empty(r);
+        let made = Some(size);
+        let (counters, level) = (own.counters.apart(), own.level);
+        boxes.containers.entry(r, || Container { made, ..own });
+        boxes.lines.clear();
+        Builder {
+            counters,
+            level,
+            inside: Some((id, size)),
+            ..Builder::of(mem, r, boxes)
+        }
+    }
+
+    /// The box of the container with what is in it, once it is ready.
+    pub fn made_box(&self) -> BoxId {
+        self.delivered.expect("it is done")
     }
 
     /// Goes on. Ready with all boxes.
@@ -861,29 +1000,32 @@ impl Builder {
         r: Ref<Node>,
         work: &mut Work,
     ) -> Poll<()> {
-        if let Some(Kept { id, styled, passed }) = self.boxes.kept.get(r).cloned()
-            && self.counters.pass(passed.as_deref().unwrap_or_default())
+        // The container whose content is made is met first of all.
+        let is_itself = self.inside.is_some() && self.stack.is_empty();
+        if let Some(own) = self.boxes.kept.get(r).cloned()
+            && !is_itself
+            && own.holds.is_none_or(|of| of == self.inside)
+            && self
+                .counters
+                .pass(own.passed.as_deref().unwrap_or_default())
         {
+            let Kept { id, styled, .. } = own;
+            self.met += usize::from(own.holds.is_some());
             self.put_box(contents, id, &styled, ShownId { of: r, part: 0 }, r);
             return Poll::Ready(());
         }
         let Poll::Ready(style) = source.style(r, work) else {
             return Poll::Pending;
         };
-        self.boxes.clear(r);
-        let mut styled = contents.styles.of(source.store(), &style);
-        let is_body = self.stack.len() == 1 && self.is_body(source, r);
-        if (self.stack.is_empty() || is_body) && self.boxes.window[0] == Overflow::Visible {
-            self.boxes.window = styled.own.overflow;
-            contents.styles.without_overflow(&mut styled);
-        }
-        if self.is_quirky && (self.stack.is_empty() || is_body) {
-            contents.styles.filling(&mut styled);
-        }
-        let is_top = raised::is_on_top(source.mem(), r) && styled.own.outer != Outer::None;
-        if is_top {
-            contents.styles.on_top(&mut styled);
-        }
+        let is_top = raised::is_on_top(source.mem(), r);
+        let styled = match self.boxes.containers.get(r).filter(|_| is_itself) {
+            Some(own) => own.styled.clone(),
+            None => {
+                self.boxes.clear(r);
+                self.styled(source, contents, (r, &style, is_top))
+            }
+        };
+        let is_top = is_top && styled.own.outer != Outer::None;
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
         let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
@@ -895,10 +1037,19 @@ impl Builder {
         }
         let is_replaced = is_replaced(name, &tag) && styled.own.outer != Outer::Contents;
         let is_break = name.is_html() && tag == "br";
-        let (level, begun) = (self.stack.len() as u32, self.counters.begin());
+        let (level, begun) = (self.depth(), self.counters.begin());
+        let is_later = !is_itself && !is_replaced && styled.own.container[0];
+        let before = is_later.then(|| Arc::new(self.counters.apart()));
         self.count(source, r, &styled, level);
-        if is_replaced || is_break {
+        if is_later {
+            self.counters.read_all();
+        }
+        if is_replaced || is_break || is_later {
             self.passed = self.counters.end(begun, level);
+        }
+        if let Some(counters) = before {
+            self.later(source, contents, (r, &style, &styled), (counters, level));
+            return Poll::Ready(());
         }
         let how = match styled.own.outer {
             _ if is_break => {
@@ -958,6 +1109,7 @@ impl Builder {
             how,
             shown,
             begun,
+            met: self.met,
         });
         if styled.own.is_list_item {
             self.marker(source, contents, r);
@@ -967,6 +1119,64 @@ impl Builder {
         }
         self.generated(source, contents, Pseudo::Before);
         Poll::Ready(())
+    }
+
+    /// What layout asks of the style of an element, by where it stands.
+    fn styled(
+        &mut self,
+        source: &dyn Source,
+        contents: &mut Contents,
+        (r, style, is_top): (Ref<Node>, &Arc<Style>, bool),
+    ) -> Styled {
+        let mut styled = contents.styles.of(source.store(), style);
+        let is_page = self.inside.is_none();
+        let is_root = is_page && self.stack.is_empty();
+        let is_body = is_page && self.stack.len() == 1 && self.is_body(source, r);
+        if (is_root || is_body) && self.boxes.window[0] == Overflow::Visible {
+            self.boxes.window = styled.own.overflow;
+            contents.styles.without_overflow(&mut styled);
+        }
+        if self.is_quirky && (is_root || is_body) {
+            contents.styles.filling(&mut styled);
+        }
+        if is_top && styled.own.outer != Outer::None {
+            contents.styles.on_top(&mut styled);
+        }
+        styled
+    }
+
+    /// How deep what comes next stands.
+    fn depth(&self) -> u32 {
+        self.level + self.stack.len() as u32
+    }
+
+    /// Puts the box of a container where it belongs. What is in it is made by itself: see `Builder::inside`.
+    fn later(
+        &mut self,
+        source: &dyn Source,
+        contents: &mut Contents,
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        (counters, level): (Arc<Counters>, u32),
+    ) {
+        let shown = self.show(Some(style), r);
+        let by = match self.inside {
+            Some((around, size)) => By::In(around, size),
+            None => By::Page(contents.stamp()),
+        };
+        let content = Content::Later(Later { of: r, by });
+        let field = field_of(source, r, styled);
+        (self.met, self.holds) = (self.met + 1, true);
+        self.deliver_field(contents, (content, field), styled, shown, r);
+        let id = self.delivered.expect("it was delivered");
+        let own = Container {
+            id,
+            styled: styled.clone(),
+            counters,
+            level,
+            made: None,
+        };
+        self.boxes.containers.entry(r, || own);
+        Arc::make_mut(&mut self.boxes.named).insert(r);
     }
 
     /// Has the counters of an element that is so deep.
@@ -1157,7 +1367,7 @@ impl Builder {
         if styled.own.outer == Outer::None || matches!(word(&style, "content"), "none" | "normal") {
             return;
         }
-        let (level, begun) = (self.stack.len() as u32, self.counters.begin());
+        let (level, begun) = (self.depth(), self.counters.begin());
         for (name, says) in styled.counts.iter().flat_map(|all| all.iter()) {
             self.counters.say(*name, *says, level, None);
         }
@@ -1209,7 +1419,8 @@ impl Builder {
     fn close(&mut self, source: &mut dyn Source, contents: &mut Contents) {
         self.generated(source, contents, Pseudo::After);
         let open = self.stack.pop().expect("an element is open");
-        self.passed = self.counters.end(open.begun, self.stack.len() as u32);
+        self.passed = self.counters.end(open.begun, self.depth());
+        self.holds = self.met > open.met;
         match open.how {
             How::Nothing => {}
             How::Inline => {
@@ -1266,17 +1477,11 @@ impl Builder {
                     | Content::Flex(kids)
                     | Content::Grid(kids) => kids.len(),
                     Content::Table(table) => table.kids.len(),
-                    Content::Replaced(_) => 0,
+                    Content::Replaced(_) | Content::Later(_) => 0,
                 };
                 debug_assert_eq!(count, kids.len(), "each child says what it shows");
                 self.set_kids(open.shown, kids);
-                let name = source.mem().get(open.element).name();
-                let is_button = name == QName::html(source.store().name("button"));
-                let is_filled = matches!(content, Content::Flex(_));
-                let field = (is_button && !is_filled).then(|| Field {
-                    is_middle: true,
-                    ..Field::default()
-                });
+                let field = field_of(source, open.element, &filled.styled);
                 let styled = &filled.styled;
                 self.span = fixup::span(
                     source.store(),
@@ -1321,6 +1526,10 @@ impl Builder {
         if matches!(contents.get(new).content, Content::Lines(_)) {
             self.boxes.lines.push(new);
         }
+        self.delivered = Some(new);
+        if self.stack.is_empty() && self.inside.is_some() {
+            return;
+        }
         if self.stack.is_empty() {
             let place = Place {
                 of: Ref::NONE,
@@ -1333,11 +1542,13 @@ impl Builder {
             return;
         }
         // What the root and its body have for the window is not theirs, and they are around any change.
-        if self.stack.len() > 1 && !of.is_none() {
+        let holds = std::mem::take(&mut self.holds).then_some(self.inside);
+        if (self.stack.len() > 1 || self.inside.is_some()) && !of.is_none() {
             let kept = Kept {
                 id: new,
                 styled: styled.clone(),
                 passed: (!self.passed.is_empty()).then(|| self.passed.as_slice().into()),
+                holds,
             };
             self.boxes.kept.entry(of, || kept);
         }
@@ -1553,6 +1764,16 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
         },
         _ => Natural::default(),
     }
+}
+
+/// HTML §15.5.3 The button element: what is in one stands in the middle of it, unless it lays that out itself.
+fn field_of(source: &dyn Source, r: Ref<Node>, styled: &Styled) -> Option<Field> {
+    let name = source.mem().get(r).name();
+    let is_button = name == QName::html(source.store().name("button"));
+    (is_button && styled.own.flex.is_none()).then(|| Field {
+        is_middle: true,
+        ..Field::default()
+    })
 }
 
 fn is_replaced(name: QName, tag: &str) -> bool {

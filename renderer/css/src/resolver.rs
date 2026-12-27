@@ -5,6 +5,7 @@
 use crate::block::{self, Block, Declaration};
 use crate::cascade::{Declared, Origin};
 use crate::compute::Environment;
+use crate::containers::Size;
 use crate::effects::Layer;
 use crate::hints::hints;
 use crate::keyframes::Frame;
@@ -50,7 +51,10 @@ pub(crate) struct Subject<'a> {
     pub element: Ref<Node>,
     pub around: Option<&'a Arc<Style>>,
     pub root: Option<&'a Arc<Style>>,
+    /// Those whose conditions hold: see `Resolver::holding`.
     pub found: &'a [Found],
+    /// The sizes of the containers around it.
+    pub containers: &'a dyn Fn() -> Size,
 }
 
 /// A style, with what its key names by a place in memory: nothing else comes to stand there as long as the key is there.
@@ -84,6 +88,8 @@ pub(crate) struct Entry {
     pub depth: u32,
     /// Its style asked for its place among its siblings.
     pub placed: bool,
+    /// Its style, or that of a pseudo-element of it, asks for something of the containers around it.
+    pub asks: bool,
 }
 
 /// What `Maker::each` makes for one.
@@ -119,6 +125,8 @@ pub struct Resolver {
     pub(crate) memos: Memos,
     pub(crate) gather: Gather,
     pub(crate) entries: Derived<Node, Entry>,
+    /// The sizes of the containers, as layout found them last.
+    pub(crate) sizes: Derived<Node, Size>,
     /// The element whose rules are being looked for.
     pub(crate) now: Option<Ref<Node>>,
     /// The last one with a style that has no element around.
@@ -133,6 +141,7 @@ impl Clone for Resolver {
             memos: self.memos.clone(),
             gather: Gather::default(),
             entries: self.entries.clone(),
+            sizes: self.sizes.clone(),
             now: None,
             root: self.root,
             round: self.round.clone(),
@@ -149,6 +158,7 @@ impl Resolver {
             memos: Memos::new(heap, store),
             gather: Gather::default(),
             entries: Derived::new(heap),
+            sizes: Derived::new(heap),
             now: None,
             root: None,
             round: Round::default(),
@@ -205,13 +215,18 @@ impl Resolver {
             };
             self.now = None;
             let (own, pseudo) = split(rules, found);
+            let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
             let subject = Subject {
                 rules,
                 of,
                 element: next,
                 around: parent.as_ref(),
                 root: root.as_ref(),
-                found: &own,
+                found: &self.holding(maker, rules, of, (next, false), &own, &asked),
+                containers: &|| {
+                    asked.set(true);
+                    self.sizes(of, next, false)
+                },
             };
             let made = maker.each(&subject, passed.as_ref());
             self.round.began(next, &made.plain);
@@ -225,6 +240,7 @@ impl Resolver {
                 is_host: !node::shadow(of.mem, next).is_none(),
                 depth,
                 placed: made.placed,
+                asks: asked.get(),
             };
             self.entries.entry(next, || entry);
         }
@@ -250,6 +266,9 @@ impl Resolver {
             .copied()
             .collect();
         rules.sort(&mut own);
+        let asked = Cell::new(false);
+        let own = self.holding(maker, rules, of, (element, true), &own, &asked);
+        let asked = Cell::new(false);
         let key = Key {
             around: Arc::as_ptr(&entry.style) as usize,
             rules: places(rules, &own),
@@ -264,7 +283,6 @@ impl Resolver {
         }
         let declared = declared(rules, &own);
         let root = self.root_style(of.mem, element);
-        let asked = Cell::new(false);
         let on = On {
             around: Some(&entry.style),
             root: root.as_deref(),
@@ -273,6 +291,10 @@ impl Resolver {
                 attribute(of.store, of.mem, element, QName::plain(name))
             },
             place: &|| (0, 0),
+            containers: &|| {
+                asked.set(true);
+                self.sizes(of, element, true)
+            },
             kind: match name.0 {
                 Element::Before | Element::After => ElementKind::Generated,
                 Element::Backdrop => ElementKind::Backdrop,
@@ -311,7 +333,15 @@ impl Resolver {
             element,
             around: around.map(|entry| &entry.style),
             root: root.as_ref(),
-            found: &entry.rules,
+            found: &self.holding(
+                maker,
+                rules,
+                of,
+                (element, false),
+                &entry.rules,
+                &Cell::new(false),
+            ),
+            containers: &|| self.sizes(of, element, false),
         };
         let over = [(maker.over_all(of.store, &text), Origin::Transition)];
         Some(maker.made_over(&subject, &over, false).0)
@@ -343,6 +373,7 @@ impl Resolver {
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let entry = self.entries.get(element);
+        let own = &entry.expect("the element's style is made first").rules;
         let root = self.root_style(of.mem, element);
         let subject = Subject {
             rules,
@@ -350,7 +381,8 @@ impl Resolver {
             element,
             around: Some(around),
             root: root.as_ref(),
-            found: &entry.expect("the element's style is made first").rules,
+            found: &self.holding(maker, rules, of, (element, false), own, &Cell::new(false)),
+            containers: &|| self.sizes(of, element, false),
         };
         maker.made(&subject).0
     }
@@ -419,6 +451,10 @@ impl Maker {
         self.shared.insert(key, shared);
     }
 
+    pub(crate) fn styles(&self) -> &Styles {
+        &self.styles
+    }
+
     pub(crate) fn block(&mut self, store: &Store, text: Text, quirks: bool) -> Arc<Block> {
         if let Some(block) = self.blocks.get(&text) {
             return block.clone();
@@ -450,6 +486,7 @@ impl Maker {
             root: root.map(|style| &**style),
             attribute: &|_| None,
             place: &|| (1, 1),
+            containers: &|| [None; 2],
             kind: ElementKind::Plain,
         };
         Arc::new(self.styles.make(store, &on, &declared))
@@ -510,6 +547,7 @@ impl Maker {
             around,
             root,
             found,
+            containers,
         } = *subject;
         let (store, mem) = (of.store, of.mem);
         let hints = hints(store, mem, element);
@@ -581,6 +619,10 @@ impl Maker {
                 placed.set(true);
                 place_of(mem, element)
             },
+            containers: &|| {
+                asked.set(true);
+                containers()
+            },
             kind,
         };
         let style = Arc::new(self.styles.make(store, &on, &declared));
@@ -592,6 +634,15 @@ impl Maker {
         }
         (style, placed.get())
     }
+}
+
+/// Whether one of the rules of pseudo-elements, which are made each time that they are asked for, may ask for something of a container.
+pub(crate) fn may_ask(rules: &Scopes, found: &[Found]) -> bool {
+    let is_one = |found: &Found| {
+        let rules = rules.get(found.set);
+        rules.has_container_units || rules.asks_containers()
+    };
+    found.iter().any(is_one)
 }
 
 /// What tells the rules from all others as long as `held` has theirs.

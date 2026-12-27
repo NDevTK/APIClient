@@ -5,7 +5,8 @@
 //! What the box of an element was made with is kept beside it, so that boxes behind a change stand as long as they show the same numbers.
 //!
 //! Residual. Not covered: style containment, which no counter goes out of. The next diff builds: an end of a row that nothing but reading
-//! goes over. Absence shows as: a number that goes on behind an element with `contain: style`.
+//! goes over. Absence shows as: a number that goes on behind an element with `contain: style`, or that goes on in a container where it
+//! begins again.
 
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
@@ -159,6 +160,24 @@ pub struct Counters {
 }
 
 impl Counters {
+    /// The same for what is made of an element later, which nothing behind it goes on from.
+    pub fn apart(&self) -> Counters {
+        Counters {
+            rows: self.rows.clone(),
+            noted: Vec::new(),
+            now: self.now,
+        }
+    }
+
+    /// Everything is read, since what is in the element that is open may do so.
+    pub fn read_all(&mut self) {
+        let mut names: Vec<Name> = self.rows.keys().copied().collect();
+        names.sort_unstable_by_key(|name| name.0);
+        for name in names {
+            self.all(name);
+        }
+    }
+
     fn note(&mut self, name: Name) -> &mut Row {
         self.now += 1;
         let row = &mut self.rows.entry(name).or_default().0;

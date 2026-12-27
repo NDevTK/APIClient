@@ -1,13 +1,13 @@
 //! css-cascade-5 §4.4 Computed Values: what a specified value comes to on an element, lengths in pixels, angles in degrees, times in
 //! seconds, colours as numbers.
 //!
-//! Residual. Not covered: units of a font's metrics, which are half an em as css-values-4 §6.1.1 has it for a font that says nothing,
-//! and those of a container, which go by the viewport. The next diffs build: the metrics, with the fonts; the containers, with layout.
-//! Absence shows as: a width in `ch` that is not Chrome's.
+//! Residual. Not covered: units of a font's metrics, which are half an em as css-values-4 §6.1.1 has it for a font that says nothing. The
+//! next diff builds: the metrics, with the fonts. Absence shows as: a width in `ch` that is not Chrome's.
 
 use crate::calc::{canonical, compute};
 use crate::color::{NAMED, SYSTEM};
 use crate::color_space::resolved;
+use crate::containers::Size;
 use crate::grammar::Grammar;
 use crate::keywords::{Keyword, kw};
 use crate::numeric::{Measure, Unit};
@@ -56,6 +56,8 @@ pub struct Context<'a> {
     pub dark: bool,
     /// The element's place among its siblings from 1, and how many they are.
     pub place: &'a dyn Fn() -> (u32, u32),
+    /// The sizes of the containers around it.
+    pub containers: &'a dyn Fn() -> Size,
     /// Lines are vertical.
     pub vertical: bool,
     /// What a hundred percent are, where they are computed.
@@ -94,6 +96,7 @@ impl Context<'_> {
             root_line: size * NORMAL_LINE,
             dark: false,
             place: &|| (1, 1),
+            containers: &|| [None; 2],
             vertical: false,
             whole: None,
         }
@@ -101,6 +104,20 @@ impl Context<'_> {
 
     /// css-values-4 §6: the length in pixels.
     pub fn length(&self, value: f64, unit: Unit) -> Option<f64> {
+        use Unit::{Cqb, Cqh, Cqi, Cqmax, Cqmin, Cqw};
+        if let Cqw | Cqh | Cqi | Cqb | Cqmin | Cqmax = unit {
+            // css-conditional-5 §7 Container Relative Lengths: without a container it is the small viewport size.
+            let found = (self.containers)();
+            let [width, height] =
+                [0, 1].map(|axis| found[axis].unwrap_or(self.environment.viewport[axis]));
+            let one = match unit {
+                Cqw | Cqi => width,
+                Cqh | Cqb => height,
+                Cqmin => width.min(height),
+                _ => width.max(height),
+            };
+            return Some(value * one / 100.0);
+        }
         let [width, height] = self.environment.viewport;
         let (inline, block) = match self.vertical {
             true => (height, width),
@@ -115,16 +132,12 @@ impl Context<'_> {
             Unit::Rcap | Unit::Ric => self.root_size,
             Unit::Lh => self.line,
             Unit::Rlh => self.root_line,
-            Unit::Vw | Unit::Svw | Unit::Lvw | Unit::Dvw | Unit::Cqw => width / 100.0,
-            Unit::Vh | Unit::Svh | Unit::Lvh | Unit::Dvh | Unit::Cqh => height / 100.0,
-            Unit::Vi | Unit::Svi | Unit::Lvi | Unit::Dvi | Unit::Cqi => inline / 100.0,
-            Unit::Vb | Unit::Svb | Unit::Lvb | Unit::Dvb | Unit::Cqb => block / 100.0,
-            Unit::Vmin | Unit::Svmin | Unit::Lvmin | Unit::Dvmin | Unit::Cqmin => {
-                width.min(height) / 100.0
-            }
-            Unit::Vmax | Unit::Svmax | Unit::Lvmax | Unit::Dvmax | Unit::Cqmax => {
-                width.max(height) / 100.0
-            }
+            Unit::Vw | Unit::Svw | Unit::Lvw | Unit::Dvw => width / 100.0,
+            Unit::Vh | Unit::Svh | Unit::Lvh | Unit::Dvh => height / 100.0,
+            Unit::Vi | Unit::Svi | Unit::Lvi | Unit::Dvi => inline / 100.0,
+            Unit::Vb | Unit::Svb | Unit::Lvb | Unit::Dvb => block / 100.0,
+            Unit::Vmin | Unit::Svmin | Unit::Lvmin | Unit::Dvmin => width.min(height) / 100.0,
+            Unit::Vmax | Unit::Svmax | Unit::Lvmax | Unit::Dvmax => width.max(height) / 100.0,
             Unit::Percent => self.whole? / 100.0,
             unit => {
                 return unit
