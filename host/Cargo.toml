@@ -17,6 +17,11 @@ name = "lying_renderer"
 path = "../testing/native/lying_renderer.rs"
 harness = false
 
+[[test]]
+name = "every_answer"
+path = "../testing/native/every_answer.rs"
+harness = false
+
 [dependencies]
 apiclient-check.workspace = true
 apiclient-fonts.workspace = true

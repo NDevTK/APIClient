@@ -1106,6 +1106,23 @@ impl Styled {
         }
     }
 
+    /// Whether a rule is about the `::first-letter` of an element that has its style.
+    pub fn has_letter(&self, element: Ref<Node>) -> bool {
+        held(&self.resolver).has_pseudo(element, Pseudo::FirstLetter)
+    }
+
+    /// The style of that, whose text is in an element that has the other style.
+    pub fn letter(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        around: &Arc<Style>,
+    ) -> Arc<Style> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let (of, name) = (self.matching(answers), (Pseudo::FirstLetter, 0));
+        resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
+    }
+
     /// See `Resolver::within`.
     pub fn style_in(
         &self,

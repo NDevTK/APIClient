@@ -26,7 +26,7 @@ use crate::state::States;
 use crate::{base64, blob, boxes, exception, platform, tasks, window};
 pub use acts::Act;
 pub use bitmap::{BITMAP, CREATES, GONE, RENDERER, same_bitmap};
-pub use offscreen::{OFFSCREEN, moves, stands_for, stays};
+pub use offscreen::{OFFSCREEN, commits, moves, placeholder, stands_for, stays};
 use raster::image::Pixels;
 use raster::matrix::Matrix;
 use renderer_dom::node::Node;
@@ -63,6 +63,7 @@ record! {
         size: [u32; 2],
         /// What it is the context of: an element, an OffscreenCanvas, or none for what is drawn by itself.
         canvas: Ref<Object>,
+        /// None for an element whose control went to an OffscreenCanvas: its picture is what that one committed last.
         object: Value,
         state: Ref<Row>,
         /// The print of that, once it is held.
@@ -161,8 +162,10 @@ fn element(s: &Step<'_, '_>) -> Option<Ref<Node>> {
 /// What the page shows of a context is another now.
 fn drew(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Context>) {
     let canvas = mem.get(r).canvas;
-    if !canvas.is_none() && !is_offscreen(mem, canvas) {
-        window::drew(interpreter, mem);
+    match canvas.is_none() {
+        true => {}
+        false if is_offscreen(mem, canvas) => offscreen::drew(interpreter, mem, canvas),
+        false => window::drew(interpreter, mem),
     }
 }
 
@@ -268,8 +271,8 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
 
 /// Whether a context is one of the plane, and shows no bitmaps.
 fn of_plane(mem: &Mem, r: Ref<Context>) -> bool {
-    let object = mem.get(r).object.as_object().expect("its object");
-    !platform::is_made_as(mem, object, Home::ImageBitmapRenderingContext)
+    let object = mem.get(r).object.as_object();
+    object.is_some_and(|of| !platform::is_made_as(mem, of, Home::ImageBitmapRenderingContext))
 }
 
 /// The canvas has the size that it says, and nothing on it.
@@ -308,7 +311,12 @@ fn get_context(s: &mut Step<'_, '_>) -> Next {
     };
     if let Some(context) = kept(s.interpreter, s.mem, canvas) {
         let object = s.mem.get(context).object;
-        let own = platform::home(s.mem, object.as_object().expect("its object"));
+        let Some(own) = object.as_object() else {
+            let why =
+                "Cannot get context from a canvas that has transferred its control to offscreen.";
+            return exception::next(s, "InvalidStateError", why);
+        };
+        let own = platform::home(s.mem, own);
         return Next::Return(if own == Some(home) {
             object
         } else {
@@ -339,24 +347,36 @@ fn get_context(s: &mut Step<'_, '_>) -> Next {
 fn begun(s: &mut Step<'_, '_>, home: Home, canvas: Ref<Object>, settings: Value) -> Value {
     let store = s.interpreter.store;
     let size = drawn_size(sides_of(store, s.mem, canvas));
-    let r = on(s, canvas, size);
+    let r = keeps(s.interpreter, s.mem, canvas, size);
     let handle = Value::handle::<{ tag::STATE }, _>(r);
     let object = Value::object(platform::make(s.interpreter, s.mem, home, handle));
     let of = s.mem.edit(r);
     (of.object, of.settings) = (object, settings);
     clear(store, s.mem, r);
-    let key = thread(s.interpreter).canvas;
-    platform::keep(s.interpreter, s.mem, canvas, key, handle);
     object
 }
 
+/// Has a canvas keep a new context, which has no object yet.
+fn keeps(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    canvas: Ref<Object>,
+    size: [u32; 2],
+) -> Ref<Context> {
+    let r = on(interpreter.store, mem, canvas, size);
+    let key = thread(interpreter).canvas;
+    let handle = Value::handle::<{ tag::STATE }, _>(r);
+    platform::keep(interpreter, mem, canvas, key, handle);
+    r
+}
+
 /// What acts on so many pixels are noted in, in the default state.
-fn on(s: &mut Step<'_, '_>, canvas: Ref<Object>, size: [u32; 2]) -> Ref<Context> {
-    let (state, path) = (state::new(s.interpreter.store, s.mem), track::new(s.mem));
-    let (r, new) = s.mem.make::<Context>(0);
+fn on(store: &Store, mem: &mut Mem, canvas: Ref<Object>, size: [u32; 2]) -> Ref<Context> {
+    let (state, path) = (state::new(store, mem), track::new(mem));
+    let (r, new) = mem.make::<Context>(0);
     (new.size, new.canvas) = (size, canvas);
     (new.state, new.path, new.state_print) = (state, path, Value::int(0));
-    new.settings = Value::HOLE;
+    (new.object, new.settings) = (Value::HOLE, Value::HOLE);
     r
 }
 
@@ -433,7 +453,16 @@ fn side<const AXIS: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     Ok(Value::int(size[AXIS]))
 }
 
+/// Whether the control of an element went to an OffscreenCanvas.
+fn is_placeholder(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
+    kept(interpreter, mem, r).is_some_and(|of| mem.get(of).object == Value::HOLE)
+}
+
 fn set_side(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
+    if is_placeholder(call.interpreter, call.mem, call.this_node()) {
+        let why = "Cannot resize canvas after call to transferControlToOffscreen().";
+        return Err(exception::throw(call, "InvalidStateError", why));
+    }
     let v = call.given(0);
     let given = Some(number_of(call.known(v)?)).filter(|given| *given <= 2147483647.0);
     let default = if name == "width" { 300.0 } else { 150.0 };
@@ -447,6 +476,7 @@ pub const ELEMENT: &[Built] = &[
     member::steps("getContext", 1, get_context),
     steps("toDataURL", |s| early(to_address(s))),
     steps("toBlob", |s| early(to_blob(s))),
+    does("transferControlToOffscreen", offscreen::control),
     member::attribute("width", side::<0>, |call| set_side(call, "width")),
     member::attribute("height", side::<1>, |call| set_side(call, "height")),
 ];

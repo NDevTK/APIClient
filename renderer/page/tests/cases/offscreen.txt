@@ -106,6 +106,10 @@ worker: there undefined,function,undefined,function,function,function,function,f
 worker: canvas 3
 worker: pixels 255,0,0,255,60,0,200,255
 worker: text 20px sans-serif true inherit
+worker: fonts [object FontFaceSet],0,loaded,true
+worker: fonts then 1,loading
+worker: face NetworkError
+worker: fonts ready loaded,error
 worker: file image/png
 worker's bitmap ff0000ff 3c00c8ff 7800c8ff
 worker: sent 0
