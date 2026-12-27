@@ -650,13 +650,15 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
         0 => s.read_module(s.at(B), GOT, READ),
         READ => {
             let address = s.mem.get(me).address;
-            match s.module_read(GOT, value(me), address) {
+            let shown = match s.at(D) {
+                Value::HOLE => address,
+                shown => shown,
+            };
+            match s.module_read(GOT, value(me), shown) {
                 Err(error) => s.mem.edit(me).error = error,
                 Ok(code) => {
                     let module = s.interpreter.new_module(s.mem, code, address, value(me));
-                    if s.at(D) != Value::HOLE {
-                        s.interpreter.show_module(s.mem, module, s.at(D));
-                    }
+                    s.interpreter.show_module(s.mem, module, shown);
                     s.mem.edit(me).module = module;
                     if let Err(why) = imports(s.interpreter, s.mem, me) {
                         let error = s.interpreter.type_error(s.mem, &why);
