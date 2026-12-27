@@ -31,6 +31,7 @@ use renderer_js::map::Map;
 use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
+use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
 use renderer_layout::fields::{self, Drawn, Look};
@@ -419,6 +420,21 @@ impl Source for Sized<'_> {
                 ..Natural::of(size.map(|side| Some(LayoutUnit::of(side))))
             },
         }
+    }
+
+    fn missing(&mut self, element: Ref<Node>) -> Option<tree::Missing> {
+        let (store, mem) = (self.store(), self.mem());
+        let states = self.answers.states;
+        let of = |name| Some(text::units(store, mem, states.value(element, name)?).to_vec());
+        let is_said = |name| of(name).is_some_and(|said| !said.is_empty());
+        let text = of("alt").or_else(|| of("title"));
+        let has_text = text.as_ref().is_some_and(|text| !text.is_empty());
+        let is_missing = image::is_missing(store, mem, element, self.image, has_text);
+        is_missing.then(|| tree::Missing {
+            text,
+            has_alt: is_said("alt"),
+            has_source: is_said("src"),
+        })
     }
 
     fn faces(&self) -> &Arc<PageFaces> {

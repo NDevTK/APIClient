@@ -137,7 +137,10 @@ rows! {
     Element:
     After "after" MARKER | BOXED,
     Backdrop "backdrop" BOXED,
+    // What an `img` that shows no image has in the place of one, and the sign beside its text. No text has their names either.
+    AltText "" 0,
     Before "before" MARKER | BOXED,
+    BrokenImage "" 0,
     Checkmark "checkmark" BOXED,
     Column "column" SCROLL_MARKER,
     Cue "cue" WITHIN | USER,

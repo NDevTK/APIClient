@@ -101,6 +101,39 @@ pub fn source(name: &str, origin: &str) -> String {
     .to_owned()
 }
 
+/// The same in a word or two, for a list that is read at a glance.
+pub fn short_source(name: &str, origin: &str) -> String {
+    if let Some((_, address)) = replied(name) {
+        let own = address.strip_prefix(origin).filter(|r| r.starts_with('/'));
+        let path = own.unwrap_or(address).split('?').next();
+        return format!("reply of {}", path.expect("a first part"));
+    }
+    if let Some(number) = name.strip_prefix("message ") {
+        let is_origin = number.ends_with(" origin");
+        return if is_origin {
+            "message origin"
+        } else {
+            "message"
+        }
+        .to_owned();
+    }
+    let saved = ["localStorage.", "sessionStorage."];
+    if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
+        return format!("saved `{key}`");
+    }
+    match name {
+        "location.hash" => "# text",
+        "location.search" => "?query",
+        "location.pathname" => "path",
+        name if name.starts_with("location.") => "address",
+        "document.referrer" => "referrer",
+        "document.cookie" => "cookies",
+        "window.name" => "window name",
+        _ => return format!("`{name}`"),
+    }
+    .to_owned()
+}
+
 /// Several sources by their names, each once.
 pub fn sources(names: &[String], origin: &str) -> String {
     let mut all: Vec<String> = Vec::new();

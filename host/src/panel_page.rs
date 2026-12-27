@@ -1,5 +1,4 @@
-//! The solver panel as a document of the browser's own: HTML without scripts that this writes, in a renderer process that has nothing else
-//! (docs/spec/host.md). A text that a site or an attacker wrote stands in it as text alone. What the person can act on is a link to a
+//! The solver panel as a document of the browser's own (own_page.rs). A text that a site or an attacker wrote stands in it as text alone. What the person can act on is a link to a
 //! fragment, whose words are this module's: the number of the state that was shown, and what is asked of it. The page's process can say no
 //! more than such words, which the panel judges by what that state offered, and it grants, sends and stores nothing.
 
@@ -7,67 +6,52 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::Arc;
 
-use apiclient_messages::Str;
-use apiclient_messages::visit::{Content, Input, Opens, Size, Window};
 use apiclient_sandbox::pump::Pump;
-use apiclient_zone::egress_policy::{DocRecord, Reach};
-use apiclient_zone::request_referrer::ReferrerPolicy;
-use url::Url;
 
-use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
-use crate::page_view;
+use crate::own_page::{OwnPage, Plain, Written};
 use crate::panel_state::{
     Detail, Field, Mark, PanelIntent, PanelState, RowTone, RowView, Solver, Sort, TABS, Tab,
 };
 use crate::record_detail::{COPY_FORMS, DetailLine, Tone};
 use crate::record_row::marked;
-use crate::solving::{self, PageId, Solving};
+use crate::solving::Solving;
 
-/// Its address. RFC 6761 §6.4: no resolver has a name under `invalid.`.
 const ADDRESS: &str = "https://panel.invalid/";
 
-/// What is there before the first state: its style, and an empty body.
 const DOCUMENT: &str = include_str!("panel_page/panel.html");
 
 /// How many states are kept that an act may still be on: one that was shown while the next was drawn.
 const KEPT: usize = 8;
 
-/// How often its process may end before it is not started again by itself.
-const ENDS: u32 = 3;
-
-#[derive(Default)]
 pub struct PanelPage {
-    page: Option<PageId>,
+    pub own: OwnPage,
     /// The states that it was given last, each with its number.
     given: VecDeque<(u64, Arc<PanelState>)>,
     last: u64,
     /// One that waits until the page has drawn the one before.
     late: Option<Arc<PanelState>>,
-    /// The page's area that it was told of.
-    size: [u32; 2],
-    ends: u32,
+}
+
+impl Default for PanelPage {
+    fn default() -> PanelPage {
+        PanelPage {
+            own: OwnPage::of(Written {
+                name: "panel",
+                address: ADDRESS,
+                document: DOCUMENT,
+            }),
+            given: VecDeque::new(),
+            last: 0,
+            late: None,
+        }
+    }
 }
 
 impl PanelPage {
-    pub fn page(&self) -> Option<PageId> {
-        self.page
-    }
-
-    /// Whether its process ended so often that it stays away.
-    pub fn is_gone(&self) -> bool {
-        self.ends >= ENDS
-    }
-
     /// Its process ended.
     pub fn ended(&mut self) {
-        self.ends += 1;
-        self.page = None;
+        self.own.ended();
         self.given.clear();
-    }
-
-    /// The person opened the panel anew.
-    pub fn is_asked(&mut self) {
-        self.ends = 0;
     }
 
     /// Has the panel show a state, in an area of so many pixels.
@@ -75,21 +59,10 @@ impl PanelPage {
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
         state: PanelState,
-        window: Window,
+        size: [u32; 2],
     ) {
-        let size = [window.page.width, window.page.height];
-        if size.contains(&0) || self.is_gone() {
+        if !self.own.stands((pump, solving), size) {
             return;
-        }
-        if self.page.is_none() {
-            self.size = size;
-            let page = solving.open_own(pump, own(window.clone()), page_view::first(size));
-            self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
-        }
-        let page = self.page.expect("it was opened");
-        if self.size != size {
-            self.size = size;
-            solving.person(page, Input::Window { window });
         }
         let is_new = |of: &Arc<PanelState>| **of != state;
         let last = self.late.as_ref().or(self.given.back().map(|(_, of)| of));
@@ -101,19 +74,16 @@ impl PanelPage {
 
     /// Gives it the state that waits, once it is through with the one before.
     pub fn goes_on(&mut self, solving: &mut Solving) {
-        let Some(page) = self.page.filter(|page| solving.has_taken(*page)) else {
+        if !self.own.is_ready(solving) {
             return;
-        };
+        }
         let Some(state) = self.late.take() else {
             return;
         };
         self.last += 1;
         let was = self.given.back().map(|(_, was)| &**was);
-        let content = Content {
-            markup: text(&markup(&state, self.last)),
-            seen: text(seen(was, &state)),
-        };
-        solving.fill(page, &content);
+        let markup = markup(&state, self.last);
+        self.own.fill(solving, &markup, seen(was, &state));
         self.given.push_back((self.last, state));
         if self.given.len() > KEPT {
             self.given.pop_front();
@@ -127,49 +97,6 @@ impl PanelPage {
         let number: u64 = number.parse().ok()?;
         let (_, state) = self.given.iter().find(|(own, _)| *own == number)?;
         Some((intent(word)?, state.clone()))
-    }
-}
-
-/// No panel is as long as a message may be: what does not fit is cut, and says so.
-fn text(of: &str) -> Str<{ apiclient_messages::visit::LONGEST }> {
-    Str::new(of)
-        .unwrap_or_else(|| Str::new("The panel has more to show than fits.").expect("it is short"))
-}
-
-/// The page as the renderer finds it.
-fn own(window: Window) -> solving::Page {
-    let url = Url::parse(ADDRESS, None).expect("it is an address");
-    let origin = origin_of_url(&url);
-    let opens = Opens {
-        window,
-        time: solving::now(),
-        ..Opens::at(ADDRESS).expect("it is short")
-    };
-    solving::Page {
-        top_level_site: site_of_origin(&origin),
-        document: DocumentRecord {
-            name: "panel".to_owned(),
-            url: ADDRESS.to_owned(),
-            origin,
-            referrer_policy: ReferrerPolicy::NoReferrer,
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
-        },
-        opens,
-        body: DOCUMENT.as_bytes().to_vec(),
-    }
-}
-
-/// The window of the panel, whose area has this size.
-pub fn window([width, height]: [u32; 2]) -> Window {
-    let size = Size { width, height };
-    Window {
-        page: size.clone(),
-        whole: size.clone(),
-        screen: size,
     }
 }
 
@@ -240,25 +167,6 @@ fn intent(word: &str) -> Option<PanelIntent> {
             .into_iter()
             .chain(tabs)
             .find(|of| self::word(*of) == word),
-    }
-}
-
-/// A text as markup that is that text and nothing else, in an element or in an attribute's quotes.
-struct Plain<'a>(&'a str);
-
-impl std::fmt::Display for Plain<'_> {
-    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for c in self.0.chars() {
-            match c {
-                '&' => to.write_str("&amp;")?,
-                '<' => to.write_str("&lt;")?,
-                '>' => to.write_str("&gt;")?,
-                '"' => to.write_str("&quot;")?,
-                '\'' => to.write_str("&#39;")?,
-                c => to.write_char(c)?,
-            }
-        }
-        Ok(())
     }
 }
 
@@ -457,6 +365,13 @@ fn parts(page: &mut Page, fields: &[Field]) {
     for of in fields.chunk_by(|a, b| a.part == b.part) {
         put!(page, "<div class=part><i>{}</i>", of[0].part);
         for field in &of[..of.len().min(SHOWN)] {
+            if field.name.is_empty() {
+                put!(
+                    page,
+                    "<span class='of own'><i>an attacker\u{2019}s, which part is not known</i></span>"
+                );
+                continue;
+            }
             let class = if field.is_attackers { " own" } else { "" };
             put!(
                 page,
