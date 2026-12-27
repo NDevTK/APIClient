@@ -627,7 +627,7 @@ pub fn revive(s: &mut Step<'_, '_>) -> Next {
     const LENGTH: usize = OWN + 1;
     const AT: usize = OWN + 2;
     const NOW: usize = OWN + 3;
-    let key = Key::from_kept(s.at(B));
+    let key = s.key(B);
     match s.stage() {
         0 => s.get(s.at(A), key, VALUE, 1),
         1 => {
@@ -861,12 +861,12 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             }
         }
         11 if operate::is_callable(s.mem, s.at(NOW)) => {
-            let key = Key::from_kept(s.at(KEY)).value(s.mem);
+            let key = s.key(KEY).value(s.mem);
             s.call(s.at(NOW), s.at(VALUE), &[key], VALUE, 12)
         }
         11 => s.to(12),
         12 if s.at(REPLACER) != Value::UNDEFINED => {
-            let key = Key::from_kept(s.at(KEY)).value(s.mem);
+            let key = s.key(KEY).value(s.mem);
             let given = [key, s.at(VALUE)];
             s.call(s.at(REPLACER), s.at(HOLDER), &given, VALUE, 13)
         }
@@ -961,7 +961,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                         need!(append(s, OUT, BEFORE, quoted));
                         before.clear();
                     } else {
-                        let key = Key::from_kept(key).value(s.mem);
+                        let key = s.interpreter.key(s.mem, key).value(s.mem);
                         quote(&text::units(store, s.mem, key), &mut before);
                     }
                     before.push(u16::from(b':'));

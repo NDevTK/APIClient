@@ -79,7 +79,7 @@ pub enum Place {
     /// An element of the list.
     Dense(u32),
     /// A cell of an environment, where an element of an `arguments` lies that is a parameter.
-    Shared(Ref<Environment>, u16),
+    Shared(Ref<Environment>, u32),
     /// The length of an array.
     Length,
     /// What the class computes: a unit of a text, or an element of a typed array.
@@ -239,14 +239,14 @@ pub fn array_elements(array: &Object) -> Ref<Elements> {
 }
 
 /// Where the parameter lives that is the element of an `arguments`, if one is.
-pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<(Ref<Environment>, u16)> {
+pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<(Ref<Environment>, u32)> {
     let object = mem.get(r);
     if !object.is(Class::Arguments) || object.own_cell(1) == Value::HOLE {
         return None;
     }
     let cells = mem.get(Row::at(object.own_cell(1))).cells;
     let cell = cells.get(mem, index).and_then(Value::as_int)?;
-    Some((environment_of(object.own_cell(0)), cell as u16))
+    Some((environment_of(object.own_cell(0)), cell as u32))
 }
 
 /// How many elements of an `arguments` may be parameters.
@@ -259,7 +259,7 @@ pub fn shared_end(mem: &Mem, r: Ref<Object>) -> u32 {
 }
 
 /// Makes an element of an `arguments` the parameter in the environment's cell, if the call had it.
-pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u8, cell: u16) {
+pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u16, cell: u32) {
     let index = u32::from(parameter);
     let of = elements(mem, r).expect("an `arguments` has elements");
     let list = mem.get(of).list;
@@ -277,7 +277,7 @@ pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u8, c
     while mem.get(cells).cells.len() < index {
         Row::push(mem, cells, Value::HOLE);
     }
-    Row::push(mem, cells, Value::int(i32::from(cell)));
+    Row::push(mem, cells, Value::int(cell as i32));
 }
 
 /// Makes an element that is a parameter one of the object's own, with the same value.

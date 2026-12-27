@@ -12,7 +12,7 @@ use crate::network::{Given, Left, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
-use crate::queue::{Arm, BESIDE, Queue, Rank, To};
+use crate::queue::{BESIDE, Queue, Rank, To};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
@@ -1457,7 +1457,8 @@ impl<'s> Explorer<'s> {
             }
         }
         if number >= here.from {
-            let mut aim = self.arm(&from, (*arm).clone(), !answer, arm_of(!answer));
+            let rank = here.rank.behind(arm_of(!answer), &arm);
+            let mut aim = self.arm(&from, (*arm).clone(), !answer, rank);
             let first = other.clone();
             aim.first = first.map(|last| {
                 let (path, arm) = (from.clone(), arm.clone());
@@ -1475,8 +1476,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// The side of a question that the path `from` does not take: with its answer it is `way`.
-    fn arm(&mut self, from: &Way, mut way: Way, answer: bool, arm: Arm) -> Aim {
-        let rank = Rank::of([arm].into(), &way);
+    fn arm(&mut self, from: &Way, mut way: Way, answer: bool, rank: Rank) -> Aim {
         let other = self.world.fork();
         let mine = self.world.switch(other);
         let path = Pages::path(&self.world);

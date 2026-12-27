@@ -6,7 +6,7 @@ use renderer_content::tree::{At, Declared, ElementKind, List, Node, ScopeKind, T
 
 /// Bindings of a function that get cells of its frame: those past them live in environments, whoever uses them, so that room
 /// is left for what is being computed.
-const IN_FRAME: u8 = 96;
+pub const IN_FRAME: u8 = 96;
 
 /// A plan that is made.
 #[derive(Default)]
@@ -25,17 +25,13 @@ impl Planner {
         self.plan.writes.is_empty()
     }
 
-    /// Goes on until the plan is whole or the work is done. An error is the place and the name of what is not built.
-    pub fn step(
-        &mut self,
-        tree: &Tree,
-        work: &mut Work,
-    ) -> Result<Option<Plan>, (u32, &'static str)> {
+    /// Goes on until the plan is whole or the work is done.
+    pub fn step(&mut self, tree: &Tree, work: &mut Work) -> Option<Plan> {
         let plan = &mut self.plan;
         // Nodes stand behind those inside of them.
         while let Some(node) = tree.nodes.get(plan.writes.len()) {
             if work.is_done() {
-                return Ok(None);
+                return None;
             }
             work.charge(1);
             let writes = writes(tree, &plan.writes, *node, work);
@@ -45,7 +41,7 @@ impl Planner {
         self.framed.resize(tree.functions.len(), 0);
         while let Some(binding) = tree.bindings.get(plan.homes.len()) {
             if work.is_done() {
-                return Ok(None);
+                return None;
             }
             work.charge(1);
             // A script's own declarations are seen by every function of it and by other scripts, so they live in its
@@ -66,15 +62,12 @@ impl Planner {
                 plan.homes.push(None);
                 continue;
             }
-            let home = take(&mut plan.sizes, binding.scope).ok_or((
-                binding.ready,
-                "a scope with more than 65,535 bindings that inner functions use",
-            ))?;
+            let home = take(&mut plan.sizes, binding.scope);
             plan.homes.push(Some(home));
         }
         while let Some(scope) = tree.scopes.get(self.opened) {
             if work.is_done() {
-                return Ok(None);
+                return None;
             }
             work.charge(1);
             let number = self.opened as u32;
@@ -86,17 +79,13 @@ impl Planner {
                     ScopeKind::Script | ScopeKind::Module | ScopeKind::Eval
                 );
             if has_object {
-                let place = tree.functions[scope.function as usize].from;
-                let home = take(&mut plan.sizes, number).ok_or((
-                    place,
-                    "a scope with more than 65,535 bindings around an eval",
-                ))?;
+                let home = take(&mut plan.sizes, number);
                 plan.owns.insert(Own::Object(number), home);
             }
         }
         while let Some(class) = tree.classes.get(self.classed) {
             if work.is_done() {
-                return Ok(None);
+                return None;
             }
             work.charge(1 + class.elements.len() as u64);
             let number = self.classed as u32;
@@ -121,8 +110,7 @@ impl Planner {
                     if plan.owns.contains_key(&own) {
                         continue;
                     }
-                    let home = take(&mut plan.sizes, class.scope)
-                        .ok_or((class.from, "a class with more than 65,535 private names"))?;
+                    let home = take(&mut plan.sizes, class.scope);
                     plan.owns.insert(own, home);
                 }
             }
@@ -132,16 +120,15 @@ impl Planner {
                 plan.fielded.insert(function);
             }
         }
-        Ok(Some(std::mem::take(plan)))
+        Some(std::mem::take(plan))
     }
 }
 
 /// The next cell of a scope's environment.
-fn take(sizes: &mut [u16], scope: u32) -> Option<u16> {
+fn take(sizes: &mut [u32], scope: u32) -> u32 {
     let size = &mut sizes[scope as usize];
-    let home = *size;
-    *size = home.checked_add(1)?;
-    Some(home)
+    *size += 1;
+    *size - 1
 }
 
 /// Whether evaluating a node writes a binding, from `known` of the nodes before it.

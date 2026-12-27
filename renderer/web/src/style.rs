@@ -11,6 +11,7 @@
 
 use crate::animation;
 use crate::computed::{self, Subject};
+use crate::convert;
 use crate::element;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, thread, web};
@@ -519,7 +520,7 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
                 "Failed to set a named property '{name}' on 'CSSStyleDeclaration': {why}"
             ));
         }
-        return s.text_of(C, 1);
+        return convert::text_in(s, C, 1);
     }
     let (r, value) = (s.object(A), s.at(C));
     let of = match known(store, Key::Name(name)) {

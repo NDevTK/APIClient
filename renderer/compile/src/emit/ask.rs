@@ -13,7 +13,7 @@ use renderer_heap::Value;
 #[derive(Clone, Copy)]
 pub(super) struct Asked {
     up: u16,
-    index: u16,
+    index: u32,
     is_with: bool,
 }
 
@@ -25,13 +25,13 @@ pub(super) enum End {
     /// One of a text around a direct `eval`.
     Around {
         up: u16,
-        index: u16,
+        index: u32,
         declared: Declared,
     },
     /// The property of an object that has the variables of an `eval`.
     Object {
         up: u16,
-        index: u16,
+        index: u32,
     },
     Global,
 }
@@ -399,7 +399,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The cell of the `this` that `super()` gives a value, of a constructor around a direct `eval`.
-    pub(super) fn this_around(&mut self) -> (u16, u16) {
+    pub(super) fn this_around(&mut self) -> (u16, u32) {
         match self.reference(Name::THIS, Meaning::Free, false).1 {
             End::Around { up, index, .. } => (up, index),
             _ => unreachable!("a `super()` stands in a constructor"),
@@ -407,7 +407,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The cell of a private name of a class around a direct `eval`.
-    pub(super) fn private_around(&mut self, name: Name) -> Option<(u16, u16)> {
+    pub(super) fn private_around(&mut self, name: Name) -> Option<(u16, u32)> {
         let mut up = 0;
         let mut at = Some(self.scope);
         while let Some(scope) = at {

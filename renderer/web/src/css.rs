@@ -3,6 +3,7 @@
 //! Residual. Not covered: the other members of `CSS`: registerProperty(), the numbers of CSS Typed OM, highlights. The next diffs
 //! build: the first with the cascade, which asks a property's registration. Absence shows as: the members do not exist for a page.
 
+use crate::convert;
 use crate::style::tokenized;
 use renderer_css::supports;
 use renderer_heap::Value;
@@ -50,7 +51,7 @@ fn lacks(s: &mut Step<'_, '_>, name: &str) -> Option<Next> {
 
 fn escape(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
-        return lacks(s, "escape").unwrap_or_else(|| s.text_of(A, 1));
+        return lacks(s, "escape").unwrap_or_else(|| convert::text_in(s, A, 1));
     }
     let store = s.interpreter.store;
     let mut escaped = Vec::new();
@@ -62,8 +63,8 @@ fn escape(s: &mut Step<'_, '_>) -> Next {
 fn is_supported(s: &mut Step<'_, '_>) -> Next {
     let two = s.count() > 1;
     match s.stage() {
-        0 => return lacks(s, "supports").unwrap_or_else(|| s.text_of(A, 1)),
-        1 if two => return s.text_of(B, 2),
+        0 => return lacks(s, "supports").unwrap_or_else(|| convert::text_in(s, A, 1)),
+        1 if two => return convert::text_in(s, B, 2),
         _ => {}
     }
     let store = s.interpreter.store;

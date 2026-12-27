@@ -135,6 +135,9 @@ fn is_reserved_in_strict(name: Name) -> bool {
 }
 
 const STRICT_RESERVED: &str = "Unexpected strict mode reserved word";
+/// Parameters a function can have and arguments a call, where Chrome 159 refuses more.
+const MOST_GIVEN: u32 = 65_525;
+
 const STRICT_NAME: &str = "Unexpected eval or arguments in strict mode";
 
 impl<U: Unit> Parser<U> {

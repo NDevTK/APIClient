@@ -268,8 +268,35 @@ pub enum Op {
     /// environment: ECMAScript §10.4.4.7 CreateMappedArgumentsObject ( func, formals, argumentsList, env ), step 19.
     Share {
         arguments: Reg,
-        parameter: u8,
-        index: u16,
+        parameter: u16,
+        index: u32,
+    },
+    /// The element of the array of the arguments behind the parameters that have cells, undefined past its end.
+    Argument {
+        to: Reg,
+        array: Reg,
+        index: u32,
+    },
+    /// An array of those from one on.
+    ArgumentsFrom {
+        to: Reg,
+        array: Reg,
+        from: u32,
+    },
+    /// Keeps `count` cells from `from` on, which are free for others then: the first names what was kept, and `to`, which
+    /// may be another of them, gets the value.
+    Spill {
+        from: Reg,
+        count: u8,
+        value: Reg,
+        to: Reg,
+    },
+    /// Gives the cells back what `Spill` kept, and `to` the value that the other cell has meanwhile.
+    Unspill {
+        from: Reg,
+        count: u8,
+        value: Reg,
+        to: Reg,
     },
     /// A BigInt literal, whose digits are the site's name.
     BigInt {
@@ -285,15 +312,16 @@ pub enum Op {
         /// Whether it is only looked at whether it can be declared.
         asks: bool,
     },
-    /// Lets later scripts see a lexical declaration of this one, which lives in the cell `index` of its environment.
+    /// Lets later scripts see a lexical declaration of this one, which lives in the cell of its environment whose number the
+    /// cell `index` has.
     DeclareLexical {
         site: u32,
-        index: u16,
+        index: Reg,
         constant: bool,
     },
 
     PushEnvironment {
-        cells: u16,
+        cells: u32,
     },
     PopEnvironment,
     /// ECMAScript §14.7.4.4 CreatePerIterationEnvironment ( perIterationBindings ).
@@ -301,24 +329,24 @@ pub enum Op {
     GetCell {
         to: Reg,
         up: u16,
-        index: u16,
+        index: u32,
     },
     SetCell {
         value: Reg,
         up: u16,
-        index: u16,
+        index: u32,
     },
     /// As `GetCell` of a binding that may have no value yet: the `this` of a derived constructor.
     GetCellOrHole {
         to: Reg,
         up: u16,
-        index: u16,
+        index: u32,
     },
     /// Writes a binding's first value.
     InitCell {
         value: Reg,
         up: u16,
-        index: u16,
+        index: u32,
     },
 
     GetProperty {
@@ -645,7 +673,7 @@ pub enum Op {
     GetImport {
         to: Reg,
         up: u16,
-        index: u16,
+        index: u32,
     },
 }
 

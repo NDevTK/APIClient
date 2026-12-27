@@ -135,11 +135,11 @@ pub struct Plan {
     /// Beside each node, whether evaluating it can write a binding of the function it stands in.
     pub writes: Vec<bool>,
     /// Beside each binding, its cell in its scope's environment, if it lives in one.
-    pub homes: Vec<Option<u16>>,
+    pub homes: Vec<Option<u32>>,
     /// Beside each scope, the cells of its environment, and none where it needs none.
-    pub sizes: Vec<u16>,
+    pub sizes: Vec<u32>,
     /// The cells of a class's scope that its text does not name.
-    pub owns: HashMap<Own, u16>,
+    pub owns: HashMap<Own, u32>,
     /// The constructors whose instances have fields or private methods.
     pub fielded: HashSet<u32>,
 }

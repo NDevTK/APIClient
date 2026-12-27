@@ -1,6 +1,9 @@
 //! rsa_impl.cc.inc's RSA_generate_key_ex (FIPS 186-5 §A.1.3 Generation of Random Primes that are Probably Prime) with prime.cc.inc's primality
 //! test (§B.3.1 Miller-Rabin Probabilistic Primality Test), in steps, since it takes long and how long is chance. A number that is found to be
 //! no prime is no secret, by which the test ends early for it.
+//!
+//! testing/net_stack_constant_time.sh runs the arithmetic below alone, and no generation or check of a key: both branch on whether a number is
+//! prime.
 
 use std::sync::LazyLock;
 

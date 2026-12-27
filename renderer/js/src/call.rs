@@ -592,10 +592,8 @@ impl<'s> Interpreter<'s> {
         given: &[Value],
     ) -> Result<Value, Stop> {
         let (this, given) = given.split_first().expect("`this` at least");
-        if text::is_text(*this)
-            && let Some(pieces) = text::in_pieces(self.store, mem, *this)
-        {
-            let lays = machine::frame(Machine::LayFlat, &operands([pieces]));
+        if text::is_text(*this) && text::in_pieces(self.store, mem, *this).is_some() {
+            let lays = machine::frame(Machine::LayFlat, &operands([*this]));
             self.at_once(mem, lays);
         }
         match self.run_native(mem, callee, *this, Value::UNDEFINED, given) {

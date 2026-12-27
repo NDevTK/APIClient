@@ -1328,3 +1328,237 @@ fn an_object_under_an_unknown_number_is_solved() {
         0,
     );
 }
+
+/// What goes over the members of an object finds those of other texts too: each has a name that no other member has.
+#[test]
+fn further_members_of_json_are_solved() {
+    finds(
+        "var o = JSON.parse(unknown('h', '{\"x\":1}')); for (var k in o) print(k, o[k] === 1 ? 'one' : 'other');",
+        &[
+            (r#"{"x":1}"#, "x one"),
+            (r#"{"x":1,"a":null}"#, "x one / a other"),
+            (r#"{"x":1,"a":null,"b":null}"#, "x one / a other / b other"),
+            (r#"{"x":2,"a":1}"#, "x other / a one"),
+        ],
+    );
+    finds(
+        "var o = JSON.parse(unknown('h', '{}')); o.b = 1; print(Object.keys(o).length, { ...o }.b, o.a ? 'a' : 'none');",
+        &[
+            ("{}", "1 1 none"),
+            (r#"{"a":null}"#, "2 1 none"),
+            (r#"{"a":true}"#, "2 1 a"),
+        ],
+    );
+}
+
+/// Each setter that takes a text is given that of an unknown, of a number too, and of an object whose text is one.
+#[test]
+fn an_unknown_is_given_where_a_text_is_wanted() {
+    let source = "var h = unknown('h', 'red'), n = h.length, d = document.createElement('div'), o = { toString: () => h };
+        d.style.color = h; d.style.width = n; d.style.height = o; d.style.fontFamily = o;
+        d.dataset.a = n; d.dataset.b = o; localStorage.a = n; localStorage.b = o;
+        print(typeof CSS.escape(n), CSS.supports('width', n), CSS.supports(o), d.dataset.b === 'k' ? 'k' : 'some');";
+    let ends = explore_for(source, 1000, 100).0;
+    let shown: Vec<_> = ends
+        .iter()
+        .map(|end| {
+            (
+                end.gap,
+                end.given,
+                end.printed.join(" "),
+                end.held[0].1.as_str(),
+            )
+        })
+        .collect();
+    assert!(
+        shown.contains(&(None, 0, "string false false some".to_owned(), "red")),
+        "{shown:?}"
+    );
+    assert!(
+        shown.contains(&(None, 0, "string false false k".to_owned(), "k")),
+        "{shown:?}"
+    );
+}
+
+/// How a text comes to be: one that the page has, or of an unknown whose example is short, long, empty or not at hand.
+const TEXTS: &[&str] = &[
+    "'ab'",
+    "''",
+    "'\u{1f600}\u{e9}'",
+    "'0123456789'.repeat(20)",
+    "'?a=1&b=%20'.repeat(9) + 'x' + 'y&'.repeat(40)",
+    "('ab'.repeat(40) + '\u{4e00}'.repeat(40)).slice(70, 150)",
+    "('ab'.repeat(40) + 'cd'.repeat(40)).slice(3)",
+    "unknown('h', 'ab')",
+    "unknown('h', '')",
+    "unknown('h', '\u{1f600}')",
+    "unknown('h', '?a=1&b=%20'.repeat(12))",
+    "'p' + unknown('h', 'ab')",
+    "'01234 6789'.repeat(20) + unknown('h', 'x=1&y') + '&z'.repeat(50)",
+    "('01234 6789'.repeat(20) + unknown('h', 'x=1&y') + '&z'.repeat(50)).slice(150, 210)",
+    "('01234 6789'.repeat(20) + unknown('h', 'x=1&y') + '&z'.repeat(50)).slice(203, 204)",
+    "unknown('h', '#ab').slice(1)",
+    "unknown('h', 'ab').split('?')[1] ?? ''",
+    "decodeURIComponent('01234 6789'.repeat(20) + unknown('h', 'a%20b'))",
+    "encodeURIComponent(unknown('h', 'a b/'))",
+    "unknown('h', 'ab').toUpperCase() + unknown('h', 'ab')",
+    "JSON.parse('{\"a\":\"' + unknown('h', 'ab') + '\"}').a",
+    "String(unknown('h', 'ab').length)",
+    "document.createElement('p').appendChild(document.createTextNode('01234 6789'.repeat(20) + unknown('h', 'ab'))).data",
+];
+
+/// What a page does with a text `t`.
+const DONE: &[&str] = &[
+    "t.at(0)",
+    "t.at(-1)",
+    "t.charAt(1)",
+    "t[1]",
+    "t.charCodeAt(1)",
+    "t.codePointAt(0)",
+    "t.concat(t, 'x')",
+    "'01234 6789'.repeat(12) + t + t",
+    "t.slice(1)",
+    "t.slice(0, -1)",
+    "t.slice(-3, -1)",
+    "t.substring(3, 1)",
+    "t.substr(-2, 1)",
+    "t.split('')",
+    "t.split('&')",
+    "t.split('=1', 3)",
+    "t.split(/[&=]/)",
+    "t.split(/(b)/, 2)",
+    "t.replace('b', '[$&$`$\u{27}]')",
+    "t.replace(/[ab&]/, '<$&>')",
+    "t.replace(/[ab&]/g, m => t.length + m)",
+    "t.replace(/(.)$/, (m, a, at) => a + at)",
+    "t.replaceAll('&', '')",
+    "t.match(/(a)(.)?/)",
+    "t.match(/./g)",
+    "[...t.matchAll(/(\\w)=?/g)].map(m => m[1] + m.index)",
+    "t.search(/[=b]/)",
+    "/^(?<k>[^=]*)=(.*)$/s.exec(t)",
+    "t.indexOf('b')",
+    "t.lastIndexOf('&')",
+    "t.includes('a')",
+    "t.startsWith('a')",
+    "t.endsWith('z')",
+    "t.trim()",
+    "t.trimStart()",
+    "t.padStart(250, 'xy')",
+    "t.padEnd(3)",
+    "t.repeat(2)",
+    "t.toUpperCase()",
+    "t.toLowerCase()",
+    "t.normalize('NFD')",
+    "t.localeCompare('b')",
+    "t.isWellFormed()",
+    "t.toWellFormed()",
+    "[...t]",
+    "Array.from(t, c => c + '.')",
+    "Object.keys(Object(t)).length",
+    "Object.assign({}, t)[0]",
+    "({ a: 1, b: 2 })[t]",
+    "t in { ab: 1 }",
+    "new Map([['ab', 1]]).get(t)",
+    "t === 'ab'",
+    "t < 'b'",
+    "t == 2",
+    "+t",
+    "parseInt(t)",
+    "parseFloat(t)",
+    "JSON.stringify({ [t]: t })",
+    "JSON.parse(t)",
+    "JSON.parse(JSON.stringify(t))",
+    "JSON.parse('[\"' + t + '\"]')[0]",
+    "encodeURI(t)",
+    "encodeURIComponent(t)",
+    "decodeURI(t)",
+    "decodeURIComponent(t)",
+    "escape(t)",
+    "unescape(t)",
+    "btoa(t)",
+    "atob(t)",
+    "new URL(t, 'https://a.test/x/y?q#f').href",
+    "new URL('https://a.test/' + t).searchParams.get('a')",
+    "new URLSearchParams(t).get('a')",
+    "String(new URLSearchParams({ a: t }))",
+    "new TextEncoder().encode(t).length",
+    "(d.textContent = t, d.firstChild?.data)",
+    "(d.innerHTML = t, d.innerHTML)",
+    "(d.setAttribute('title', t), d.title)",
+    "(d.className = t, d.classList.contains('ab'))",
+    "(d.style.cssText = t, d.style.color)",
+    "(d.style.color = t, d.style.color)",
+    "(d.dataset.a = t, d.dataset.a)",
+    "(d.id = t, document.body.append(d), !!document.getElementById('ab'))",
+    "(localStorage.setItem('k', t), localStorage.getItem('k'))",
+    "(document.cookie = 'k=' + t, document.cookie)",
+    "document.querySelector(t)",
+    "document.createTextNode(t).splitText(1).data",
+    "Date.parse(t)",
+    "new RegExp(t).test('ab')",
+    "`${t}${1}${t}`.length",
+    "new Function('return 1;//' + t)()",
+];
+
+/// Runs the script on some of its paths. Each that was given no answer prints what a page does that finds its texts.
+fn holds_together(source: &str) {
+    let ends = explore_for(source, 1000, 40).0;
+    let store = renderer_page::store();
+    let mut page = Page::new(&store, source);
+    for end in ends.iter().filter(|end| end.given == 0) {
+        let printed = page.visit(&end.held);
+        assert_eq!(printed, end.printed, "a page that finds {:?}", end.held);
+    }
+}
+
+/// What a script prints that does the one thing with the text `t`, and the other with what that gives.
+fn does(done: &str, next: &str) -> String {
+    format!(
+        "t = text;
+        try {{
+            got = {done}; print(String(got));
+            if (got != null) {{ t = String(got); got = {next}; print(String(got)); }}
+        }} catch (e) {{ print(e.name); }}\n"
+    )
+}
+
+/// Each text through each that cuts, joins or reads one, and what that gives through another. Of the unknown ones each goes
+/// through every `stride`th, and what one skips is the next's.
+fn done_with_texts(stride: usize) {
+    let mut failed = Vec::new();
+    let mut other = 0;
+    for (at, text) in TEXTS.iter().enumerate() {
+        let is_known = !text.contains("unknown");
+        let steps = DONE.iter().enumerate().filter_map(|(i, done)| {
+            other = (other * 31 + i + 7) % DONE.len();
+            (is_known || (i + at) % stride == 0).then(|| does(done, DONE[other]))
+        });
+        let mut steps: Vec<String> = steps.collect();
+        if is_known {
+            // One path does them all.
+            steps = vec![steps.concat()];
+        }
+        for step in steps {
+            let source =
+                format!("var got, t, d = document.createElement('div'), text = {text};\n{step}");
+            let done = std::panic::catch_unwind(|| holds_together(&source));
+            failed.extend(done.is_err().then_some(source));
+        }
+    }
+    for source in &failed {
+        println!("failed: {source}");
+    }
+    assert!(failed.is_empty(), "{} scripts failed", failed.len());
+}
+
+#[test]
+fn a_text_of_any_kind_is_done_with() {
+    done_with_texts(8);
+}
+
+#[test]
+#[ignore = "minutes: for a change of how texts lie or are read"]
+fn all_is_done_with_a_text_of_any_kind() {
+    done_with_texts(1);
+}

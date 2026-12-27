@@ -10,7 +10,7 @@ use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row};
 use crate::property::{Got, Key, elements, names_of, shared, shared_end};
-use crate::spot::Sort;
+use crate::spot::{self, Sort};
 use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN};
 use crate::text;
 use crate::unknown::as_unknown;
@@ -82,9 +82,6 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             need!(s.ask_end(r));
-            if s.mem.get(r).is(Class::Json) {
-                Assumed::Json.mark(s.mem, s.interpreter.path);
-            }
             let out = Row::of(s.mem, List::default());
             s.set(OUT, Row::value(out));
             s.set(AT, Value::int(0));
@@ -232,9 +229,20 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             }
             match (ended, symbols) {
                 (false, _) => Next::More,
+                (true, false) if s.mem.get(r).is(Class::Json) => s.to(7),
                 (true, false) => s.to(5),
                 (true, true) => Next::Return(s.at(OUT)),
             }
+        }
+        // The members that another text has there. Those that the path was given before are among the names already.
+        7 => {
+            let out = s.mem.get(s.row(OUT)).cells;
+            let known: Vec<Value> = (0..out.len()).filter_map(|i| out.get(s.mem, i)).collect();
+            let given = spot::further(s.interpreter, s.mem, r, &known).map_err(Next::Ask);
+            let mut keys: Vec<Value> = need!(given);
+            keys.retain(|key| !known.contains(key));
+            push(s, &keys);
+            s.to(5)
         }
         // The keys a proxy's handler gave: those of the kind asked for, and whether each is enumerable.
         10 => {

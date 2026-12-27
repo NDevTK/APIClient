@@ -24,7 +24,7 @@ It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor o
 
 1. whether the arm never had a turn, or the path came in its last turn to a function that no path had called or made a request that none had made,
 2. then how many turns its arm had,
-3. then how many questions its path was asked, the fewest first,
+3. then how many questions its path was asked and how many arms it was led to on its way, the fewest first,
 4. then its age.
 
 A path from the page's start is there for no arm, and stands by the turns that it had. An attack is there for the place that the attacker's text came to: the oldest at a place goes first, and after sixteen turns behind those that had fewer. The sixteen is a placeholder: a proof on the pages of the tests takes fewer.

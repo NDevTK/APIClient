@@ -2245,3 +2245,26 @@ fn texts_lists_and_times_are_as_the_locale_has_them() {
         ],
     );
 }
+
+/// Functions with more of everything than a frame has cells: what waits, bindings, parameters, arguments.
+#[test]
+fn a_function_has_as_much_of_everything_as_it_wants() {
+    let expected: Vec<&str> = include_str!("texts/wide.txt").lines().collect();
+    let store = Store::new();
+    for quantum in [1000, 7] {
+        let (mut world, _) = begin(&store, include_str!("texts/wide.js"));
+        let mut interpreter = Interpreter::new(&store);
+        let rest = finish(&mut interpreter, &mut world, quantum);
+        assert!(matches!(rest, Rest::Done(_)), "{rest:?}");
+        assert_eq!(lines(&interpreter), expected);
+    }
+}
+
+/// V8's `Error.stackTraceLimit` may be any number.
+#[test]
+fn a_stack_of_no_most_calls_is_shown_whole() {
+    check(
+        "Error.stackTraceLimit = Infinity; let f = n => n ? f(n - 1) : new Error('deep').stack.split('\\n').length; print(f(40));",
+        &["43"],
+    );
+}

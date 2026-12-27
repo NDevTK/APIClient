@@ -196,7 +196,7 @@ impl Interpreter<'_> {
             }
             is_below |= call.callee == below;
         }
-        let calls = calls.cut(mem, calls.len().min(most * CELLS));
+        let calls = calls.cut(mem, calls.len().min(most.saturating_mul(CELLS)));
         mem.edit(trace).calls = calls;
     }
 

@@ -1,7 +1,7 @@
 //! What iterates: ECMAScript §14.7.5 The for-in, for-of, and for-await-of Statements, and §15.5.5 Runtime Semantics:
 //! Evaluation of `yield`.
 
-use super::{Around, AroundKind, Emitter, Exit, Label, Task};
+use super::{Around, AroundKind, Emitter, Exit, Label, Region, Task};
 use renderer_content::code::{Op, Reg, cell};
 use renderer_content::store::Name;
 use renderer_content::tree::{At, List, Node};
@@ -48,23 +48,18 @@ impl Emitter<'_> {
         })
     }
 
-    /// What a throw between the first two labels goes on with: the iterator is closed, and it goes on being thrown.
+    /// What was around ends here. What a throw in it goes on with: the iterator is closed, and it goes on being thrown.
     pub(super) fn closes(
         &mut self,
         iterator: Reg,
         is_async: bool,
-        [from, to, at]: [Label; 3],
+        [to, at]: [Label; 2],
         saved: Reg,
         value: Reg,
     ) -> Vec<Task> {
         let end = self.label();
         vec![
-            Task::Handle {
-                from,
-                to,
-                at,
-                value,
-            },
+            Task::EndRegion { to, at, value },
             Task::Jump(Op::Jump { at: end }),
             Task::Place(at),
             Task::Emit(Op::Move {
@@ -81,7 +76,7 @@ impl Emitter<'_> {
         ]
     }
 
-    fn place_here(&mut self, label: Label) {
+    pub(super) fn place_here(&mut self, label: Label) {
         self.labels[label as usize] = self.ops.len() as u32;
     }
 
@@ -219,6 +214,7 @@ impl Emitter<'_> {
         let environments = self.environments + own;
         self.around.push(Around {
             environments,
+            region: Region::default(),
             kind: AroundKind::Jump { jump, leave, next },
         });
     }
@@ -237,6 +233,7 @@ impl Emitter<'_> {
                 iterator,
                 jump,
                 is_async,
+                from,
             },
             Task::Place(from),
             Task::Place(next),
@@ -255,10 +252,8 @@ impl Emitter<'_> {
             self.turn(target, value),
             Task::Statement(body),
             Task::Jump(Op::Jump { at: next }),
-            Task::Place(to),
-            Task::EndLoop,
         ]);
-        tasks.extend(self.closes(iterator, is_async, [from, to, at], saved, thrown));
+        tasks.extend(self.closes(iterator, is_async, [to, at], saved, thrown));
         tasks.extend([
             Task::Place(leave),
             Task::EndLoop,

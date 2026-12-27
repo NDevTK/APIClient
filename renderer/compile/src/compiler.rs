@@ -177,15 +177,11 @@ impl Compiler {
                 if planner.is_new() {
                     around::declare(store, &text().1, tree)?;
                 }
-                match planner.step(tree, work) {
-                    Ok(None) => {}
-                    Ok(Some(plan)) => {
-                        let (text, entry) = text().clone();
-                        let tree = std::mem::take(&mut **tree);
-                        let source = store.put_source(*digest, text, entry, tree, plan);
-                        self.top_level(store, source);
-                    }
-                    Err((at, what)) => return Ok(Some(Step::Gap(Gap { at, what }))),
+                if let Some(plan) = planner.step(tree, work) {
+                    let (text, entry) = text().clone();
+                    let tree = std::mem::take(&mut **tree);
+                    let source = store.put_source(*digest, text, entry, tree, plan);
+                    self.top_level(store, source);
                 }
                 return Ok(None);
             }

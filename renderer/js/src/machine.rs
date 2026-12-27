@@ -158,7 +158,7 @@ macro_rules! machines {
     };
 }
 machines! {
-    /// Lays the join in the first cell flat.
+    /// Lays what the text in the first cell is cut from or made of flat, and gives the text itself.
     LayFlat = lay_flat, 1;
     /// Compares the texts in the first two cells: the third says how, by the number of a `Compare`.
     CompareTexts = compare_texts, 0;
@@ -868,7 +868,7 @@ impl Step<'_, '_> {
 
     /// ToString of a cell for a machine that knows what to do with an unknown: the text of one is another, or itself where its
     /// example is a text.
-    pub fn text_of(&mut self, cell: usize, then: i32) -> Next {
+    pub(crate) fn text_of(&mut self, cell: usize, then: i32) -> Next {
         let v = self.at(cell);
         if v.as_object().is_some() {
             // An object may give an unknown for its text.
@@ -1057,12 +1057,17 @@ pub enum Unit {
 
 fn lay_flat(step: &mut Step<'_, '_>) -> Next {
     let store: &Store = step.interpreter.store;
-    let join = step.frame[A];
     if step.stage() == 0 {
+        let text = step.frame[A];
+        let Some(join) = text::in_pieces(store, step.mem, text) else {
+            return Next::Return(text);
+        };
+        step.frame[B] = join;
         let state = text::lay(store, step.mem, join);
         step.frame[OWN] = Value::handle::<{ tag::STATE }, _>(state);
         step.enter(1);
     }
+    let join = step.frame[B];
     let state = step.frame[OWN]
         .as_handle::<{ tag::STATE }, Laying>()
         .expect("made in the first stage");
@@ -1071,15 +1076,15 @@ fn lay_flat(step: &mut Step<'_, '_>) -> Next {
             step.work.charge(u64::from(units));
             Next::More
         }
-        None => Next::Return(join),
+        None => step.to(0),
     }
 }
 
 /// Lays flat a text that is in pieces; none for anything else.
 pub fn flatten(step: &mut Step<'_, '_>, operand: usize) -> Option<Next> {
     let v = Some(step.frame[operand]).filter(|v| text::is_text(*v))?;
-    let pieces = text::in_pieces(step.interpreter.store, step.mem, v)?;
-    Some(Next::Call(Machine::LayFlat, operands([pieces])))
+    text::in_pieces(step.interpreter.store, step.mem, v)?;
+    Some(Next::Call(Machine::LayFlat, operands([v])))
 }
 
 fn call_on_flat(step: &mut Step<'_, '_>) -> Next {

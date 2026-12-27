@@ -680,10 +680,10 @@ pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
                 return Next::Return(given_back(store, s.mem, whole));
             }
             WRITE => {
-                if let Some(pieces) = text::in_pieces(store, s.mem, s.at(TEXT)) {
+                if text::in_pieces(store, s.mem, s.at(TEXT)).is_some() {
                     need!(settle(s, &out, false));
                     s.set(AT, Value::object(at));
-                    return s.run(Machine::LayFlat, [pieces], TEXT, WRITE);
+                    return s.run(Machine::LayFlat, [s.at(TEXT)], TEXT, WRITE);
                 }
                 let is_raw = match kind {
                     Kind::Element => false,

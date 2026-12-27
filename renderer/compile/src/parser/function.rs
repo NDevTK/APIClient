@@ -190,7 +190,7 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn parameters_end(&mut self, work: &mut Work, start: u32) -> Step {
         let parameters = self.list(start, work);
-        self.set_parameters(parameters, work);
+        self.set_parameters(parameters, work)?;
         self.context.in_parameters = false;
         let function = &self.tree.functions[self.context.function as usize];
         let at = function.from;
@@ -216,7 +216,11 @@ impl<U: Unit> Parser<U> {
 
     /// ECMAScript §15.1.3 Static Semantics: IsSimpleParameterList and §15.1.5 Static Semantics:
     /// ExpectedArgumentCount.
-    fn set_parameters(&mut self, parameters: List, work: &mut Work) {
+    fn set_parameters(&mut self, parameters: List, work: &mut Work) -> Step {
+        if parameters.count > super::MOST_GIVEN {
+            // Chrome 159 says so, and refuses from fewer on.
+            return self.error("Too many parameters in function definition (only 65534 allowed)");
+        }
         work.charge(u64::from(parameters.count / 16));
         let items = self.tree.items(parameters);
         let is_name = |at: &u32| matches!(self.tree.node(*at), Node::Identifier { .. });
@@ -229,6 +233,7 @@ impl<U: Unit> Parser<U> {
         function.parameters = parameters;
         function.simple = simple;
         function.length = super::number(length);
+        Ok(())
     }
 
     pub(super) fn body_open(&mut self, store: &Store) -> Step {
@@ -321,7 +326,7 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn arrow_body(&mut self, work: &mut Work, no_in: bool) -> Step {
         let function = self.context.function as usize;
-        self.set_parameters(self.tree.functions[function].parameters, work);
+        self.set_parameters(self.tree.functions[function].parameters, work)?;
         self.goals.push(Goal::ArrowBodyOpen { no_in });
         self.advance()
     }
