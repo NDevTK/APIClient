@@ -79,6 +79,7 @@ cases! {
     filtered_root,
     filters within 2,
     flex,
+    focus_rings,
     gradients,
     images,
     layers,
@@ -87,6 +88,9 @@ cases! {
     mask_elements,
     masks,
     order,
+    outlines,
+    // The curves of a rounded one, whose clips meet its lines.
+    outline_lines within 2,
     placed,
     shadows,
     svg,
