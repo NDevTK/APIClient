@@ -235,10 +235,12 @@ pub fn ancestors(interpreter: &Interpreter<'_>, mem: &Mem, of: Ref<Frame>) -> Ve
     near.chain(outside::origins(interpreter, mem)).collect()
 }
 
-/// The window around a frame.
+/// The window around a frame, which its own navigable shows still.
 fn around(mem: &Mem, frame: Ref<Frame>) -> Option<Ref<Window>> {
     let element = mem.get(frame).element.some()?;
-    window::showing(mem, mem.get(element).owner())
+    let around = window::showing(mem, mem.get(element).owner())?;
+    let realm = realm_here(mem, mem.get(around).frame)?;
+    (window::of_realm(mem, realm) == around).then_some(around)
 }
 
 /// The navigable of the document that its container is in.
@@ -278,7 +280,7 @@ pub fn all(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
 }
 
 /// §7.3.1.5 "document-tree child navigables" of a document, in the order of their elements.
-fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
+pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Frame>> {
     let is_one = |frame: &Ref<Frame>| {
         let element = mem.get(*frame).element;
         mem.get(element).owner() == document && is_connected(mem, element)
@@ -1116,6 +1118,7 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     let of = mem.edit(frame);
     (of.is_far, of.is_initial) = (FAR, 0);
     (of.parser, of.xml) = (Ref::NONE, Ref::NONE);
+    (of.blocks, of.ended) = (Ref::NONE, Ref::NONE);
     of.shown = of.comes;
     let old = std::mem::take(&mut of.realm).some();
     if let Some(proxy) = mem.get(frame).proxy.some() {
@@ -1124,6 +1127,7 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
     }
     if let Some(old) = old {
         drop_requests(interpreter, mem, old);
+        worker::is_left(interpreter, mem, old);
     }
 }
 

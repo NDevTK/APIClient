@@ -1597,6 +1597,7 @@ fn a_channel_reaches_those_of_its_name() {
 fn the_documents_of_iframes_are_what_chrome_has() {
     check("iframes");
     check("frames-far");
+    check("frame-replaced");
 }
 
 #[test]
