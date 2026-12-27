@@ -175,7 +175,7 @@ impl Write {
         let value = text::of_units(mem, &units);
         control::set_value(mem, r, value);
         let at = (self.from + self.new.len()) as u32;
-        frame_selection::choose(interpreter, mem, r, Some((at, at)), false);
+        frame_selection::choose(interpreter, mem, r, (at, at), false);
         true
     }
 }

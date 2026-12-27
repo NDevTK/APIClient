@@ -6,8 +6,8 @@ again
   body0 body0 Caret "" | line 0 0 f, 0 0 f, 0 0 f
 select
   body0 body0 Range "one two three" | line 0 13 f, 0 0 f, 0 0 f
-  selectionchange line body0 body0 Range "one two three" | line 0 13 f, 0 0 f, 0 0 f
   select line body0 body0 Range "one two three" | line 0 13 f, 0 0 f, 0 0 f
+  selectionchange line body0 body0 Range "one two three" | line 0 13 f, 0 0 f, 0 0 f
 range
   body0 body0 Range "e t" | line 2 5 b, 0 0 f, 0 0 f
   select line body0 body0 Range "e t" | line 2 5 b, 0 0 f, 0 0 f
@@ -16,8 +16,8 @@ same
   body0 body0 Range "e t" | line 2 5 b, 0 0 f, 0 0 f
 other
   body0 body0 Range "e t" | line 2 5 b, 1 2 f, 0 0 f
-  selectionchange area body0 body0 Range "e t" | line 2 5 b, 1 2 f, 0 0 f
   select area body0 body0 Range "e t" | line 2 5 b, 1 2 f, 0 0 f
+  selectionchange area body0 body0 Range "e t" | line 2 5 b, 1 2 f, 0 0 f
 area
   body2 body2 Range "n" | area 2 5 b, 1 2 f, 0 0 f
   selectionchange area body2 body2 Range "n" | area 2 5 b, 1 2 f, 0 0 f

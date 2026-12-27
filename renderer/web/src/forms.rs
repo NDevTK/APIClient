@@ -128,8 +128,9 @@ fn set_number(call: &mut Call<'_, '_>, to: f64) {
 
 fn write(call: &mut Call<'_, '_>, text: &str) {
     let (this, value) = (call.this_node(), text::of_str(call.mem, text));
+    let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
     set_value(call.mem, this, value);
-    frame_selection::choose(call.interpreter, call.mem, this, None, false);
+    frame_selection::forget(call.interpreter, call.mem, this, was);
 }
 
 /// Forgets where the selection of a text control is, or puts it there.
@@ -176,9 +177,10 @@ pub const INPUT: &[Built] = &[
                     Some(clean) => text::of_str(call.mem, &clean),
                     None => given,
                 };
+                let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
                 set_value(call.mem, this, given);
                 if now != before {
-                    frame_selection::choose(call.interpreter, call.mem, this, None, false);
+                    frame_selection::forget(call.interpreter, call.mem, this, was);
                 }
             }
             Mode::Default | Mode::DefaultOn => put(call, "value", Some(given)),
@@ -378,7 +380,7 @@ fn selected(call: &Call<'_, '_>) -> Option<(u32, u32)> {
 /// "Set the selection range", with the events of that.
 fn choose_range(call: &mut Call<'_, '_>, field: Ref<Node>, at: (u32, u32), way: u16) {
     let is_back = way == flag::BACKWARD;
-    if frame_selection::choose(call.interpreter, call.mem, field, Some(at), is_back) {
+    if frame_selection::choose(call.interpreter, call.mem, field, at, is_back) {
         let machine = web(call.interpreter.store).selected;
         tasks::queue(call.interpreter, call.mem, machine, [Value::object(field)]);
     }
@@ -427,7 +429,7 @@ fn direction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let said = match way(call) {
         flag::FORWARD => "forward",
         flag::BACKWARD => "backward",
-        _ => "none",
+        _ => "forward",
     };
     Ok(Value::name(call.store().name(said).0))
 }
@@ -520,9 +522,10 @@ pub const TEXT_AREA: &[Built] = &[
     attribute("value", value, |call| {
         let (this, given) = (call.this_node(), call.text_or_empty(0));
         let before = states(call).area_value(this);
+        let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
         set_value(call.mem, this, given);
         if states(call).area_value(this) != before {
-            frame_selection::choose(call.interpreter, call.mem, this, None, false);
+            frame_selection::forget(call.interpreter, call.mem, this, was);
         }
         Ok(Value::UNDEFINED)
     }),

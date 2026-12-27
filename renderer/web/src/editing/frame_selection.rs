@@ -144,7 +144,7 @@ pub fn takes(states: States<'_>, r: Ref<Node>) -> bool {
 }
 
 /// Where the selection of a field is, and whether it goes backwards.
-fn in_field(store: &Store, mem: &Mem, field: Ref<Node>) -> ([u32; 2], bool) {
+pub fn in_field(store: &Store, mem: &Mem, field: Ref<Node>) -> ([u32; 2], bool) {
     let states = States { store, mem };
     let (from, to) = states.chosen(field, states.written_in(field).len() as u32);
     let held = node::control(mem, field);
@@ -311,19 +311,37 @@ fn place(mem: &mut Mem, field: Ref<Node>, at: (u32, u32), is_back: bool) {
     node::control_mut(mem, field).set(way, true);
 }
 
-/// Has the selection of a field be there, or nowhere until something makes one, for a script or for what was written in it.
+/// Has the selection of a field be there, for a script or for what was written in it.
 pub fn choose(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     field: Ref<Node>,
-    at: Option<(u32, u32)>,
+    at: (u32, u32),
     is_back: bool,
 ) -> bool {
     let old = in_field(interpreter.store, mem, field);
-    match at {
-        Some(at) => place(mem, field, at, is_back),
-        None => control::place(mem, field, None),
-    }
+    place(mem, field, at, is_back);
+    is_other(interpreter, mem, field, old)
+}
+
+/// Has it be nowhere until something makes one, since the field has another value by a script. `was`: where it was before that.
+pub fn forget(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    field: Ref<Node>,
+    was: ([u32; 2], bool),
+) {
+    control::place(mem, field, None);
+    is_other(interpreter, mem, field, was);
+}
+
+/// Tells of the selection of a field if it was another.
+fn is_other(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    field: Ref<Node>,
+    old: ([u32; 2], bool),
+) -> bool {
     let is_new = in_field(interpreter.store, mem, field) != old;
     if is_new {
         Changes::note(mem, field);
@@ -340,6 +358,16 @@ pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, field: Ref<Node>
     let state = of_page(interpreter, mem);
     let old = places(interpreter, mem, state);
     changes(interpreter, mem, state, old, Some(field));
+}
+
+/// Another element has the focus by a press, by which a field lets go of the selection of the page: FocusController's ClearSelectionIfNeeded.
+pub fn leaves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if let Some(state) = found(interpreter, mem)
+        && field(interpreter, mem, state).is_some()
+    {
+        set_cell(mem, state, Cell::Range, Value::NULL);
+        set_cell(mem, state, Cell::Field, Value::NULL);
+    }
 }
 
 /// How far right the last step by lines left it, until the selection is another.

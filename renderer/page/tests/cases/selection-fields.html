@@ -26,7 +26,12 @@ const name = node => node.nodeType === 3 ? JSON.stringify(node.data.slice(0, 6))
 const fields = [...document.querySelectorAll("input, textarea")];
 const at = () => (selection.rangeCount ? [name(selection.anchorNode) + selection.anchorOffset, name(selection.focusNode) + selection.focusOffset, selection.type, JSON.stringify(String(selection))].join(" ") : "none")
   + " | " + (document.activeElement.id || "-") + " " + fields.map(of => [of.selectionStart, of.selectionEnd, of.selectionDirection[0]].join(" ")).join(", ");
-for (const kind of ["selectstart", "selectionchange", "select"]) document.addEventListener(kind, event => print("  " + kind, event.target.id || event.target.nodeName, at()), true);
+// Which of the two that a script leads to comes first is not always the same in Chrome.
+let held = null;
+for (const kind of ["selectstart", "selectionchange", "select"]) document.addEventListener(kind, event => {
+  const line = ["  " + kind, event.target.id || event.target.nodeName, at()].join(" ");
+  if (held) held.push(line); else print(line);
+}, true);
 for (const kind of ["mousedown", "mousemove", "mouseup", "keydown"]) addEventListener(kind, event => print(kind, event.key || [event.clientX, event.clientY, event.detail].join(" "), at()));
 onload = async () => {
   const [line, area] = fields, wait = () => new Promise(done => setTimeout(done, 50));
@@ -35,7 +40,8 @@ onload = async () => {
     other: () => area.setSelectionRange(1, 2), area: () => area.focus(), start: () => { area.selectionStart = 0; }, value: () => { area.value = "new"; }, blur: () => area.blur(),
     text: () => selection.selectAllChildren(document.querySelector("#text")), line: () => line.focus(), blurs: () => line.blur(), back: () => { area.value = area.defaultValue; },
   })) {
-    print(what); does(); print(" ", at()); await wait();
+    held = []; print(what); does(); print(" ", at()); await wait(); held.sort().forEach(line => print(line));
   }
+  held = null;
 };
 </script>

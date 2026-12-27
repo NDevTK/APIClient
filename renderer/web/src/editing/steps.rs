@@ -43,6 +43,15 @@ pub fn unit(s: &mut Step<'_, '_>, place: Place, by: By) -> Early<Option<[Place; 
     Ok(found.flatten())
 }
 
+/// The place of the caret for any place, or itself where nothing holds one.
+pub fn canonical(s: &mut Step<'_, '_>, place: Place) -> Early<Place> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        caret_steps::flow_place(&mut Walk::new(view.laid(), document), place)
+    })?;
+    Ok(found.flatten().unwrap_or(place))
+}
+
 /// From the first place of the document to the last.
 pub fn all(s: &mut Step<'_, '_>) -> Early<Option<[Place; 2]>> {
     let document = window::document(s.interpreter, s.mem);

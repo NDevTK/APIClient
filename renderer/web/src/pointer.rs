@@ -604,7 +604,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             }
             let states = States { store, mem: s.mem };
             let is_seen = focus::is_always_seen(states, node::of_value(found));
-            let flags = if is_seen { 0 } else { focus::UNSEEN };
+            let flags = if is_seen { 0 } else { focus::UNSEEN } | focus::PRESSED;
             kept::set_pointed(s.mem, document, true);
             let then = match act.act {
                 Act::Press(0, _) => PRESSES,

@@ -292,7 +292,9 @@ impl Shown<'_> {
                     if !flow.keeps_spaces {
                         self.space = false;
                     }
-                    self.ends_with(NEW_LINE);
+                    self.space = false;
+                    self.put(NEW_LINE);
+                    self.starts = true;
                 }
                 SPACE | 0x09 | NEW_LINE | 0x0D if !flow.keeps_spaces => {
                     self.space |= !self.starts && !self.spaced;

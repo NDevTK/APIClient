@@ -295,8 +295,8 @@ fn last(flow: &Flow<'_>) -> u32 {
     flow.stops.last().expect("a flow has a place").at
 }
 
-/// The place of a caret for any place.
-fn flow_place(walk: &mut Walk<'_>, place: Place) -> Option<Place> {
+/// The place of a caret for any place: Blink's CanonicalPosition.
+pub fn flow_place(walk: &mut Walk<'_>, place: Place) -> Option<Place> {
     let (flow, stop) = walk.around(place)?;
     Some(flow.stops[stop].place)
 }

@@ -214,7 +214,7 @@ fn chosen(s: &mut Step<'_, '_>, state: State, act: &Act, hit: &Hit) -> Early<Cho
         };
     let unit = match (hit.whole, by) {
         (Some(whole), _) if place == hit.place => whole,
-        (_, By::Character) => [place; 2],
+        (_, By::Character) => [steps::canonical(s, place)?; 2],
         _ => steps::unit(s, place, by)?.unwrap_or([place; 2]),
     };
     let poles = match first {

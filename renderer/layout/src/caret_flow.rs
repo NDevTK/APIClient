@@ -311,13 +311,14 @@ impl<'a> Walk<'a> {
     }
 
     /// The runs from a place to the edge of the block, in the order in which they were met, and where the walk is then. `stays`: not over the
-    /// edge of one before the first.
+    /// edge of one before the first. With where it was before the first.
     fn gather(
         &mut self,
         mut at: Cursor,
         is_on: bool,
         stays: bool,
-    ) -> (Vec<Run<'a>>, Option<Cursor>) {
+    ) -> (Vec<Run<'a>>, Option<Cursor>, Option<Cursor>) {
+        let mut first = None;
         let mut runs: Vec<Run<'a>> = Vec::new();
         let mut is_beyond = false;
         while let Some((r, enters, to)) = self.step(at, is_on) {
@@ -328,9 +329,9 @@ impl<'a> Walk<'a> {
                 Seen::Nothing | Seen::Off | Seen::Break => false,
             };
             if ends && (!runs.is_empty() || stays && matches!(seen, Seen::Inside(_))) {
-                return (runs, Some(at));
+                return (runs, first, Some(at));
             }
-            at = to;
+            let last = std::mem::replace(&mut at, to);
             let run = match seen {
                 Seen::Table => {
                     let index = index(self.laid.mem, r);
@@ -365,12 +366,13 @@ impl<'a> Walk<'a> {
             };
             run.is_beyond = is_beyond && is_on;
             is_beyond = false;
+            first = first.or(Some(last));
             runs.push(run);
             if ends {
-                return (runs, Some(at));
+                return (runs, first, Some(at));
             }
         }
-        (runs, None)
+        (runs, first, None)
     }
 
     fn run(&mut self, r: Ref<Node>) -> Option<Run<'a>> {
@@ -473,8 +475,8 @@ impl<'a> Walk<'a> {
             }
             Place::Tree(at) => self.settle(at),
         };
-        let (mut before, mut start) = self.gather(at, false, true);
-        let (mut behind, mut end) = self.gather(at, true, true);
+        let (mut before, _, mut start) = self.gather(at, false, true);
+        let (mut behind, _, mut end) = self.gather(at, true, true);
         let is_edge = |runs: &[Run<'_>]| {
             matches!(
                 runs,
@@ -558,13 +560,9 @@ impl<'a> Walk<'a> {
     /// The flow behind a place, or before it, that has one.
     fn beyond(&mut self, mut at: Cursor, is_on: bool) -> Option<Flow<'a>> {
         loop {
-            let (mut runs, end) = self.gather(at, is_on, false);
+            let (mut runs, first, end) = self.gather(at, is_on, false);
             if !runs.is_empty() {
-                let (before, behind) = if is_on {
-                    (Some(at), end)
-                } else {
-                    (end, Some(at))
-                };
+                let (before, behind) = if is_on { (first, end) } else { (end, first) };
                 if !is_on {
                     runs.reverse();
                 }
