@@ -1,10 +1,10 @@
 //! What the window makes of the picture below one of a page's layers: filter-effects-2 §2.1 Filtering and Clipping. It is done here since the
 //! layers below move by themselves as the person scrolls.
 //!
-//! Residual. Not covered: what is below is filtered again for each picture of the window, be it the same. The next diff builds: the result
-//! kept until something below it is another. Absence shows as: a window that is slow while a large blurred layer covers a page.
+//! The thread that does it has the window's own controls too, and a page says how much there is to do. So it is done within `FILTERED` for a
+//! picture, whatever the frame says, and what it came to is kept until the picture, its place or the window is another.
 
-use apiclient_messages::picture::{Backdrop, Step};
+use apiclient_messages::picture::{Backdrop, FILTERED, Step};
 use raster::Tile;
 use raster::filter::{Filter, Made};
 use raster::matrix::Matrix;
@@ -30,13 +30,57 @@ fn filters(of: &Backdrop) -> Made {
     Made::new(&steps, &Matrix { a, b, c, d, e, f })
 }
 
-/// What the filters of a layer that is moved so far make of a part of the window's pixels, `width` to a row, within `room`. None where
-/// nothing of it is there.
-pub fn picture(
+/// What the layers of a picture came to, for as long as all that is below them is the same.
+pub struct Kept<Key> {
+    key: Option<Key>,
+    made: Vec<(u32, Option<Tile>)>,
+    /// How much of `FILTERED` is left.
+    left: u64,
+}
+
+impl<Key> Default for Kept<Key> {
+    fn default() -> Kept<Key> {
+        Kept {
+            key: None,
+            made: Vec::new(),
+            left: 0,
+        }
+    }
+}
+
+impl<Key: PartialEq> Kept<Key> {
+    pub fn begin(&mut self, key: Key) {
+        if self.key.as_ref() != Some(&key) {
+            (self.key, self.left) = (Some(key), FILTERED);
+            self.made.clear();
+        }
+    }
+
+    /// What the filters of a layer that is moved so far make of the window's pixels, `width` to a row, within `room`. None where nothing of it
+    /// is there, or it is too much.
+    pub fn picture(
+        &mut self,
+        of: &Backdrop,
+        by: [i64; 2],
+        room: Area,
+        pixels: (&[u32], u32),
+    ) -> Option<&Tile> {
+        let known = self.made.iter().position(|(layer, _)| *layer == of.layer);
+        let known = known.unwrap_or_else(|| {
+            let made = picture(of, by, room, pixels, &mut self.left);
+            self.made.push((of.layer, made));
+            self.made.len() - 1
+        });
+        self.made[known].1.as_ref()
+    }
+}
+
+fn picture(
     of: &Backdrop,
     [x, y]: [i64; 2],
     room: Area,
     (pixels, width): (&[u32], u32),
+    left: &mut u64,
 ) -> Option<Tile> {
     let side = |v: u32, by: i64| i32::try_from(i64::from(v) + by).unwrap_or(i32::MAX);
     let area = Area {
@@ -49,6 +93,8 @@ pub fn picture(
     if area.is_empty() {
         return None;
     }
+    let filters = filters(of);
+    *left = left.checked_sub(filters.cost(area))?;
     let mut below = Tile::new(area);
     let rows = below.pixels.chunks_exact_mut(area.width() as usize);
     for (y, row) in (area.top..).zip(rows) {
@@ -59,7 +105,7 @@ pub fn picture(
             *to = [r, g, b, 0xFF];
         }
     }
-    Some(filters(of).behind(&below, area, area))
+    Some(filters.behind(&below, area, area))
 }
 
 /// Lays it on a row of the window's pixels from this place on, so far as the row of its layer says by its alpha.

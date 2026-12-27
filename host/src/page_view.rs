@@ -97,6 +97,8 @@ fn over([r, g, b, alpha]: [u8; 4], below: u32) -> u32 {
     u32::from_be_bytes([0, mixed(r, x), mixed(g, y), mixed(b, z)])
 }
 
+type Backdrops = backdrop::Kept<(PageId, u32, [u32; 2], raster::path::Area, u32)>;
+
 #[derive(Default)]
 pub struct PageView {
     picture: Option<Picture>,
@@ -108,6 +110,8 @@ pub struct PageView {
     ahead: VecDeque<[f64; 2]>,
     /// What the zone was told last.
     told: Option<Sees>,
+    /// By the page, the number of the picture, how far it is scrolled, where it is seen, and how wide the window is.
+    backdrops: Backdrops,
 }
 
 impl PageView {
@@ -328,8 +332,19 @@ impl PageView {
     }
 
     /// Draws it over a window's pixels, `width` to a row.
-    pub fn paint(&self, target: &mut [u32], width: u32) {
-        let Some(Picture { memory, frame, .. }) = &self.picture else {
+    pub fn paint(&mut self, target: &mut [u32], width: u32) {
+        let mut backdrops = std::mem::take(&mut self.backdrops);
+        self.paint_with(&mut backdrops, target, width);
+        self.backdrops = backdrops;
+    }
+
+    fn paint_with(&self, backdrops: &mut Backdrops, target: &mut [u32], width: u32) {
+        let Some(Picture {
+            page,
+            memory,
+            frame,
+        }) = &self.picture
+        else {
             return;
         };
         let Place {
@@ -364,22 +379,20 @@ impl PageView {
                     .min(target.len() as u32 / width.max(1)),
             ),
         };
-        // The layer whose tiles come, and what its filters made of what is below.
-        let mut behind: (Option<u32>, Option<raster::Tile>) = (None, None);
+        backdrops.begin((*page, frame.number, self.scrolled(), room, width));
         for tile in tiles {
             let [x, y] = match frame.stills >> tile.layer & 1 {
                 0 => self.scrolled(),
                 _ => [0; 2],
             };
             let backdrop = frame.backdrops.iter().find(|of| of.layer == tile.layer);
-            if let Some(of) = backdrop.filter(|_| behind.0 != Some(tile.layer)) {
+            let made = backdrop.and_then(|of| {
                 let by = [
                     i64::from(left) - i64::from(x),
                     i64::from(top) - i64::from(y),
                 ];
-                let made = backdrop::picture(of, by, room, (target, width));
-                behind = (Some(tile.layer), made);
-            }
+                backdrops.picture(of, by, room, (target, width))
+            });
             let [x, y] = [x, y].map(i64::from);
             // Where the tile begins in the window.
             let at = |at: u32, scrolled: i64, from: u32| {
@@ -404,7 +417,7 @@ impl PageView {
                 memory.read(place + inside as usize * size_of_val(&line), &mut line);
                 let line = &line[(from - across) as usize..];
                 if backdrop.is_some() {
-                    if let Some(made) = &behind.1 {
+                    if let Some(made) = made {
                         backdrop::lay(made, (from, down + i64::from(inside)), line, row);
                     }
                     continue;
@@ -425,7 +438,7 @@ impl PageView {
 mod tests {
     use super::*;
     use apiclient_messages::List as Few;
-    use apiclient_messages::picture::{Backdrop, MEMORY, Number, Step};
+    use apiclient_messages::picture::{Backdrop, FILTERED, MEMORY, Number, STEPS, Step};
 
     fn picture(number: u32, height: u32, (top, wheels): (u32, u32), holds: Vec<Area>) -> Picture {
         let memory = Region::new(MEMORY);
@@ -522,15 +535,15 @@ mod tests {
             frame: Arc::new(frame),
             ..below
         }));
-        let seen = |view: &PageView| {
+        let seen = |view: &mut PageView| {
             let mut target = vec![1; 300 * 100];
             view.paint(&mut target, 300);
             [target[0], target[99 * 300]]
         };
-        assert_eq!(seen(&view), [0x80_6400; 2]);
+        assert_eq!(seen(&mut view), [0x80_6400; 2]);
         assert!(view.turn((20.0, 20.0), (0.0, 60.0)));
         // The green one ends at row 256 of the page, 96 below the upper edge.
-        assert_eq!(seen(&view), [0x80_6400, 0xD5_6677]);
+        assert_eq!(seen(&mut view), [0x80_6400, 0xD5_6677]);
     }
 
     /// The left half of a layer that stands still turns what goes by below it into its opposite.
@@ -585,16 +598,91 @@ mod tests {
             frame: Arc::new(frame),
             ..below
         }));
-        let seen = |view: &PageView| {
+        let seen = |view: &mut PageView| {
             let mut target = vec![1; 310 * 110];
             view.paint(&mut target, 310);
             [(2, 3), (129, 52), (130, 3), (2, 53), (2, 39)].map(|(x, y)| target[y * 310 + x])
         };
         let (own, other, ground) = (0xC800, 0xFF_37FF, 0x54_3210);
-        assert_eq!(seen(&view), [other, other, own, own, other]);
+        assert_eq!(seen(&mut view), [other, other, own, own, other]);
         // The green one ends at row 256 of the page, 36 below the upper edge.
         assert!(view.turn((20.0, 20.0), (0.0, 120.0)));
-        assert_eq!(seen(&view), [other, ground, own, 0xAB_CDEF, ground]);
+        assert_eq!(seen(&mut view), [other, ground, own, 0xAB_CDEF, ground]);
+    }
+
+    /// A frame that asks for more than the window does: each of its layers makes what is below it a little lighter.
+    #[test]
+    fn what_a_frame_asks_beyond_the_limit_is_not_filtered() {
+        let of = |steps: Vec<Step>| {
+            let below = picture(1, 1000, (0, 0), Vec::new());
+            let black = vec![[0, 0, 0, 255]; (TILE * TILE) as usize];
+            below.memory.write(3 * TILE_BYTES, &black);
+            let tile = |layer| Tile {
+                place: 3,
+                column: 0,
+                row: 0,
+                layer,
+            };
+            let area = Area {
+                left: 0,
+                top: 0,
+                right: u32::MAX,
+                bottom: u32::MAX,
+            };
+            let backdrop = |layer| Backdrop {
+                layer,
+                area: area.clone(),
+                map: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0].map(Number),
+                steps: Few::new(steps.clone()).expect("a few"),
+            };
+            let frame = Frame {
+                stills: u32::MAX,
+                tiles: Few::new((0..LAYERS).map(tile).collect()).expect("one for each"),
+                backdrops: Few::new((1..LAYERS).map(backdrop).collect()).expect("so many"),
+                ..Frame::clone(&below.frame)
+            };
+            let memory = below.memory.clone();
+            let mut view = PageView::default();
+            view.place(Place {
+                width: 300,
+                height: 200,
+                ..Place::default()
+            });
+            view.show(Some(Picture {
+                frame: Arc::new(frame),
+                ..below
+            }));
+            let mut target = vec![1; 300 * 200];
+            view.paint(&mut target, 300);
+            // The same picture again is not filtered again.
+            let first = target[0];
+            memory.write(3 * TILE_BYTES, &[[9, 9, 9, 255]; TILE as usize]);
+            view.paint(&mut target, 300);
+            let has_any = first != 0;
+            assert_eq!(target[0], if has_any { first } else { 0x09_0909 });
+            first & 0xFF
+        };
+        let mut lighter = [0.0; 20];
+        for at in 0..3 {
+            (lighter[at * 5 + at], lighter[at * 5 + 4]) = (1.0, 2.0 / 255.0);
+        }
+        lighter[18] = 1.0;
+        let lighter = Step::Colors {
+            by: lighter.map(Number),
+        };
+        let fit = FILTERED / (300 * 200);
+        assert!(fit < u64::from(LAYERS - 1));
+        assert_eq!(u64::from(of(vec![lighter.clone()])), 2 * fit);
+        // A blur that reaches far is as much as all that it reaches, however large it says it is.
+        let sigma = Number(f32::MAX);
+        assert_eq!(of(vec![lighter.clone(), Step::Blur { sigma }]), 0);
+        let far = Step::Shadow {
+            across: Number(f32::MIN),
+            down: Number(f32::MAX),
+            sigma,
+            color: 0xFF,
+        };
+        assert_eq!(of(vec![far; STEPS]), 0);
     }
 
     #[test]
