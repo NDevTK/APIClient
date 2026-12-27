@@ -36,9 +36,9 @@ impl Streams {
         self.all.values().filter(|of| of.is_visits).count()
     }
 
-    /// The send of a request of one of the two renderers.
-    pub fn of(&self, is_visits: bool, request: Request) -> Option<u64> {
-        let is_it = |of: &Stream| (of.is_visits, of.request) == (is_visits, request);
+    /// The send of a request of the visit's.
+    pub fn of(&self, request: Request) -> Option<u64> {
+        let is_it = |of: &Stream| of.is_visits && of.request == request;
         let found = self.all.iter().find(|(_, of)| is_it(of));
         found.map(|(send, _)| *send)
     }
@@ -127,23 +127,14 @@ impl Visited {
         self.tells(&of, Comes::Ends(end), took);
     }
 
-    /// One of the two wants no answer to its request any more.
-    pub(super) fn cancels(
-        &mut self,
-        is_visits: bool,
-        request: Request,
-        zone: &mut Zone<'_>,
-        heard: &mut Heard,
-    ) {
-        if let Some(send) = self.streams.of(is_visits, request) {
+    /// The visit wants no answer to its request any more.
+    pub(super) fn cancels(&mut self, request: Request, zone: &mut Zone<'_>, heard: &mut Heard) {
+        if let Some(send) = self.streams.of(request) {
             zone.net.drop_stream(send);
             let of = self.streams.all.remove(&send).expect("just seen");
             // What the server would have said to a path that goes on is not known.
             let of = Stream { place: None, ..of };
             return self.tells(&of, Comes::Ends(Ends::Failed), took(of.since));
-        }
-        if !is_visits && let Some(asked) = self.replay.gives_up(request) {
-            return self.answers(false, &asked, Answer::Failed, 0);
         }
         heard.cancels.push(request);
     }

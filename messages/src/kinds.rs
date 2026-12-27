@@ -241,7 +241,7 @@ choice! {
         FrameGone { document: Document, request: Request, } = 12,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
-        /// Fetch §4 "terminate" of a fetch controller: the page wants no answer to the request any more. What the zone says of it until it
+        /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it
         /// has said its end crossed this.
         Cancel { request: Request, } = 14,
         /// The visit has taken so many more bytes of what came of the request by `ToRenderer::Stream`.

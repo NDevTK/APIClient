@@ -118,13 +118,6 @@ impl Replay {
         self.waits.push((asked, None));
     }
 
-    /// The solver's path wants no answer to this one any more: what it asked, where nothing came of it yet.
-    pub fn gives_up(&mut self, request: Request) -> Option<Box<Asked>> {
-        let mut waits = self.waits.iter();
-        let at = waits.position(|(asked, _)| asked.request == request)?;
-        Some(self.waits.remove(at).0)
-    }
-
     /// Those of the solver's of which it is known now what they have.
     pub fn known(&mut self) -> Vec<(Box<Asked>, Has)> {
         let mut known = Vec::new();

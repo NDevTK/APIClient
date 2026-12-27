@@ -84,10 +84,21 @@ pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
 /// "UTF-8 decode" of a body.
 pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes(store, mem, body);
-    if bytes.is_ascii() {
+    let of = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    spells(store, mem, body, of)
+}
+
+/// "UTF-8 decode without BOM".
+pub fn spelled(store: &Store, mem: &mut Mem, body: Value) -> Value {
+    let bytes = bytes(store, mem, body);
+    spells(store, mem, body, &bytes)
+}
+
+/// The text that these bytes of a body spell, which is the body itself where all of it is of ASCII.
+fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8]) -> Value {
+    if bytes.is_ascii() && bytes.len() as u32 == text::len(store, mem, body) {
         return body;
     }
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     let units = Decoder::default().decode(bytes, true);
     let units: Vec<u16> = units.iter().flat_map(|text| text.units()).collect();
     match body.as_name() {
@@ -188,6 +199,13 @@ pub fn headers(mem: &Mem, r: Ref<Response>) -> Ref<Headers> {
 
 fn value(r: Ref<Response>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
+}
+
+/// Its URL, status and body.
+pub fn parts(mem: &Mem, r: Ref<Response>) -> (Value, u16, Value) {
+    let of = mem.get(r);
+    let status = u16::try_from(of.status).expect("a status has three digits");
+    (of.url, status, of.body)
 }
 
 /// Its Content-Type, if it has one.

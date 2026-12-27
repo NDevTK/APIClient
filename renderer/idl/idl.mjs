@@ -142,6 +142,7 @@ const INTERFACES = `
   Element
   ErrorEvent
   Event
+  EventSource
   EventTarget
   External
   File

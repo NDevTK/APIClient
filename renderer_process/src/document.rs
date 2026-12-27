@@ -9,7 +9,7 @@ use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Picture};
-use renderer_solver::{Finding, Heard};
+use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -269,9 +269,9 @@ impl<'s> Document<'s> {
         self.runs = self.work > 0;
     }
 
-    /// Says what came of the socket that one of them opened, so many milliseconds behind the asking.
-    pub fn heard(&mut self, number: u32, heard: Heard, took: f64) {
-        self.solver().heard(number, heard, took);
+    /// Says what came of one that has more than one answer, so many milliseconds behind the asking.
+    pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
+        self.solver().heard(number, comes, took);
         self.runs = self.work > 0;
     }
 

@@ -18,8 +18,8 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Destination, Heard, ImageFile, Images, Key, Keys, Leaves, Pages,
-    Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, Heard, ImageFile, Images, Key, Keys,
+    Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Window,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -305,7 +305,10 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             }
             Rest::Ask(asked) => {
                 let sent = pages.sent(&world, asked);
-                if sent.destination == Destination::Socket {
+                if let Some((id, Says::Drops)) = sent.says {
+                    open.retain(|open| open.1.id != id);
+                }
+                if matches!(sent.destination, Destination::Socket | Destination::Events) {
                     sockets.asks(asked.id, &sent);
                     continue;
                 }
@@ -328,11 +331,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     "requests nobody was told of"
                 );
                 if !sockets.comes.is_empty() {
-                    let (id, heard) = sockets.comes.remove(0);
-                    if heard.is_last() {
+                    let (id, comes) = sockets.comes.remove(0);
+                    if comes.is_last() {
                         sockets.open.retain(|open| *open != id);
                     }
-                    pages.hears(&mut world, id, &heard);
+                    pages.hears(&mut world, id, &comes);
                     continue;
                 }
                 if open.is_empty() && time.is_none() {
@@ -429,17 +432,20 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     }
 }
 
-/// The server of `speak` in chrome.mjs, as the one that says what comes of the page's sockets.
+/// The server of `speak` and `streams` in chrome.mjs, as the one that says what comes of the page's sockets and event streams.
 #[derive(Default)]
 struct Sockets {
     open: Vec<u32>,
-    comes: Vec<(u32, Heard)>,
+    comes: Vec<(u32, Comes)>,
 }
 
 impl Sockets {
     fn asks(&mut self, id: u32, sent: &Sent) {
         let Some((socket, says)) = sent.says else {
             self.open.push(id);
+            if sent.destination == Destination::Events {
+                return self.streams(id, sent);
+            }
             let protocol = sent.headers.first();
             let protocol = protocol.map_or("", |of| of.1.split(", ").last().expect("a last one"));
             let heard = match sent.address.ends_with("?refuse") {
@@ -459,7 +465,10 @@ impl Sockets {
             reason: reason.to_owned(),
         };
         match says {
-            Says::Drops => self.open.retain(|open| *open != socket),
+            Says::Drops => {
+                self.open.retain(|open| *open != socket);
+                self.comes.retain(|comes| comes.0 != socket);
+            }
             Says::Closes(code) => {
                 self.comes(socket, closed(true, code.unwrap_or(1005), &text()));
             }
@@ -493,7 +502,49 @@ impl Sockets {
     }
 
     fn comes(&mut self, id: u32, heard: Heard) {
-        self.comes.push((id, heard));
+        self.comes.push((id, Comes::Socket(heard)));
+    }
+
+    fn streams(&mut self, id: u32, sent: &Sent) {
+        assert_eq!((sent.cache, sent.mode), ("no-store", "cors"));
+        let query = sent.address.split_once("/events?");
+        let Some((_, query)) = query else {
+            let head = Reply {
+                url: sent.address.clone(),
+                status: 404,
+                ..Reply::default()
+            };
+            let all = [Comes::Head(head), Comes::Ends(Ends::Whole)];
+            return self.comes.extend(all.map(|comes| (id, comes)));
+        };
+        let query = query.split('#').next().expect("a first part");
+        let given = |name: &str| query.split('&').find_map(|of| of.strip_prefix(name));
+        let decoded = |of: &str| url::percent::decode(of.as_bytes(), false);
+        let kind = given("type=").map_or("text/event-stream".to_owned(), |kind| {
+            String::from_utf8(decoded(kind)).expect("a type")
+        });
+        let status = given("status=").map_or(200, |of| of.parse().expect("a status"));
+        let head = Reply {
+            status,
+            ..good(sent.address.clone(), &kind, Vec::new())
+        };
+        self.comes.push((id, Comes::Head(head)));
+        let last = sent.headers.first();
+        let last = last.map_or("none", |(name, value)| {
+            assert_eq!(name, "Last-Event-ID");
+            value
+        });
+        let last: Vec<u8> = last.chars().map(|unit| unit as u8).collect();
+        for part in given("parts=").expect("the pieces").split('|') {
+            let mut bytes = decoded(part);
+            if let Some(at) = bytes.windows(5).position(|of| of == b"$last") {
+                bytes.splice(at..at + 5, last.iter().copied());
+            }
+            self.comes.push((id, Comes::Bytes(bytes)));
+        }
+        if given("stays").is_none() {
+            self.comes.push((id, Comes::Ends(Ends::Whole)));
+        }
     }
 }
 
@@ -525,6 +576,11 @@ fn the_pointer_does_to_a_page_what_it_does_in_chrome() {
 #[test]
 fn the_keys_do_to_a_page_what_they_do_in_chrome() {
     check("keys");
+}
+
+#[test]
+fn an_event_stream_is_read_as_in_chrome() {
+    check("event_source");
 }
 
 #[test]

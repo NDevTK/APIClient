@@ -139,7 +139,7 @@ pub struct Heard {
     pub said: Vec<Said>,
     /// The requests that the zone's fetch began, for each of which `answered` is owed.
     pub owed: Vec<(FetchId, Owed)>,
-    /// Those of its requests that it wants no more, whose fetches are out: `cancelled` is owed for each.
+    /// Those of the visit's requests that it wants no more, whose fetches are out: `cancelled` is owed for each.
     pub cancels: Vec<Request>,
     /// What it asks of the machine's fonts, for each of which `give_font` is owed.
     pub fonts: Vec<font_service::Asked>,
@@ -1181,11 +1181,11 @@ impl Visited {
                 return None;
             }
             Event::Said(ToHost::Cancel { request }) => {
-                self.cancels(is_visits, request, zone, heard);
+                self.cancels(request, zone, heard);
                 return None;
             }
             Event::Said(ToHost::Taken { request, bytes }) => {
-                if let Some(send) = self.streams.of(true, request) {
+                if let Some(send) = self.streams.of(request) {
                     zone.net.stream_taken(send, bytes as usize);
                 }
                 return None;

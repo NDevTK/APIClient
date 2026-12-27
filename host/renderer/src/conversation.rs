@@ -378,9 +378,13 @@ impl Conversation {
                     if request > self.last || self.sockets.contains_key(&request) {
                         return Err(Broken::Request(request));
                     }
-                    let is_open =
-                        self.open.contains_key(&request) || self.streams.contains_key(&request);
-                    return Ok(is_open.then(|| Heard::Said(Box::new(message))));
+                    let open = self.open.get(&request).map(|open| open.document);
+                    let stream = || self.streams.get(&request).map(|(document, _)| *document);
+                    let Some(document) = open.or_else(stream) else {
+                        return Ok(None);
+                    };
+                    self.judge_paths(document, Paths::Visit)?;
+                    return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Taken { request, bytes } => {
                     let Some((document, untaken)) = self.streams.get_mut(&request) else {
