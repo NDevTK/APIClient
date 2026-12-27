@@ -201,6 +201,17 @@ impl Interpreter<'_> {
         Some((self.place_in_trace(mem, call)?, host))
     }
 
+    /// The [[HostDefined]] of the text that made an error.
+    pub fn made_by(&mut self, mem: &mut Mem, error: Value) -> Option<Value> {
+        let trace = Trace::of(self, mem, error.as_object()?)?;
+        let calls = mem.get(trace).calls;
+        let functions = (0..mem.get(trace).count()).filter_map(|i| calls.get(mem, i * CELLS));
+        let by = functions
+            .filter_map(Value::as_object)
+            .find(|r| mem.get(*r).is(Class::Function))?;
+        Some(self.host_of(mem, Value::object(by)))
+    }
+
     /// Gives a trace the calls that stand on the stack, `Error.stackTraceLimit` of them, below the last one of `below` where that is a
     /// function.
     pub fn trace(&mut self, mem: &mut Mem, stack: &Stack, trace: Ref<Trace>, below: Value) {
