@@ -25,7 +25,9 @@ use renderer_base::decode;
 use renderer_heap::{Mem, Value};
 
 const fn of_number(name: &'static str, run: Now) -> Native {
-    now(Math, name, 1, run).takes(To::Any, &[To::Number])
+    now(Math, name, 1, run)
+        .takes(To::Any, &[To::Number])
+        .gives(Sort::Number)
 }
 
 macro_rules! approximate {
@@ -99,17 +101,24 @@ pub const NATIVES: &[Native] = &[
             number::decimal(units).map_or(f64::NAN, |found| found.0),
         ))
     })
-    .takes(To::Any, &[To::Text]),
-    now(Global, "parseInt", 2, parse_int).takes(To::Any, &[To::Text, To::Number]),
+    .takes(To::Any, &[To::Text])
+    .gives(Sort::Number),
+    now(Global, "parseInt", 2, parse_int)
+        .takes(To::Any, &[To::Text, To::Number])
+        .gives(Sort::Number),
     now(Global, "isFinite", 1, |call| {
         Ok(Value::boolean(call.number(0).is_finite()))
     })
-    .takes(To::Any, &[To::Number]),
+    .takes(To::Any, &[To::Number])
+    .gives(Sort::Boolean),
     now(Global, "isNaN", 1, |call| {
         Ok(Value::boolean(call.number(0).is_nan()))
     })
-    .takes(To::Any, &[To::Number]),
-    now(Global, "decodeURI", 1, |call| decode(call, b";/?:@&=+$,#")).takes(To::Any, &[To::Text]),
+    .takes(To::Any, &[To::Number])
+    .gives(Sort::Boolean),
+    now(Global, "decodeURI", 1, |call| decode(call, b";/?:@&=+$,#"))
+        .takes(To::Any, &[To::Text])
+        .gives(Sort::Text),
     quick(
         Global,
         "decodeURIComponent",
@@ -124,11 +133,13 @@ pub const NATIVES: &[Native] = &[
     now(Global, "encodeURI", 1, |call| {
         encode(call, b";/?:@&=+$,#-_.!~*'()")
     })
-    .takes(To::Any, &[To::Text]),
+    .takes(To::Any, &[To::Text])
+    .gives(Sort::Text),
     now(Global, "encodeURIComponent", 1, |call| {
         encode(call, b"-_.!~*'()")
     })
-    .takes(To::Any, &[To::Text]),
+    .takes(To::Any, &[To::Text])
+    .gives(Sort::Text),
     // §B.2.1.1 escape ( string ).
     now(Global, "escape", 1, |call| {
         let units = text::units(call.interpreter.store, call.mem, call.argument(0));
@@ -142,7 +153,8 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(call.text(&out))
     })
-    .takes(To::Any, &[To::Text]),
+    .takes(To::Any, &[To::Text])
+    .gives(Sort::Text),
     // §B.2.1.2 unescape ( string ).
     //
     // Residual: what it makes of `%u` and a character that decodeURIComponent reads as one of several escapes is not known to come from the
@@ -177,7 +189,8 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(text::of_units(call.mem, &out))
     })
-    .takes(To::Any, &[To::Text]),
+    .takes(To::Any, &[To::Text])
+    .gives(Sort::Text),
     now(NumberPrototype, "toExponential", 1, |call| {
         let (v, digits) = this_and_digits(call, "toExponential")?;
         if !v.is_finite() {
@@ -191,7 +204,8 @@ pub const NATIVES: &[Native] = &[
         };
         Ok(call.text(&text))
     })
-    .takes(To::Any, &[To::MaybeInteger]),
+    .takes(To::Any, &[To::MaybeInteger])
+    .gives(Sort::Text),
     now(NumberPrototype, "toFixed", 1, |call| {
         let (v, digits) = this_and_digits(call, "toFixed")?;
         check_digits(call, digits, 0.0, "toFixed() digits argument")?;
@@ -200,7 +214,8 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(call.text(&fixed(v, digits as usize)))
     })
-    .takes(To::Any, &[To::MaybeInteger]),
+    .takes(To::Any, &[To::MaybeInteger])
+    .gives(Sort::Text),
     steps(NumberPrototype, "toLocaleString", 0, 1, |s| {
         let this = need!(s.assume(s.at(THIS), Assumed::This));
         let v = primitive_of(s.mem, this);
@@ -228,7 +243,8 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(call.text(&text))
     })
-    .takes(To::Any, &[To::MaybeInteger]),
+    .takes(To::Any, &[To::MaybeInteger])
+    .gives(Sort::Text),
     now(NumberPrototype, "toString", 1, |call| {
         let (v, radix) = this_and_digits(call, "toString")?;
         let radix = if call.argument(0) == Value::UNDEFINED {
@@ -246,7 +262,8 @@ pub const NATIVES: &[Native] = &[
         };
         Ok(call.text(&text))
     })
-    .takes(To::Any, &[To::MaybeInteger]),
+    .takes(To::Any, &[To::MaybeInteger])
+    .gives(Sort::Text),
     now(NumberPrototype, "valueOf", 0, |call| {
         Ok(Value::number(this_and_digits(call, "valueOf")?.0))
     }),
@@ -285,7 +302,8 @@ pub const NATIVES: &[Native] = &[
         let text = bigint::text(call.mem, r, radix as u32);
         Ok(call.text(&text))
     })
-    .takes(To::Any, &[To::MaybeInteger]),
+    .takes(To::Any, &[To::MaybeInteger])
+    .gives(Sort::Text),
     now(BigIntPrototype, "valueOf", 0, |call| {
         this_bigint(call, "valueOf")?;
         this_primitive(call)
@@ -300,7 +318,8 @@ pub const NATIVES: &[Native] = &[
     now(Math, "atan2", 2, |call| {
         Ok(Value::number(math::atan2(call.number(0), call.number(1))))
     })
-    .takes(To::Any, &[To::Number, To::Number]),
+    .takes(To::Any, &[To::Number, To::Number])
+    .gives(Sort::Number),
     of_number("ceil", |call| Ok(Value::number(call.number(0).ceil()))),
     approximate!("cbrt", math::cbrt),
     approximate!("expm1", math::expm1),
@@ -308,7 +327,8 @@ pub const NATIVES: &[Native] = &[
         let v = operate::int32(call.number(0)) as u32;
         Ok(Value::int(v.leading_zeros() as i32))
     })
-    .takes(To::Any, &[To::Number]),
+    .takes(To::Any, &[To::Number])
+    .gives(Sort::Number),
     approximate!("cos", math::cos),
     approximate!("cosh", math::cosh),
     approximate!("exp", math::exp),
@@ -348,7 +368,8 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(Value::number(sum.sqrt() * most))
     })
-    .rest(To::Number),
+    .rest(To::Number)
+    .gives(Sort::Number),
     now(Math, "imul", 2, |call| {
         let (a, b) = (
             operate::int32(call.number(0)),
@@ -356,7 +377,8 @@ pub const NATIVES: &[Native] = &[
         );
         Ok(Value::int(a.wrapping_mul(b)))
     })
-    .takes(To::Any, &[To::Number, To::Number]),
+    .takes(To::Any, &[To::Number, To::Number])
+    .gives(Sort::Number),
     approximate!("log", math::log),
     approximate!("log1p", math::log1p),
     approximate!("log2", math::log2),
@@ -366,17 +388,20 @@ pub const NATIVES: &[Native] = &[
             a > b || b == 0.0 && a == 0.0 && b.is_sign_negative()
         }))
     })
-    .rest(To::Number),
+    .rest(To::Number)
+    .gives(Sort::Number),
     now(Math, "min", 2, |call| {
         Ok(greatest(call, f64::INFINITY, |a, b| {
             a < b || b == 0.0 && a == 0.0 && a.is_sign_negative()
         }))
     })
-    .rest(To::Number),
+    .rest(To::Number)
+    .gives(Sort::Number),
     now(Math, "pow", 2, |call| {
         Ok(Value::number(math::pow(call.number(0), call.number(1))))
     })
-    .takes(To::Any, &[To::Number, To::Number]),
+    .takes(To::Any, &[To::Number, To::Number])
+    .gives(Sort::Number),
     // §21.3.2.27 Math.random ( ): the upper bits of a draw are a multiple of 2^-53.
     //
     // Residual: a draw is a number and no unknown, so of what a page does by chance only one side is seen. The diff that lets
@@ -498,8 +523,14 @@ fn is(call: &mut Call<'_, '_>, test: fn(f64) -> bool) -> Result<Value, Stop> {
     if unknown::sort(call.mem, v).is_some_and(|sort| sort != Sort::Number) {
         return Ok(Value::FALSE);
     }
-    let v = call.known(v)?;
-    Ok(Value::boolean(v.as_number().is_some_and(test)))
+    let is_it = |v: Value| Value::boolean(v.as_number().is_some_and(test));
+    if let Some(v) = unknown::known(call.mem, v) {
+        return Ok(is_it(v));
+    }
+    let example = unknown::example(call.mem, v).map_or(Value::HOLE, is_it);
+    let is = unknown::derived(call.mem, &[v], example);
+    unknown::always(call.mem, is, Sort::Boolean);
+    Ok(is)
 }
 
 fn greatest(call: &Call<'_, '_>, least: f64, beats: fn(f64, f64) -> bool) -> Value {

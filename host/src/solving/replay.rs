@@ -2,7 +2,16 @@
 //! visit's answer, which took as long, so the two paths go on alike (renderer/solver/src/network.rs). Nothing leaves a second time.
 
 use super::requests::Sheet;
-use apiclient_renderer::{Answer, Asked};
+use apiclient_messages::Request;
+use apiclient_messages::sockets::Hears;
+use apiclient_renderer::{Answer, Asked, Comes};
+
+/// What comes of a request that has more than one answer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Came {
+    Socket(Hears),
+    Stream(Comes),
+}
 
 /// One that the visit made.
 struct Made {
@@ -11,6 +20,10 @@ struct Made {
     answer: Option<(Answer, u32, Option<Sheet>)>,
     /// Whether the solver's path made it too.
     is_taken: bool,
+    /// What came of it, one thing after another, and the solver was not told, each so many milliseconds behind the asking, and the
+    /// solver's request that is told.
+    heard: Vec<(Came, u32)>,
+    told: Option<Request>,
 }
 
 /// What a request of the solver's path has.
@@ -18,6 +31,8 @@ struct Made {
 pub enum Has {
     /// The answer to the visit's, how long it took, and the style sheet that it is.
     Answer(Answer, u32, Option<Sheet>),
+    /// What `Replay::heard` says from now on.
+    More,
     /// No visit made it, so it is the solver's own.
     Nothing,
 }
@@ -55,6 +70,8 @@ impl Replay {
             asked,
             answer: None,
             is_taken: false,
+            heard: Vec::new(),
+            told: None,
         });
         self.made.len() - 1
     }
@@ -62,6 +79,23 @@ impl Replay {
     pub fn answered(&mut self, place: usize, answer: Answer, took: u32, sheet: Option<Sheet>) {
         let was = self.made[place].answer.replace((answer, took, sheet));
         debug_assert!(was.is_none(), "a request of the visit was answered twice");
+    }
+
+    /// This came of a request of the visit's that has more than one answer.
+    pub fn hears(&mut self, place: usize, came: Came, took: u32) {
+        self.made[place].heard.push((came, took));
+    }
+
+    /// What the solver is to be told of its requests of which more comes.
+    pub fn heard(&mut self) -> Vec<(Request, Came, u32)> {
+        let told = self.made.iter_mut().filter_map(|of| Some((of.told?, of)));
+        let all = told.flat_map(|(request, of)| {
+            let heard = std::mem::take(&mut of.heard);
+            heard
+                .into_iter()
+                .map(move |(came, took)| (request, came, took))
+        });
+        all.collect()
     }
 
     /// The visit did something at this moment of the page's clock.
@@ -96,6 +130,13 @@ impl Replay {
                     self.made[place].is_taken = true;
                 }
             }
+            if let Some(of) = place.map(|place| &mut self.made[place])
+                && !of.heard.is_empty()
+            {
+                of.told = Some(asked.request);
+                known.push((asked, Has::More));
+                continue;
+            }
             let answer = place.and_then(|place| self.made[place].answer.take());
             // A visit that is past the moment without it will not make it any more.
             let is_past = place.is_none() && self.at > asked.at;
@@ -116,7 +157,6 @@ impl Replay {
 mod tests {
     use super::super::requests::tests::asked;
     use super::*;
-    use apiclient_messages::Request;
 
     fn at(at: u32, address: &str) -> Asked {
         Asked {
@@ -155,6 +195,24 @@ mod tests {
         );
         replay.answered(first, Answer::Unsent, 0, None);
         assert_eq!(numbers(&replay.known()), [(7, true)]);
+    }
+
+    /// The visit's socket is the solver's, from its beginning on.
+    #[test]
+    fn the_solver_hears_the_socket_of_the_visit() {
+        let mut replay = Replay::default();
+        let address = "wss://a.test/live";
+        let place = replay.makes(at(3, address));
+        replay.asks(Box::new(at(3, address)));
+        assert_eq!((replay.known().len(), replay.heard().len()), (0, 0));
+        let [closing, failed] = [Hears::Closing, Hears::Failed].map(Came::Socket);
+        replay.hears(place, closing.clone(), 4);
+        assert_eq!(replay.known(), [(Box::new(at(3, address)), Has::More)]);
+        replay.hears(place, failed.clone(), 5);
+        let request = Request(1);
+        let all = [(request, closing, 4), (request, failed, 5)];
+        assert_eq!(replay.heard(), all);
+        assert_eq!(replay.heard(), []);
     }
 
     /// One that the visit did not make is not waited for longer than it can come, and one whose answer never came is not either.

@@ -28,6 +28,7 @@ use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
+use renderer_layout::lines::Units;
 use renderer_layout::place::Advances;
 use renderer_layout::stacking::stacks;
 use renderer_layout::style::{Inner, Overflow, TextStyle, length, word, words};
@@ -69,10 +70,10 @@ fn asked_with_faces<R>(
     // The layout takes the faces too.
     asked(s, r, |_| ())?;
     let mut faces = thread(s.interpreter).faces.take();
-    let mut advances = |style: &TextStyle, units: &[u16]| {
+    let mut advances = |style: &TextStyle, text: &[u16], units: Units| {
         let mut to = Vec::new();
         if let Some(faces) = &mut faces {
-            faces.advances(style, units, &mut to);
+            faces.advances(style, text, units, &mut to);
         }
         to
     };

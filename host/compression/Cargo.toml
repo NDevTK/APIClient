@@ -1,4 +1,4 @@
-# The decompressors: Chromium's zlib inflate, Brotli and Zstandard, ported. Pure Rust with no dependency; the network
+# Chromium's zlib, and the decoders of Brotli and Zstandard, ported. Pure Rust with no dependency; the network
 # process's stack and the image process read compressed input with them, each inside its own sandbox.
 [package]
 name = "apiclient-compression"

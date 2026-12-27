@@ -1,9 +1,8 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
 use crate::act::Act;
-use crate::fact::{Fact, Held, Learned, Step, Wanted};
+use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::Requests;
-use crate::plan::Asked;
 use crate::sources::{Read, Source, Sources};
 use crate::step;
 use crate::table::Table;
@@ -77,6 +76,8 @@ pub(crate) struct Way {
     pub rounds: u32,
     pub offered: u64,
     pub printed: Vec<String>,
+    /// `Explorer::heard` as it was when it last came to need something from outside.
+    pub heard: u32,
     /// What the page did on it.
     pub work: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
@@ -109,7 +110,7 @@ impl Way {
                 wanted.all.iter().for_each(|held| way.know(held));
                 for source in wanted.held.sources() {
                     if let Some(of) = way.sources.get(source) {
-                        let digest = wanted.digest(of.digest);
+                        let digest = digest(of.digest, wanted.digest());
                         way.sources.learn(Source {
                             digest,
                             ..of.clone()
@@ -133,16 +134,12 @@ impl Way {
 
     fn learn(&mut self, fact: Fact) {
         fact.held.iter().for_each(|held| self.know(held));
-        let fact = Rc::new(fact);
-        for (at, source) in fact.sources().enumerate() {
-            if fact.sources().take(at).any(|before| before == source) {
-                continue;
-            }
+        let (fact, own) = (Rc::new(fact.clone()), fact.digest());
+        for source in fact.each_source() {
             if let Some(of) = self.sources.get(source) {
                 let learned = Source {
                     facts: of.facts.with(fact.clone()),
-                    asked: of.asked.with(&fact, source, &self.sources),
-                    digest: fact.digest(of.digest),
+                    digest: digest(of.digest, own),
                     ..of.clone()
                 };
                 self.sources.learn(learned);
@@ -174,7 +171,7 @@ impl Way {
             visit: text,
             class,
             facts: Trail::default(),
-            asked: Asked::default(),
+            asked: RefCell::default(),
             digest: 0,
             read,
             within: Some(held.clone()),

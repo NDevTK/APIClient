@@ -6,6 +6,7 @@ use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
+use crate::request::{self, Request};
 use crate::target::{self, Listener, Listeners};
 use crate::tasks;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -26,8 +27,8 @@ record! {
         reason: Value,
         /// "Abort algorithms": by turns the list a listener is taken out of, and the listener.
         removes: List<Value>,
-        /// The same of streams, `Row`s of tasks for `streams::run`, promises that are rejected with the reason, and each CloseWatcher that is
-        /// destroyed.
+        /// The same of streams, `Row`s of tasks for `streams::run`, promises that are rejected with the reason, requests of `fetch()` that
+        /// are given up, and each CloseWatcher that is destroyed.
         does: List<Value>,
         sources: List<Value>,
         dependents: List<Value>,
@@ -90,6 +91,20 @@ pub fn rejects(mem: &mut Mem, signal: Value, promise: Value) {
 pub fn rejects_no_more(mem: &mut Mem, signal: Value, promise: Value) {
     if let Some(signal) = signal.as_object() {
         does_not(mem, signal, promise);
+    }
+}
+
+/// Has the abort of the signal, if the value is one, give the request up and reject its promise: Fetch §5.6 "abort a fetch() call".
+pub fn ends(mem: &mut Mem, signal: Value, r: Ref<Request>) {
+    if let Some(signal) = signal.as_object() {
+        does_then(mem, signal, request::value(r));
+    }
+}
+
+/// The request has its answer without it.
+pub fn ends_not(mem: &mut Mem, signal: Value, r: Ref<Request>) {
+    if let Some(signal) = signal.as_object() {
+        does_not(mem, signal, request::value(r));
     }
 }
 
@@ -292,16 +307,17 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
             close_watcher::destroys(s.interpreter, s.mem, r);
             return s.to(1);
         }
-        if let Some(promise) = tasks.as_object() {
-            if !promise::is_pending(s.mem, tasks) {
+        let mut promise = tasks;
+        if let Some(r) = request::of_value(s.mem, tasks) {
+            request::cancel(s.interpreter, s.mem, r);
+            promise = s.mem.get(r).promise;
+        }
+        if promise.as_object().is_some() {
+            if !promise::is_pending(s.mem, promise) {
                 return s.to(1);
             }
             let reason = s.mem.get(signal).reason;
-            debug_assert!(
-                s.mem.get(promise).is(Class::Promise),
-                "what a signal rejects"
-            );
-            return s.run(Machine::Settle, [tasks, reason, Value::TRUE], GOT, 1);
+            return s.run(Machine::Settle, [promise, reason, Value::TRUE], GOT, 1);
         }
         let streams = web(s.interpreter.store).streams;
         return s.run(streams, [tasks, Value::UNDEFINED, Value::FALSE], GOT, 1);

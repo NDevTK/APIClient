@@ -5,10 +5,13 @@
 use crate::images::Files;
 use crate::layers::{Layer, layers};
 use crate::vectors::Vectors;
-use apiclient_messages::picture::{Area, Frame, HOLDS, TILE, TILE_BYTES, Tile as Place, UNSHOWN};
+use apiclient_messages::picture::{
+    Area, Backdrop, Frame, HOLDS, Number, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN,
+};
 use apiclient_messages::{Document, List, ToHost};
 use apiclient_sandbox::region::Region;
 use raster::Tile;
+use raster::filter::Filter;
 use raster::image::Album;
 use raster::list::{List as Items, Picture};
 use raster::path::Area as Part;
@@ -73,6 +76,15 @@ fn whole(side: u32) -> i32 {
     i32::try_from(side).unwrap_or(i32::MAX)
 }
 
+/// A number for the zone, which takes none that is infinite.
+fn number(v: f32) -> Number {
+    Number(if v.is_nan() {
+        0.0
+    } else {
+        v.clamp(f32::MIN, f32::MAX)
+    })
+}
+
 impl Now {
     fn of((at, page): (u32, Box<Page>), art: &mut Art) -> Now {
         let Page {
@@ -114,6 +126,41 @@ impl Now {
             picture: Picture::with_images(list.clone(), all, art.album.clone()),
             list,
         }
+    }
+
+    /// What the window makes of what is below a layer.
+    fn backdrop(&self, layer: u32, group: u32) -> Option<Backdrop> {
+        let side = |v: i32| u32::try_from(v).unwrap_or(0);
+        let bounds = self.picture.backdrop_bounds(group)?;
+        let own = self.list.groups[group as usize].backdrop.as_ref();
+        let filters = &own.expect("it has bounds").filters;
+        let map = self.list.matrix(filters.transform);
+        let step = |step: &Filter| match step {
+            Filter::Colors(rows) => Step::Colors {
+                by: std::array::from_fn(|at| number(rows[at / 5][at % 5])),
+            },
+            Filter::Blur(sigma) => Step::Blur {
+                sigma: number(*sigma),
+            },
+            Filter::Shadow([across, down], sigma, color) => Step::Shadow {
+                across: number(*across),
+                down: number(*down),
+                sigma: number(*sigma),
+                color: u32::from_be_bytes(*color),
+            },
+        };
+        let steps = filters.steps.iter().map(step).collect();
+        Some(Backdrop {
+            layer,
+            area: Area {
+                left: side(bounds.left),
+                top: side(bounds.top),
+                right: side(bounds.right),
+                bottom: side(bounds.bottom),
+            },
+            map: [map.a, map.b, map.c, map.d, map.e, map.f].map(number),
+            steps: List::new(steps).expect("a layer has no more"),
+        })
     }
 
     /// Whether its tiles are those of the other: one that was scrolled alone.
@@ -182,24 +229,31 @@ impl Drawing {
             let [layer, column, row] = at;
             let [left, top] = [column, row].map(|at| whole(at * TILE));
             let side = whole(TILE);
-            let mut tile = Tile::new(Part {
+            let area = Part {
                 left,
                 top,
                 right: left + side,
                 bottom: top + side,
-            });
-            let items = now.layers[layer as usize].items.clone();
-            if !now.picture.is_near(items.clone(), tile.area) {
+            };
+            let Layer {
+                items, backdrop, ..
+            } = now.layers[layer as usize].clone();
+            if !now.picture.is_near(items.clone(), area) {
                 self.tiles.insert(at, None);
                 continue;
             }
             let Some(place) = places.pop_first() else {
                 break;
             };
+            let mut tile = Tile::new(now.picture.drawn_for(area));
             if layer == 0 {
                 tile.pixels.fill([0xFF; 4]);
             }
-            now.picture.draw_items(items, &mut tile);
+            match backdrop {
+                None => now.picture.draw_items(items, &mut tile),
+                Some(_) => now.picture.draw_cover(items, &mut tile),
+            }
+            let tile = tile.part(area);
             memory.write(place as usize * TILE_BYTES, &tile.pixels);
             self.tiles.insert(at, Some(place));
             is_more = true;
@@ -222,6 +276,10 @@ impl Drawing {
                     layer: *layer,
                 })
             });
+        let backdrops = (0..).zip(&now.layers);
+        let backdrops = backdrops
+            .filter_map(|(number, layer)| now.backdrop(number, layer.backdrop?))
+            .collect();
         let still = |(number, layer): (u32, &Layer)| u32::from(layer.is_still) << number;
         Some(Frame {
             number: self.last,
@@ -237,6 +295,7 @@ impl Drawing {
             ground: 0x00FF_FFFF,
             stills: (0..).zip(&now.layers).map(still).sum(),
             tiles: List::new(tiles.collect()).expect("each has a place of its own"),
+            backdrops: List::new(backdrops).expect("no more than there are layers"),
         })
     }
 

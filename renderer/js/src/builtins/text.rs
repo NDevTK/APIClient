@@ -17,6 +17,7 @@ use crate::property::Key;
 use crate::realm::Intrinsic::{
     Global, TextConstructor as OF, TextIterate, TextIteratorPrototype, TextPrototype as PROTOTYPE,
 };
+use crate::spot::Sort;
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
 use renderer_heap::{Mem, Value};
@@ -31,6 +32,16 @@ const fn method(name: &'static str, length: u8, takes: &'static [To], run: super
         .reads_units()
 }
 
+/// A method that gives a text whatever it is given.
+const fn textual(name: &'static str, length: u8, takes: &'static [To], run: super::Now) -> Native {
+    method(name, length, takes, run).gives(Sort::Text)
+}
+
+/// One that gives a number.
+const fn counted(name: &'static str, length: u8, takes: &'static [To], run: super::Now) -> Native {
+    method(name, length, takes, run).gives(Sort::Number)
+}
+
 pub const NATIVES: &[Native] = &[
     steps(Global, "String", 1, 2, construct).constructor(OF, PROTOTYPE),
     // §22.1.2.1 String.fromCharCode ( ...codeUnits ).
@@ -39,7 +50,8 @@ pub const NATIVES: &[Native] = &[
         let units: Vec<u16> = call.arguments.iter().map(unit).collect();
         Ok(text::of_units(call.mem, &units))
     })
-    .rest(To::Number),
+    .rest(To::Number)
+    .gives(Sort::Text),
     // §22.1.2.2 String.fromCodePoint ( ...codePoints ).
     now(OF, "fromCodePoint", 1, |call| {
         let mut units = Vec::new();
@@ -53,7 +65,8 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(text::of_units(call.mem, &units))
     })
-    .rest(To::Number),
+    .rest(To::Number)
+    .gives(Sort::Text),
     steps(OF, "raw", 1, 5, raw),
     method("at", 1, &[To::Integer], |call| {
         let (length, at) = (call.length(), call.number(0));
@@ -63,14 +76,14 @@ pub const NATIVES: &[Native] = &[
         }
         Ok(call.cut(at, at + 1.0))
     }),
-    method("charAt", 1, &[To::Integer], |call| {
+    textual("charAt", 1, &[To::Integer], |call| {
         let at = call.number(0);
         if at < 0.0 || at >= call.length() {
             return Ok(Value::name(Name::EMPTY.0));
         }
         Ok(call.cut(at, at + 1.0))
     }),
-    method("charCodeAt", 1, &[To::Integer], |call| {
+    counted("charCodeAt", 1, &[To::Integer], |call| {
         let at = call.number(0);
         if at < 0.0 || at >= call.length() {
             return Ok(Value::double(f64::NAN));
@@ -101,10 +114,11 @@ pub const NATIVES: &[Native] = &[
         Ok(v)
     })
     .takes(THIS_TEXT, &[])
-    .rest(To::Text),
-    steps(PROTOTYPE, "endsWith", 1, 1, |s| search(s, "endsWith")),
-    steps(PROTOTYPE, "includes", 1, 1, |s| search(s, "includes")),
-    method("indexOf", 1, &[To::Text, To::Integer], |call| {
+    .rest(To::Text)
+    .gives(Sort::Text),
+    steps(PROTOTYPE, "endsWith", 1, 1, |s| search(s, "endsWith")).gives(Sort::Boolean),
+    steps(PROTOTYPE, "includes", 1, 1, |s| search(s, "includes")).gives(Sort::Boolean),
+    counted("indexOf", 1, &[To::Text, To::Integer], |call| {
         let (this, what) = (call.units(call.this), call.units(call.argument(0)));
         let from = call.number(1).clamp(0.0, this.len() as f64) as usize;
         Ok(index(find(&this, &what, from)))
@@ -113,8 +127,9 @@ pub const NATIVES: &[Native] = &[
         let units = call.units(call.this);
         let whole = char::decode_utf16(units).all(|c| c.is_ok());
         Ok(Value::boolean(whole))
-    }),
-    method("lastIndexOf", 1, &[To::Text, To::MaybeNumber], |call| {
+    })
+    .gives(Sort::Boolean),
+    counted("lastIndexOf", 1, &[To::Text, To::MaybeNumber], |call| {
         let (this, what) = (call.units(call.this), call.units(call.argument(0)));
         let from = match call.argument(1).as_number() {
             Some(v) if !v.is_nan() => v.trunc().clamp(0.0, this.len() as f64) as usize,
@@ -128,7 +143,7 @@ pub const NATIVES: &[Native] = &[
             .find(|at| this[*at..].starts_with(&what));
         Ok(index(found))
     }),
-    method("localeCompare", 1, &[To::Text], |call| {
+    counted("localeCompare", 1, &[To::Text], |call| {
         if [1, 2].iter().all(|i| call.argument(*i) == Value::UNDEFINED) {
             return Ok(intl::collator::compare_here(call));
         }
@@ -140,7 +155,7 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "matchAll", 1, 2, |s| {
         by_symbol(s, Name::MATCH_ALL, "matchAll")
     }),
-    method("normalize", 0, &[To::MaybeText], |call| {
+    textual("normalize", 0, &[To::MaybeText], |call| {
         let units = call.units(call.this);
         let form = match call.argument(0) {
             Value::UNDEFINED => "NFC".to_owned(),
@@ -164,13 +179,13 @@ pub const NATIVES: &[Native] = &[
         let made = normalized(code_points(&units), form);
         Ok(call.of_code_points(&made))
     }),
-    method("padEnd", 1, &[To::Length, To::MaybeText], |call| {
+    textual("padEnd", 1, &[To::Length, To::MaybeText], |call| {
         pad(call, false)
     }),
-    method("padStart", 1, &[To::Length, To::MaybeText], |call| {
+    textual("padStart", 1, &[To::Length, To::MaybeText], |call| {
         pad(call, true)
     }),
-    method("repeat", 1, &[To::Integer], |call| {
+    textual("repeat", 1, &[To::Integer], |call| {
         let count = call.number(0);
         if count < 0.0 || count == f64::INFINITY {
             let text = format!("Invalid count value: {}", number::text(count));
@@ -181,12 +196,13 @@ pub const NATIVES: &[Native] = &[
         }
         repeated(call, call.this, count as u32)
     }),
-    steps(PROTOTYPE, "replace", 2, 4, |s| replace(s, false)),
-    steps(PROTOTYPE, "replaceAll", 2, 4, |s| replace(s, true)),
+    steps(PROTOTYPE, "replace", 2, 4, |s| replace(s, false)).gives(Sort::Text),
+    steps(PROTOTYPE, "replaceAll", 2, 4, |s| replace(s, true)).gives(Sort::Text),
     steps(PROTOTYPE, "search", 1, 2, |s| {
         by_symbol(s, Name::SEARCH_SYMBOL, "search")
-    }),
-    method("slice", 2, &[To::Integer, To::MaybeInteger], |call| {
+    })
+    .gives(Sort::Number),
+    textual("slice", 2, &[To::Integer, To::MaybeInteger], |call| {
         let length = call.length();
         let relative = |v: f64| {
             if v < 0.0 {
@@ -200,9 +216,9 @@ pub const NATIVES: &[Native] = &[
         Ok(call.cut(from, to.max(from)))
     }),
     steps(PROTOTYPE, "split", 2, 2, split),
-    steps(PROTOTYPE, "startsWith", 1, 1, |s| search(s, "startsWith")),
+    steps(PROTOTYPE, "startsWith", 1, 1, |s| search(s, "startsWith")).gives(Sort::Boolean),
     // §B.2.2.1 String.prototype.substr ( start, length ).
-    method("substr", 2, &[To::Integer, To::MaybeInteger], |call| {
+    textual("substr", 2, &[To::Integer, To::MaybeInteger], |call| {
         let (length, from) = (call.length(), call.number(0));
         let from = if from < 0.0 {
             (length + from).max(0.0)
@@ -212,7 +228,7 @@ pub const NATIVES: &[Native] = &[
         let count = call.argument(1).as_number().unwrap_or(length);
         Ok(call.cut(from, (from + count.max(0.0)).min(length)))
     }),
-    method("substring", 2, &[To::Integer, To::MaybeInteger], |call| {
+    textual("substring", 2, &[To::Integer, To::MaybeInteger], |call| {
         let length = call.length();
         let from = call.number(0).clamp(0.0, length);
         let to = call
@@ -221,52 +237,54 @@ pub const NATIVES: &[Native] = &[
             .map_or(length, |v| v.clamp(0.0, length));
         Ok(call.cut(from.min(to), from.max(to)))
     }),
-    method("toLocaleLowerCase", 0, &[], |call| {
+    textual("toLocaleLowerCase", 0, &[], |call| {
         Err(in_language(call, "intl small"))
     }),
-    method("toLocaleUpperCase", 0, &[], |call| {
+    textual("toLocaleUpperCase", 0, &[], |call| {
         Err(in_language(call, "intl capital"))
     }),
-    method("toLowerCase", 0, &[], |call| Ok(cased(call, false))),
+    textual("toLowerCase", 0, &[], |call| Ok(cased(call, false))),
     now(PROTOTYPE, "toString", 0, |call| {
         this_text(call, "String.prototype.toString")
-    }),
-    method("toUpperCase", 0, &[], |call| Ok(cased(call, true))),
-    method("toWellFormed", 0, &[], |call| {
+    })
+    .gives(Sort::Text),
+    textual("toUpperCase", 0, &[], |call| Ok(cased(call, true))),
+    textual("toWellFormed", 0, &[], |call| {
         let units = call.units(call.this);
         let decoded = char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
         let units: Vec<u16> = decoded.collect::<String>().encode_utf16().collect();
         Ok(text::of_units(call.mem, &units))
     }),
-    method("trim", 0, &[], |call| Ok(trimmed(call, true, true))),
-    method("trimEnd", 0, &[], |call| Ok(trimmed(call, false, true))),
-    method("trimStart", 0, &[], |call| Ok(trimmed(call, true, false))),
+    textual("trim", 0, &[], |call| Ok(trimmed(call, true, true))),
+    textual("trimEnd", 0, &[], |call| Ok(trimmed(call, false, true))),
+    textual("trimStart", 0, &[], |call| Ok(trimmed(call, true, false))),
     now(PROTOTYPE, "valueOf", 0, |call| {
         this_text(call, "String.prototype.valueOf")
-    }),
+    })
+    .gives(Sort::Text),
     method("@@iterator", 0, &[], |call| {
         let above = call.interpreter.intrinsic(call.mem, TextIteratorPrototype);
         Ok(call.make(Class::TextIterator, above, &[call.this, Value::int(0)]))
     })
     .is(TextIterate),
     // §B.2.2.2 to §B.2.2.14, by §B.2.2.2.1 CreateHTML ( string, tag, attribute, value ).
-    method("anchor", 1, &[To::Text], |call| html(call, "a", "name")),
-    method("big", 0, &[], |call| html(call, "big", "")),
-    method("blink", 0, &[], |call| html(call, "blink", "")),
-    method("bold", 0, &[], |call| html(call, "b", "")),
-    method("fixed", 0, &[], |call| html(call, "tt", "")),
-    method("fontcolor", 1, &[To::Text], |call| {
+    textual("anchor", 1, &[To::Text], |call| html(call, "a", "name")),
+    textual("big", 0, &[], |call| html(call, "big", "")),
+    textual("blink", 0, &[], |call| html(call, "blink", "")),
+    textual("bold", 0, &[], |call| html(call, "b", "")),
+    textual("fixed", 0, &[], |call| html(call, "tt", "")),
+    textual("fontcolor", 1, &[To::Text], |call| {
         html(call, "font", "color")
     }),
-    method("fontsize", 1, &[To::Text], |call| {
+    textual("fontsize", 1, &[To::Text], |call| {
         html(call, "font", "size")
     }),
-    method("italics", 0, &[], |call| html(call, "i", "")),
-    method("link", 1, &[To::Text], |call| html(call, "a", "href")),
-    method("small", 0, &[], |call| html(call, "small", "")),
-    method("strike", 0, &[], |call| html(call, "strike", "")),
-    method("sub", 0, &[], |call| html(call, "sub", "")),
-    method("sup", 0, &[], |call| html(call, "sup", "")),
+    textual("italics", 0, &[], |call| html(call, "i", "")),
+    textual("link", 1, &[To::Text], |call| html(call, "a", "href")),
+    textual("small", 0, &[], |call| html(call, "small", "")),
+    textual("strike", 0, &[], |call| html(call, "strike", "")),
+    textual("sub", 0, &[], |call| html(call, "sub", "")),
+    textual("sup", 0, &[], |call| html(call, "sup", "")),
 ];
 
 pub const CONSTANTS: &[ConstantOf] = &[

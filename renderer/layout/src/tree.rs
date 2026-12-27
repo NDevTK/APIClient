@@ -11,6 +11,7 @@ mod fixup;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::fields::{self, Control, Field};
+use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
 use crate::lists;
@@ -558,17 +559,22 @@ pub struct Asking {
 
 impl Asking {
     /// Goes on. What there is of the faces of all texts, asked for at once so that they come together: behind `There::Comes` it begins
-    /// again.
+    /// again. Those of a text that was measured stay.
     pub fn step(
         &mut self,
         boxes: &Boxes,
-        contents: &Contents,
+        (contents, layouter): (&Contents, &Layouter),
         faces: &mut dyn Faces,
         work: &mut Work,
     ) -> Poll<There> {
         while let Some(id) = boxes.lines.get(self.at) {
             if work.is_done() {
                 return Poll::Pending;
+            }
+            if layouter.has_measured(*id) {
+                work.charge(1);
+                self.at += 1;
+                continue;
             }
             let node = contents.get(*id);
             let Content::Lines(inline) = &node.content else {

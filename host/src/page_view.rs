@@ -11,9 +11,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use apiclient_messages::picture::{Area, Frame, TILE, TILE_BYTES, TILES, Tile};
+use apiclient_messages::picture::{Area, Frame, LAYERS, TILE, TILE_BYTES, TILES, Tile};
 use apiclient_sandbox::region::Region;
 
+use crate::backdrop;
 use crate::solving::PageId;
 use raster::list::{Item, List, Paint, Shape};
 use raster::mode::Mode;
@@ -346,13 +347,39 @@ impl PageView {
             row[left.min(right) as usize..right as usize].fill(frame.ground & 0x00FF_FFFF);
         }
         let mut line = [[0; 4]; TILE as usize];
-        let mut tiles: Vec<&Tile> = frame.tiles.iter().collect();
+        let mut tiles: Vec<&Tile> = frame
+            .tiles
+            .iter()
+            .filter(|tile| tile.layer < LAYERS)
+            .collect();
         tiles.sort_by_key(|tile| tile.layer);
+        let [wide, high] = self.room();
+        let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        let room = raster::path::Area {
+            left: side(left),
+            top: side(top),
+            right: side(left.saturating_add(wide).min(width)),
+            bottom: side(
+                top.saturating_add(high)
+                    .min(target.len() as u32 / width.max(1)),
+            ),
+        };
+        // The layer whose tiles come, and what its filters made of what is below.
+        let mut behind: (Option<u32>, Option<raster::Tile>) = (None, None);
         for tile in tiles {
             let [x, y] = match frame.stills >> tile.layer & 1 {
                 0 => self.scrolled(),
                 _ => [0; 2],
             };
+            let backdrop = frame.backdrops.iter().find(|of| of.layer == tile.layer);
+            if let Some(of) = backdrop.filter(|_| behind.0 != Some(tile.layer)) {
+                let by = [
+                    i64::from(left) - i64::from(x),
+                    i64::from(top) - i64::from(y),
+                ];
+                let made = backdrop::picture(of, by, room, (target, width));
+                behind = (Some(tile.layer), made);
+            }
             let [x, y] = [x, y].map(i64::from);
             // Where the tile begins in the window.
             let at = |at: u32, scrolled: i64, from: u32| {
@@ -376,6 +403,12 @@ impl PageView {
                 let place = tile.place as usize * TILE_BYTES;
                 memory.read(place + inside as usize * size_of_val(&line), &mut line);
                 let line = &line[(from - across) as usize..];
+                if backdrop.is_some() {
+                    if let Some(made) = &behind.1 {
+                        backdrop::lay(made, (from, down + i64::from(inside)), line, row);
+                    }
+                    continue;
+                }
                 for (to, own) in row.iter_mut().zip(line) {
                     *to = match tile.layer {
                         0 => u32::from_be_bytes([0, own[0], own[1], own[2]]),
@@ -392,7 +425,7 @@ impl PageView {
 mod tests {
     use super::*;
     use apiclient_messages::List as Few;
-    use apiclient_messages::picture::MEMORY;
+    use apiclient_messages::picture::{Backdrop, MEMORY, Number, Step};
 
     fn picture(number: u32, height: u32, (top, wheels): (u32, u32), holds: Vec<Area>) -> Picture {
         let memory = Region::new(MEMORY);
@@ -426,6 +459,7 @@ mod tests {
                 ground: 0x00AB_CDEF,
                 stills: 0,
                 tiles: Few::new(vec![tile]).expect("one"),
+                backdrops: Few::new(Vec::new()).expect("none"),
             }),
         }
     }
@@ -497,6 +531,70 @@ mod tests {
         assert!(view.turn((20.0, 20.0), (0.0, 60.0)));
         // The green one ends at row 256 of the page, 96 below the upper edge.
         assert_eq!(seen(&view), [0x80_6400, 0xD5_6677]);
+    }
+
+    /// The left half of a layer that stands still turns what goes by below it into its opposite.
+    #[test]
+    fn a_layer_that_filters_has_what_is_below_it_as_that_goes_by() {
+        let mut view = PageView::default();
+        view.place(Place {
+            left: 2,
+            top: 3,
+            width: 300,
+            height: 100,
+        });
+        let below = picture(1, 1000, (100, 0), Vec::new());
+        let row: Vec<_> = (0..TILE)
+            .map(|x| [0, 0, 0, if x < 128 { 255 } else { 0 }])
+            .collect();
+        below
+            .memory
+            .write(4 * TILE_BYTES, &row.repeat(TILE as usize));
+        let green = vec![[0, 200, 0, 255]; (TILE * TILE) as usize];
+        below.memory.write(3 * TILE_BYTES, &green);
+        let tile = |place, layer| Tile {
+            place,
+            column: 0,
+            row: 0,
+            layer,
+        };
+        let mut by = [0.0; 20];
+        for at in 0..3 {
+            (by[at * 5 + at], by[at * 5 + 4]) = (-1.0, 1.0);
+        }
+        by[18] = 1.0;
+        let number = |v: f32| Number(v);
+        let backdrop = Backdrop {
+            layer: 1,
+            area: Area {
+                left: 0,
+                top: 0,
+                right: 200,
+                bottom: 50,
+            },
+            map: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0].map(number),
+            steps: Few::new(vec![Step::Colors { by: by.map(number) }]).expect("one"),
+        };
+        let frame = Frame {
+            stills: 2,
+            tiles: Few::new(vec![tile(4, 1), tile(3, 0)]).expect("two"),
+            backdrops: Few::new(vec![backdrop]).expect("one"),
+            ..Frame::clone(&below.frame)
+        };
+        view.show(Some(Picture {
+            frame: Arc::new(frame),
+            ..below
+        }));
+        let seen = |view: &PageView| {
+            let mut target = vec![1; 310 * 110];
+            view.paint(&mut target, 310);
+            [(2, 3), (129, 52), (130, 3), (2, 53), (2, 39)].map(|(x, y)| target[y * 310 + x])
+        };
+        let (own, other, ground) = (0xC800, 0xFF_37FF, 0x54_3210);
+        assert_eq!(seen(&view), [other, other, own, own, other]);
+        // The green one ends at row 256 of the page, 36 below the upper edge.
+        assert!(view.turn((20.0, 20.0), (0.0, 120.0)));
+        assert_eq!(seen(&view), [other, ground, own, 0xAB_CDEF, ground]);
     }
 
     #[test]

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:10px/1 Ahem}.g{width:200px;position:relative}i,b,u,bdo,bdi,span{font:inherit;text-decoration:none}.e{padding:0 3px 0 5px;border:solid;border-width:0 1px 0 2px;margin:0 7px 0 4px}.a{display:inline-block;width:15px;height:8px}.p{position:absolute;width:2px;height:2px}.f{float:left;width:9px;height:9px}</style><body><div id=r></div>
+<script>/*print*/
+const num = (n) => +n.toFixed(3);
+const R = "\u202e", L = "\u202d", P = "\u202c", RLI = "\u2067", LRI = "\u2066", PDI = "\u2069", RLM = "\u200f";
+// Of each element its rectangles, and of each text its own and where each letter of it is.
+const all = (e, b, out) => { for (const k of e.childNodes) { if (k.nodeType === 3) { const g = document.createRange(); g.selectNodeContents(k); const own = [...g.getClientRects()].map((q) => [q.x - b.x, q.y - b.y, q.width].map(num).join(",")).join(" "); const each = []; for (let i = 0; i < k.length; i++) { g.setStart(k, i); g.setEnd(k, i + 1); each.push([...g.getClientRects()].map((q) => num(q.x - b.x)).join("+")); } out.push("'" + own + " : " + each.join(" ") + "'"); } else { out.push(k.localName + " " + [...k.getClientRects()].map((q) => [q.x - b.x, q.y - b.y, q.width, q.height].map(num).join(",")).join(" ")); all(k, b, out); } } return out; };
+const t = (css, kids) => {
+  const d = document.createElement("div"); d.className = "g"; d.style.cssText = css; d.innerHTML = kids; r.append(d);
+  const b = d.getBoundingClientRect(); print(num(b.width), num(b.height), "|", all(d, b, []).join("; "));
+  const at = []; for (let x = 2; x < 200; x += 11) { const c = document.caretRangeFromPoint(b.x + x, b.y + 4); at.push(c ? (c.startContainer.nodeType === 3 ? "" : c.startContainer.localName) + c.startOffset : "none"); }
+  print("  ", at.join(" ")); d.remove();
+};
+// The style of the block and what is in it. Letters of Ahem turn by controls alone.
+const cases = [
+  ["", `ab ${R}cde${P} fg`],
+  ["direction:rtl", "ab cd ef"],
+  ["direction:rtl", "ab (cd), 12."],
+  ["direction:rtl", `${R}abc de${P} fg 12`],
+  ["direction:rtl;text-align:left", "ab cd."],
+  ["direction:rtl;text-align:center", "ab cd."],
+  ["direction:rtl;text-align:end", "ab cd."],
+  ["direction:rtl;text-indent:30px", "ab cd ef gh ij kl mn op."],
+  ["direction:rtl;width:60px", `${R}ab cd ef gh ij kl`],
+  ["width:60px", `${R}ab cd ef gh ij kl${P}`],
+  ["direction:rtl;width:45px", "abcdefgh ij."],
+  ["direction:rtl;width:45px;overflow-wrap:break-word", `${R}abcdefgh ij.`],
+  ["direction:rtl;white-space:pre-wrap;width:60px", "ab cd   ef  gh "],
+  ["direction:rtl;white-space:pre", "ab. \ncd! \n.ef"],
+  ["", "ab <b class=e>cd ef</b> gh"],
+  ["direction:rtl", "ab. <b class=e>cd ef</b> gh."],
+  ["direction:rtl;width:70px", "ab. <b class=e>cd ef. gh</b> ij."],
+  ["", `ab <b class=e>c${R}defg${P}h</b> i`],
+  ["", `ab ${R}cd <b class=e>ef${L}gh${P}ij</b> kl${P} mn`],
+  ["", `ab ${R}cd<b class=e>ef${P}gh</b> kl`],
+  ["", `ab ${R}cd<b class=e dir=rtl>ef${P}gh</b> kl`],
+  ["width:70px", `ab ${R}cd<b class=e dir=rtl>ef gh ij</b> kl${P}`],
+  ["", `a<bdo dir=rtl>bcd <u class=e>ef</u> gh</bdo>i`],
+  ["", `a <bdi dir=rtl>bc 12.</bdi> d`],
+  ["", `a <bdi>bc 12.</bdi> d <bdi>${RLM}ef.</bdi> g`],
+  ["", `a <span dir=rtl>bc. 1</span>, d`],
+  ["", `a <span style="direction:rtl">bc. 1</span>, d`],
+  ["", `a <span style="direction:rtl;unicode-bidi:embed">bc. 1</span>, d`],
+  ["", `a <span style="direction:rtl;unicode-bidi:bidi-override">bc. 1</span>, d`],
+  ["", `a <span style="unicode-bidi:plaintext">${RLM}bc. 1</span>, d`],
+  ["unicode-bidi:plaintext;white-space:pre", `ab.\n${RLM}cd.\nef.`],
+  ["unicode-bidi:plaintext;text-align:end", `${RLM}ab.<br>cd.`],
+  ["unicode-bidi:bidi-override;direction:rtl", `abc <b>de</b> f`],
+  ["unicode-bidi:bidi-override", `${R}abc${P} d`],
+  ["direction:rtl", "ab. <i class=a></i> <i class=a style=width:5px></i> cd."],
+  ["direction:rtl", "<i class=a></i><i class=a style=width:5px></i>"],
+  ["", `${R}ab<i class=a></i>cd${P}<i class=a style=width:5px></i>`],
+  ["direction:rtl", "ab.<br>cd."],
+  ["direction:rtl", "<b>ab.<br>cd.</b> e."],
+  ["", `<span dir=rtl>ab.<br>cd.</span> e.`],
+  ["direction:rtl", "ab. <i class=p></i>cd."],
+  ["", `ab ${R}cd<i class=p></i>ef${P}`],
+  ["direction:rtl", "ab. <i class=f></i>cd."],
+  ["direction:rtl", "ab<b class=e></b>. cd"],
+  ["direction:rtl", "<b class=e></b>"],
+  ["direction:rtl", "ab. <b>cd<div>ef.</div>gh.</b>"],
+  ["direction:rtl;letter-spacing:3px", `ab. ${R}cde${P}`],
+  ["direction:rtl;white-space:nowrap;width:40px", "abcdef gh."],
+  ["", "a<i class=a style=width:40px>bc</i>"],
+  ["direction:rtl", "a.<i class=a style=width:40px>bc.</i>"],
+  ["", `${RLI}ab. ${LRI}cd. ef.${PDI} gh.${PDI} ij.`],
+  ["", `<b style="vertical-align:top">ab ${R}cd <i style="font-size:20px">ef</i>${P} gh</b> i`],
+  ["direction:rtl;display:inline-block;width:auto", `ab. ${R}cd${P} ef.`],
+  ["direction:rtl;position:relative", `<b style="position:relative;left:3px">ab. <i class=p style="right:0;top:0"></i></b>cd.`],
+];
+for (const [css, kids] of cases) t(css, kids);
+</script>

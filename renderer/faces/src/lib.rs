@@ -15,9 +15,9 @@ mod emoji;
 mod runs;
 
 use fonts::Face;
-use fonts::shape::{Feature, Placed, Run, is_from_right};
+use fonts::shape::{Feature, Placed, Run};
 use renderer_base::hash::Seeded;
-use renderer_layout::lines::{Drawn, Faces, Metrics, There};
+use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units, is_nothing};
 use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use runs::Sort;
@@ -110,12 +110,18 @@ impl Faces for Shared {
         self.table().metrics(style)
     }
 
-    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
-        self.table().advances(style, units, to);
+    fn advances(
+        &mut self,
+        style: &TextStyle,
+        text: &[u16],
+        units: Units,
+        to: &mut Vec<f32>,
+    ) -> Others {
+        self.table().advances(style, text, units, to)
     }
 
-    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
-        self.table().glyphs(style, units, range)
+    fn glyphs(&mut self, style: &TextStyle, text: &[u16], units: Units) -> Vec<Drawn> {
+        self.table().glyphs(style, text, units)
     }
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
@@ -289,11 +295,13 @@ impl FaceTable {
 
     /// css-fonts-4 §5.3 Cluster Matching: the first face that has all of a cluster, or else the first that has its first character, and
     /// else what the machine has for that. Which of them come first the sort says: UTS #51 §4.3 Emoji and Text Presentation Selectors.
+    /// `beside`: what the machine had for others in the run, each of which Blink's FontFallbackIterator tries before it asks again.
     fn matching(
         &mut self,
         fonts: &[Source],
         cluster: &[char],
         sort: Sort,
+        beside: &mut Vec<Arc<Face>>,
     ) -> Result<Option<Arc<Face>>, Waits> {
         let c = cluster[0];
         let may = |face: &Arc<Face>| sort != Sort::TextSelected || !face.has_pictures();
@@ -321,10 +329,15 @@ impl FaceTable {
         if nearest.is_some() {
             return Ok(nearest);
         }
+        if let Some(face) = beside.iter().find(|face| has(face)) {
+            return Ok(Some(face.clone()));
+        }
         let Some(font) = self.ask(Question::Character(c, false))? else {
             return Ok(None);
         };
-        Ok(self.face(font)?.filter(has))
+        let face = self.face(font)?.filter(has);
+        beside.extend(face.clone());
+        Ok(face)
     }
 
     /// A range of a text cut where another face or another script begins. A character that has a glyph nowhere stands in the first face,
@@ -340,7 +353,14 @@ impl FaceTable {
         let mut parts: Vec<Part> = Vec::new();
         let mut known: HashMap<(Vec<char>, Sort), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
+        let mut beside: Vec<Arc<Face>> = Vec::new();
+        let mut run = None;
         for cluster in runs::clusters(units, range) {
+            let of = (cluster.script, cluster.sort);
+            if run.replace(of) != Some(of) && !beside.is_empty() {
+                beside.clear();
+                known.clear();
+            }
             let drawn: Vec<char> = cluster
                 .text
                 .iter()
@@ -352,7 +372,7 @@ impl FaceTable {
                 Some(face) => face.clone(),
                 None => {
                     let found = match key.0.is_empty() {
-                        false => self.matching(&fonts, &key.0, cluster.sort),
+                        false => self.matching(&fonts, &key.0, cluster.sort, &mut beside),
                         true => Ok(None),
                     };
                     // The others are asked for as well, so that all come in one round.
@@ -390,27 +410,33 @@ impl FaceTable {
 const THERE: &str = "a text is measured once its faces are there";
 
 impl FaceTable {
-    /// Each glyph of a range of a text from the left on, with how far the next one is from it.
-    ///
-    /// Residual. Not covered: a text that goes both ways, of which each part stands in the order of the text. The next diff builds: the order
-    /// of UAX #9 in the lines. Absence shows as: Arabic with an English word in it whose halves have changed places.
+    /// Each glyph of units of a text from the left on, with how far the next one is from it. The parts that they are of come in the order of
+    /// the text.
     fn shape(
         &mut self,
         style: &TextStyle,
-        units: &[u16],
-        range: Range<usize>,
+        text: &[u16],
+        units: Units,
         mut each: impl FnMut(&Arc<Face>, Placed, f32),
-    ) {
-        let parts = self.parts(&style.font, units, range);
+    ) -> Vec<Part> {
+        let Units { range, is_rtl } = units;
+        // What is further away says nothing about them.
+        let from = range.start.saturating_sub(runs::NEAR);
+        let text = &text[from..text.len().min(range.end + runs::NEAR)];
+        let range = range.start - from..range.end - from;
+        let parts = self.parts(&style.font, text, range);
         let features = style.font.features.iter().map(|(tag, value)| Feature {
             tag: *tag,
             value: *value,
             range: 0..usize::MAX,
         });
         let features: Vec<Feature> = features.collect();
-        let shown = runs::shown(units);
-        for part in parts.unwrap_or_else(|Waits| panic!("{THERE}")) {
-            let Some(face) = part.face else {
+        let shown = runs::shown(text);
+        let mut parts = parts.unwrap_or_else(|Waits| panic!("{THERE}"));
+        let count = parts.len();
+        for at in 0..count {
+            let part = &parts[if is_rtl { count - 1 - at } else { at }];
+            let Some(face) = &part.face else {
                 continue;
             };
             let shaped = face.shape(&Run {
@@ -419,22 +445,45 @@ impl FaceTable {
                 size: style.font.size.get(),
                 rounds: false,
                 script: part.script,
-                is_rtl: is_from_right(part.script),
+                is_rtl,
                 features: &features,
             });
             for (i, glyph) in shaped.glyphs.iter().enumerate() {
-                // Letters are spaced behind each cluster.
+                // Letters are spaced behind each cluster, in the direction of the text.
+                let space = match text[glyph.cluster as usize] {
+                    0x20 => style.letter_spacing.get() + style.word_spacing.get(),
+                    unit if is_nothing(unit) => 0.0,
+                    _ => style.letter_spacing.get(),
+                };
                 let next = shaped.glyphs.get(i + 1).map(|next| next.cluster);
-                let mut advance = glyph.advance[0];
-                if next != Some(glyph.cluster) {
-                    advance += style.letter_spacing.get();
-                    if units[glyph.cluster as usize] == 0x20 {
-                        advance += style.word_spacing.get();
-                    }
+                let mut glyph = *glyph;
+                if is_rtl {
+                    glyph.offset[0] += space;
                 }
-                each(&face, *glyph, advance);
+                let is_last = next != Some(glyph.cluster);
+                let advance = glyph.advance[0] + if is_last { space } else { 0.0 };
+                glyph.cluster += from as u32;
+                each(face, glyph, advance);
             }
         }
+        for part in &mut parts {
+            (part.start, part.end) = (part.start + from, part.end + from);
+        }
+        parts
+    }
+}
+
+fn metrics(face: &Face, style: &TextStyle) -> Metrics {
+    let own = face.metrics();
+    let scale = style.font.size.get() / own.units_per_em;
+    let whole = |pixels: f32| LayoutUnit::whole((pixels * scale).round() as i32);
+    Metrics {
+        ascent: whole(own.ascent),
+        descent: whole(-own.descent),
+        gap: whole(own.line_gap),
+        x_height: own.x_height.unwrap_or(own.units_per_em / 2.0) * scale,
+        average: (own.average * scale).round(),
+        span: (own.span * scale).round(),
     }
 }
 
@@ -461,17 +510,7 @@ impl Faces for FaceTable {
                 span: 0.0,
             };
         };
-        let own = face.metrics();
-        let scale = style.font.size.get() / own.units_per_em;
-        let whole = |pixels: f32| LayoutUnit::whole((pixels * scale).round() as i32);
-        Metrics {
-            ascent: whole(own.ascent),
-            descent: whole(-own.descent),
-            gap: whole(own.line_gap),
-            x_height: own.x_height.unwrap_or(own.units_per_em / 2.0) * scale,
-            average: (own.average * scale).round(),
-            span: (own.span * scale).round(),
-        }
+        metrics(&face, style)
     }
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
@@ -481,10 +520,10 @@ impl Faces for FaceTable {
         first.unwrap_or_else(|Waits| panic!("{THERE}"))
     }
 
-    fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+    fn glyphs(&mut self, style: &TextStyle, text: &[u16], units: Units) -> Vec<Drawn> {
         let mut drawn = Vec::new();
         let mut pen = 0.0;
-        self.shape(style, units, range, |face, glyph, advance| {
+        self.shape(style, text, units, |face, glyph, advance| {
             let at = [pen + glyph.offset[0], glyph.offset[1]];
             drawn.push(Drawn {
                 face: face.clone(),
@@ -496,15 +535,31 @@ impl Faces for FaceTable {
         drawn
     }
 
-    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
-        let start = to.len();
-        to.resize(start + units.len(), 0.0);
-        let mut is_first = vec![false; units.len()];
-        self.shape(style, units, 0..units.len(), |_, glyph, advance| {
-            to[start + glyph.cluster as usize] += advance;
-            is_first[glyph.cluster as usize] = true;
+    fn advances(
+        &mut self,
+        style: &TextStyle,
+        text: &[u16],
+        units: Units,
+        to: &mut Vec<f32>,
+    ) -> Others {
+        let (start, own) = (to.len(), units.range.clone());
+        to.resize(start + own.len(), 0.0);
+        let mut is_first = vec![false; own.len()];
+        let parts = self.shape(style, text, units, |_, glyph, advance| {
+            let at = glyph.cluster as usize - own.start;
+            to[start + at] += advance;
+            is_first[at] = true;
         });
-        runs::share(units, &is_first, &mut to[start..]);
+        runs::share(&text[own], &is_first, &mut to[start..]);
+        let first = Faces::first(self, style);
+        let others = parts.into_iter().filter_map(|part| {
+            let face = part.face?;
+            let is_first = first
+                .as_ref()
+                .is_some_and(|first| Arc::ptr_eq(first, &face));
+            (!is_first).then(|| (part.start..part.end, metrics(&face, style)))
+        });
+        others.collect()
     }
 
     fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {

@@ -81,6 +81,8 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: CacheMode::Default,
+        streams: false,
+        last_event_id: None,
         not_before: Instant::now(),
         client: Some(document.clone()),
         user_activation: false,
