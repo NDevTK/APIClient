@@ -1,6 +1,7 @@
-# The web platform tests, against their own server, in the browser as it ships (testing/wpt/run.mjs), once a day and only where the browser
-# changed. The revision of the tests is the last on which wpt.fyi ran the followed Chrome, so the table, ci/<sha>/wpt.md on the
-# ci-results branch, says what we pass of what that Chrome passes.
+# The web platform tests, against their own server, in the browser as it ships (testing/wpt/run.mjs): all of them once a night, where the
+# browser changed, on four machines; and for a change, started by hand, an area or paths on one (testing/README.md). The revision of the
+# tests is the last on which wpt.fyi ran the followed Chrome, so the table says what we pass of what that Chrome passes. It is
+# ci/<sha>/wpt.md on the ci-results branch, wpt-<area>.md for an area, and in the run's summary alone for paths.
 name: wpt
 
 on:
@@ -9,11 +10,17 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Revision to test (branch, tag or SHA)"
+        description: "Revision to test (branch, tag or full SHA)"
         default: main
+      what:
+        description: "all, an area of testing/wpt/areas.json, or paths as /css/css-grid/ with a space between two"
+        required: true
 
+run-name: "wpt ${{ inputs.what || 'all' }} ${{ inputs.ref || github.sha }}"
+
+# The nights wait for each other, and nothing started by hand waits for a night.
 concurrency:
-  group: wpt
+  group: wpt-${{ inputs.what || 'all' }}
   cancel-in-progress: false
 
 permissions:
@@ -23,8 +30,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      WHAT: ${{ inputs.what || 'all' }}
     outputs:
       run: ${{ steps.ask.outputs.run }}
+      parts: ${{ steps.ask.outputs.parts }}
       sha: ${{ steps.revision.outputs.sha }}
       wpt: ${{ steps.chrome.outputs.wpt }}
       chrome: ${{ steps.chrome.outputs.chrome }}
@@ -35,8 +45,12 @@ jobs:
       - name: New since the last table
         id: ask
         run: |
-          bash testing/ci/once_a_day.sh wpt.md audio cookies crypto fonts host math media messages raster renderer renderer_process \
-            unicode url testing/wpt Cargo.lock "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+          case "$WHAT" in all) echo 'parts=[1,2,3,4]' ;; *) echo 'parts=[1]' ;; esac | tee -a "$GITHUB_OUTPUT"
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) echo run=true ;;
+            *) bash testing/ci/once_a_day.sh wpt.md audio cookies crypto fonts host math media messages raster renderer renderer_process \
+                 unicode url testing/wpt Cargo.lock "$GITHUB_SHA" ;;
+          esac | tee -a "$GITHUB_OUTPUT"
       - name: Revision
         id: revision
         if: steps.ask.outputs.run == 'true'
@@ -81,9 +95,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        part: ${{ fromJSON(needs.build.outputs.parts) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,7 +117,13 @@ jobs:
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
             || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
       - name: Run
-        run: node testing/wpt/run.mjs out wpt out/MANIFEST.json "runs-${{ matrix.part }}.jsonl" --shard "${{ matrix.part }}/16" --at-once 6
+        env:
+          WHAT: ${{ inputs.what || 'all' }}
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+        run: |
+          read -ra what <<<"${WHAT/#all//}"
+          node testing/wpt/run.mjs out wpt out/MANIFEST.json "runs-$PART.jsonl" --part "$PART/$PARTS" --at-once 6 "${what[@]}"
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
@@ -130,9 +150,15 @@ jobs:
       - name: Table
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          WHAT: ${{ inputs.what || 'all' }}
         run: |
           mkdir -p "$RUNNER_TEMP/result"
           node testing/wpt/table.mjs got/chrome.json "${{ needs.build.outputs.chrome }}" "${{ needs.build.outputs.wpt }}" got/runs-*.jsonl \
-            > "$RUNNER_TEMP/result/wpt.md"
-          head -c 6000 "$RUNNER_TEMP/result/wpt.md"
+            | tee table.md >> "$GITHUB_STEP_SUMMARY"
+          head -c 6000 table.md
+          case "$WHAT" in
+            */*) exit ;;
+            all) cp table.md "$RUNNER_TEMP/result/wpt.md" ;;
+            *) cp table.md "$RUNNER_TEMP/result/wpt-$WHAT.md" ;;
+          esac
           bash testing/ci/publish_results.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/result"

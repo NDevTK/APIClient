@@ -29,6 +29,7 @@ use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
     Aim, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, Use, fragment_of,
 };
+pub use renderer_web::request::{Comes, Ends};
 use renderer_web::script::{self, Prepared};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::storage::Kind as Area;
@@ -69,6 +70,8 @@ record! {
         title: Value,
         /// The address of the icon that it was told, or a hole.
         icon: Value,
+        /// How many tasks and scripts of the parser began.
+        begun: u64,
                         titled_at: u32,
         /// What it does before another document takes its place, a `Leaving` whose turn is next, or 0.
         leaving: u32,
@@ -204,6 +207,8 @@ pub enum Rest {
     Input,
     /// HTML §8.1.7.3 Processing model, "update the rendering": no task runs, for a driver that asked with [`Pages::frame`].
     Frame,
+    /// No task runs, for a driver that asked with [`Pages::between`].
+    Between,
     Done,
 }
 
@@ -253,6 +258,8 @@ pub struct Pages<'s> {
     pub notes: bool,
     /// Whether the page rests once as soon as none of its tasks runs, with [`Rest::Frame`].
     pub frame: bool,
+    /// Has the page rest once as soon as none of its tasks runs and at least so many began, with [`Rest::Between`].
+    pub between: Option<u32>,
     /// The names by which a script opens and closes the document: see `reopen`.
     names: [Name; 2],
 }
@@ -282,6 +289,7 @@ impl<'s> Pages<'s> {
             prints_errors: false,
             notes: false,
             frame: false,
+            between: None,
             names: [reopen::OPENS, reopen::CLOSES].map(|name| store.name(name)),
         }
     }
@@ -532,6 +540,11 @@ impl<'s> Pages<'s> {
         })
     }
 
+    /// How many tasks and scripts of the parser began, all documents together.
+    pub fn begun(&self, world: &World) -> u32 {
+        world.mem.get(world.anchor::<Page>()).begun as u32
+    }
+
     /// Whether the person sees something of the page's own document: HTML §8.1.7.3 has no rendering of one that is render-blocked.
     pub fn is_shown(&mut self, world: &mut World) -> bool {
         self.at_top(world, |interpreter, mem| {
@@ -593,10 +606,10 @@ impl<'s> Pages<'s> {
         world.mem.edit(page).waited = 0;
     }
 
-    /// Something comes of the socket that the request `id` opened. One that the page let go of hears nothing.
-    pub fn hears(&mut self, world: &mut World, id: u32, heard: &Heard) {
+    /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
+    pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
         self.interpreter.stand(&world.mem, Self::path(world));
-        request::hears(&mut self.interpreter, &mut world.mem, id, heard);
+        request::hears(&mut self.interpreter, &mut world.mem, id, comes);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
@@ -752,6 +765,7 @@ impl<'s> Pages<'s> {
         };
         let of = world.mem.edit(page);
         (of.runs, of.waited, of.running) = (runs as u16, 0, running);
+        of.begun += 1;
         let path = of.path;
         self.interpreter
             .begin(&mut world.mem, &mut world.stack, path, machine, given);
@@ -793,6 +807,10 @@ impl<'s> Pages<'s> {
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         if std::mem::take(&mut self.frame) {
             return Some(Rest::Frame);
+        }
+        if self.between.is_some_and(|least| self.begun(world) >= least) {
+            self.between = None;
+            return Some(Rest::Between);
         }
         let page = world.anchor::<Page>();
         let here = world.mem.get(page).here;

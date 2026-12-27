@@ -92,6 +92,8 @@ impl Accepted {
 struct Zone {
     pump: Pump,
     net: NetProcess,
+    /// What came while something else was waited for.
+    told: Vec<(u64, FromSocket)>,
 }
 
 impl Zone {
@@ -124,22 +126,43 @@ impl Zone {
             .expect("the process is up")
     }
 
+    /// Serves the process until that moment, or until something came. Whether it did.
+    fn serves(&mut self, until: Instant) -> bool {
+        match self.pump.next_any(Some(until)) {
+            Some(Next::Peer(id, event)) => {
+                assert_eq!(Some(id), self.net.peer_id());
+                assert!(self.net.take(event).is_empty(), "no send is out");
+            }
+            Some(Next::Woken) => self.net.connected(),
+            _ => return false,
+        }
+        self.told.extend(self.net.take_socket_events());
+        true
+    }
+
     /// The events up to the first that `ends` accepts.
     fn until(&mut self, ends: impl Fn(&FromSocket) -> bool) -> Vec<(u64, FromSocket)> {
-        let mut told = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !told.iter().any(|(_, e)| ends(e)) {
-            match self.pump.next_any(Some(deadline)) {
-                Some(Next::Peer(id, event)) => {
-                    assert_eq!(Some(id), self.net.peer_id());
-                    assert!(self.net.take(event).is_empty(), "no send is out");
-                }
-                Some(Next::Woken) => self.net.connected(),
-                _ => panic!("told only {told:?}"),
-            }
-            told.extend(self.net.take_socket_events());
+        while !self.told.iter().any(|(_, e)| ends(e)) {
+            assert!(self.serves(deadline), "told only {:?}", self.told);
         }
-        told
+        std::mem::take(&mut self.told)
+    }
+
+    /// What the server's end comes to, which waits for the process: what the zone told that leaves as the pump runs.
+    fn while_served<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let works = std::thread::spawn(work);
+        while !works.is_finished() {
+            self.serves(Instant::now() + Duration::from_millis(10));
+        }
+        works.join().expect("the server's end")
+    }
+
+    fn frames(&mut self, mut server: Accepted, count: usize) -> (Accepted, Vec<(u8, Vec<u8>)>) {
+        self.while_served(move || {
+            let frames = server.frames(count);
+            (server, frames)
+        })
     }
 }
 
@@ -183,7 +206,7 @@ fn messages(zone: &mut Zone, listener: &TcpListener, port: u16) {
         )
     );
     assert_eq!(text(&told), b"early");
-    let mut server = server.recv().expect("the server's end");
+    let server = server.recv().expect("the server's end");
     let key = server.field("Sec-WebSocket-Key").to_owned();
     assert_eq!(
         server.head,
@@ -203,8 +226,9 @@ fn messages(zone: &mut Zone, listener: &TcpListener, port: u16) {
     send(zone, MessageType::Text, b"hello hello hello hello");
     send(zone, MessageType::Binary, &[1, 2, 3]);
     send(zone, MessageType::Text, b"");
+    let (server, frames) = zone.frames(server, 3);
     assert_eq!(
-        server.frames(3),
+        frames,
         [
             (
                 0xc1,
@@ -232,7 +256,8 @@ fn messages(zone: &mut Zone, listener: &TcpListener, port: u16) {
     writes.join().expect("the server wrote it all");
 
     zone.net.close_socket(id, 3001, "why".to_owned());
-    assert_eq!(server.frames(1), [(0x88, b"\x0b\xb9why".to_vec())]);
+    let (mut server, frames) = zone.frames(server, 1);
+    assert_eq!(frames, [(0x88, b"\x0b\xb9why".to_vec())]);
     server
         .stream
         .write_all(b"\x88\x05\x0b\xb9why")
@@ -278,8 +303,11 @@ fn refused_then_dropped(zone: &mut Zone, listener: &TcpListener, port: u16) {
     assert_eq!(told[1].0, second);
     let mut server = server.recv().expect("the server's end");
     zone.net.drop_socket(second);
-    let mut rest = Vec::new();
-    server.stream.read_to_end(&mut rest).expect("the end");
+    let rest = zone.while_served(move || {
+        let mut rest = Vec::new();
+        server.stream.read_to_end(&mut rest).expect("the end");
+        rest
+    });
     assert_eq!(rest, b"", "a dropped WebSocket sends no close frame");
 }
 
@@ -289,7 +317,11 @@ fn main() {
     let pump = Pump::new();
     let bin = Path::new(env!("CARGO_BIN_EXE_apiclient-net-process"));
     let net = NetProcess::spawn(&pump, bin, &[]).expect("the network process starts sealed");
-    let mut zone = Zone { pump, net };
+    let mut zone = Zone {
+        pump,
+        net,
+        told: Vec::new(),
+    };
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
     let port = listener.local_addr().expect("its address").port();
     messages(&mut zone, &listener, port);

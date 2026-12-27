@@ -1,6 +1,6 @@
 //! css-tables-3 §5 Rendering: what of a table is painted otherwise than other boxes.
 
-use crate::border::Borders;
+use crate::border::{Borders, SIDES};
 use crate::corners::Rounded;
 use crate::paint::pixels;
 use crate::style::Color;
@@ -26,8 +26,8 @@ pub fn is_track(part: Part) -> bool {
 /// §5.2 Empty cell rendering: nothing of a cell is painted that has nothing in it.
 pub fn is_hidden(style: &Style, own: &BoxStyle, fragment: &Fragment) -> bool {
     let is_empty = match &fragment.parts {
-        Parts::Blocks(kids) => kids.is_empty(),
         Parts::Lines(lines) => lines.is_empty(),
+        _ => fragment.numbered().next().is_none(),
     };
     own.part() == Some(Part::Cell) && is_empty && is(style.named("empty-cells"), "hide")
 }
@@ -98,7 +98,7 @@ pub fn rules(laid: Laid<'_>, unit: Unit, gaps: &mut BTreeSet<&'static str>) -> V
             true => area.rect.right - area.rect.left,
             false => area.rect.bottom - area.rect.top,
         };
-        let borders = Borders::alone(style, usize::from(winner.side), is_down, thick, gaps);
+        let borders = Borders::alone(style, SIDES[usize::from(winner.side)], is_down, thick, gaps);
         found.extend(borders.shapes(area, gaps).shapes);
     };
     // How far a line goes on into a corner, or ends before it: by the half of the other one's width.

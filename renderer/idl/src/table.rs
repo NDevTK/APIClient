@@ -126,6 +126,7 @@ pub enum Home {
     DynamicsCompressorNode,
     Element,
     ErrorEvent,
+    EventSource,
     External,
     File,
     FileList,
@@ -596,6 +597,7 @@ pub const HOMES: &[Home] = &[
     Home::DynamicsCompressorNode,
     Home::Element,
     Home::ErrorEvent,
+    Home::EventSource,
     Home::External,
     Home::File,
     Home::FileList,
@@ -1246,6 +1248,7 @@ pub enum T {
     EventListenerOptions,
     EventListenerOptionsOrBoolean,
     EventOrUndefined,
+    EventSourceInit,
     EventTarget,
     EventTargetOrNull,
     External,
@@ -2247,6 +2250,7 @@ pub static TYPES: &[Type] = &[
     Fields(&EVENT_LISTENER_OPTIONS),
     Union(&[T::EventListenerOptions as _, T::Boolean as _]),
     Union(&[T::Event as _, T::Undefined as _]),
+    Fields(&EVENT_SOURCE_INIT),
     Is(Home::EventTarget),
     Nullable(T::EventTarget as _),
     Is(Home::External),
@@ -3321,6 +3325,9 @@ static EVENT_MODIFIER_INIT: Dictionary = Dictionary { name: "EventModifierInit",
     ("modifierSymbol", T::Boolean as _, Default(Literal::Boolean(false))),
     ("modifierSymbolLock", T::Boolean as _, Default(Literal::Boolean(false))),
     ("shiftKey", T::Boolean as _, Default(Literal::Boolean(false))),
+] };
+static EVENT_SOURCE_INIT: Dictionary = Dictionary { name: "EventSourceInit", parent: None, members: &[
+    ("withCredentials", T::Boolean as _, Default(Literal::Boolean(false))),
 ] };
 static FILE_PICKER_ACCEPT_TYPE: Dictionary = Dictionary { name: "FilePickerAcceptType", parent: None, members: &[
     ("accept", T::RecordOfUSVStringToUSVStringOrSequenceOfUSVString as _, Optional),
@@ -6242,6 +6249,21 @@ Interface {
         Member { name: "lineno", flags: 0, what: Attribute(&[(T::UnsignedLong as _, Required)], Never, None) },
         Member { name: "colno", flags: 0, what: Attribute(&[(T::UnsignedLong as _, Required)], Never, None) },
         Member { name: "error", flags: 0, what: Attribute(&[(T::Any as _, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "EventSource", parent: Some(Home::EventTarget), is_callback: false, is_nameless: false,
+    constructors: &[&[(T::USVString as _, Required), (T::EventSourceInit as _, Default(Literal::Empty))]], factory: None,
+    constants: &[("CONNECTING", 0.0), ("OPEN", 1.0), ("CLOSED", 2.0)],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "url", flags: 0, what: Attribute(&[(T::USVString as _, Required)], Never, None) },
+        Member { name: "withCredentials", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
+        Member { name: "readyState", flags: 0, what: Attribute(&[(T::UnsignedShort as _, Required)], Never, None) },
+        Member { name: "onopen", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
+        Member { name: "onmessage", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
+        Member { name: "onerror", flags: 0, what: Attribute(&[(T::HandlerOrNull as _, Required)], Yes, None) },
+        Member { name: "close", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Undefined as _ }]) },
     ],
 },
 Interface {

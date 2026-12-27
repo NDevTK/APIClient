@@ -1,4 +1,4 @@
-//! The glyphs of a text as paths, each filled by itself as Chrome's are.
+//! The glyphs of a text as paths, each filled by itself as Chrome's are, or as the pictures that a font has of them.
 //!
 //! Residual. Not covered: a glyph's coverage kept by its face, size and place, so each is filled anew wherever it stands. The next diff
 //! builds: that cache in `raster`. Absence shows as: a page of much text whose tiles take longer than Chrome's by a multiple.
@@ -6,7 +6,7 @@
 //! Residual. Not covered: how Skia rounds the outline of a glyph above 256 pixels, of which the curves are off by a part of a pixel. The
 //! next diff builds: that outline, measured. Absence shows as: soft edges on such a letter that differ from Chrome's by up to 40 of 255.
 
-use fonts::{Drawing, Face, Piece};
+use fonts::{Drawing, Face, Picture, Piece};
 use raster::matrix::Matrix;
 use raster::path::{Path, Point, Step};
 
@@ -25,6 +25,13 @@ pub struct Set {
     rest: Matrix,
     /// Whether each glyph is a mask, which stands at certain places only.
     pub is_masked: bool,
+}
+
+/// A glyph on the screen.
+pub enum Glyph {
+    Outline(Path),
+    /// The map leads from the origin of the glyph, at which the picture says where it stands.
+    Picture(Picture, Matrix),
 }
 
 impl Set {
@@ -61,11 +68,32 @@ impl Set {
         }
     }
 
+    /// None for a glyph of which nothing is seen.
+    pub fn glyph(&self, face: &Face, glyph: u16, at: [f32; 2]) -> Option<Glyph> {
+        let origin = self.origin(at);
+        match face.drawing(glyph, self.size) {
+            Drawing::Nothing => None,
+            Drawing::Outline(pieces) => {
+                let place = |[x, y]: [f32; 2]| origin + self.rest.map(Point::new(x, y));
+                Some(Glyph::Outline(path(pieces, place)))
+            }
+            Drawing::Picture(picture) => {
+                let onto = Matrix {
+                    e: origin.x,
+                    f: origin.y,
+                    ..self.rest
+                };
+                Some(Glyph::Picture(picture, onto))
+            }
+        }
+    }
+
     /// The outline of a glyph on the screen, none for one that is drawn otherwise.
     pub fn outline(&self, face: &Face, glyph: u16, at: [f32; 2]) -> Option<Path> {
-        let origin = self.origin(at);
-        let place = |[x, y]: [f32; 2]| origin + self.rest.map(Point::new(x, y));
-        drawn(face, glyph, self.size, place)
+        match self.glyph(face, glyph, at)? {
+            Glyph::Outline(path) => Some(path),
+            Glyph::Picture(..) => None,
+        }
     }
 
     /// The same of a line along the outline, which `line` draws in the coordinates of the text.
@@ -77,7 +105,10 @@ impl Set {
         line: impl FnOnce(Path) -> Path,
     ) -> Option<Path> {
         let origin = self.origin(at);
-        let path = drawn(face, glyph, self.own, |[x, y]| Point::new(x, y))?;
+        let Drawing::Outline(pieces) = face.drawing(glyph, self.own) else {
+            return None;
+        };
+        let path = path(pieces, |[x, y]| Point::new(x, y));
         let onto = Matrix {
             e: origin.x,
             f: origin.y,
@@ -101,11 +132,8 @@ impl Set {
     }
 }
 
-/// The outline of a glyph at a size, each of its points where `place` has it.
-fn drawn(face: &Face, glyph: u16, size: f32, place: impl Fn([f32; 2]) -> Point) -> Option<Path> {
-    let Drawing::Outline(pieces) = face.drawing(glyph, size) else {
-        return None;
-    };
+/// An outline with each of its points where `place` has it.
+fn path(pieces: Vec<Piece>, place: impl Fn([f32; 2]) -> Point) -> Path {
     let mut path = Path::new();
     for piece in pieces {
         match piece {
@@ -116,5 +144,5 @@ fn drawn(face: &Face, glyph: u16, size: f32, place: impl Fn([f32; 2]) -> Point) 
             Piece::Close => path.close(),
         }
     }
-    Some(path)
+    path
 }

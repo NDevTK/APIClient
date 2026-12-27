@@ -1,23 +1,24 @@
-//! The network process protocol, version 20: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
+//! The network process protocol, version 21: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
 //! a byte saying whether another piece of the message follows (1) or not (0), and the piece. A message is the magic `ACNP`, the version
 //! as a u16, a kind byte and the kind's fields; an integer is little-endian, a byte string its u64 length and its bytes. The zone's first
-//! message is one Configure. Every Send is answered by one Reply or Error carrying its id, as its transfer ends, so several are out at
-//! once. While a send is out the process may ask a Connect for it, of a connect job by its number, any number beside each other; the zone
-//! says when it has the addresses (Resolved) and hands a socket that it connected (Connected, apiclient_sandbox::socket), until the job
-//! is over (JobEnded). Written states once, before a send's answer, that its whole request is written. A Send's body, if any, follows in
-//! UploadChunk messages, each in one frame, the last marked. A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its
-//! connection kept, and the zone answers once: RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP
-//! authentication). A send the zone gives up (Cancel) is answered too, by an Error the zone drops. A
-//! WebSocket has an id of the sends' numbers and its own messages (Socket).
+//! message is one Configure. Every Send is answered by one Reply or Error carrying its id, as its transfer ends. While a send is out the
+//! process may ask a Connect for it, of a connect job by its number; the zone says when it has the addresses (Resolved) and hands a
+//! socket that it connected (Connected, apiclient_sandbox::socket), until the job is over (JobEnded). Written states once, before a
+//! send's answer, that its whole request is written. A Send's body, if any, follows in UploadChunk messages, each in one frame, the last
+//! marked. A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its connection kept, and the zone answers once:
+//! RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP authentication). A send the zone gives up (Cancel)
+//! is answered too, by an Error the zone drops. Where a Send says that its body `streams`, its Reply is the head alone, and the body
+//! follows in the pieces of `FromStream`, for as many bytes as the zone has room (Taken); one that is given up behind its head says no
+//! more. A WebSocket has its own messages (Socket).
 //!
-//! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on the zone's frames, which
-//! this codebase computed; the zone refuses the process's frames as input, since the process parses every server's bytes and may be
-//! compromised.
+//! Each side refuses a message that does not decode to exactly one well-formed one. The process asserts on the zone's frames, which this
+//! codebase computed; the zone refuses the process's as input, since the process parses every server's bytes.
 
 use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
+use crate::stream::FromStream;
 use crate::web_socket::{FromSocket, ToSocket};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 /// The connect handshake's types are the transport pool's, whose Connected answer and Connect question they are.
@@ -26,7 +27,7 @@ pub use apiclient_net_stack::socket::transport_client_socket_pool::{
 };
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 20;
+pub const VERSION: u16 = 21;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -94,7 +95,7 @@ pub enum ToProcess {
     /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
     /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's
     /// host; the zone's broker decides the peer each Connect reaches. `supports_spdy`: whether the server spoke HTTP/2 in this partition
-    /// before (GetSupportsSpdy). `body_length` is None for a request with no
+    /// before (GetSupportsSpdy). `streams`: whether the reply's body is wanted as it comes. `body_length` is None for a request with no
     /// body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
@@ -104,6 +105,7 @@ pub enum ToProcess {
         body_length: Option<u64>,
         proxy: Option<String>,
         supports_spdy: bool,
+        streams: bool,
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk {
@@ -143,6 +145,11 @@ pub enum ToProcess {
     /// process answers it ERR_ABORTED once its connect job is over, unless its answer crossed this message.
     Cancel {
         id: u64,
+    },
+    /// The zone has taken this many bytes of the body of send `id`, which streams.
+    Taken {
+        id: u64,
+        bytes: u64,
     },
     Socket {
         id: u64,
@@ -196,6 +203,11 @@ pub enum FromProcess {
         send: u64,
         head: Vec<u8>,
     },
+    /// Of the body of a send that streams, behind its Reply.
+    Stream {
+        id: u64,
+        message: FromStream,
+    },
     Socket {
         id: u64,
         message: FromSocket,
@@ -212,6 +224,7 @@ const CANCEL_AUTH: u8 = 7;
 const CANCEL: u8 = 8;
 const SOCKET: u8 = 9;
 const RESOLVED: u8 = 10;
+const TAKEN: u8 = 11;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -225,6 +238,7 @@ const RELEASED: u8 = 0x86;
 const PROXY_AUTH_CHALLENGE: u8 = 0x87;
 const FROM_SOCKET: u8 = 0x88;
 const JOB_ENDED: u8 = 0x89;
+const FROM_STREAM: u8 = 0x8A;
 
 /// A Connected's TLS kinds.
 const CLEARTEXT: u8 = 0;
@@ -261,6 +275,14 @@ impl Writer {
             }
             None => self.u8(0),
         }
+    }
+    pub(crate) fn error(&mut self, error: &SendError) {
+        let (kind, why) = match error {
+            SendError::Refused(why) => (1, why),
+            SendError::Network(why) => (2, why),
+        };
+        self.u8(kind);
+        self.bytes(why.as_bytes());
     }
     pub(crate) fn headers(&mut self, hs: &[Header]) {
         self.u64(hs.len() as u64);
@@ -529,6 +551,15 @@ impl<'a> Reader<'a> {
             })
             .collect()
     }
+    pub(crate) fn error(&mut self) -> Result<SendError, Malformed> {
+        let kind = self.u8()?;
+        let why = self.string()?;
+        match kind {
+            1 => Ok(SendError::Refused(why)),
+            2 => Ok(SendError::Network(why)),
+            k => Err(Malformed(format!("error kind {k}"))),
+        }
+    }
     pub(crate) fn flag(&mut self, what: &str) -> Result<bool, Malformed> {
         match self.u8()? {
             0 => Ok(false),
@@ -580,6 +611,7 @@ impl ToProcess {
                 body_length,
                 proxy,
                 supports_spdy,
+                streams,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
@@ -603,6 +635,7 @@ impl ToProcess {
                     None => w.u8(NO_BODY),
                 }
                 w.u8(u8::from(*supports_spdy));
+                w.u8(u8::from(*streams));
                 w.u8(r.priority as u8);
                 w.u8(u8::from(r.priority_incremental));
                 w.frame()
@@ -676,6 +709,12 @@ impl ToProcess {
                 w.u64(*id);
                 w.frame()
             }
+            ToProcess::Taken { id, bytes } => {
+                let mut w = Writer::new(TAKEN);
+                w.u64(*id);
+                w.u64(*bytes);
+                w.frame()
+            }
             ToProcess::Socket { id, message } => {
                 let mut w = Writer::new(SOCKET);
                 w.u64(*id);
@@ -720,6 +759,7 @@ impl ToProcess {
                     1 => true,
                     b => return Err(Malformed(format!("an HTTP/2 flag of {b}"))),
                 };
+                let streams = r.flag("a stream")?;
                 let priority = match RequestPriority::ALL.get(usize::from(r.u8()?)) {
                     Some(&p) => p,
                     None => return Err(Malformed("a request priority past HIGHEST".to_owned())),
@@ -743,6 +783,7 @@ impl ToProcess {
                     body_length,
                     proxy,
                     supports_spdy,
+                    streams,
                 }
             }
             UPLOAD_CHUNK => {
@@ -796,6 +837,10 @@ impl ToProcess {
             },
             CANCEL_AUTH => ToProcess::CancelAuth { job: r.u64()? },
             CANCEL => ToProcess::Cancel { id: r.u64()? },
+            TAKEN => ToProcess::Taken {
+                id: r.u64()?,
+                bytes: r.u64()?,
+            },
             SOCKET => ToProcess::Socket {
                 id: r.u64()?,
                 message: ToSocket::read(&mut r)?,
@@ -821,19 +866,14 @@ impl FromProcess {
                     Protocol::Http09 => 3,
                 });
                 w.headers(&reply.headers);
-                w.headers(&reply.trailers);
+                w.bytes(&reply.status_text);
                 w.bytes(&reply.body);
                 w.frame()
             }
             FromProcess::Error { id, error } => {
                 let mut w = Writer::new(ERROR);
                 w.u64(*id);
-                let (k, why) = match error {
-                    SendError::Refused(why) => (1, why),
-                    SendError::Network(why) => (2, why),
-                };
-                w.u8(k);
-                w.bytes(why.as_bytes());
+                w.error(error);
                 w.frame()
             }
             FromProcess::JobEnded { job } => {
@@ -881,6 +921,12 @@ impl FromProcess {
                 w.bytes(head);
                 w.frame()
             }
+            FromProcess::Stream { id, message } => {
+                let mut w = Writer::new(FROM_STREAM);
+                w.u64(*id);
+                message.write(&mut w);
+                w.frame()
+            }
             FromProcess::Socket { id, message } => {
                 let mut w = Writer::new(FROM_SOCKET);
                 w.u64(*id);
@@ -896,9 +942,6 @@ impl FromProcess {
             REPLY => {
                 let id = r.u64()?;
                 let status = r.u16()?;
-                if !(100..=999).contains(&status) {
-                    return Err(Malformed(format!("a status of {status}")));
-                }
                 let protocol = match r.u8()? {
                     0 => Protocol::Http10,
                     1 => Protocol::Http11,
@@ -907,7 +950,7 @@ impl FromProcess {
                     p => return Err(Malformed(format!("protocol {p}"))),
                 };
                 let headers = r.headers()?;
-                let trailers = r.headers()?;
+                let status_text = r.bytes()?;
                 let body = r.bytes()?;
                 FromProcess::Reply {
                     id,
@@ -915,20 +958,14 @@ impl FromProcess {
                         status,
                         protocol,
                         headers,
-                        trailers,
+                        status_text,
                         body,
                     },
                 }
             }
             ERROR => {
                 let id = r.u64()?;
-                let k = r.u8()?;
-                let why = r.string()?;
-                let error = match k {
-                    1 => SendError::Refused(why),
-                    2 => SendError::Network(why),
-                    k => return Err(Malformed(format!("error kind {k}"))),
-                };
+                let error = r.error()?;
                 FromProcess::Error { id, error }
             }
             JOB_ENDED => FromProcess::JobEnded { job: r.u64()? },
@@ -966,6 +1003,10 @@ impl FromProcess {
             FROM_SOCKET => FromProcess::Socket {
                 id: r.u64()?,
                 message: FromSocket::read(&mut r)?,
+            },
+            FROM_STREAM => FromProcess::Stream {
+                id: r.u64()?,
+                message: FromStream::read(&mut r)?,
             },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
         };
@@ -1050,6 +1091,7 @@ mod tests {
                 body_length: Some(5),
                 proxy: Some("http://127.0.0.1:3128".into()),
                 supports_spdy: false,
+                streams: false,
             },
             ToProcess::Send {
                 id: 6,
@@ -1065,6 +1107,7 @@ mod tests {
                 body_length: None,
                 proxy: None,
                 supports_spdy: false,
+                streams: false,
             },
             ToProcess::Configure {
                 additional_trust_anchors: vec![vec![0x30, 0x82], vec![]],
@@ -1127,6 +1170,10 @@ mod tests {
             ToProcess::CancelAuth { job: 9 },
             ToProcess::Resolved { job: 9 },
             ToProcess::Cancel { id: 9 },
+            ToProcess::Taken {
+                id: 9,
+                bytes: 70000,
+            },
             ToProcess::Connected {
                 job: 8,
                 socket: Err(NoConnection {
@@ -1145,7 +1192,7 @@ mod tests {
                     status: 200,
                     protocol: Protocol::H2,
                     headers: vec![h("set-cookie", "a=1")],
-                    trailers: vec![],
+                    status_text: b"OK".to_vec(),
                     body: vec![0, 1, 2],
                 },
             },
@@ -1169,6 +1216,18 @@ mod tests {
                 cause: ConnectCause::AuthReconnectAfterClose,
             },
             FromProcess::JobEnded { job: 3 },
+            FromProcess::Stream {
+                id: 7,
+                message: FromStream::Bytes(vec![1, 2]),
+            },
+            FromProcess::Stream {
+                id: 7,
+                message: FromStream::Ended(Ok(())),
+            },
+            FromProcess::Stream {
+                id: 7,
+                message: FromStream::Ended(Err(SendError::Network("reset".into()))),
+            },
             FromProcess::Written { id: 8 },
             FromProcess::Sessions {
                 connection: 4,
@@ -1200,7 +1259,7 @@ mod tests {
                 status: 204,
                 protocol: Protocol::Http11,
                 headers: vec![],
-                trailers: vec![],
+                status_text: Vec::new(),
                 body: vec![],
             },
         };
@@ -1296,6 +1355,7 @@ mod tests {
             body_length: None,
             proxy: None,
             supports_spdy: false,
+            streams: false,
         };
         let p = payload(&m.encode()).to_vec();
         let n = p.len();

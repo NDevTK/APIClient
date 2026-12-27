@@ -16,7 +16,8 @@ use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::source::is_attackers;
 use renderer_page::{
-    Aim, Answer, Asked, Destination, Filter, Heard, Leaves, Pages, Reply, Says, Sent, Use,
+    Aim, Answer, Asked, Comes, Destination, Ends, Filter, Heard, Leaves, Pages, Reply, Says, Sent,
+    Use,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -79,8 +80,9 @@ pub enum Left {
 
 struct Entry {
     marks: Marks,
-    /// What came of a socket so far, each so many milliseconds behind the asking: its answers. One that did not leave has `came` alone.
-    heard: Vec<(Heard, f64)>,
+    /// What came so far of one that has more than one answer, a socket's and one that comes in pieces, each so many milliseconds behind
+    /// the asking. One that did not leave has `came` alone.
+    heard: Vec<(Comes, f64)>,
     /// What was asked, and how many equal ones its paths had asked before.
     sent: Rc<Sent>,
     before: u32,
@@ -116,7 +118,7 @@ pub(crate) struct Open {
     entry: u32,
     /// When it was asked, on the path's clock.
     at: f64,
-    /// How much of what came of a socket the path was given.
+    /// How much of [`Entry::heard`] the path was given.
     heard: u32,
 }
 
@@ -134,7 +136,7 @@ pub(crate) struct Requests {
     counts: Table<u32>,
     /// The place among the requests of all paths of each that asked for a style sheet, by its number in the page.
     sheets: Table<u32>,
-    /// Those that asked for something and may have an answer to come: a socket until its last.
+    /// Those that asked for something and may have an answer to come, or more of one.
     open: Vec<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
@@ -253,12 +255,12 @@ impl Explorer<'_> {
         }
     }
 
-    /// Says what came of a socket next, so many milliseconds behind its asking, and lets the paths go on that wait for it. The first is that
-    /// it opened, or failed.
-    pub fn heard(&mut self, number: u32, heard: Heard, took: f64) {
+    /// Says what came next of a request that has more than one answer, so many milliseconds behind its asking, and lets the paths go on that
+    /// wait for it.
+    pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
         let of = &mut self.network.entries[number as usize];
-        assert!(of.came.is_none(), "socket {number} did not leave");
-        of.heard.push((heard, took));
+        assert!(of.came.is_none(), "request {number} did not leave");
+        of.heard.push((comes, took));
         let is_first = of.heard.len() == 1;
         self.wakes_of(number);
         if is_first {
@@ -266,8 +268,8 @@ impl Explorer<'_> {
         }
     }
 
-    /// The page does something with a socket. The visit that a person has before them does it to the server; a path of the solver is given
-    /// what that visit's was, so its own only has to be as if it had left.
+    /// The page does something with a socket, or gives a request up. The visit that a person has before them does it to the server; a path
+    /// of the solver is given what that visit's was, so its own only has to be as if it had left.
     fn says(&mut self, here: &mut Here, asked: Asked, (socket, says): (u32, Says), sent: Sent) {
         let open = &here.way.requests.open;
         let place = open.iter().position(|open| open.id == socket);
@@ -278,10 +280,13 @@ impl Explorer<'_> {
             self.record(here, asked, entry);
         }
         Pages::was_said(&mut self.world, asked);
+        if says == Says::Drops {
+            here.way.requests.gives_up(socket);
+        }
         let (Some(place), Some(number)) = (place, entry) else {
             return;
         };
-        if says == Says::Drops || self.person.is_none() && !is_message {
+        if says != Says::Drops && self.person.is_none() && !is_message {
             here.way.requests.open.remove(place);
         }
         let bytes = sent.body.unwrap_or_default();
@@ -304,7 +309,8 @@ impl Explorer<'_> {
             },
             Says::Drops => return,
         };
-        self.pages.hears(&mut self.world, socket, &heard);
+        self.pages
+            .hears(&mut self.world, socket, &Comes::Socket(heard));
     }
 
     /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
@@ -370,11 +376,16 @@ impl Explorer<'_> {
         if !is_attackers(&sent.address) {
             return false;
         }
-        if asked.purpose == Use::Socket {
+        let fails = match asked.purpose {
+            Use::Socket => Some(Comes::Socket(Heard::Failed)),
+            Use::Events => Some(Comes::Ends(Ends::Refused)),
+            _ => None,
+        };
+        if let Some(fails) = fails {
             if here.attack().is_none() && !here.is_made_again() {
                 self.asks_attackers(here, sent);
             }
-            self.pages.hears(&mut self.world, asked.id, &Heard::Failed);
+            self.pages.hears(&mut self.world, asked.id, &fails);
             return true;
         }
         let (kind, body) = match here.attack() {
@@ -528,7 +539,8 @@ impl Explorer<'_> {
         next
     }
 
-    /// Whether the request at this place may have an answer yet that a path's clock waits for. One that opened a socket holds none.
+    /// Whether the request at this place may have an answer yet that a path's clock waits for. A socket that is open and an event stream
+    /// that has begun hold none.
     fn awaits_at(&self, entry: u32) -> bool {
         let of = &self.network.entries[entry as usize];
         of.came.is_none() && of.heard.is_empty()
@@ -551,19 +563,19 @@ impl Explorer<'_> {
         self.pages.pass(&mut self.world, passes);
         let of = &mut here.way.requests;
         let entry = &mut self.network.entries[given.open.entry as usize];
-        if let Some((heard, _)) = entry.heard.get_mut(given.open.heard as usize) {
-            let is_last = heard.is_last();
+        if let Some((comes, _)) = entry.heard.get_mut(given.open.heard as usize) {
+            let is_last = comes.is_last();
             of.open.retain_mut(|open| {
                 let is_it = open.id == given.open.id;
                 open.heard += u32::from(is_it);
                 !(is_it && is_last)
             });
             // Nobody has the visit again that a person has before them.
-            let heard = match self.person {
-                Some(_) => std::mem::replace(heard, Heard::Closing),
-                None => heard.clone(),
+            let comes = match self.person {
+                Some(_) => std::mem::replace(comes, Comes::Bytes(Vec::new())),
+                None => comes.clone(),
             };
-            self.pages.hears(&mut self.world, given.open.id, &heard);
+            self.pages.hears(&mut self.world, given.open.id, &comes);
             return;
         }
         of.open.retain(|open| open.id != given.open.id);
@@ -635,6 +647,21 @@ impl Requests {
         self.unsent.iter().next().is_some()
     }
 
+    /// The path wants no answer to its request of this number any more.
+    fn gives_up(&mut self, id: u32) {
+        self.open.retain(|open| open.id != id);
+        if self.unsent.iter().any(|open| open.id == id) {
+            let left: Vec<Open> = self
+                .unsent
+                .iter()
+                .filter(|open| open.id != id)
+                .copied()
+                .collect();
+            let left = left.into_iter().rev();
+            self.unsent = left.fold(Trail::default(), |all, open| all.with(open));
+        }
+    }
+
     /// The request at the place `was` is the one at the place `is`, which was answered.
     fn finds(&mut self, was: u32, is: u32) {
         let (found, rest): (Vec<Open>, Vec<Open>) =
@@ -653,7 +680,7 @@ impl Requests {
 fn is_of_a_script(purpose: Use) -> bool {
     matches!(
         purpose,
-        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Socket
+        Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Socket | Use::Events
     )
 }
 

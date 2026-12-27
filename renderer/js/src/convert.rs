@@ -2,6 +2,7 @@
 //! page's code, and at once where nothing does.
 
 use crate::assumed::Assumed;
+use crate::builtins::map::among_numbers;
 use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
 use crate::interpret::Interpreter;
@@ -10,7 +11,7 @@ use crate::measure;
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate::{self, Fault, Kind};
-use crate::property::{Descriptor, Got, Key, Place, Put, Refusal};
+use crate::property::{self, Descriptor, Got, Key, Place, Put, Refusal};
 use crate::realm::Intrinsic;
 use crate::spot::Sort;
 use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
@@ -460,10 +461,27 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
 
 /// Whether an object may have a property whose name is unknown: one whose class says nothing of its names.
 pub fn takes_unknown_names(mem: &Mem, r: Ref<Object>) -> bool {
-    matches!(
-        mem.get(r).class(),
-        Class::Ordinary | Class::Json | Class::Function
-    )
+    let class = mem.get(r).class();
+    let has_its_own = matches!(
+        class,
+        Class::Array
+            | Class::Arguments
+            | Class::Text
+            | Class::TypedArray
+            | Class::Namespace
+            | Class::Proxy
+    );
+    !has_its_own && !class.is_exotic()
+}
+
+/// The places of an array where a write changes an element or adds the next one.
+///
+/// Residual: a write further behind goes to the place of the number at hand, and the path says that it assumed so. The diff that lets an
+/// array hold an element whose place is unknown ends that; until then such a write shows nothing of another place.
+fn places(mem: &Mem, r: Ref<Object>) -> Option<Vec<f64>> {
+    let of = property::elements(mem, r).filter(|_| mem.get(r).is(Class::Array))?;
+    let of = mem.get(of);
+    (of.sparse.is_none()).then(|| (0..=of.length).map(f64::from).collect())
 }
 
 /// ECMAScript §6.2.5.6 PutValue ( V, W ): the object, the key, the value, whether a refusal throws, and the receiver, a
@@ -489,13 +507,30 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                     "Cannot set properties of {into} (setting '{key}')"
                 ));
             }
-            if unknown::known(s.mem, s.at(B)).is_none()
-                && into
-                    .as_object()
-                    .is_some_and(|r| takes_unknown_names(s.mem, r))
-                && need!(s.ask_sort(s.at(B))) == Some(Sort::Text)
-            {
-                return s.run(Machine::NameIn, [into, s.at(B)], OWN, 10);
+            let key = s.at(B);
+            if let (None, Some(r)) = (unknown::known(s.mem, key), into.as_object()) {
+                let sort = need!(s.ask_sort(key));
+                if sort == Some(Sort::Number)
+                    && let Some(places) = places(s.mem, r)
+                {
+                    s.work.charge(places.len() as u64);
+                    if let Some(place) = need!(among_numbers(s, key, places)) {
+                        return s.give(B, place, 1);
+                    }
+                }
+                // A symbol and an object are known, now that the sort was asked: every other value is the text it says.
+                let is_array = s.mem.get(r).is(Class::Array) && sort == Some(Sort::Text);
+                let is_said = sort.is_some() || unknown::example(s.mem, key).is_some();
+                if unknown::known(s.mem, key).is_none()
+                    && (is_array || takes_unknown_names(s.mem, r) && is_said)
+                {
+                    let name = match s.interpreter.unary(s.mem, Unary::Text, key) {
+                        Ok(name) => name,
+                        Err(fault) => return s.fault(fault),
+                    };
+                    s.set(B, name);
+                    return s.run(Machine::NameIn, [into, name], OWN, 10);
+                }
             }
             need!(s.take_examples(&[B], Assumed::Write));
             s.convert(Unary::Key, B, 1)
@@ -505,6 +540,10 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             let name = s.at(OWN);
             if name != Value::HOLE {
                 s.set(B, name);
+            } else if !takes_unknown_names(s.mem, s.object(A)) {
+                // Another place of an array: see `places`.
+                need!(s.take_examples(&[B], Assumed::Write));
+                return s.convert(Unary::Key, B, 1);
             }
             s.to(1)
         }
@@ -1065,9 +1104,13 @@ impl Interpreter<'_> {
         } else {
             Class::Primitive
         };
+        let length = text::is_text(v).then(|| measure::length_of(self.store, mem, v));
         let shape = ShapeId::root(class.own());
         let (r, object) = Object::make(mem, class, shape, above, 4);
         object.set_own_cell(0, v);
+        if let Some(length) = length {
+            object.set_own_cell(1, length);
+        }
         Some(r)
     }
 
@@ -1095,9 +1138,11 @@ impl Interpreter<'_> {
         if as_unknown(v).is_none() {
             return Ok(v);
         }
-        let sorts = [a, b].map(|v| unknown::sort(mem, v));
-        let is_number = |sort: &Option<Sort>| matches!(sort, Some(sort) if math != Math::Add || *sort != Sort::Text);
-        if sorts.iter().all(is_number) {
+        let adds = [a, b].into_iter().all(|v| match math {
+            Math::Add => unknown::sort(mem, v).is_some_and(|sort| sort != Sort::Text),
+            _ => unknown::is_no_bigint(mem, v),
+        });
+        if adds {
             unknown::always(mem, v, Sort::Number);
         }
         if let Some(by) = b.as_int().filter(|_| matches!(math, Math::Add | Math::Sub)) {

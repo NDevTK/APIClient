@@ -310,6 +310,8 @@ pub struct Web {
     pub exchange: Machine,
     /// `web_socket::told`.
     pub socket: Machine,
+    /// `event_source::told`.
+    pub events: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
     pub parse_xml: Machine,
@@ -392,6 +394,8 @@ pub trait Images {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile>;
     /// What another fragment names in the SVG that this image is of.
     fn part(&self, image: u32, fragment: &str) -> Option<ImageFile>;
+    /// The number of a glyph's picture, by which it is an image as another, and its size in pixels. None for bytes that are none.
+    fn glyph(&self, of: &fonts::Picture) -> Option<(u32, [u32; 2])>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
     /// What a file of sound or video says of itself.
@@ -410,6 +414,10 @@ impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
     }
 
     fn part(&self, _: u32, _: &str) -> Option<ImageFile> {
+        None
+    }
+
+    fn glyph(&self, _: &fonts::Picture) -> Option<(u32, [u32; 2])> {
         None
     }
 
@@ -912,6 +920,7 @@ pub fn tables() -> Tables {
     let activate = machine(&mut tables, "activate", 2, crate::activation::activate);
     let exchange = machine(&mut tables, "exchange", 1, crate::exchange::proceed);
     let socket = machine(&mut tables, "socket", 2, crate::web_socket::told);
+    let events = machine(&mut tables, "events", 2, crate::event_source::told);
     let extract = machine(&mut tables, "extract", 1, crate::body::extract);
     let parse_document = machine(
         &mut tables,
@@ -1271,6 +1280,7 @@ pub fn tables() -> Tables {
         reset,
         exchange,
         socket,
+        events,
         extract,
         parse_document,
         parse_xml,

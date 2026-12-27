@@ -864,6 +864,27 @@ impl Step<'_, '_> {
         }
     }
 
+    /// ECMAScript §7.1.19 ToPropertyKey ( argument ) of a cell for a machine that takes an unknown name: what is unknown and has an
+    /// example is no symbol, and the text it says is one.
+    pub fn become_key(&mut self, cell: usize, then: i32) -> Next {
+        let v = self.at(cell);
+        if unknown::known(self.mem, v).is_none() {
+            if let Err(next) = self.ask_sort(v) {
+                return next;
+            }
+            let is_open = unknown::known(self.mem, v).is_none();
+            if is_open
+                && (unknown::sort(self.mem, v).is_some() || unknown::example(self.mem, v).is_some())
+            {
+                return match self.interpreter.unary(self.mem, convert::Unary::Text, v) {
+                    Ok(name) => self.give(cell, name, then),
+                    Err(fault) => self.fault(fault),
+                };
+            }
+        }
+        self.convert(convert::Unary::Key, cell, then)
+    }
+
     /// ToString of a cell for a machine that knows what to do with an unknown: the text of one is another, or itself where its
     /// example is a text.
     pub(crate) fn text_of(&mut self, cell: usize, then: i32) -> Next {

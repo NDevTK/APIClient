@@ -470,6 +470,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
@@ -682,6 +683,18 @@ impl Session {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
+        for request in heard.cancels {
+            let is_it =
+                |then: &Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
+            let mut waiting = self.waiting.iter();
+            let found = waiting.find(|(_, then)| is_it(then));
+            let fetch = *found.expect("a request without an answer has its fetch").0;
+            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
+                unreachable!("it was just found");
+            };
+            self.zone.cancel(&mut self.net, fetch);
+            self.solving.cancelled(owed);
+        }
         for asked in heard.fonts {
             self.fonts.ask(who, asked);
         }
@@ -702,10 +715,10 @@ impl Session {
         for said in heard.said {
             self.keep(document.clone(), said);
         }
-        if let Some(slices) = heard.done {
+        if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "slices": slices)
+                json_object!("url": &document.url, "units": units)
             );
         }
     }
@@ -821,7 +834,13 @@ impl Session {
             for (fetch, outcome) in finished {
                 let then = self.waiting.remove(&fetch);
                 match then.expect("every fetch the session began waits in its table") {
-                    Then::Solving(owed) => self.solving.answered(owed, outcome),
+                    Then::Solving(owed) => {
+                        let mut zone = solving::Zone {
+                            net: &mut self.net,
+                            fetch: &mut self.zone,
+                        };
+                        self.solving.answered(owed, outcome, &mut zone);
+                    }
                     Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
                     Then::Icon(address) => self.icon.came(address, &outcome),
                     Then::PersonSend(n) => {
@@ -902,6 +921,13 @@ impl Session {
             for (socket, event) in self.net.take_socket_events() {
                 self.zone.on_socket(socket, &event);
                 self.solving.hear_socket(socket, event);
+            }
+            for (send, event) in self.net.take_stream_events() {
+                let mut zone = solving::Zone {
+                    net: &mut self.net,
+                    fetch: &mut self.zone,
+                };
+                self.solving.hear_stream(send, event, &mut zone);
             }
         } else {
             let who = self.solving.who(peer);
@@ -1142,8 +1168,13 @@ impl Session {
         let is_title_apart = !lettering::draws(title) && {
             let letters = toolbar::letters(view.display.map_or(1.0, |of| of.scale_factor));
             let own = (&self.pump, &mut self.solving);
-            view.title_page.show(own, title, letters, view.areas[2])
+            let of = (self.solved, title);
+            view.title_page.show(own, of, letters, view.areas[2])
         };
+        let is_idle = !is_title_apart && !loading;
+        if is_idle && view.title_page.is_idle(&mut self.solving, self.solved) {
+            (view.link.show_title)(None);
+        }
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
             title: view.title.clone(),

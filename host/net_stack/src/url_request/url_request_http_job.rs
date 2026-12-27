@@ -1,11 +1,10 @@
 //! One request through the stack, the part of Chromium's URLRequestHttpJob (159.0.8154.112) below the network
-//! service's URLLoader (net_process/src/url_loader.rs): an HttpNetworkTransaction over the pool's streams, its
-//! body read to the end through SetUpSourceStream's decoders (net/filter), and the response the loader takes
-//! back. The zone computed every field; the transaction adds only BuildRequestHeaders' framing. The request's
+//! service's URLLoader (net_process/src/url_loader.rs): an HttpNetworkTransaction over the pool's streams, and
+//! the response the loader takes back, its body read through SetUpSourceStream's decoders (net/filter). The zone computed every field; the transaction adds only BuildRequestHeaders' framing. The request's
 //! priority puts nothing on an HTTP/1.1 wire.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
@@ -29,24 +28,19 @@ const K_MAX_NESTED_SOURCE_STREAM_DEPTH: usize = 10;
 /// The size of each body read, URLLoader's default data pipe allocation.
 const K_READ_SIZE: usize = 64 * 1024;
 
-/// URLRequestJob's SourceStream over the body the transaction read, which it answers at once.
-struct BodySourceStream {
-    body: RefCell<(Vec<u8>, usize)>,
+/// URLRequestJobSourceStream: the body as the transaction reads it, before its decoders.
+struct TransactionSourceStream {
+    transaction: Rc<HttpNetworkTransaction>,
 }
 
-impl SourceStream for BodySourceStream {
+impl SourceStream for TransactionSourceStream {
     fn read(
         &self,
         dest_buffer: &IoBuffer,
         buffer_size: usize,
-        _callback: CompletionOnceCallback,
+        callback: CompletionOnceCallback,
     ) -> NetError {
-        let mut body = self.body.borrow_mut();
-        let (bytes, at) = &mut *body;
-        let n = buffer_size.min(bytes.len() - *at);
-        dest_buffer.span_mut()[..n].copy_from_slice(&bytes[*at..*at + n]);
-        *at += n;
-        NetError::try_from(n).expect("a read's count fits a net result")
+        self.transaction.read(dest_buffer, buffer_size, callback)
     }
 
     fn description(&self) -> String {
@@ -54,8 +48,7 @@ impl SourceStream for BodySourceStream {
     }
 
     fn may_have_more_bytes(&self) -> bool {
-        let body = self.body.borrow();
-        body.1 < body.0.len()
+        true
     }
 
     fn source_type(&self) -> SourceStreamType {
@@ -63,27 +56,101 @@ impl SourceStream for BodySourceStream {
     }
 }
 
-struct JobState {
-    body: Vec<u8>,
-    /// The job's end: OK once the body is read to its end, or the error that ended it.
-    done: Option<NetError>,
-}
-
 /// One send's job.
 pub struct UrlRequestHttpJob {
     transaction: Rc<HttpNetworkTransaction>,
-    state: Rc<RefCell<JobState>>,
-    buf: IoBuffer,
+    body: Rc<Body>,
 }
 
-/// The response a job that ended OK read: the final head's status, the protocol it came over, its fields as
-/// the server sent them in arrival order, and the body decoded through its content codings.
+/// The body's reading, which begins once the head is there.
+struct Body {
+    this: Weak<Body>,
+    buf: IoBuffer,
+    /// The transaction's body through SetUpSourceStream's decoders, once the head arrived.
+    source: RefCell<Option<Rc<dyn SourceStream>>>,
+    /// What was read and not taken yet.
+    read: RefCell<Vec<u8>>,
+    /// How many more bytes may be read before some are taken.
+    room: Cell<usize>,
+    is_reading: Cell<bool>,
+    /// The job's end: OK once the body is read to its end, or the error that ended it.
+    done: Cell<Option<NetError>>,
+}
+
+impl Body {
+    /// The head arrived (OK) or the exchange failed: the body's first read follows.
+    fn on_started(&self, transaction: &Rc<HttpNetworkTransaction>, rv: NetError) {
+        if rv < 0 {
+            self.done.set(Some(rv));
+            return;
+        }
+        assert_eq!(rv, OK, "Start answers OK or an error");
+        let types = {
+            let response = transaction.get_response_info();
+            let response = response.borrow();
+            let headers = response.headers.as_ref();
+            get_content_encoding_types(headers.expect("a transaction that started has its head"))
+        };
+        if types.len() > K_MAX_NESTED_SOURCE_STREAM_DEPTH {
+            self.done.set(Some(ERR_CONTENT_DECODING_INIT_FAILED));
+            return;
+        }
+        let upstream = Rc::new(TransactionSourceStream {
+            transaction: transaction.clone(),
+        });
+        self.source
+            .replace(Some(create_decoding_source_stream(upstream, &types)));
+        self.read_on();
+    }
+
+    /// Reads until a read waits, the room is used up or the body ends.
+    fn read_on(&self) {
+        while self.room.get() > 0 && !self.is_reading.get() && self.done.get().is_none() {
+            let source = self.source.borrow().clone();
+            let Some(source) = source else {
+                return;
+            };
+            self.is_reading.set(true);
+            let this = self.this.clone();
+            let rv = source.read(
+                &self.buf,
+                self.buf.size().min(self.room.get()),
+                Box::new(move |rv| {
+                    if let Some(this) = this.upgrade() {
+                        this.on_read(rv);
+                        this.read_on();
+                    }
+                }),
+            );
+            if rv != ERR_IO_PENDING {
+                self.on_read(rv);
+            }
+        }
+    }
+
+    /// A read answered `rv`: a count, 0 at the body's end, or an error.
+    fn on_read(&self, rv: NetError) {
+        self.is_reading.set(false);
+        if rv <= 0 {
+            self.done.set(Some(rv));
+            return;
+        }
+        let count = usize::try_from(rv).expect("a positive count");
+        self.room.set(self.room.get() - count);
+        self.read
+            .borrow_mut()
+            .extend_from_slice(&self.buf.span()[..count]);
+    }
+}
+
+/// The head of a response: the final one's status, the protocol it came over, and its fields as the server sent them in arrival order.
+/// Chrome reads no trailer field.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Response {
+pub struct Head {
     pub status: u16,
+    pub status_text: Vec<u8>,
     pub connection_info: HttpConnectionInfo,
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
-    pub body: Vec<u8>,
 }
 
 impl UrlRequestHttpJob {
@@ -131,26 +198,26 @@ impl UrlRequestHttpJob {
             supports_spdy,
         });
         let transaction = HttpNetworkTransaction::new(priority, factory);
-        let state = Rc::new(RefCell::new(JobState {
-            body: Vec::new(),
-            done: (!host_allowed).then_some(ERR_INVALID_URL),
-        }));
+        let body = Rc::new_cyclic(|this| Body {
+            this: this.clone(),
+            buf: IoBuffer::new(K_READ_SIZE),
+            source: RefCell::default(),
+            read: RefCell::default(),
+            room: Cell::new(usize::MAX),
+            is_reading: Cell::new(false),
+            done: Cell::new((!host_allowed).then_some(ERR_INVALID_URL)),
+        });
         let job = UrlRequestHttpJob {
             transaction: transaction.clone(),
-            state: state.clone(),
-            buf: IoBuffer::new(K_READ_SIZE),
+            body: body.clone(),
         };
         if !host_allowed {
             return job;
         }
-        let (t, st, b) = (
-            Rc::downgrade(&transaction),
-            Rc::downgrade(&state),
-            job.buf.clone(),
-        );
+        let (t, b) = (Rc::downgrade(&transaction), Rc::downgrade(&body));
         let callback: CompletionOnceCallback = Box::new(move |rv| {
-            if let (Some(t), Some(s)) = (t.upgrade(), st.upgrade()) {
-                on_started(&t, &s, &b, rv);
+            if let (Some(t), Some(b)) = (t.upgrade(), b.upgrade()) {
+                b.on_started(&t, rv);
             }
         });
         let rv = transaction.start(Rc::new(info), callback);
@@ -163,155 +230,54 @@ impl UrlRequestHttpJob {
         self.transaction.request_sent()
     }
 
-    /// URLRequest::Cancel: the job ends unanswered, and no callback of it runs after.
-    pub fn cancel(self) {
+    /// Once, as it is done or as whoever reads it wants no more (URLRequest::Cancel): no callback of it runs after.
+    pub fn end(&self) {
         self.transaction.destroy();
     }
 
-    /// The response once the job ended, or the error that ended it; None while it runs.
-    ///
-    /// Named residual. Not covered: a body that fails after its head, which Chrome's URLLoader delivers as the
-    /// head and then the error; here the job answers the error alone. Next diff: the response carries the error
-    /// that ended its body, through the zone to the page's body stream. Its absence shows as a no-cors fetch()
-    /// rejecting where Chrome's resolves, as through a tunnel whose 407 no identity answered.
-    pub fn take_answer(&self) -> Option<Result<Response, NetError>> {
-        let done = self.state.borrow().done?;
-        let answer = if done == OK {
-            self.response()
-        } else {
-            Err(done)
-        };
-        self.transaction.destroy();
-        Some(answer)
+    /// The end of the job, once it has one: OK behind the last byte of the body, or the error that ended it.
+    pub fn done(&self) -> Option<NetError> {
+        self.body.done.get()
     }
 
-    /// The response: the final head's status, protocol and fields as the server sent them, and the body decoded
-    /// through its content codings (SetUpSourceStream). Chrome reads no trailer field.
-    fn response(&self) -> Result<Response, NetError> {
+    /// The response's head, once it is there. None for the 407 of a tunnel's proxy that no identity answered, which no stream read and
+    /// whose body is an error.
+    pub fn head(&self) -> Option<Head> {
+        self.body.source.borrow().as_ref()?;
         let response = self.transaction.get_response_info();
         let response = response.borrow();
-        let headers = response
-            .headers
-            .as_ref()
-            .expect("a job that ended OK read its final head");
-        assert!(
-            response.connection_info != HttpConnectionInfo::Unknown,
-            "a stream that read a final head states its protocol"
-        );
+        let headers = response.headers.as_ref();
+        let headers = headers.expect("a body is read behind the final head");
+        if response.connection_info == HttpConnectionInfo::Unknown {
+            return None;
+        }
         let mut fields = Vec::new();
         let mut iter = 0;
         while let Some((name, value)) = headers.enumerate_header_lines(&mut iter) {
             fields.push((name.to_vec(), value.to_vec()));
         }
-        let types = get_content_encoding_types(headers);
-        if types.len() > K_MAX_NESTED_SOURCE_STREAM_DEPTH {
-            return Err(ERR_CONTENT_DECODING_INIT_FAILED);
-        }
-        let raw = std::mem::take(&mut self.state.borrow_mut().body);
-        let body = decode(raw, &types)?;
-        Ok(Response {
-            status: u16::try_from(headers.response_code())
-                .expect("a parsed status line's code fits three digits"),
+        Some(Head {
+            // A server writes any number, of which a page reads the low 16 bits in Chrome 159.
+            status: headers.response_code() as u16,
+            status_text: headers.get_status_text().to_vec(),
             connection_info: response.connection_info,
             headers: fields,
-            body,
         })
     }
-}
 
-/// Reads the body on from a read that answered `rv` (a count, 0 at the body's end, or an error), until a read
-/// waits or the body ends.
-fn read_on(
-    transaction: &Rc<HttpNetworkTransaction>,
-    state: &Rc<RefCell<JobState>>,
-    buf: &IoBuffer,
-    mut rv: NetError,
-) {
-    loop {
-        if rv <= 0 {
-            state.borrow_mut().done = Some(rv);
-            return;
-        }
-        let n = usize::try_from(rv).expect("a positive count");
-        state.borrow_mut().body.extend_from_slice(&buf.span()[..n]);
-        let (t, s, b) = (
-            Rc::downgrade(transaction),
-            Rc::downgrade(state),
-            buf.clone(),
-        );
-        rv = transaction.read(
-            buf,
-            buf.size(),
-            Box::new(move |rv| {
-                if let (Some(t), Some(s)) = (t.upgrade(), s.upgrade()) {
-                    read_on(&t, &s, &b, rv);
-                }
-            }),
-        );
-        if rv == ERR_IO_PENDING {
-            return;
-        }
+    /// What was read of the body since this was asked last, decoded through its content codings. `give_room` has as much more read.
+    pub fn take_body(&self) -> Vec<u8> {
+        self.body.read.take()
     }
-}
 
-/// The head arrived (OK) or the exchange failed: the body's first read follows.
-fn on_started(
-    transaction: &Rc<HttpNetworkTransaction>,
-    state: &Rc<RefCell<JobState>>,
-    buf: &IoBuffer,
-    rv: NetError,
-) {
-    if rv < 0 {
-        state.borrow_mut().done = Some(rv);
-        return;
+    /// No more than so many bytes of the body are read before some are taken. Asked as it starts.
+    pub fn limit_room(&self, bytes: usize) {
+        self.body.room.set(bytes);
     }
-    assert_eq!(rv, OK, "Start answers OK or an error");
-    let (t, s, b) = (
-        Rc::downgrade(transaction),
-        Rc::downgrade(state),
-        buf.clone(),
-    );
-    let rv = transaction.read(
-        buf,
-        buf.size(),
-        Box::new(move |rv| {
-            if let (Some(t), Some(s)) = (t.upgrade(), s.upgrade()) {
-                read_on(&t, &s, &b, rv);
-            }
-        }),
-    );
-    if rv != ERR_IO_PENDING {
-        read_on(transaction, state, buf, rv);
-    }
-}
 
-/// `raw` decoded through `types`, Content-Encoding's order, the last applied coding first; the decoder's error.
-fn decode(raw: Vec<u8>, types: &[SourceStreamType]) -> Result<Vec<u8>, NetError> {
-    if types.is_empty() {
-        return Ok(raw);
-    }
-    let upstream: Rc<dyn SourceStream> = Rc::new(BodySourceStream {
-        body: RefCell::new((raw, 0)),
-    });
-    let stream = create_decoding_source_stream(upstream, types);
-    let buf = IoBuffer::new(K_READ_SIZE);
-    let mut out = Vec::new();
-    loop {
-        let rv = stream.read(
-            &buf,
-            K_READ_SIZE,
-            Box::new(|_| unreachable!("an in-memory body decodes without waiting")),
-        );
-        assert_ne!(
-            rv, ERR_IO_PENDING,
-            "an in-memory body decodes without waiting"
-        );
-        if rv < 0 {
-            return Err(rv);
-        }
-        if rv == 0 {
-            return Ok(out);
-        }
-        out.extend_from_slice(&buf.span()[..usize::try_from(rv).expect("a positive count")]);
+    /// So many more bytes may be read, of a body whose room has a limit.
+    pub fn give_room(&self, bytes: usize) {
+        self.body.room.set(self.body.room.get() + bytes);
+        self.body.read_on();
     }
 }

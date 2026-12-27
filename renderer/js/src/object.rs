@@ -140,8 +140,8 @@ classes! {
     Arguments = 2,
     /// ECMAScript §20.3.4, §20.4.4, §21.1.4 and §21.2.4: the primitive value.
     Primitive = 1,
-    /// ECMAScript §10.4.3 String Exotic Objects: the text.
-    Text = 1,
+    /// ECMAScript §10.4.3 String Exotic Objects: the text and its length, which is unknown where the text has units from outside.
+    Text = 2,
     /// ECMAScript §24.1.4 and §24.2.5: the `Map` of its entries.
     Map = 1,
     Set = 1,

@@ -39,6 +39,7 @@ pub mod document;
 pub mod element;
 pub mod encoding;
 pub mod event;
+pub mod event_source;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
@@ -189,6 +190,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<search_params::Params>(),
     Kind::of::<exchange::Exchange>(),
     Kind::of::<web_socket::Socket>(),
+    Kind::of::<event_source::Source>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
@@ -429,6 +431,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         parent::CHILD,
     ]),
     (Home::Event, &[event::MEMBERS]),
+    (Home::EventSource, &[event_source::MEMBERS]),
     (Home::EventTarget, &[target::MEMBERS]),
         (Home::External, &[browser::EXTERNAL]),
     (Home::File, &[blob::FILE]),

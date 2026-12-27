@@ -9,7 +9,7 @@ use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer, Picture};
-use renderer_solver::{Finding, Heard};
+use renderer_solver::{Comes, Finding};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -41,6 +41,8 @@ pub struct Document<'s> {
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
+    /// How much work it did.
+    pub done: u64,
 }
 
 /// What is said of a document, before its number.
@@ -91,6 +93,7 @@ impl<'s> Document<'s> {
             content: Vec::new(),
             inputs: 0,
             runs: false,
+            done: 0,
         }
     }
 
@@ -266,9 +269,9 @@ impl<'s> Document<'s> {
         self.runs = self.work > 0;
     }
 
-    /// Says what came of the socket that one of them opened, so many milliseconds behind the asking.
-    pub fn heard(&mut self, number: u32, heard: Heard, took: f64) {
-        self.solver().heard(number, heard, took);
+    /// Says what came of one that has more than one answer, so many milliseconds behind the asking.
+    pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
+        self.solver().heard(number, comes, took);
         self.runs = self.work > 0;
     }
 
@@ -316,6 +319,7 @@ impl<'s> Document<'s> {
             }
         }
         self.work = self.work.saturating_sub(spent);
+        self.done += u64::from(spent);
         let waits = match waits {
             renderer_solver::Waits::New => Waits::Paths,
             renderer_solver::Waits::Again(tried) => Waits::Searches {

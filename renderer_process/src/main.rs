@@ -207,7 +207,7 @@ fn run(
                     let was = of.runs;
                     match news {
                         News::Came(came) => of.came(number, came),
-                        News::Heard(heard, took) => of.heard(number, heard, took),
+                        News::Heard(comes, took) => of.heard(number, comes, took),
                     }
                     if of.runs && !was {
                         running.push_back(document);
@@ -274,6 +274,7 @@ fn run(
                         at,
                         inputs: of.inputs,
                         memory: renderer_solver::taken() as u64,
+                        done: of.done,
                     });
                 }
             }

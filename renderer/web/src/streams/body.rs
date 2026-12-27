@@ -207,6 +207,10 @@ impl Cx<'_, '_, '_> {
         let (bytes, then, promise, with, kind) = (cell(1), cell(2), cell(3), cell(4), cell(5));
         if then == Value::int(Then::Asks as i32) {
             let r = request::request(with);
+            if self.s.mem.get(r).answer != Value::HOLE {
+                // Its signal was aborted meanwhile.
+                return;
+            }
             self.s.mem.edit(r).body = bytes;
             return request::ask(self.s.interpreter, self.s.mem, r);
         }

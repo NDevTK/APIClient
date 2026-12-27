@@ -46,7 +46,7 @@ use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Destination, Mode, Origin};
-use http_cache::{Field, HttpCache, Key, Plan, Transaction};
+use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,8 +114,11 @@ pub struct FetchRequest {
     pub use_cors_preflight: bool,
     /// Fetch §2.2.5's integrity metadata, empty for none.
     pub integrity: String,
-    /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
     pub cache_mode: CacheMode,
+    /// The body of the response is wanted as it comes: `Response::stream`.
+    pub streams: bool,
+    /// Of an EventSource alone: HTML §9.2.4 The `Last-Event-ID` header, whose value is empty where there is none.
+    pub last_event_id: Option<Vec<u8>>,
     /// When real time reaches the moment that the page's clock stood at as it asked: it leaves no sooner.
     pub not_before: Instant,
     pub client: Option<DocumentRecord>,
@@ -135,19 +138,27 @@ pub struct FetchRequest {
 #[derive(Clone)]
 pub struct Response {
     pub status: u16,
+    pub status_text: Vec<u8>,
     pub headers: Vec<Header>,
     pub url_list: Vec<String>,
     pub body: Vec<u8>,
+    /// The send whose reply it is, where the request says that it `streams`: the body comes as NetProcess::take_stream_events tells it, and
+    /// `body` is empty.
+    pub stream: Option<u64>,
     pub tainting: &'static str,
     pub computed_type: String,
     /// The `Referer` of the last request of its URL list.
     pub referrer: Option<String>,
 }
 
-/// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error.
+/// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error, and
+/// `Lost` the one that the connection has the blame of and none of Fetch's rules.
 pub enum Outcome {
     Declined(String),
     NetworkError {
+        why: String,
+    },
+    Lost {
         why: String,
     },
     Response(Response),
@@ -176,6 +187,7 @@ pub struct Paused {
 pub enum Stop {
     Declined(String),
     NetworkError { why: String },
+    Lost { why: String },
 }
 
 impl Stop {
@@ -183,8 +195,21 @@ impl Stop {
         match self {
             Stop::Declined(t) => Outcome::Declined(t),
             Stop::NetworkError { why } => Outcome::NetworkError { why },
+            Stop::Lost { why } => Outcome::Lost { why },
         }
     }
+}
+
+/// Storage Access Headers, the `Sec-Fetch-Storage-Access` header: whether the hop of `f` to `current` would carry the cookies of a third
+/// party (CookieSettingsBase::GetStorageAccessStatus). Chrome 159's default settings give it all of them: "active".
+fn is_third_party(f: &Fetch, current: &Url) -> bool {
+    let (Some(client), Some(top_level)) = (&f.r.client, &f.top_level) else {
+        return false;
+    };
+    let is_other = |site: String| site != *top_level;
+    f.r.credentials == Credentials::Include
+        && f.r.destination != Destination::Document
+        && (is_other(site_of_url(current)) || is_other(site_of_origin(&client.origin)))
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -306,6 +331,7 @@ fn jar_uri(u: &Url) -> Uri<'_> {
 #[derive(Clone, Debug)]
 pub struct Answer {
     status: u16,
+    status_text: Vec<u8>,
     headers: Vec<Header>,
     body: Vec<u8>,
 }
@@ -314,6 +340,7 @@ impl Answer {
     fn of(r: http_cache::Response) -> Answer {
         Answer {
             status: r.status,
+            status_text: r.status_text,
             headers: r
                 .headers
                 .into_iter()
@@ -326,6 +353,7 @@ impl Answer {
     fn of_reply(r: &Reply) -> Answer {
         Answer {
             status: r.status,
+            status_text: r.status_text.clone(),
             headers: r.headers.clone(),
             body: r.body.clone(),
         }
@@ -709,6 +737,8 @@ struct Fetch {
     /// The grant lines (Decision::relied_grant) of every send it issued and of the send that produced every
     /// record it was answered from.
     hop: Option<Hop>,
+    /// The send that is out for its actual request, where the body of the reply comes behind its head.
+    stream: Option<u64>,
 }
 
 impl Fetch {
@@ -755,6 +785,7 @@ impl Fetch {
             policy: r.referrer_policy,
             tainting: Tainting::Basic,
             hop: None,
+            stream: None,
             r,
         }
     }
@@ -856,6 +887,7 @@ impl Fetch {
             cookie,
             validators,
             cache_mode: self.r.cache_mode,
+            last_event_id: self.r.last_event_id.as_deref(),
         })
     }
 }
@@ -1036,7 +1068,7 @@ impl ZoneFetch {
     fn previewed(&mut self, mut f: Fetch) -> Result<Preview, String> {
         let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
             Stop::Declined(t) => t,
-            Stop::NetworkError { why, .. } => why,
+            Stop::NetworkError { why } | Stop::Lost { why } => why,
         })?;
         debug_assert!(preflight.is_none(), "the person's send asks a preflight");
         if let Some(refusal) = &hop.refusal {
@@ -1348,6 +1380,7 @@ impl ZoneFetch {
                             now_micros(),
                             http_cache::Response {
                                 status: reply.status,
+                                status_text: reply.status_text.clone(),
                                 http_1_1_or_later: matches!(
                                     reply.protocol,
                                     Protocol::Http11 | Protocol::H2
@@ -1366,7 +1399,10 @@ impl ZoneFetch {
                     }
                     None => Answer::of_reply(&reply),
                 };
-                self.keep_answer(&out.x, &a);
+                // Nobody has the body of one that streams again.
+                if self.fetches[&out.fetch].stream != Some(send) {
+                    self.keep_answer(&out.x, &a);
+                }
                 if out.x.answerer == Answerer::Person {
                     let answered = ObservedOutcome::Answered {
                         status: a.status,
@@ -1406,7 +1442,7 @@ impl ZoneFetch {
         }
         let stop = match e {
             SendError::Refused(why) => Stop::NetworkError { why },
-            SendError::Network(why) => Stop::NetworkError { why },
+            SendError::Network(why) => Stop::Lost { why },
         };
         self.release_behind(net, &x.act);
         self.answered(net, id, leg, Err(stop));
@@ -1496,12 +1532,29 @@ impl ZoneFetch {
         } else {
             Leaves::Nothing
         };
-        let leaves = self.leaves;
-        let (gone, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.fetches)
-            .into_iter()
-            .partition(|(_, f)| !f.leaves(leaves));
-        self.fetches = kept;
-        let gone: BTreeSet<FetchId> = gone.into_keys().collect();
+        let ends = self.fetches.iter().filter(|(_, f)| !f.leaves(self.leaves));
+        let gone: BTreeSet<FetchId> = ends.map(|(id, _)| *id).collect();
+        self.drops(net, &gone);
+        gone
+    }
+
+    /// Fetch §4 "terminate" of a fetch controller: whoever asked for this wants no answer any more, and is given none. What is on the
+    /// wire is given up.
+    pub fn cancel(&mut self, net: &mut NetProcess, id: FetchId) {
+        let is_it = |(of, _): &mut (FetchId, Outcome)| *of == id;
+        for (_, outcome) in self.finished.extract_if(.., is_it) {
+            if let Outcome::Response(Response {
+                stream: Some(send), ..
+            }) = outcome
+            {
+                net.drop_stream(send);
+            }
+        }
+        self.drops(net, &BTreeSet::from([id]));
+    }
+
+    /// Lets go of these fetches as they stand.
+    fn drops(&mut self, net: &mut NetProcess, gone: &BTreeSet<FetchId>) {
         let stays = |p: &Parked| !gone.contains(&p.fetch);
         self.early.retain(|_, p| stays(p));
         self.behind_send.retain(stays);
@@ -1517,6 +1570,10 @@ impl ZoneFetch {
         for send in sends {
             let out = self.sends.remove(&send).expect("listed above");
             net.cancel(send);
+            if out.x.answerer == Answerer::Person {
+                let why = ObservedOutcome::NetworkError("the page gave it up".to_owned());
+                self.record_passive(out.fetch, out.leg, &out.x, why);
+            }
             if let Some(c) = out.cached {
                 let key = c.tx.writes().cloned();
                 self.cache.abandon(c.tx);
@@ -1524,7 +1581,7 @@ impl ZoneFetch {
             }
             self.release_behind(net, &out.x.act);
         }
-        gone
+        self.fetches.retain(|id, _| !gone.contains(id));
     }
 
     /// Whether an act identical to `x`, the tool's, is out, or is the visit's and waits for its moment, which the tool's does not
@@ -1611,10 +1668,25 @@ impl ZoneFetch {
             .iter()
             .map(|h| (h.name.clone(), h.value.clone()))
             .collect();
+        let stale = match self.fetches[&id].r.cache_mode {
+            CacheMode::ForceCache => Stale::Used,
+            CacheMode::OnlyIfCached => Stale::Only,
+            CacheMode::Default | CacheMode::NoStore | CacheMode::Reload | CacheMode::NoCache => {
+                Stale::Validated
+            }
+        };
+        let (key, method) = (x.key.clone(), &x.act.request.method);
         match self
             .cache
-            .plan(x.key.clone(), &x.act.request.method, &fields, now_micros())
+            .plan_as(stale, key, method, &fields, now_micros())
         {
+            Plan::Miss => {
+                let why = "nothing is stored for a request that asks for no more".to_owned();
+                let missed = ObservedOutcome::NetworkError(why.clone());
+                self.record_passive(id, leg, &x, missed);
+                self.release_behind(net, &x.act);
+                self.answered(net, id, leg, Err(Stop::NetworkError { why }));
+            }
             Plan::Stored(stored) => {
                 let a = Answer::of(stored);
                 self.keep_answer(&x, &a);
@@ -1727,8 +1799,18 @@ impl ZoneFetch {
             Answerer::Tool | Answerer::Send if x.act.credentialed => CredentialState::Credentialed,
             Answerer::Tool | Answerer::Send => CredentialState::Uncredentialed,
         };
-        match net.issue(&x.partition, privacy_mode, &sent, credentials) {
+        // A preflight has no body that anybody reads.
+        let streams = self.fetches[&id].r.streams && leg == Leg::Actual;
+        let issued = match streams {
+            true => net.issue_streaming(&x.partition, privacy_mode, &sent, credentials),
+            false => net.issue(&x.partition, privacy_mode, &sent, credentials),
+        };
+        match issued {
             Ok(send) => {
+                if streams {
+                    let f = self.fetches.get_mut(&id).expect("just seen");
+                    f.stream = Some(send);
+                }
                 self.sends.insert(
                     send,
                     Out {
@@ -1767,7 +1849,7 @@ impl ZoneFetch {
                     self.actual(net, id);
                 }
                 Err(s) => {
-                    if let (Answerer::Person, Stop::NetworkError { why, .. }) =
+                    if let (Answerer::Person, Stop::NetworkError { why } | Stop::Lost { why }) =
                         (f.hop().answerer, &s)
                     {
                         let failed = ObservedOutcome::NetworkError(preflight_failed(why));
@@ -1779,10 +1861,20 @@ impl ZoneFetch {
             },
             Leg::Actual => match self.after_actual(&mut f, answer, network) {
                 Next::Hop => {
+                    f.stream
+                        .take()
+                        .into_iter()
+                        .for_each(|send| net.drop_stream(send));
                     self.fetches.insert(id, f);
                     self.hop(net, id);
                 }
-                Next::Done(outcome) => self.finished.push((id, outcome)),
+                Next::Done(mut outcome) => {
+                    match &mut outcome {
+                        Outcome::Response(response) => response.stream = f.stream,
+                        _ => f.stream.into_iter().for_each(|send| net.drop_stream(send)),
+                    }
+                    self.finished.push((id, outcome));
+                }
             },
         }
     }
@@ -1940,8 +2032,11 @@ impl ZoneFetch {
                 .and_then(|from| request_referrer(from, f.policy, current.as_str())),
             None => None,
         };
-        let fetch_metadata =
+        let mut fetch_metadata =
             fetch_metadata::metadata_fields(&md_request, &site_fn).unwrap_or_default();
+        if !fetch_metadata.is_empty() && is_third_party(f, &current) {
+            fetch_metadata.push(("Sec-Fetch-Storage-Access", "active".to_owned()));
+        }
         // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator; a
         // page's request is same-site when every URL of its chain is same-site with the site it compares against.
         let top_level_navigation = r.destination == Destination::Document;
@@ -1959,9 +2054,10 @@ impl ZoneFetch {
         let mut wire = current.clone();
         wire.set_fragment(None);
         let partition = f.top_level.clone().unwrap_or_else(|| site_of_url(&current));
-        // No cache answers a WebSocket.
+        // No cache answers a WebSocket, nor a request that says so.
         let key = match r.mode {
             Mode::Websocket => None,
+            _ if r.cache_mode == CacheMode::NoStore => None,
             _ => cache_key(r, &f.request_origin, &wire, &partition),
         };
         // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
@@ -2003,6 +2099,7 @@ impl ZoneFetch {
                     origin: &serialized_origin,
                     fetch_metadata: &fetch_metadata,
                     referer: referer.as_deref(),
+                    cache_mode: r.cache_mode,
                 });
                 preflight_answerer = Some(d.answerer);
                 preflight_exchange = Some(Exchange {
@@ -2168,6 +2265,7 @@ impl ZoneFetch {
                 let resumable = matches!(next.scheme(), "http" | "https");
                 let paused = (f.r.asks_redirects && f.url_list.len() <= 20).then(|| Response {
                     status: reply.status,
+                    status_text: reply.status_text.clone(),
                     headers: reply
                         .headers
                         .iter()
@@ -2179,6 +2277,7 @@ impl ZoneFetch {
                         .collect(),
                     url_list: f.url_list.iter().map(Url::to_string).collect(),
                     body: Vec::new(),
+                    stream: None,
                     tainting: f.tainting.word(),
                     computed_type: String::new(),
                     referrer: None,
@@ -2298,9 +2397,11 @@ impl ZoneFetch {
         let computed_type = computed_type(&headers, &reply.body);
         Next::Done(Outcome::Response(Response {
             status: reply.status,
+            status_text: reply.status_text,
             headers,
             url_list: f.url_list.iter().map(Url::to_string).collect(),
             body: reply.body,
+            stream: None,
             tainting: f.tainting.word(),
             computed_type,
             referrer: h.referer,
@@ -2436,6 +2537,7 @@ pub(crate) mod tests {
             policy: r.referrer_policy,
             tainting: Tainting::Basic,
             hop: None,
+            stream: None,
             r,
         };
         Paused {
@@ -2444,9 +2546,11 @@ pub(crate) mod tests {
             resumable: true,
             response: Response {
                 status: 302,
+                status_text: Vec::new(),
                 headers: Vec::new(),
                 url_list: vec!["https://a.test/".to_owned()],
                 body: Vec::new(),
+                stream: None,
                 tainting: "basic",
                 computed_type: String::new(),
                 referrer: None,
@@ -2779,6 +2883,7 @@ pub(crate) mod tests {
     fn answer(status: u16) -> Answer {
         Answer {
             status,
+            status_text: Vec::new(),
             headers: Vec::new(),
             body: Vec::new(),
         }
