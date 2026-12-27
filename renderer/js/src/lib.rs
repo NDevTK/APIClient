@@ -8,6 +8,7 @@ pub mod builtins;
 pub mod bytes;
 pub mod call;
 pub mod closures;
+pub mod codes;
 pub mod convert;
 pub mod date;
 pub mod environment;
@@ -66,6 +67,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),
+    Kind::of::<codes::Code>(),
     Kind::of::<spot::Spot>(),
     Kind::of::<trace::Trace>(),
     Kind::of::<object::Row>(),
