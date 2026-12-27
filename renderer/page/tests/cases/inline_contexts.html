@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<style>body{margin:0;font:20px/1 Ahem}.g{width:300px;position:relative;margin-bottom:5px}i,b,u{font:inherit;text-decoration:none}.k{width:100px}.b{display:inline-block;width:20px;height:20px}</style><body><div id=r></div>
+<script>/*print*/
+// CSS 2 Appendix E and §9.9.1 on inline boxes: which of two texts that lie on each other is the one on top. The second one stands 20px to the left.
+const top_of = (html, ...points) => {
+  const d = document.createElement("div"); d.className = "g"; d.innerHTML = html; r.append(d); const b = d.getBoundingClientRect();
+  print(html, "=>", points.map(([x, y]) => { const all = document.elementsFromPoint(b.x + x, b.y + y).filter((e) => d.contains(e) && e !== d); return all.map((e) => e.id || e.localName).join(" "); }).join(" | ")); d.remove();
+};
+const on = (css, other = "") => top_of(`<i id=a style="${css}">XX</i><i id=b style="margin-left:-20px;${other}">XX</i>`, [30, 10]);
+for (const css of ["", "position:relative", "position:relative;z-index:0", "position:relative;z-index:1", "position:relative;z-index:-1", "position:sticky", "z-index:1", "opacity:.5", "opacity:1", "opacity:0", "mix-blend-mode:multiply", "isolation:isolate", "filter:blur(0)", "clip-path:inset(0)", "backdrop-filter:blur(1px)", "mask-image:linear-gradient(red,red)", "transform:rotate(1deg)", "rotate:3deg", "scale:2", "translate:0 0", "perspective:10px", "transform-style:preserve-3d", "contain:paint", "contain:layout", "view-transition-name:a", "offset-path:path('M0 0L1 1')", "container-type:inline-size", "content-visibility:auto"]) on(css);
+for (const name of ["opacity", "transform", "filter", "position", "z-index", "isolation", "mix-blend-mode", "clip-path", "backdrop-filter", "contain", "mask", "perspective", "translate", "scroll-position", "left"]) on("will-change:" + name);
+// With each other, by their levels and by the order of the tree.
+on("position:relative", "position:relative"); on("position:relative;z-index:1", "position:relative"); on("position:relative;z-index:2", "position:relative;z-index:1"); on("opacity:.5", "position:relative"); on("position:relative", "opacity:.5"); on("position:relative;z-index:-1", "opacity:.5"); on("position:relative;z-index:-1", "position:relative;z-index:-2");
+on("position:relative", "display:inline-block"); on("position:relative", "display:inline-block;position:relative"); on("opacity:.5", "float:left;margin-left:0;position:relative;left:-20px"); on("opacity:.5;margin-left:20px", "float:left;margin:0;width:40px;margin-right:-40px");
+// In each other: one without a level leaves what is positioned in it to the context around.
+const in_one = (outer, inner, other) => top_of(`<i id=o style="${outer}">X<b id=a style="${inner}">XX</b></i><i id=b style="margin-left:-20px;${other}">XX</i>`, [50, 10], [10, 10]);
+for (const outer of ["", "position:relative", "position:relative;z-index:0", "opacity:.5"]) for (const inner of ["", "position:relative;z-index:2", "position:relative;z-index:-1", "opacity:.9"]) for (const other of ["", "position:relative;z-index:1"]) in_one(outer, inner, other);
+in_one("position:relative", "display:inline-block", ""); in_one("position:relative", "display:inline-block", "position:relative"); in_one("opacity:.5", "position:absolute;left:20px", "position:relative"); in_one("position:relative", "position:absolute;left:20px;z-index:1", "opacity:.5"); in_one("position:relative", "float:left;margin-left:20px", "");
+top_of(`<i id=a style="position:relative">X<b id=c style="position:relative">X<u id=d style="position:relative">X</u>X</b>X</i><i id=b style="margin-left:-100px;position:relative">XXXXX</i>`, [10, 10], [30, 10], [50, 10], [70, 10], [90, 10]);
+top_of(`<i id=a style="opacity:.5">X<b id=c style="position:relative;z-index:-1;margin-right:-20px">X</b>X<u id=d>X</u></i>`, [10, 10], [30, 10], [50, 10]);
+// Over several lines, over a block in it, and in a box that scrolls.
+top_of(`<div style="width:60px"><i id=a style="position:relative">XX XX XX</i></div><div id=b style="margin-top:-60px;height:60px;width:60px">XXX</div>`, [10, 10], [10, 30], [30, 50], [50, 10]);
+top_of(`<i id=a style="opacity:.5">X<div id=c>XX</div>X</i><div id=b style="margin-top:-60px">XXX XXX</div>`, [10, 10], [30, 30], [10, 50], [50, 30]);
+top_of(`<div id=s style="overflow:hidden;width:40px;height:20px"><i id=a style="position:relative;left:30px">XXX</i></div>`, [35, 10], [55, 10]);
+top_of(`<i id=a style="position:relative">X<span class=b id=c></span><span class=b id=d style="position:relative;z-index:-1"></span></i><i id=b style="margin-left:-60px">XXX</i>`, [10, 10], [30, 10], [50, 10]);
+top_of(`<i id=a style="position:relative;left:20px;top:5px">X</i><i id=b>X</i>`, [30, 15], [30, 3], [10, 10]);
+// A line of a block is on top of the box of the next one, as far as it is filled.
+const B = '<div id=b class=k style="margin-top:-40px;height:40px"></div>', K = (css) => `<div id=a class=k style="${css}">`;
+top_of(K("line-height:40px") + 'XX</div>' + B, [10,20],[10,3],[60,20],[60,3]);
+top_of(K("line-height:40px;text-align:right") + 'XX</div>' + B, [10,20],[90,3]);
+top_of(K("line-height:40px") + '<i id=c style="visibility:hidden">XX</i></div>' + B, [10,20],[10,3],[60,20]);
+top_of(K("line-height:40px") + '<i id=c style="position:relative">XX</i></div>' + B, [10,20],[10,3],[60,20]);
+top_of(K("line-height:40px") + '<i id=c style="position:relative;left:50px">XX</i></div>' + B, [10,20],[10,3],[60,20]);
+top_of(K("line-height:40px") + '<i id=c style="position:relative">XX</i>X</div>' + B, [10,20],[10,3],[50,3],[70,20]);
+top_of(K("line-height:40px") + '<i id=c>XX</i>X</div>' + B, [10,20],[10,3],[50,3],[70,20]);
+top_of(K("height:40px") + '<span id=s style="display:inline-block;width:30px;height:40px"></span></div>' + B, [10,20],[50,20]);
+top_of(K("line-height:40px;visibility:hidden") + '<i id=c style="visibility:visible">X</i>XX</div>' + B, [10,3],[30,20]);
+// What is behind stands behind the texts and before the page: a child of a context that is itself below.
+top_of(`<div id=o style="background:#eee"><i id=a style="position:relative;z-index:-1">XX</i></div>`, [10, 10], [100, 10]); top_of(`<div id=o style="isolation:isolate"><i id=a style="position:relative;z-index:-1">XX</i><i id=b style="margin-left:-40px">XX</i></div>`, [10, 10], [100, 10]);
+top_of(`<div style="isolation:isolate;line-height:30px"><u id=n style="position:absolute;z-index:-1;left:0;top:0;width:100px;height:40px"></u><i id=b>XX</i></div>`, [10, 10], [10, 1], [50, 10], [100, 10]); top_of(`<div style="line-height:30px"><u id=n style="position:absolute;z-index:-1;left:0;top:0;width:100px;height:40px"></u><i id=b>XX</i></div>`, [10, 10], [10, 1], [50, 10]);
+</script>

@@ -6,7 +6,7 @@
 //! Residual. Not covered: the round corner of a box, `clip-path`, and the areas of an image's map. The next diff builds: the shape of a box
 //! in this crate, which the painter has of its own. Absence shows as: an element found at the point beside its round corner.
 
-use crate::fragment::{Point, Shows};
+use crate::fragment::{Line, Point, Shows};
 use crate::order::{Eye, Found, Order, PieceOf, Unit};
 use crate::place::Laid;
 use crate::style::{LEFT, Position, TOP};
@@ -42,6 +42,8 @@ enum Of {
     Box(u32),
     Text,
     Inline,
+    /// A line of the element, which is on top of the boxes of blocks as far as it is filled: BoxFragmentPainter::HitTestLineBoxFragment.
+    Line,
 }
 
 struct Space {
@@ -195,7 +197,7 @@ impl Places {
                     is_text: place.of == Of::Text,
                     on: match place.of {
                         Of::Box(unit) => Some((&self.units[unit as usize], point)),
-                        Of::Text | Of::Inline => None,
+                        Of::Text | Of::Inline | Of::Line => None,
                     },
                 })
         })
@@ -218,6 +220,25 @@ impl Eye for Places {
             of: Of::Box(self.units.len() as u32),
         });
         self.units.push(unit);
+    }
+
+    fn line(&mut self, laid: Laid<'_>, unit: Unit, line: &Line) {
+        let own = unit.shown(laid);
+        let [start, end] = line.span;
+        self.all.push(Place {
+            area: Area::of(unit, [start, line.top], [end - start, line.height]),
+            clip: unit.clip,
+            element: own.of,
+            // An anonymous box is of the element around it.
+            shown: match own.style.is_some() {
+                true => unit.shown,
+                false => ShownId {
+                    of: own.of,
+                    part: 0,
+                },
+            },
+            of: Of::Line,
+        });
     }
 
     fn piece(&mut self, laid: Laid<'_>, _: &Found, of: PieceOf<'_>, _: &mut Work) {
