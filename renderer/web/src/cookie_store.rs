@@ -273,9 +273,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, row: &Cookie, i
         return;
     };
     let item = row.item(interpreter, mem, is_there);
-    let mut lists = [List::default(); 2];
+    let mut lists = [List::default(), List::default()];
     let which = usize::from(!is_there);
-    lists[which] = lists[which].push(mem, item);
+    lists[which] = std::mem::take(&mut lists[which]).push(mem, item);
     let [there, gone] = lists.map(|list| Row::value(Row::of(mem, list)));
     let (home, given) = (
         Home::CookieChangeEvent,

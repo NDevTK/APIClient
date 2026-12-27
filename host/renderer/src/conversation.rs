@@ -808,7 +808,7 @@ mod tests {
             frame: Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
-                sandbox: None,
+                sandbox: 0,
                 allow: Str::new("").unwrap(),
                 replaces: true,
                 goes: 0,

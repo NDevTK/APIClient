@@ -31,12 +31,12 @@ const REALM: u32 = 5;
 const IS_DRAWN: u32 = 6;
 
 fn cell(mem: &Mem, of: Ref<Object>, at: u32) -> Value {
-    let cells = mem.get(Row::at(platform::state(mem, of))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, of))).cells;
     cells.get(mem, at).expect("it has each of its cells")
 }
 
 fn set(mem: &mut Mem, of: Ref<Object>, at: u32, v: Value) {
-    let cells = mem.get(Row::at(platform::state(mem, of))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, of))).cells;
     cells.set(mem, at, v);
 }
 
@@ -222,7 +222,7 @@ pub fn commits(s: &mut Step<'_, '_>) -> Next {
 /// Has an element show what was committed, in its own realm: as in Chrome 159 its attributes say how large that is.
 pub fn placeholder(s: &mut Step<'_, '_>) -> Next {
     let element = s.object(A);
-    let cells = s.mem.get(s.row(B)).cells;
+    let cells = *s.mem.get(s.row(B)).cells;
     let get = |mem: &Mem, at: u32| cells.get(mem, at).expect("it has both");
     let (shown, is_tainted) = (get(s.mem, 0), get(s.mem, 1));
     let size = super::picture::size(s.mem, shown);

@@ -231,7 +231,7 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
     for _ in 0..PIECE {
         let came = (s.frame[B], s.at(C) == Value::TRUE);
         let row = s.row(A);
-        let list = s.mem.get(row).cells;
+        let list = *s.mem.get(row).cells;
         let Some(first) = list.len().checked_sub(WIDE) else {
             return if came.1 {
                 Next::Throw(came.0)
@@ -245,7 +245,7 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
         };
         let does = ALL[cell(0).as_int().expect("a task's number") as usize];
         let given = [cell(1), cell(2), cell(3), cell(4)];
-        let rest = list.cut(s.mem, first);
+        let rest = std::mem::take(&mut s.mem.edit(row).cells).cut(s.mem, first);
         s.mem.edit(row).cells = rest;
         s.work.charge(1);
         let [a, b, c, d] = given;
@@ -299,7 +299,7 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
         let rest = if drops {
             List::default()
         } else {
-            s.mem.get(row).cells
+            std::mem::take(&mut s.mem.edit(row).cells)
         };
         let list = pushed(s.mem, rest, &todo);
         s.mem.edit(row).cells = list;
@@ -428,12 +428,12 @@ impl Cx<'_, '_, '_> {
             }
             Do::Upon => {
                 let row = self.s.row(A);
-                let list = self.s.mem.get(row).cells;
+                let list = *self.s.mem.get(row).cells;
                 let first = list.len().checked_sub(WIDE).expect("a task behind it");
                 let cells: Vec<Value> = (first..list.len())
                     .filter_map(|i| list.get(self.s.mem, i))
                     .collect();
-                let rest = list.cut(self.s.mem, first);
+                let rest = std::mem::take(&mut self.s.mem.edit(row).cells).cut(self.s.mem, first);
                 self.s.mem.edit(row).cells = rest;
                 let next = List::default().extend(self.s.mem, cells);
                 let next = Row::value(Row::of(self.s.mem, next));
@@ -648,7 +648,7 @@ const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Next) 
 
 /// Does what a member of one step does.
 fn with_call<R>(s: &mut Step<'_, '_>, run: impl FnOnce(&mut Call<'_, '_>) -> R) -> R {
-    let given = s.mem.get(s.row(C)).cells;
+    let given = *s.mem.get(s.row(C)).cells;
     let given: Vec<Value> = (0..given.len())
         .filter_map(|i| given.get(s.mem, i))
         .collect();

@@ -307,7 +307,7 @@ pub fn write_named(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 }
 
 fn made_with(call: &Call<'_, '_>) -> [Value; 2] {
-    let cells = call.mem.get(Row::at(call.with)).cells;
+    let cells = *call.mem.get(Row::at(call.with)).cells;
     [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"))
 }
 

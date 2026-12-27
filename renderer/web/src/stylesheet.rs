@@ -83,7 +83,7 @@ fn row(mem: &mut Mem, cells: impl IntoIterator<Item = Value>) -> Value {
 }
 
 fn cell(mem: &Mem, r: Ref<Object>, at: u32) -> Value {
-    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
     cells.get(mem, at).expect("a state has each of its cells")
 }
 
@@ -94,7 +94,7 @@ fn set(mem: &mut Mem, r: Ref<Object>, at: u32, v: Value) {
 }
 
 fn items(mem: &Mem, row: Value) -> Vec<Value> {
-    let list = mem.get(Row::at(row)).cells;
+    let list = *mem.get(Row::at(row)).cells;
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
@@ -258,7 +258,7 @@ fn spot(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Spot {
                 )
             }
         };
-        let rules = mem.get(Row::at(cell(mem, of, rules))).cells;
+        let rules = *mem.get(Row::at(cell(mem, of, rules))).cells;
         let own = Value::object(now);
         let at = (0..rules.len()).find(|at| rules.get(mem, *at) == Some(own));
         let at = at.expect("a rule is among those of what it is in");
@@ -501,9 +501,9 @@ fn starts(piece: &Text, word: &str) -> bool {
 
 /// The `Row` with one more item before the index, or without the one at it.
 fn insert(mem: &mut Mem, r: Value, at: u32, v: Value) {
-    let list = mem.get(Row::at(r)).cells;
+    let list = *mem.get(Row::at(r)).cells;
     let list = if at == list.len() {
-        list.push(mem, v)
+        std::mem::take(&mut mem.edit(Row::at(r)).cells).push(mem, v)
     } else {
         let mut all = items(mem, r);
         all.insert(at as usize, v);
@@ -1460,18 +1460,48 @@ fn array(interpreter: &mut Interpreter<'_>, mem: &mut Mem, scope: Ref<Node>) -> 
     }
     let array = interpreter.array(mem, List::default());
     platform::keep(interpreter, mem, scope, key, array);
+    // Who has read what is adopted asks the array from now on: see `Adopted`.
+    Changes::note(mem, scope);
     array
 }
 
-/// The sheets that a document or a shadow root has adopted, in their order. A script writes to the array as to any other, so it is read
-/// anew at each use, and what is no sheet made by a script is left out.
-pub fn adopted(store: &Store, mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Object>> {
-    let key = platform::own_name(store, "adoptedStyleSheets");
-    let Some(array) = property::kept(store, mem, scope, key).and_then(Value::as_object) else {
-        return Vec::new();
-    };
-    let elements = mem.get(property::array_elements(mem.get(array)));
-    let all = (0..elements.list.len()).filter_map(|at| elements.list.get(mem, at)?.as_object());
-    all.filter(|r| is_sheet(store, mem, *r) && cell(mem, *r, sheet::CONSTRUCTOR) != Value::NULL)
-        .collect()
+/// The sheets that a document or a shadow root has adopted, in their order, as they were read. A script writes to the array as to any other,
+/// without a change of the document, so who keeps this asks whether it `is_now`.
+#[derive(Clone, PartialEq, Default)]
+pub struct Adopted {
+    array: Option<Ref<Object>>,
+    elements: Vec<Value>,
+    pub sheets: Vec<Ref<Object>>,
+}
+
+impl Adopted {
+    pub fn of(store: &Store, mem: &Mem, scope: Ref<Node>) -> Adopted {
+        let key = platform::own_name(store, "adoptedStyleSheets");
+        let array = property::kept(store, mem, scope, key).and_then(Value::as_object);
+        let Some(array) = array else {
+            return Adopted::default();
+        };
+        let elements: Vec<Value> = elements(mem, array).collect();
+        // What is no sheet made by a script is left out.
+        let is_one = |r: &Ref<Object>| {
+            is_sheet(store, mem, *r) && cell(mem, *r, sheet::CONSTRUCTOR) != Value::NULL
+        };
+        let sheets = elements.iter().filter_map(|of| of.as_object());
+        Adopted {
+            array: Some(array),
+            sheets: sheets.filter(is_one).collect(),
+            elements,
+        }
+    }
+
+    /// Whether the array is as it was, of a scope that did not change.
+    pub fn is_now(&self, mem: &Mem) -> bool {
+        let is_so = |array| elements(mem, array).eq(self.elements.iter().copied());
+        self.array.is_none_or(is_so)
+    }
+}
+
+fn elements(mem: &Mem, array: Ref<Object>) -> impl Iterator<Item = Value> + '_ {
+    let list = *mem.get(property::array_elements(mem.get(array))).list;
+    (0..list.len()).map(move |at| list.get(mem, at).unwrap_or(Value::HOLE))
 }

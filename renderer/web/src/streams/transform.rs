@@ -259,7 +259,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
         return strategy::read(s, strategy::Of::Transform, OWN, 1);
     }
-    let settings = s.mem.get(s.row(OWN)).cells;
+    let settings = *s.mem.get(s.row(OWN)).cells;
     let setting = |i| settings.get(s.mem, i).unwrap_or(Value::HOLE);
     let start = setting(strategy::START);
     let [transform, flush] = [0, 1].map(|i| setting(strategy::FIRST + i));

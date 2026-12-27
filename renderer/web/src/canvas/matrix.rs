@@ -140,7 +140,7 @@ fn get_transform(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 /// The argument that is a DOMMatrix2DInit.
 pub fn plane(s: &mut Step<'_, '_>, at: usize) -> Result<[f64; 6], Next> {
-    let fields = s.mem.get(Row::at(s.given(at))).cells;
+    let fields = *s.mem.get(Row::at(s.given(at))).cells;
     let fields: Vec<Value> = fields.iter(s.mem).collect();
     let mut all = Vec::with_capacity(fields.len());
     for v in fields {
@@ -164,7 +164,7 @@ pub fn radii(s: &mut Step<'_, '_>, at: usize) -> Result<Vec<[f64; 2]>, Next> {
     for one in list {
         all.push(match row(one) {
             Some(of) => {
-                let cells = s.mem.get(of).cells;
+                let cells = *s.mem.get(of).cells;
                 let get = |at| cells.get(s.mem, at).expect("each has a default");
                 let (x, y) = (get(1), get(2));
                 [number_of(known(s, x)?), number_of(known(s, y)?)]

@@ -213,10 +213,10 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let store: &Store = interpreter.store;
     let document = window::document(interpreter, mem);
     // What it asked for before is no longer its own.
-    let ahead = mem.get(tasks::of(interpreter, mem)).ahead;
+    let ahead = *mem.get(tasks::of(interpreter, mem)).ahead;
     for i in 0..ahead.len() {
         let out = request::request(ahead.get(mem, i).expect("inside the list"));
-        let links = mem.get(out).links;
+        let links = *mem.get(out).links;
         let rest = (0..links.len()).filter_map(|i| links.get(mem, i));
         let rest: Vec<Value> = rest.filter(|link| *link != Value::object(r)).collect();
         if rest.len() < links.len() as usize {
@@ -286,13 +286,13 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
 
 /// The link hears of the answer once, now if it is there.
 fn hear(interpreter: &Interpreter<'_>, mem: &mut Mem, link: Ref<Node>, out: Ref<Request>) {
-    let (links, answer) = (mem.get(out).links, mem.get(out).answer);
+    let (links, answer) = (*mem.get(out).links, mem.get(out).answer);
     if answer != Value::HOLE {
         return tell(interpreter, mem, link, request::is_good(mem, out, answer));
     }
     let me = Value::object(link);
     if !(0..links.len()).any(|i| links.get(mem, i) == Some(me)) {
-        let links = links.push(mem, me);
+        let links = std::mem::take(&mut mem.edit(out).links).push(mem, me);
         mem.edit(out).links = links;
     }
 }

@@ -57,7 +57,7 @@ fn state(mem: &Mem, r: Ref<renderer_js::object::Object>) -> Ref<Row> {
 }
 
 fn cell(mem: &Mem, state: Ref<Row>, i: u32) -> Value {
-    let cells = mem.get(state).cells;
+    let cells = *mem.get(state).cells;
     cells.get(mem, i).expect("a selection has each")
 }
 
@@ -92,7 +92,7 @@ fn poles(call: &Call<'_, '_>) -> Option<[Point; 2]> {
 fn select(call: &mut Call<'_, '_>, range: Value, is_back: bool) {
     let of = state(call.mem, call.this_node());
     let old = selected(call).map(|old| (ends_of(call.mem, old), cell(call.mem, of, BACK)));
-    let cells = call.mem.get(of).cells;
+    let cells = *call.mem.get(of).cells;
     cells.set(call.mem, RANGE, range);
     cells.set(call.mem, BACK, Value::boolean(is_back));
     let new = selected(call).map(|new| (ends_of(call.mem, new), Value::boolean(is_back)));
@@ -105,7 +105,7 @@ fn schedule(interpreter: &Interpreter<'_>, mem: &mut Mem, state: Ref<Row>) {
     if cell(mem, state, WAITS) == Value::TRUE {
         return;
     }
-    let cells = mem.get(state).cells;
+    let cells = *mem.get(state).cells;
     cells.set(mem, WAITS, Value::TRUE);
     let machine = web(interpreter.store).selection_changed;
     tasks::queue(interpreter, mem, machine, [Row::value(state)]);
@@ -113,7 +113,7 @@ fn schedule(interpreter: &Interpreter<'_>, mem: &mut Mem, state: Ref<Row>) {
 
 /// The task: `selectionchange` at the document, for the selection of the state in `A`.
 pub fn tell(s: &mut Step<'_, '_>) -> Next {
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     cells.set(s.mem, WAITS, Value::FALSE);
     let page = window::document(s.interpreter, s.mem);
     let kind = Value::name(s.interpreter.store.name("selectionchange").0);

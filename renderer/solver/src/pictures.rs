@@ -5,7 +5,7 @@ use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::Root;
-use renderer_page::picture::{Further, Motion, Painting, Picture, Shows};
+use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows};
 use std::collections::BTreeMap;
 use std::task::Poll;
 
@@ -47,6 +47,8 @@ struct Pictured {
     looks: bool,
     /// When the page shows something else by its animations alone, in milliseconds since it began: known once it is painted.
     moves: Option<f64>,
+    /// What is painted of the page by parts, for the next picture.
+    parts: Parts,
     /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
     motion: Option<Motion>,
     moved: Option<(f64, Further)>,
@@ -77,6 +79,7 @@ impl Default for Pictured {
             spent: 0,
             looks: true,
             moves: None,
+            parts: Parts::default(),
             motion: None,
             moved: None,
         }
@@ -273,14 +276,17 @@ impl Explorer<'_> {
         }
         let pictures = self.pictured(number).filter(|of| !of.waits)?;
         let (Moment { at, root }, mut painting) = pictures.now.take()?;
+        let parts = std::mem::take(&mut pictures.parts);
         self.enter(root);
         let work = &mut Work::new(quantum);
+        painting.parts = parts;
         let step = self
             .pages
             .paint(&mut self.world, number, &mut painting, &faces, work);
         let root = self.leave();
         let pictures = self.pictured(number).expect("just seen");
         pictures.spent += work.charged();
+        pictures.parts = std::mem::take(&mut painting.parts);
         match step {
             Poll::Ready(Some(picture)) => {
                 let (later, motion) = painting.moves();

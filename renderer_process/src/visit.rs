@@ -10,9 +10,9 @@ use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Framing, Happened, Hints,
-    How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit, Window,
-    others,
+    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Flags, Framing, Happened,
+    Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit,
+    Window, others,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -121,7 +121,7 @@ impl<'a> Found<'a> {
                 origins: &self.origins,
                 windows: &self.windows,
                 others: &self.others,
-                sandbox: of.sandbox.as_deref(),
+                sandbox: Flags::held(of.sandbox),
                 base: &of.base,
                 own: &of.own,
                 is_cross_site: of.is_cross_site,

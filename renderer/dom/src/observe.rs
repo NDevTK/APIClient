@@ -5,7 +5,7 @@
 use crate::name::QName;
 use crate::node::{self, Changes, Node, Tree};
 use renderer_content::store::Name;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
 
@@ -53,7 +53,7 @@ record! {
         observer: Ref<Observer>,
         /// Of a transient one its "source", else none.
         source: Ref<Registered>,
-        /// "attributeFilter", names without a namespace, if the options have it.
+        /// "attributeFilter", names without a namespace, if the options have it. A transient one has its source's.
         filter: List<Value>,
     }
 }
@@ -93,7 +93,7 @@ fn at<T: ?Sized>(v: Value) -> Ref<T> {
         .expect("a list of one kind of record")
 }
 
-fn cells<T: ?Sized>(mem: &Mem, list: List<Value>) -> Vec<Ref<T>> {
+fn cells<T: ?Sized>(mem: &Mem, list: Cells<Value>) -> Vec<Ref<T>> {
     let cells = (0..list.len()).filter_map(|i| list.get(mem, i));
     cells.map(at).collect()
 }
@@ -133,7 +133,7 @@ impl Watch {
 
     fn list(mem: &Mem, r: Ref<Watch>, node: Ref<Node>) -> Vec<Ref<Registered>> {
         let list = Watch::of(mem, r, node);
-        list.map_or(Vec::new(), |list| cells(mem, mem.get(list).cells))
+        list.map_or(Vec::new(), |list| cells(mem, *mem.get(list).cells))
     }
 
     fn add(mem: &mut Mem, r: Ref<Watch>, node: Ref<Node>, new: Ref<Registered>) {
@@ -157,7 +157,7 @@ impl Watch {
         let Some(list) = Watch::of(mem, r, node) else {
             return;
         };
-        let mut left = cells::<Registered>(mem, mem.get(list).cells);
+        let mut left = cells::<Registered>(mem, *mem.get(list).cells);
         left.retain(|of| !goes(mem.get(*of)));
         if left.is_empty() {
             let nodes = mem.get(r).nodes;
@@ -184,14 +184,14 @@ impl Watch {
     fn pends(mem: &mut Mem, r: Ref<Watch>, observer: Ref<Observer>) {
         if mem.get(observer).is_pending == 0 {
             mem.edit(observer).is_pending = 1;
-            let pending = mem.get(r).pending.push(mem, value(observer));
+            let pending = std::mem::take(&mut mem.edit(r).pending).push(mem, value(observer));
             mem.edit(r).pending = pending;
         }
     }
 
     /// The first steps of "notify mutation observers": the pending ones in the order they were created.
     pub fn take(mem: &mut Mem, r: Ref<Watch>) -> List<Value> {
-        let mut list = cells::<Observer>(mem, mem.get(r).pending);
+        let mut list = cells::<Observer>(mem, *mem.get(r).pending);
         list.sort_by_key(|of| mem.get(*of).index);
         let of = mem.edit(r);
         (of.is_queued, of.pending) = (0, List::default());
@@ -231,7 +231,7 @@ impl Observer {
             of.observer == r && of.source.is_none()
         });
         if let Some(old) = old {
-            for node in cells::<Node>(mem, mem.get(r).transient) {
+            for node in cells::<Node>(mem, *mem.get(r).transient) {
                 Watch::drop(mem, watch, node, |of| of.source == old);
             }
             let of = mem.edit(old);
@@ -241,13 +241,13 @@ impl Observer {
         let (new, of) = mem.make::<Registered>(0);
         (of.options, of.observer, of.filter) = (options, r, filter);
         Watch::add(mem, watch, node, new);
-        let nodes = mem.get(r).nodes.push(mem, value(node));
+        let nodes = std::mem::take(&mut mem.edit(r).nodes).push(mem, value(node));
         mem.edit(r).nodes = nodes;
     }
 
     /// "Remove transient registered observers".
     pub fn end_transient(mem: &mut Mem, watch: Ref<Watch>, r: Ref<Observer>) {
-        let nodes = cells::<Node>(mem, mem.get(r).transient);
+        let nodes = cells::<Node>(mem, *mem.get(r).transient);
         mem.edit(r).transient = List::default();
         for node in nodes {
             Watch::drop(mem, watch, node, |of| {
@@ -257,7 +257,7 @@ impl Observer {
     }
 
     pub fn disconnect(mem: &mut Mem, watch: Ref<Watch>, r: Ref<Observer>) {
-        for node in cells::<Node>(mem, mem.get(r).nodes) {
+        for node in cells::<Node>(mem, *mem.get(r).nodes) {
             Watch::drop(mem, watch, node, |of| of.observer == r);
         }
         Observer::end_transient(mem, watch, r);
@@ -281,12 +281,12 @@ fn queue(mem: &mut Mem, watch: Ref<Watch>, target: Ref<Node>, record: [Value; PA
         for registered in Watch::list(mem, watch, at) {
             let of = mem.get(registered);
             let asks = |option| of.options & option != 0;
-            let names = || (0..of.filter.len()).filter_map(|i| of.filter.get(mem, i));
+            let filter = &of.source.some().map_or(of, |source| mem.get(source)).filter;
             let is_left_out = at != target && !asks(option::SUBTREE)
                 || !asks(kind)
                 || kind == option::ATTRIBUTES
                     && asks(option::FILTER)
-                    && !names().any(|of| of == name);
+                    && !filter.iter(mem).any(|of| of == name);
             if is_left_out {
                 continue;
             }
@@ -312,7 +312,7 @@ fn queue(mem: &mut Mem, watch: Ref<Watch>, target: Ref<Node>, record: [Value; PA
         }
         let record = List::default().extend(mem, record);
         let record = Row::value(Row::of(mem, record));
-        let records = mem.get(*observer).records.push(mem, record);
+        let records = std::mem::take(&mut mem.edit(*observer).records).push(mem, record);
         mem.edit(*observer).records = records;
         Watch::pends(mem, watch, *observer);
     }
@@ -383,16 +383,16 @@ pub fn leaves(mem: &mut Mem, r: Ref<Node>, parent: Ref<Node>) {
     while let Some(above) = at {
         for registered in Watch::list(mem, watch, above) {
             let of = mem.get(registered);
-            let (options, observer, filter) = (of.options, of.observer, of.filter);
+            let (options, observer) = (of.options, of.observer);
             let source = of.source.some().unwrap_or(registered);
             let is_known = |of: &Ref<Registered>| mem.get(*of).source == source;
             if options & option::SUBTREE == 0 || Watch::list(mem, watch, r).iter().any(is_known) {
                 continue;
             }
             let (new, of) = mem.make::<Registered>(0);
-            (of.options, of.observer, of.filter, of.source) = (options, observer, filter, source);
+            (of.options, of.observer, of.source) = (options, observer, source);
             Watch::add(mem, watch, r, new);
-            let nodes = mem.get(observer).transient.push(mem, value(r));
+            let nodes = std::mem::take(&mut mem.edit(observer).transient).push(mem, value(r));
             mem.edit(observer).transient = nodes;
             Watch::pends(mem, watch, observer);
             Watch::queue(mem, watch);

@@ -27,7 +27,7 @@ pub enum End {
 const EACH: u32 = 2;
 
 pub fn get(mem: &Mem, range: Ref<Row>, end: End) -> Point {
-    let cells = mem.get(range).cells;
+    let cells = *mem.get(range).cells;
     let at = end as u32 * EACH;
     let node = node::of_value(cells.get(mem, at).expect("a range has two ends"));
     let offset = cells.get(mem, at + 1).and_then(Value::as_number);
@@ -35,7 +35,7 @@ pub fn get(mem: &Mem, range: Ref<Row>, end: End) -> Point {
 }
 
 fn put(mem: &mut Mem, range: Ref<Row>, end: End, (node, offset): Point) {
-    let cells = mem.get(range).cells;
+    let cells = *mem.get(range).cells;
     let at = end as u32 * EACH;
     cells.set(mem, at, Value::object(node));
     cells.set(mem, at + 1, Value::number(offset.into()));
@@ -110,7 +110,7 @@ fn enter(mem: &mut Mem, range: Ref<Row>, r: Ref<Node>) {
 fn leave(mem: &mut Mem, range: Ref<Row>, r: Ref<Node>) {
     let all = node::ranges_mut(mem, mem.get(r).owner());
     let list = of(mem, all, r).expect("a live range stands with its nodes");
-    let cells = mem.get(list).cells;
+    let cells = *mem.get(list).cells;
     let last = cells.len() - 1;
     let is_it = |i: &u32| cells.get(mem, *i) == Some(Row::value(range));
     let place = (0..=last).rev().find(is_it);
@@ -121,7 +121,7 @@ fn leave(mem: &mut Mem, range: Ref<Row>, r: Ref<Node>) {
     }
     let moved = cells.get(mem, last).expect("the last one");
     cells.set(mem, place, moved);
-    mem.edit(list).cells = cells.cut(mem, last);
+    mem.edit(list).cells = std::mem::take(&mut mem.edit(list).cells).cut(mem, last);
 }
 
 /// The ranges of a node as they are now.
@@ -130,7 +130,7 @@ fn at(mem: &Mem, r: Ref<Node>) -> Vec<Ref<Row>> {
     let Some(list) = all.and_then(|all| of(mem, all, r)) else {
         return Vec::new();
     };
-    let cells = mem.get(list).cells;
+    let cells = *mem.get(list).cells;
     let one = |i| Row::at(cells.get(mem, i).expect("inside the list"));
     (0..cells.len()).map(one).collect()
 }

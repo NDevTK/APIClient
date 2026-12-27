@@ -319,7 +319,7 @@ fn shows_picker(pages: &mut Pages<'_>, world: &mut World) -> bool {
         Happened::Picks { number, size, .. } => Some((number, size)),
         _ => None,
     };
-    let Some((number, size)) = all.filter_map(picks).last() else {
+    let Some((number, size)) = all.filter_map(picks).next_back() else {
         return false;
     };
     let shown = Changed::Picker {
@@ -907,6 +907,12 @@ fn errors_and_pictures_are_cloned_as_in_chrome() {
 #[test]
 fn no_script_runs_in_a_sandbox_that_allows_none() {
     check("sandbox-scripts");
+}
+
+#[test]
+fn a_policy_puts_the_page_in_a_sandbox() {
+    check("sandbox-alone");
+    check("sandbox-allows");
 }
 
 #[test]

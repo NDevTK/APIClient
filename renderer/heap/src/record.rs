@@ -132,7 +132,7 @@ impl<T: ?Sized> std::fmt::Debug for Ref<T> {
 /// # Safety
 /// Every pattern of its bytes is a value of it, it has no padding, and copying the bytes copies the value: no address, no
 /// `Drop`. Every handle in it is reported by `trace`.
-pub unsafe trait Field: Copy + 'static {
+pub unsafe trait Field: 'static {
     fn trace(&self, _tracer: &mut Tracer<'_>) {}
 }
 
@@ -232,6 +232,7 @@ pub struct Kind {
 
 impl Kind {
     pub const fn of<T: Record + ?Sized>() -> Kind {
+        assert!(!std::mem::needs_drop::<T>(), "nobody drops a record");
         Kind {
             kind: T::KIND,
             name: T::NAME,

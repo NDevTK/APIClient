@@ -3,7 +3,7 @@
 
 use crate::node::{self, Changes, Node, Tree};
 use crate::shadow;
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_js::object::tag;
 
 record! {
@@ -131,22 +131,22 @@ pub fn edit_layers(mem: &mut Mem, document: Ref<Node>) -> &mut Layers {
     mem.edit(of)
 }
 
-fn nodes(mem: &Mem, of: Option<List<Value>>) -> Vec<Ref<Node>> {
+fn nodes(mem: &Mem, of: Option<Cells<Value>>) -> Vec<Ref<Node>> {
     let all = of.unwrap_or_default();
     all.iter(mem).map(node::of_value).collect()
 }
 
 /// The top layer of a document, the lowest first.
 pub fn top(mem: &Mem, document: Ref<Node>) -> Vec<Ref<Node>> {
-    nodes(mem, layers(mem, document).map(|of| of.all))
+    nodes(mem, layers(mem, document).map(|of| *of.all))
 }
 
 pub fn is_on_top(mem: &Mem, r: Ref<Node>) -> bool {
-    let all = layers(mem, mem.get(r).owner()).map(|of| of.all);
+    let all = layers(mem, mem.get(r).owner()).map(|of| *of.all);
     all.is_some_and(|all| all.iter(mem).any(|of| of == node::value(r)))
 }
 
-fn others(mem: &mut Mem, of: List<Value>, r: Ref<Node>) -> List<Value> {
+fn others(mem: &mut Mem, of: Cells<Value>, r: Ref<Node>) -> List<Value> {
     let rest: Vec<Value> = of.iter(mem).filter(|v| *v != node::value(r)).collect();
     List::default().extend(mem, rest)
 }
@@ -155,8 +155,7 @@ fn others(mem: &mut Mem, of: List<Value>, r: Ref<Node>) -> List<Value> {
 pub fn add(mem: &mut Mem, r: Ref<Node>) {
     remove(mem, r);
     let document = mem.get(r).owner();
-    let all = edit_layers(mem, document).all;
-    let all = all.push(mem, node::value(r));
+    let all = std::mem::take(&mut edit_layers(mem, document).all).push(mem, node::value(r));
     edit_layers(mem, document).all = all;
     Changes::note(mem, r);
 }
@@ -168,7 +167,7 @@ pub fn add(mem: &mut Mem, r: Ref<Node>) {
 /// when it closes and is behind the page while it does.
 pub fn remove(mem: &mut Mem, r: Ref<Node>) {
     let document = mem.get(r).owner();
-    let Some(all) = layers(mem, document).map(|of| of.all) else {
+    let Some(all) = layers(mem, document).map(|of| *of.all) else {
         return;
     };
     let rest = others(mem, all, r);
@@ -180,13 +179,13 @@ pub fn remove(mem: &mut Mem, r: Ref<Node>) {
 
 /// "Open dialogs list".
 pub fn dialogs(mem: &Mem, document: Ref<Node>) -> Vec<Ref<Node>> {
-    nodes(mem, layers(mem, document).map(|of| of.dialogs))
+    nodes(mem, layers(mem, document).map(|of| *of.dialogs))
 }
 
 /// §4.11.4 "dialog setup steps", which "set the dialog close watcher".
 pub fn begins_dialog(mem: &mut Mem, r: Ref<Node>) {
     let document = mem.get(r).owner();
-    let all = layers(mem, document).map_or(List::default(), |of| of.dialogs);
+    let all = std::mem::take(&mut edit_layers(mem, document).dialogs);
     let all = all.push(mem, node::value(r));
     edit_layers(mem, document).dialogs = all;
     let watcher = watch(mem, document, node::value(r), false);
@@ -196,7 +195,7 @@ pub fn begins_dialog(mem: &mut Mem, r: Ref<Node>) {
 /// §4.11.4 "dialog cleanup steps".
 pub fn ends_dialog(mem: &mut Mem, r: Ref<Node>) {
     let document = mem.get(r).owner();
-    let Some(all) = layers(mem, document).map(|of| of.dialogs) else {
+    let Some(all) = layers(mem, document).map(|of| *of.dialogs) else {
         return;
     };
     let rest = others(mem, all, r);
@@ -297,7 +296,7 @@ pub fn watcher_of(v: Value) -> Ref<Watcher> {
 
 /// The watchers that are active, the first made first.
 pub fn watchers(mem: &Mem, document: Ref<Node>) -> Vec<Ref<Watcher>> {
-    let all = layers(mem, document).map_or(List::default(), |of| of.watchers);
+    let all = layers(mem, document).map_or(Cells::default(), |of| *of.watchers);
     all.iter(mem).map(watcher_of).collect()
 }
 
@@ -324,8 +323,8 @@ pub fn watch(mem: &mut Mem, document: Ref<Node>, of: Value, is_popover: bool) ->
     let (watcher, new) = mem.make::<Watcher>(0);
     (new.of, new.is_popover) = (of, Value::boolean(is_popover));
     new.group = last.map_or(0, |last| last + u32::from(is_new));
-    let all = edit_layers(mem, document).watchers;
-    let all = all.push(mem, watcher_value(watcher));
+    let all =
+        std::mem::take(&mut edit_layers(mem, document).watchers).push(mem, watcher_value(watcher));
     let layers = edit_layers(mem, document);
     (layers.watchers, layers.is_spent) = (all, 0);
     watcher

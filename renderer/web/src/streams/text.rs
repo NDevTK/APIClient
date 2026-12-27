@@ -5,7 +5,7 @@ use super::{Algorithm, Cx, Do, transform};
 use crate::encoding;
 use crate::member::{Built, NEW, does};
 use crate::platform;
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::machine::Step;
@@ -28,12 +28,12 @@ fn make(s: &mut Step<'_, '_>, row: Value, [transform, flush]: [Algorithm; 2]) ->
     handle(r.0)
 }
 
-fn cells(call: &Call<'_, '_>) -> List<Value> {
+fn cells(call: &Call<'_, '_>) -> Cells<Value> {
     let this = call
         .this
         .as_object()
         .expect("`this` is checked before an algorithm runs");
-    call.mem.get(Row::at(platform::state(call.mem, this))).cells
+    *call.mem.get(Row::at(platform::state(call.mem, this))).cells
 }
 
 fn side(call: &Call<'_, '_>, cell: u32, i: usize) -> Value {
@@ -108,7 +108,7 @@ impl Cx<'_, '_, '_> {
     /// "Decode and enqueue a chunk", and with a hole "flush and enqueue".
     pub fn decode(&mut self, row: Value, chunk: Value) {
         let r = cell(self.s.mem, row, DECODES);
-        let state = self.s.mem.get(Row::at(row)).cells;
+        let state = *self.s.mem.get(Row::at(row)).cells;
         if chunk != Value::HOLE
             && encoding::is_bytes(self.s.mem, chunk)
             && let Some(said) =
@@ -162,7 +162,7 @@ impl Cx<'_, '_, '_> {
             .copied()
             .filter(|unit| (0xD800..0xDC00).contains(unit));
         units.truncate(units.len() - usize::from(held.is_some()));
-        let state = self.s.mem.get(Row::at(row)).cells;
+        let state = *self.s.mem.get(Row::at(row)).cells;
         state.set(
             self.s.mem,
             0,

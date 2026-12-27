@@ -10,7 +10,7 @@ use crate::rendering;
 use crate::{event, geometry, platform};
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -34,7 +34,7 @@ const IS_ACTIVE: u32 = 4;
 const BOXES: [&str; 3] = ["border-box", "content-box", "device-pixel-content-box"];
 
 fn cell(mem: &Mem, row: Value, i: u32) -> Value {
-    let cells = mem.get(Row::at(row)).cells;
+    let cells = *mem.get(Row::at(row)).cells;
     cells.get(mem, i).expect("each of its cells")
 }
 
@@ -47,14 +47,14 @@ fn row<const N: usize>(mem: &mut Mem, cells: [Value; N]) -> Value {
     Row::value(Row::of(mem, cells))
 }
 
-fn all(mem: &Mem, list: List<Value>) -> Vec<Value> {
+fn all(mem: &Mem, list: Cells<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
 }
 
 /// The observations of an observer.
 fn targets(mem: &Mem, observer: Value) -> Vec<Value> {
     let state = platform::state(mem, observer.as_object().expect("an observer"));
-    all(mem, mem.get(Row::at(cell(mem, state, TARGETS))).cells)
+    all(mem, *mem.get(Row::at(cell(mem, state, TARGETS))).cells)
 }
 
 /// Gives an observer these observations. One without any is watched for no longer.
@@ -64,7 +64,7 @@ fn watch(interpreter: &Interpreter<'_>, mem: &mut Mem, observer: Value, all_of: 
     let kept = Row::at(cell(mem, state, TARGETS));
     mem.edit(kept).cells = targets;
     let r = rendering::of(interpreter, mem);
-    let mut observers = all(mem, mem.get(r).sizes);
+    let mut observers = all(mem, *mem.get(r).sizes);
     match observers.iter().position(|of| *of == observer) {
         None if !all_of.is_empty() => observers.push(observer),
         Some(at) if all_of.is_empty() => drop(observers.remove(at)),
@@ -164,7 +164,7 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
         }
         GATHERS => {
             let styled = need!(boxes::ready(s));
-            let observers = all(s.mem, s.mem.get(rendering::of(s.interpreter, s.mem)).sizes);
+            let observers = all(s.mem, *s.mem.get(rendering::of(s.interpreter, s.mem)).sizes);
             let observations: Vec<Value> = observers
                 .iter()
                 .flat_map(|of| targets(s.mem, *of))
@@ -206,7 +206,7 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
         }
         TURN => {
             s.catch_no_more();
-            let (list, done) = (s.mem.get(s.row(ALL)).cells, s.number(DONE));
+            let (list, done) = (*s.mem.get(s.row(ALL)).cells, s.number(DONE));
             let Some(observer) = list.get(s.mem, done as u32) else {
                 return s.to(GATHERS);
             };

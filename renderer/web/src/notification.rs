@@ -7,7 +7,7 @@ use crate::clone;
 use crate::given::Given;
 use crate::member::{Built, NEW, does, next_type_error, steps, web};
 use crate::{event, platform, tasks};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -25,8 +25,8 @@ const TIMESTAMP: u32 = 13;
 const VIBRATE: u32 = 14;
 const TITLE: u32 = 15;
 
-fn cells(mem: &Mem, r: Ref<Object>) -> List {
-    mem.get(Row::at(platform::state(mem, r))).cells
+fn cells(mem: &Mem, r: Ref<Object>) -> Cells {
+    *mem.get(Row::at(platform::state(mem, r))).cells
 }
 
 /// A cell, where an address that nobody gave is no text.
@@ -46,7 +46,8 @@ fn frozen(call: &mut Call<'_, '_>, i: u32) -> Value {
         return kept;
     }
     let list = kept.as_handle::<{ tag::STATE }, Row>();
-    let list = list.map_or(List::default(), |list| call.mem.get(list).cells);
+    let list = list.map_or(Cells::default(), |list| *call.mem.get(list).cells);
+    let list = list.copied(call.mem);
     let array = call.interpreter.array(call.mem, list);
     let r = array.as_object().expect("an array");
     call.interpreter.restrict(call.mem, r, true);
@@ -113,7 +114,7 @@ pub fn permission_asked(s: &mut Step<'_, '_>) -> Next {
 /// §3.1: "create a notification", with the texts of Chrome 159.
 fn construct(s: &mut Step<'_, '_>) -> Next {
     const COPY: usize = OWN;
-    let options = s.mem.get(Row::at(s.given(1))).cells;
+    let options = *s.mem.get(Row::at(s.given(1))).cells;
     let of = |s: &Step<'_, '_>, i| options.get(s.mem, i).expect("each member of the options");
     if s.stage() == 0 {
         let row = |s: &Step<'_, '_>, v: Value| {

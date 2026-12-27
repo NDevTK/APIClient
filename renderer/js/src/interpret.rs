@@ -24,7 +24,7 @@ use crate::unknown::{self, Path, Question, as_unknown};
 use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
-use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
+use renderer_heap::{Cells, FRAME, List, Mem, Ref, Stack, Value};
 use std::any::Any;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -176,9 +176,9 @@ fn left_out(mem: &Mem, frame: &[Value; FRAME], at: (Reg, u8), work: &mut Work) -
 }
 
 /// The elements of an array that only the code itself has.
-fn elements_of(mem: &Mem, array: Value) -> List {
+fn elements_of(mem: &Mem, array: Value) -> Cells {
     let r = array.as_object().expect("an array that the code made");
-    mem.get(array_elements(mem.get(r))).list
+    *mem.get(array_elements(mem.get(r))).list
 }
 
 impl<'s> Interpreter<'s> {
@@ -333,7 +333,7 @@ impl<'s> Interpreter<'s> {
     pub fn next_job(&self, mem: &mut Mem) -> Option<machine::Operands> {
         let path = self.path;
         let (jobs, run) = (mem.get(path).jobs, mem.get(path).jobs_run);
-        let list = mem.get(jobs).cells;
+        let list = *mem.get(jobs).cells;
         let Some(job) = list.get(mem, run as u32) else {
             mem.edit(jobs).cells = List::default();
             mem.edit(path).jobs_run = 0;
@@ -341,7 +341,7 @@ impl<'s> Interpreter<'s> {
         };
         list.set(mem, run as u32, Value::HOLE);
         mem.edit(path).jobs_run = run + 1;
-        let cells = mem.get(Row::at(job)).cells;
+        let cells = *mem.get(Row::at(job)).cells;
         let mut given = [Value::HOLE; machine::OPERANDS];
         for (i, cell) in given.iter_mut().enumerate() {
             *cell = cells.get(mem, i as u32).unwrap_or(Value::HOLE);
@@ -713,7 +713,7 @@ impl<'s> Interpreter<'s> {
                 to,
             } => {
                 let value = frame[value as usize];
-                let kept = mem.get(Row::at(frame[from as usize])).cells;
+                let kept = *mem.get(Row::at(frame[from as usize])).cells;
                 for i in 0..count {
                     let cell = kept.get(mem, u32::from(i));
                     frame[usize::from(from + i)] = cell.expect("a cell that was kept");
@@ -1466,7 +1466,7 @@ impl<'s> Interpreter<'s> {
                     if let (Some(r), Some(index)) = (from.as_object(), key.as_int())
                         && mem.get(r).is(Class::Array)
                     {
-                        let list = mem.get(array_elements(mem.get(r))).list;
+                        let list = *mem.get(array_elements(mem.get(r))).list;
                         if let Some(v) = list.get(mem, index as u32)
                             && v != Value::HOLE
                         {
@@ -1483,7 +1483,7 @@ impl<'s> Interpreter<'s> {
                         && mem.get(r).is(Class::Array)
                     {
                         let elements = mem.get(array_elements(mem.get(r)));
-                        let list = elements.list;
+                        let list = *elements.list;
                         if elements.lost == 0
                             && list
                                 .get(mem, index as u32)
@@ -1719,7 +1719,7 @@ impl<'s> Interpreter<'s> {
                     machine!(Machine::Enumerate, [at!(object)]);
                 }
                 Op::NextKey { to, keys, at } => {
-                    let list = mem.get(Row::at(at!(keys))).cells;
+                    let list = *mem.get(Row::at(at!(keys))).cells;
                     let index = at!(keys + 1).as_int().expect("a count of keys");
                     let Some(kept) = list.get(mem, index as u32) else {
                         pc = at as usize;

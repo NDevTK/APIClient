@@ -12,7 +12,7 @@ use super::rsa;
 use super::work::{Held, all_of, held, hold, read};
 use super::{Refused, refused};
 use crate::base64;
-use renderer_heap::{List, Mem, Value};
+use renderer_heap::{Cells, Mem, Value};
 use renderer_js::bytes::Bytes;
 use renderer_js::machine::Step;
 
@@ -20,7 +20,7 @@ use renderer_js::machine::Step;
 #[derive(Clone, Copy)]
 pub enum Source {
     Bytes(Held),
-    Fields(List<Value>),
+    Fields(Cells<Value>),
 }
 
 /// What a page wants to have made: an algorithm with its members, its usages, and whether it is extractable.

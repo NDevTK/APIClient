@@ -43,7 +43,7 @@ pub const NATIVES: &[Native] = &[
     // §27.2.1.5.1: the executor of a capability keeps what it is given.
     now(Global, "executor", 2, |call| {
         let row = Row::at(call.with);
-        let cells = call.mem.get(row).cells;
+        let cells = *call.mem.get(row).cells;
         for i in [1, 2] {
             if cells.get(call.mem, i) != Some(Value::UNDEFINED) {
                 return Err(call.type_error(
@@ -306,7 +306,7 @@ impl Interpreter<'_> {
         if reactions == Value::HOLE {
             return;
         }
-        let list = mem.get(Row::at(reactions)).cells;
+        let list = *mem.get(Row::at(reactions)).cells;
         for i in 0..list.len() {
             let reaction = list.get(mem, i).expect("a reaction");
             self.enqueue(
@@ -398,7 +398,7 @@ impl Interpreter<'_> {
 
 /// §27.2.1.3.1 Promise Reject Functions and §27.2.1.3.2 Promise Resolve Functions.
 fn settle_once(call: &mut Call<'_, '_>, throws: bool) -> Result<Value, Stop> {
-    let cells = call.mem.get(Row::at(call.with)).cells;
+    let cells = *call.mem.get(Row::at(call.with)).cells;
     if cells.get(call.mem, 1) == Some(Value::TRUE) {
         return Ok(Value::UNDEFINED);
     }
@@ -490,7 +490,7 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
             s.call(s.at(REJECT), Value::UNDEFINED, &[thrown], NOW, 9)
         }
         0 => {
-            let cells = s.mem.get(s.row(B)).cells;
+            let cells = *s.mem.get(s.row(B)).cells;
             let part = |i| cells.get(s.mem, i).unwrap_or(Value::HOLE);
             let (kind, first) = (part(0), part(1));
             let rejected = s.at(C) == Value::int(REJECTED);
@@ -551,7 +551,7 @@ pub fn settle_capability(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         return Next::Return(Value::UNDEFINED);
     }
-    let cells = s.mem.get(s.row(A)).cells;
+    let cells = *s.mem.get(s.row(A)).cells;
     let part = |i| cells.get(s.mem, i).expect("a capability has three parts");
     let rejects = s.at(C) == Value::TRUE;
     let function = part(if rejects { 2 } else { 1 });
@@ -585,7 +585,7 @@ pub fn capability(s: &mut Step<'_, '_>) -> Next {
             s.construct(constructor, &[executor], C, 1)
         }
         _ => {
-            let (cells, promise) = (s.mem.get(s.row(B)).cells, s.at(C));
+            let (cells, promise) = (*s.mem.get(s.row(B)).cells, s.at(C));
             for i in [1, 2] {
                 let v = cells.get(s.mem, i).expect("three parts");
                 if !operate::is_callable(s.mem, v) {
@@ -600,13 +600,13 @@ pub fn capability(s: &mut Step<'_, '_>) -> Next {
 
 /// The promise of a capability.
 fn promise_of(s: &Step<'_, '_>, cell: usize) -> Value {
-    let cells = s.mem.get(s.row(cell)).cells;
+    let cells = *s.mem.get(s.row(cell)).cells;
     cells.get(s.mem, 0).expect("a capability has a promise")
 }
 
 /// The functions of a capability, made where nobody asked for them before.
 fn functions_of(s: &mut Step<'_, '_>, cell: usize) -> [Value; 2] {
-    let cells = s.mem.get(s.row(cell)).cells;
+    let cells = *s.mem.get(s.row(cell)).cells;
     let part = |mem: &Mem, i| cells.get(mem, i).expect("a capability has three parts");
     if part(s.mem, 1) == Value::HOLE {
         let promise = part(s.mem, 0);
@@ -797,7 +797,7 @@ fn after_finally(s: &mut Step<'_, '_>, throws: bool) -> Next {
     const NOW: usize = OWN;
     const METHOD: usize = OWN + 1;
     let with = s.mem.get(s.object(CALLEE)).own_cell(1);
-    let cells = s.mem.get(Row::at(with)).cells;
+    let cells = *s.mem.get(Row::at(with)).cells;
     let part = |i| {
         cells
             .get(s.mem, i)
@@ -889,7 +889,7 @@ fn combine(s: &mut Step<'_, '_>, how: i32) -> Next {
                 [resolve, reject]
             } else {
                 let left = part_of(s, COMMON, LEFT).as_int().expect("a count");
-                let common = s.mem.get(s.row(COMMON)).cells;
+                let common = *s.mem.get(s.row(COMMON)).cells;
                 common.set(s.mem, LEFT, Value::int(left + 1));
                 // Those of one element share whether one was called.
                 let called = List::default().extend(s.mem, [Value::FALSE]);
@@ -934,7 +934,7 @@ fn combine(s: &mut Step<'_, '_>, how: i32) -> Next {
 }
 
 fn part_of(s: &Step<'_, '_>, cell: usize, i: u32) -> Value {
-    let cells = s.mem.get(s.row(cell)).cells;
+    let cells = *s.mem.get(s.row(cell)).cells;
     cells.get(s.mem, i).expect("what the elements share")
 }
 
@@ -951,10 +951,10 @@ fn element(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(s.at(NOW));
     }
     let with = s.mem.get(s.object(CALLEE)).own_cell(1);
-    let cells = s.mem.get(Row::at(with)).cells;
+    let cells = *s.mem.get(Row::at(with)).cells;
     let part = |i| cells.get(s.mem, i).expect("four parts");
     let (common, index, called, kind) = (part(0), part(1), part(2), part(3));
-    let called = s.mem.get(Row::at(called)).cells;
+    let called = *s.mem.get(Row::at(called)).cells;
     if called.get(s.mem, 0) == Some(Value::TRUE) {
         return Next::Return(Value::UNDEFINED);
     }
@@ -986,7 +986,7 @@ fn element(s: &mut Step<'_, '_>) -> Next {
 pub fn count_down(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B};
     let left = part_of(s, A, LEFT).as_int().expect("a count") - 1;
-    let common = s.mem.get(s.row(A)).cells;
+    let common = *s.mem.get(s.row(A)).cells;
     common.set(s.mem, LEFT, Value::int(left));
     if left > 0 {
         return Next::Return(Value::UNDEFINED);

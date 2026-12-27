@@ -26,7 +26,7 @@ const FORMAT: u32 = 3;
 const SPACE: u32 = 4;
 
 fn cell(mem: &Mem, of: Ref<Object>, at: u32) -> Value {
-    let cells = mem.get(Row::at(platform::state(mem, of))).cells;
+    let cells = *mem.get(Row::at(platform::state(mem, of))).cells;
     cells.get(mem, at).expect("it has each of its cells")
 }
 

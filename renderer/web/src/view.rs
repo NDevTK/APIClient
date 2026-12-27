@@ -759,7 +759,7 @@ fn caret_part(call: &Call<'_, '_>, i: u32) -> Value {
 /// §5 caretPositionFromPoint ( x, y, options ), and what Chrome has beside it, which gives a range.
 pub const CARETS: &[Built] = &[
     steps("caretPositionFromPoint", 0, |s| {
-        let roots = s.mem.get(Row::at(s.given_field(2, 0))).cells;
+        let roots = *s.mem.get(Row::at(s.given_field(2, 0))).cells;
         let roots: Vec<Ref<Node>> = roots.iter(s.mem).map(dom::of_value).collect();
         let Some((r, offset)) = need!(caret_at(s, &roots)) else {
             return Next::Return(Value::NULL);

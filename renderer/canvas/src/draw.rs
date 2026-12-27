@@ -11,7 +11,9 @@
 
 use raster::gradient::{Color, Gradient};
 use raster::image::{Pixels, Source, Stretched};
-use raster::list::{Clip, Group, Item, List, Node, Paint, Picture, Shape, Transform, pen_scale};
+use raster::list::{
+    Clip, Group, Item, List, Node, Paint, Picture, Place, Shape, Transform, pen_scale,
+};
 use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Path, Rect, Rule};
@@ -122,14 +124,14 @@ impl Drawing {
     fn item(&mut self, shape: Shape, paint: Paint, matrix: &Matrix, of: (Node, Node, Mode)) {
         let transform = self.transform(matrix);
         let (clip, group, mode) = of;
-        self.list.items.push(Item {
-            transform,
-            clip,
-            group,
-            shape,
-            paint,
-            mode,
-        });
+        self.list.put(
+            Place {
+                transform,
+                clip,
+                group,
+            },
+            Item { shape, paint, mode },
+        );
     }
 
     /// Everything, as far as a clip lets it be.

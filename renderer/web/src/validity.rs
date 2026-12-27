@@ -450,7 +450,7 @@ pub fn validate(s: &mut Step<'_, '_>) -> Next {
         let wrong = Row::value(Row::of(s.mem, wrong));
         s.set(WRONG, wrong);
     }
-    let wrong = s.mem.get(s.row(WRONG)).cells;
+    let wrong = *s.mem.get(s.row(WRONG)).cells;
     if s.stage() == SHOWS {
         while let Some(next) = wrong.get(s.mem, s.number(PLACE) as u32) {
             if next != Value::NULL && need!(focus::is_focusable(s, node::of_value(next))) {

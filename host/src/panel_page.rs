@@ -596,6 +596,7 @@ mod tests {
             gone: false,
             grant: None,
             copies: Vec::new(),
+            lists: Vec::new(),
             send: None,
             form: false,
             open: false,

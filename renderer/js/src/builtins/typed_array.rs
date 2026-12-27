@@ -635,7 +635,7 @@ pub fn species(s: &mut Step<'_, '_>) -> Next {
         _ => {
             let made = s.at(NOW);
             let (_, length) = need!(validate_for(s, made, s.frame[D]));
-            let given = s.mem.get(s.row(B)).cells;
+            let given = *s.mem.get(s.row(B)).cells;
             let wanted = given.get(s.mem, 0).and_then(Value::as_number);
             if let Some(wanted) = wanted.filter(|_| given.len() == 1)
                 && f64::from(length) < wanted
@@ -847,7 +847,7 @@ fn collect(s: &mut Step<'_, '_>, filters: bool) -> Next {
         }
         3 => Next::Return(s.at(OUT)),
         _ => {
-            let kept = s.mem.get(s.row(OUT)).cells;
+            let kept = *s.mem.get(s.row(OUT)).cells;
             let made = s.object(ANSWER);
             s.work.charge(u64::from(kept.len()));
             let how = conversion(s.mem, made);
@@ -1076,7 +1076,7 @@ fn sort(s: &mut Step<'_, '_>, copies: bool) -> Next {
             s.run(Machine::Sort, [values, compare], NOW, 1)
         }
         _ => {
-            let values = s.mem.get(s.row(VALUES)).cells;
+            let values = *s.mem.get(s.row(VALUES)).cells;
             let window = Window::of(s.mem, s.object(OUT));
             let length = window.now(s.mem).unwrap_or(0).min(values.len());
             s.work.charge(u64::from(length));

@@ -25,7 +25,7 @@ pub trait Given {
 
 impl Given for Step<'_, '_> {
     fn given(&self, i: usize) -> Value {
-        let given = self.mem.get(self.row(C)).cells;
+        let given = *self.mem.get(self.row(C)).cells;
         given.get(self.mem, i as u32).unwrap_or(Value::HOLE)
     }
 
@@ -34,7 +34,7 @@ impl Given for Step<'_, '_> {
     }
 
     fn given_field(&self, i: usize, field: u32) -> Value {
-        let fields = self.mem.get(Row::at(self.given(i))).cells;
+        let fields = *self.mem.get(Row::at(self.given(i))).cells;
         let value = fields.get(self.mem, field);
         value.expect("a dictionary has each of its members")
     }
@@ -52,7 +52,7 @@ impl Given for Call<'_, '_> {
     }
 
     fn given_field(&self, i: usize, field: u32) -> Value {
-        let fields = self.mem.get(Row::at(self.given(i))).cells;
+        let fields = *self.mem.get(Row::at(self.given(i))).cells;
         let value = fields.get(self.mem, field);
         value.expect("a dictionary has each of its members")
     }

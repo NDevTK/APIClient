@@ -192,7 +192,7 @@ pub fn follow(
             whole.has_failed |= is_own && answer == Value::NULL;
             continue;
         };
-        let cells = mem.get(answer).cells;
+        let cells = *mem.get(answer).cells;
         let [text, base] = [0, 1].map(|i| {
             let cell = cells.get(mem, i).expect("a text and an address");
             text::whole(interpreter.store, mem, cell)
@@ -245,7 +245,7 @@ pub fn of_element(
 /// it is waited for.
 pub fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = tasks::of(interpreter, mem);
-    let importers = mem.get(all).importers.push(mem, request::value(r));
+    let importers = std::mem::take(&mut mem.edit(all).importers).push(mem, request::value(r));
     mem.edit(all).importers = importers;
     let element = mem.get(r).element;
     of_element(interpreter, mem, element, true);
@@ -255,7 +255,7 @@ pub fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>)
 /// The request no longer waits. Whether it did.
 pub fn leaves(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
     let all = tasks::of(interpreter, mem);
-    let old = mem.get(all).importers;
+    let old = *mem.get(all).importers;
     let of = |i| old.get(mem, i).expect("inside the list");
     let rest = (0..old.len()).map(of).filter(|of| request(*of) != r);
     let rest: Vec<Value> = rest.collect();
@@ -269,7 +269,7 @@ pub fn leaves(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> 
 
 /// Has each element hear whose sheet has all that it imports now. A script that waited for the sheet runs before the element hears.
 fn settle(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let all = mem.get(tasks::of(interpreter, mem)).importers;
+    let all = *mem.get(tasks::of(interpreter, mem)).importers;
     for i in 0..all.len() {
         let r = request(all.get(mem, i).expect("inside the list"));
         let element = mem.get(r).element;
@@ -286,7 +286,7 @@ fn settle(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 /// One that was imported came, or did not: what it imports itself is asked for.
 pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
     sheets::answered(interpreter, mem, r, answer);
-    let all = mem.get(tasks::of(interpreter, mem)).importers;
+    let all = *mem.get(tasks::of(interpreter, mem)).importers;
     for i in 0..all.len() {
         let of = request(all.get(mem, i).expect("inside the list"));
         let element = mem.get(of).element;

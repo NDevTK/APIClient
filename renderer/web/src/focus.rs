@@ -334,7 +334,7 @@ impl Search {
     }
 
     fn last(&self, mem: &Mem) -> Option<(u32, Ref<Node>, bool)> {
-        let cells = mem.get(self.0).cells;
+        let cells = *mem.get(self.0).cells;
         let place = cells.len().checked_sub(2)?;
         let of = |i| cells.get(mem, place + i).expect("two for each root");
         Some((place, node::of_value(of(0)), of(1) == Value::TRUE))
@@ -413,13 +413,13 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
             break;
         }
     }
-    let cells = s.mem.get(looked.0).cells;
+    let cells = *s.mem.get(looked.0).cells;
     let Some(next) = next else {
         if by_attribute && !(place == 0 && below == Some(BELOW_BY_ATTRIBUTE)) {
             cells.set(s.mem, place, Value::object(root));
             cells.set(s.mem, place + 1, Value::FALSE);
         } else {
-            let rest = cells.cut(s.mem, place);
+            let rest = std::mem::take(&mut s.mem.edit(looked.0).cells).cut(s.mem, place);
             s.mem.edit(looked.0).cells = rest;
         }
         return Next::More;

@@ -51,7 +51,7 @@ const CLOSE: u32 = 4;
 
 impl Options {
     pub fn of(mem: &Mem, given: Value) -> Options {
-        let cells = mem.get(Row::at(given)).cells;
+        let cells = *mem.get(Row::at(given)).cells;
         let bit = |i: u32| u32::from(cells.get(mem, i) == Some(Value::TRUE)) << i;
         Options {
             prevents: bit(0) | bit(1) | bit(2),

@@ -10,7 +10,7 @@ use crate::focus;
 use crate::fonts;
 use crate::frames;
 use crate::gauges;
-use crate::hits::Hits;
+use crate::hits::{Drawings, Hits};
 use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
@@ -21,8 +21,10 @@ use crate::{image, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
+use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::pseudo::State;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
@@ -38,7 +40,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::fields::{self, Drawn, Look, PartName};
+use renderer_layout::fields::{self, Drawn, Look, PartName, Touch};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::On;
@@ -125,7 +127,7 @@ pub struct Making {
 /// Where the boxes of the documents stand that were asked for a point last: a list of all of them for each, which paths do not share, and which
 /// is made again in one walk. So those that wait for long have none.
 #[derive(Clone, Default)]
-struct Recent(Arc<Mutex<Vec<Listed>>>);
+struct Recent(Arc<Mutex<Vec<Listed>>>, Drawings);
 
 type Listed = (Weak<()>, Arc<Hits>);
 
@@ -302,6 +304,7 @@ impl Making {
                         style_in: &|_, _| unreachable!("nothing is drawn"),
                         drawn: |_, _, _| unreachable!("no transform is asked for at rest"),
                         file: &|_| unreachable!("nothing is drawn"),
+                        named: &|_, _| unreachable!("nothing is drawn"),
                         natural: &|_| unreachable!("nothing is drawn"),
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
@@ -868,6 +871,7 @@ pub fn view<R>(
     let kept = |r| kept(store, mem, scrolled, r);
     let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
     let file = |r| svg_files::document(store, mem, r, drawing);
+    let named = |near, id: &str| styled.named(&answers, near, id);
     let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
         laid: Laid {
@@ -881,6 +885,7 @@ pub fn view<R>(
             style_in: &style_in,
             drawn: renderer_svg::place::foreign,
             file: &file,
+            named: &named,
             natural: &natural,
             scrolled: &kept,
             base: Point::default(),
@@ -900,7 +905,7 @@ fn kept(store: &Store, mem: &Mem, key: Name, r: Ref<Node>) -> Point {
     let Some(kept) = property::kept(store, mem, r, key) else {
         return Point::default();
     };
-    let cells = mem.get(Row::at(kept)).cells;
+    let cells = *mem.get(Row::at(kept)).cells;
     [0, 1].map(|axis| {
         let side = cells.get(mem, axis).and_then(Value::as_number);
         LayoutUnit::of(side.expect("a number") as f32)
@@ -987,7 +992,12 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>, part: Option<Drawn>) -> Opti
         kind,
         is_on: is_marked && states.is_checked(r),
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
-        is_disabled: states.is_disabled(r),
+        touch: match () {
+            () if states.is_disabled(r) => Touch::Disabled,
+            () if states.is(r, State::Active) => Touch::Pressed,
+            () if states.is(r, State::Hover) => Touch::Hovered,
+            () => Touch::None,
+        },
         is_open: kind == Drawn::Select && states.has_open_picker(r),
         share: match kind {
             Drawn::Range => Some(states.share(r) as f32),
@@ -1020,7 +1030,7 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
     frames.scrolled = frames.scrolled.wrapping_add(1);
     let key = thread(interpreter).scrolled;
     if let Some(kept) = property::kept(interpreter.store, mem, r, key) {
-        let cells = mem.get(Row::at(kept)).cells;
+        let cells = *mem.get(Row::at(kept)).cells;
         for (axis, side) in to.into_iter().enumerate() {
             cells.set(mem, axis as u32, side);
         }
@@ -1184,10 +1194,11 @@ impl<'a> View<'a> {
         let last = last.map(|at| kept.remove(at).1);
         let mut last = last.and_then(|last| Arc::try_unwrap(last).ok());
         if let Some(last) = last.as_mut().filter(|_| is_other) {
-            last.of_others();
+            last.of_others(self.laid);
         }
         let last = last.and_then(|mut last| last.follow(self.laid).then_some(last));
-        let hits = Arc::new(last.unwrap_or_else(|| Hits::new(self.laid)));
+        let hits =
+            Arc::new(last.unwrap_or_else(|| Hits::new(self.laid, self.making.places.1.clone())));
         kept.truncate(RECENT - 1);
         kept.insert(0, (Arc::downgrade(this), hits.clone()));
         work.charge(hits.places.work());

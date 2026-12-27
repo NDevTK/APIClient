@@ -4,12 +4,10 @@
 //! Residual: the parts of a body that a source gave are shown as their examples, without what they are. The reader of a body's
 //! structure (zone/src/sent_body.rs) is to say which units each value stands for. It shows as a field of a JSON body that a send
 //! does not offer to fill from its source.
-//! Residual: what a path was asked is shown as whether its texts give all the answers, and not as the questions. The panel's detail
-//! of a record gets them as a list of its own. It shows as a record that says "forced" and not what for.
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    Bound, Class, Content, Finding, Kept, Key, Record, Run, SourceOf, Step,
+    Bound, Class, Content, Finding, Key, Record, Run, SourceOf, Step,
 };
 use apiclient_view::attack;
 use apiclient_view::endpoint::{Operation, RequestKind};
@@ -19,12 +17,15 @@ use apiclient_view::surface::{
     InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass, RequestPart,
     SentHere, SourceInput, UrlAuthority,
 };
-use apiclient_view::unknown::{How, Read, Span, Unknown, spelled};
+use apiclient_view::unknown::{Read, Span, Unknown, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, operation, sent_body};
 use crypto::digest::EvpMd;
+use csp::sandbox::Flags;
 use fetch_metadata::Destination;
 use std::collections::BTreeSet;
+
+use super::questions::{Told, how};
 
 /// The page that is solved, by the zone's record of it.
 pub struct Solved<'a> {
@@ -120,6 +121,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         Step::Open { address, name, .. } => Some(name.as_ref().unwrap_or(address).to_string()),
         _ => None,
     });
+    let sandbox = Flags::held(finding.sandbox);
     FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
@@ -147,7 +149,8 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
-        policies: finding.policies.iter().map(|of| of.to_string()).collect(),
+        is_apart: sandbox.is_alone(),
+        is_silent: !sandbox.may_show_dialogs(),
         attack,
     }
 }
@@ -157,7 +160,7 @@ fn is_attackers(source: &SourceOf) -> bool {
 }
 
 /// The names on the way that a JSON pointer (RFC 6901) goes.
-fn way(pointer: &str) -> Vec<String> {
+pub fn way(pointer: &str) -> Vec<String> {
     let names = pointer.split('/').skip(1);
     names
         .map(|name| name.replace("~1", "/").replace("~0", "~"))
@@ -178,11 +181,7 @@ fn unknown(record: &Record, run: &Run) -> Option<Unknown> {
             source: source.name.to_string(),
             is_attackers: is_attackers(source),
             path: place.path.as_deref().map(way).unwrap_or_default(),
-            how: match place.kept {
-                Kept::Same => How::Same,
-                Kept::Decoded => How::Decoded,
-                Kept::Made => How::Made,
-            },
+            how: how(&place.kept),
         });
     }
     Some(of)
@@ -371,7 +370,8 @@ fn credentials(of: &Credentials) -> &'static str {
     }
 }
 
-pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> ApiRow {
+/// `told`: what the paths of its document were asked.
+pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told: &Told) -> ApiRow {
     let is_forced = record.given > 0;
     let is_own = record.sources.iter().all(|of| of.is_visits);
     let provenance = match (is_forced, is_own) {
@@ -484,6 +484,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         provenance,
         made_up: record.made_up.iter().map(|of| of.to_string()).collect(),
         uncalled: record.uncalled.as_ref().map(|of| of.to_string()),
+        asked: told.trail(record.needs),
         door: match asked.map(|asked| asked.destination) {
             Some(Destination::None) | None => "fetch".to_owned(),
             Some(destination) => destination.name().to_owned(),
