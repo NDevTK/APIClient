@@ -331,13 +331,14 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 {
                     coming.insert(asked.id);
                     let all = in_pieces(&sent.address, query).into_iter();
-                    pieces.extend(all.map(|(delay, comes)| (delay, asked.id, comes)));
+                    let now = pages.time_of(&world, asked.id);
+                    pieces.extend(all.map(|(delay, comes)| (now + delay, asked.id, comes)));
                     continue;
                 }
                 let query = sent.address.split(['?', '#']).nth(1).unwrap_or("");
                 let digits = query.split('&').next().expect("a first part");
                 let delay: f64 = digits.parse().unwrap_or(0.0);
-                open.push((delay, asked, sent));
+                open.push((pages.time_of(&world, asked.id) + delay, asked, sent));
             }
             Rest::Leaves(Leaves::To(asked)) => {
                 assert_eq!(pages.aim(&world, asked).window, "f");
@@ -346,7 +347,12 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     .printed
                     .push(submitted(pages.sent(&world, asked)));
             }
-            Rest::Waits { requests, time } => {
+            Rest::Turn(until) if !comes_until(&open, &pieces, until) => {}
+            rest @ (Rest::Waits { .. } | Rest::Turn(_)) => {
+                let (requests, time) = match rest {
+                    Rest::Waits { requests, time } => (requests, time),
+                    _ => (0, None),
+                };
                 // An image that asked anew does not wait for what it asked before.
                 assert!(
                     requests as usize <= open.len() + sockets.open.len() + coming.len(),
@@ -360,18 +366,20 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     pages.hears(&mut world, id, &comes);
                     continue;
                 }
+                let now = world.mem.get(Pages::path(&world)).time;
+                let until = time.map_or(f64::INFINITY, |time| now + time);
                 pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
+                open.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let first = open.first().map_or(f64::INFINITY, |open| open.0);
                 if let Some(next) = pieces.first().map(|of| of.0)
-                    && open.iter().all(|open| open.0 > next)
-                    && time.is_none_or(|time| next <= time)
+                    && next < first
+                    && next <= until
                 {
-                    let (passes, id, comes) = pieces.remove(0);
-                    pieces.iter_mut().for_each(|of| of.0 -= passes);
-                    open.iter_mut().for_each(|open| open.0 -= passes);
+                    let (at, id, comes) = pieces.remove(0);
                     if comes.is_last() {
                         coming.remove(&id);
                     }
-                    pages.pass(&mut world, passes);
+                    pages.passes_to(&mut world, id, at);
                     pages.hears(&mut world, id, &comes);
                     continue;
                 }
@@ -379,21 +387,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     // Nothing comes over a socket that is open.
                     return pages.interpreter.printed;
                 }
-                open.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let first = open.first().map(|first| first.0);
-                let passes = match (first, time) {
-                    (Some(first), Some(time)) if time < first => time,
-                    (None, Some(time)) => {
-                        pieces.iter_mut().for_each(|of| of.0 -= time);
-                        continue;
-                    }
-                    (Some(first), _) => first,
-                    (None, None) => unreachable!("it waits for nothing"),
-                };
-                open.iter_mut().for_each(|open| open.0 -= passes);
-                pieces.iter_mut().for_each(|of| of.0 -= passes);
-                if first == Some(passes) {
-                    let (_, asked, sent) = open.remove(0);
+                if first <= until {
+                    let (at, asked, sent) = open.remove(0);
                     // No other server answers: its addresses are the names of no file.
                     // The server asks nobody for a name and a password.
                     let asks = sent.address.replace("//user:word@", "//");
@@ -441,7 +436,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             Answer::Reply(good(url, &kind_of(&address), source))
                         }
                     };
-                    pages.pass(&mut world, passes);
+                    pages.passes_to(&mut world, asked.id, at);
                     pages.answer(&mut world, asked.id, asked.id, answer);
                 }
             }
@@ -471,6 +466,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
         }
         world.collect_all();
     }
+}
+
+/// Whether an answer or a piece of one is there by this moment.
+fn comes_until(open: &[(f64, Asked, Sent)], pieces: &[(f64, u32, Comes)], until: f64) -> bool {
+    let all = open.iter().map(|of| of.0);
+    all.chain(pieces.iter().map(|of| of.0))
+        .any(|at| at <= until)
 }
 
 /// What `comes` in chrome.mjs sends for this query, each with its moment behind the asking.
@@ -655,6 +657,12 @@ fn the_keys_do_to_a_page_what_they_do_in_chrome() {
 fn replies_are_read_as_they_come_as_in_chrome() {
     check("pieces");
     check("xhr_pieces");
+}
+
+#[test]
+fn a_worker_runs_beside_the_page_as_in_chrome() {
+    check("worker");
+    check("worker_module");
 }
 
 #[test]

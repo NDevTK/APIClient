@@ -1,0 +1,68 @@
+# Google Chrome for Testing 159.0.8154.112
+no arguments: false TypeError Failed to construct 'Worker': 1 argument required, but only 0 present.
+called: false TypeError Failed to construct 'Worker': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+no address: true SyntaxError Failed to construct 'Worker': 'http://[' is not a valid URL.
+another origin: true SecurityError Failed to construct 'Worker': Script at 'http://a.test/a.js' cannot be accessed from origin 'OWN'.
+a wrong type: false TypeError Failed to construct 'Worker': Failed to read the 'type' property from 'WorkerOptions': The provided value 'x' is not a valid enum value of type WorkerType.
+a wrong init: false TypeError Failed to construct 'Worker': The provided value is not of type 'WorkerOptions'.
+constructor,onerror,onmessage,postMessage,terminate 1 undefined undefined
+global undefined undefined true true DedicatedWorkerGlobalScope [object DedicatedWorkerGlobalScope]
+global DedicatedWorkerGlobalScope DedicatedWorkerGlobalScope WorkerGlobalScope EventTarget Object
+global true,true,true
+global postMessage true,close true,name true,onmessage true,fetch false,importScripts false,self false,setTimeout false,location false,onerror false
+global constructor
+global its name OWN/worker_global.js?a=1#b /worker_global.js?a=1#b OWN/worker_global.js?a=1#b OWN true false
+global WorkerLocation WorkerNavigator true en-US en-US,en true undefined Netscape Gecko
+global OWN/worker_global.js?a=1#b
+global SecurityError: Failed to construct 'Worker': Script at 'http://a.test/x' cannot be accessed from origin 'OWN'.
+global TypeError: Failed to construct 'DedicatedWorkerGlobalScope': Illegal constructor
+global OWN/x
+global number true function function function object object undefined undefined undefined function undefined
+global another
+global behind
+global a job
+global timer 12
+global 200 OWN/worker_global.js
+blob OWN blob: true TypeError: Failed to construct 'Request': Failed to parse URL from /a
+data null data:text/javascript,postMessage(origin + ' ' + location.href); postMessage('end')
+echo "a text" MessageEvent true null 0 true true true
+echo true true true /x/g true
+echo 0 true 1,2,3
+a function true DataCloneError Failed to execute 'postMessage' on 'Worker': () => 1 could not be cloned.
+itself true DataCloneError Failed to execute 'postMessage' on 'Worker': Worker object could not be cloned.
+a wrong list false TypeError Failed to execute 'postMessage' on 'Worker': Failed to convert value to 'object'.
+port over the port, back
+missing Event error true true false ||||
+no script Uncaught SyntaxError: Unexpected token ':'
+not JavaScript begins
+not JavaScript ErrorEvent error true true false Uncaught ReferenceError: undefinedThing is not defined|blob:UUID|1|98|
+not JavaScript later
+syntax ErrorEvent Uncaught SyntaxError: let is disallowed as a lexically bound name
+throws onerror 5 Uncaught RangeError: kept true
+throws event ErrorEvent Uncaught RangeError: kept true
+throws onerror 5 Uncaught RangeError: told true
+throws event ErrorEvent Uncaught RangeError: told false
+throws ErrorEvent error true true false Uncaught RangeError: told|blob:UUID|5|24|
+throws onerror 5 Uncaught [object Object] false
+throws event ErrorEvent Uncaught [object Object] false
+throws ErrorEvent error true true false Uncaught [object Object]|blob:UUID|6|24|
+throws rejection why
+closes undefined
+closes behind close
+closes a job
+imports undefined
+imports imported 2 /worker_imports.js
+imports imported 4 /worker_imports.js
+imports undefined
+imports 4undefined
+imports DOMException NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at 'OWN/no%20such%20file.js' failed to load.
+imports DOMException SyntaxError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL 'http://[' is invalid.
+imports RangeError RangeError: from the import
+imports undefined/worker_imports.js
+imports DOMException NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at 'OWN/data.json' failed to load.
+imports 200 4 true
+imports imported 8 /worker_imports.js
+imports 8
+nested below said hello
+busy computed,heard true
+done

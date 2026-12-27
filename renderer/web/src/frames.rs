@@ -30,12 +30,14 @@ use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Happened};
 use crate::window::{self, Window};
+use crate::worker;
 use mime_sniff::MimeType;
 use renderer_base::Work;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::{Parser, Start};
+use renderer_idl::global;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -125,6 +127,13 @@ pub fn number(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
 
 pub fn is_top(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(current(interpreter, mem)).element.is_none()
+}
+
+/// What stands for the navigable of a worker's window, which has none: its realm, and the number of the document that asked for it.
+pub fn of_worker(mem: &mut Mem, realm: Ref<Realm>, shown: u32) -> Ref<Frame> {
+    let (r, new) = mem.make::<Frame>(0);
+    (new.realm, new.shown) = (realm, shown);
+    r
 }
 
 /// The window around a frame.
@@ -238,7 +247,7 @@ fn attribute_of(
 }
 
 /// Runs this in another realm.
-fn within<R>(
+pub(crate) fn within<R>(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     realm: Ref<Realm>,
@@ -354,13 +363,14 @@ fn begin(
         None => own_name(interpreter, mem, frame),
     };
     let name = Value::name(interpreter.store.name(&name).0);
-    let realm = interpreter.another_realm(mem);
+    let realm = interpreter.another_realm(mem, global::WINDOW);
     if let Some(proxy) = mem.get(frame).proxy.some() {
         let new = mem.get(realm).global;
         interpreter.exchange_globals(mem, proxy, old, (new, Some(realm)));
     }
     if let Some(old) = old {
         drop_requests(interpreter, mem, old);
+        worker::is_left(interpreter, mem, old);
     }
     within(interpreter, mem, realm, |interpreter, mem| {
         window::begin(interpreter, mem, around, frame, (name, address), kind);
@@ -389,7 +399,7 @@ fn target_name(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Fram
 }
 
 /// Nobody waits any more for what a realm asked for.
-fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
+pub(crate) fn drop_requests(interpreter: &Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
     let requests = mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);

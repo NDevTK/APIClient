@@ -23,6 +23,7 @@ use crate::sheets;
 use crate::tasks;
 use crate::web_socket::{self, Heard};
 use crate::window;
+use crate::worker;
 use mime_sniff::MimeType;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
@@ -49,8 +50,8 @@ record! {
         pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
-        /// The request of the style sheet that names what is asked for, or none where the document itself does.
-        pub sheet: Ref<Request>,
+        /// The request of the style sheet or the module script that names what is asked for, or none where the document itself does.
+        pub by: Ref<Request>,
         /// The number of the request that left for it: its own, or that of the one whose answer it has.
         out: u32,
         /// Of what a page does with a socket, `Says`, packed.
@@ -84,8 +85,12 @@ record! {
         pub keepalive: u32,
         /// `How`, packed.
         how: u32,
+        /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
+        pub policy: Value,
         /// 1 once its body was read.
-        pub is_used: u32,
+        pub is_used: u16,
+        /// 1 for one of a module worker before that runs, which its owner asks for: HTML §8.1.4.2 "fetch a module worker script graph".
+        is_owners: u16,
         /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
         is_left: u32,
         pub integrity: Value,
@@ -159,6 +164,10 @@ pub enum Use {
     Says,
     /// HTML §9.2.2 The `EventSource` interface, whose answer comes in pieces: see `event_source`.
     Events,
+    /// HTML §10.2.4 "run a worker", whose answer is the script of the one in `promise`: see `worker`.
+    Worker,
+    /// HTML §10.3.1 importScripts(), for which the script of a worker stands still.
+    Imported,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -205,7 +214,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 29] = [
+const USES: [Use; 31] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -235,6 +244,8 @@ const USES: [Use; 29] = [
     Use::Socket,
     Use::Says,
     Use::Events,
+    Use::Worker,
+    Use::Imported,
 ];
 
 /// What record answers a request.
@@ -345,8 +356,11 @@ impl How {
 impl Use {
     /// Whether what comes runs as a program of the page.
     pub fn runs(self) -> bool {
-        use Use::{Async, Blocks, Deferred, Module, Ordered};
-        matches!(self, Blocks | Deferred | Async | Ordered | Module)
+        use Use::{Async, Blocks, Deferred, Imported, Module, Ordered, Worker};
+        matches!(
+            self,
+            Blocks | Deferred | Async | Ordered | Module | Worker | Imported
+        )
     }
 }
 
@@ -366,9 +380,6 @@ impl Request {
     }
 
     /// The number of the request that left for it, or none where the browser answered it itself.
-    ///
-    /// Residual. Not covered: what a sheet at a `data:` or a `blob:` address names is asked for without a referrer. The next diff builds: a
-    /// request that says it has none. Absence shows as: the document's address in the `Referer` of an image that such a sheet names.
     fn left(&self) -> Option<u32> {
         let is_own = self.is_here == 1 && self.out == self.id;
         (!is_own).then_some(self.out)
@@ -394,7 +405,7 @@ impl Request {
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
         (new.module, new.aim, new.written) = (Value::HOLE, Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
-        new.integrity = empty;
+        (new.integrity, new.policy) = (empty, Value::HOLE);
         new.realm = interpreter.realm;
         new.document = document;
         r
@@ -689,6 +700,14 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
         },
         None => here(interpreter, mem, r),
     };
+    let stands_still = matches!(mem.get(r).purpose(), Use::Pauses | Use::Imported);
+    if let Some(answer) = answer.filter(|_| stands_still) {
+        // No task runs before its script goes on.
+        let of = mem.edit(r);
+        (of.is_here, of.answer) = (1, answer);
+        mem.edit(site).requests = requests;
+        return;
+    }
     if let Some(answer) = answer {
         mem.edit(r).is_here = 1;
         let machine = web(interpreter.store).answers;
@@ -703,6 +722,12 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let waits = u32::from(is_heard(mem, r) && !is_joined);
     let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// The owner of its worker asks for it, whose document has this number.
+pub fn is_of_owner(mem: &mut Mem, r: Ref<Request>, document: u32) {
+    let of = mem.edit(r);
+    (of.is_owners, of.document) = (1, document);
 }
 
 /// Whether anything of the page waits for its answer.
@@ -882,7 +907,7 @@ pub fn does(
     let of = mem.edit(new);
     of.set_purpose(Use::Says);
     of.method = Value::name(interpreter.store.name("SEND").0);
-    (of.sheet, of.body) = (r, bytes);
+    (of.by, of.body) = (r, bytes);
     of.says = says.packed();
     ask(interpreter, mem, new);
 }
@@ -892,6 +917,14 @@ pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<R
     let all = mem.get(window::site(interpreter, mem)).requests;
     let found = number.checked_sub(1).and_then(|at| all.get(mem, at));
     found.map_or(Ref::NONE, request)
+}
+
+/// The realm that made the request of the page with this number, in which its answer is taken. `realm`: any of the page's.
+pub fn realm_of(mem: &Mem, realm: Ref<Realm>, number: u32) -> Ref<Realm> {
+    let site = mem.get(window::of_realm(mem, realm)).site;
+    let found = mem.get(site).requests.get(mem, number - 1);
+    let found = found.expect("an answer names a request that was made");
+    mem.get(request(found)).realm
 }
 
 /// Whether a link that waits for this answer hears `load`: of what `fetch()` is to have at any status.
@@ -1057,7 +1090,11 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             fonts::answered(interpreter, mem, r, is_good);
         }
         Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
-        Use::Pauses => mem.edit(r).answer = answer,
+        Use::Pauses | Use::Imported => mem.edit(r).answer = answer,
+        Use::Worker => {
+            mem.edit(r).answer = answer;
+            worker::answered(interpreter, mem, r);
+        }
         Use::Exchange => {
             mem.edit(r).answer = answer;
             exchange::answered(interpreter, mem, r);
@@ -1143,6 +1180,19 @@ pub enum Destination {
     Socket,
     /// The empty one, of an EventSource.
     Events,
+    Worker,
+}
+
+/// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
+/// object", for a worker whose script does not come over the network.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Client {
+    /// The document, or a worker that is one of its own.
+    Itself,
+    /// A worker of a `blob:` address, which has the origin of the document and no referrer.
+    Blob,
+    /// A worker whose origin is no one else's.
+    Data,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -1158,14 +1208,17 @@ pub struct Sent {
     pub redirect: &'static str,
     pub integrity: String,
     pub destination: Destination,
-    /// The number of the request that brought the style sheet that asks, where one does: its address is the referrer.
-    pub sheet: Option<u32>,
+    /// The number of the request that brought the style sheet or the module script that names this one: its address is the referrer.
+    pub by: Option<u32>,
+    /// §2.2.5 "referrer policy", where the page states one for this request, and else nothing.
+    pub policy: &'static str,
     /// §2.2.5 "initiator" is "prefetch".
     pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
     pub keepalive: bool,
     /// The number of the document that asks: see `frames::number`.
     pub document: u32,
+    pub client: Client,
     /// Of the document of a frame.
     pub frame: Option<FrameOf>,
     /// The number of the request for a document that another renderer has, where nothing is asked for but when that is loaded: 0 for a
@@ -1224,6 +1277,14 @@ impl Sent {
         let (store, of) = (interpreter.store, mem.get(r));
         let text = |v| text::whole(store, mem, v).to_string();
         let how = of.how();
+        let by = match of.purpose() {
+            Use::Says => None,
+            _ => of.by.some().and_then(|by| mem.get(by).left()),
+        };
+        let asker = match worker::of_realm(mem, of.realm) {
+            Some(r) if of.is_owners != 0 => worker::owner(mem, r),
+            _ => of.realm,
+        };
         Sent {
             method: text(of.method),
             address: text(of.address),
@@ -1236,16 +1297,20 @@ impl Sent {
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
             document: of.document,
+            client: worker::of_realm(mem, asker)
+                .map_or(Client::Itself, |r| worker::client(store, mem, r)),
             frame: (of.purpose() == Use::Frame).then(|| FrameOf::of(interpreter, mem, r)),
             loads: match of.purpose() {
                 Use::FrameLoads => of.number,
                 _ => 0,
             },
-            sheet: match of.purpose() {
-                Use::Says => None,
-                _ => of.sheet.some().and_then(|sheet| mem.get(sheet).left()),
+            by,
+            // What the browser had itself has an address of no server, which is no referrer.
+            policy: match by.is_none() && !of.by.is_none() && of.purpose() != Use::Says {
+                true => "no-referrer",
+                false => policy_of(interpreter, mem, r),
             },
-            says: Says::of(of.says).map(|says| (mem.get(of.sheet).id, says)),
+            says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
             wants: match of.purpose() {
                 Use::Events => Wants::Pieces,
@@ -1261,6 +1326,7 @@ impl Sent {
                 }
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
+                Use::Worker => Destination::Worker,
                 Use::Font => Destination::Font,
                 Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage | Use::Backdrop => Destination::Image,
@@ -1273,10 +1339,35 @@ impl Sent {
                 Use::Frame | Use::FrameLoads => Destination::Frame,
                 Use::Media if player::is_video(mem, of.element) => Destination::Video,
                 Use::Media => Destination::Audio,
+                Use::Module if of.is_owners != 0 => Destination::Worker,
                 _ => Destination::Script,
             },
         }
     }
+}
+
+/// Referrer Policy §3 "referrer policy", but for the empty one.
+const POLICIES: [&str; 8] = [
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+];
+
+/// What is stated for the request itself, or by HTML §2.5.6 "referrer policy attribute" of its element: one of the policies, or nothing.
+fn policy_of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> &'static str {
+    let of = mem.get(r);
+    let given = match of.policy {
+        Value::HOLE => script::policy_attribute(interpreter, mem, of.element),
+        given => given,
+    };
+    let given = text::whole(interpreter.store, mem, given).to_string();
+    let is_one = |policy: &&str| policy.eq_ignore_ascii_case(&given);
+    POLICIES.into_iter().find(is_one).unwrap_or_default()
 }
 
 /// The same as the texts of the page.
