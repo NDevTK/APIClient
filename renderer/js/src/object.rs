@@ -198,6 +198,8 @@ classes! {
     WasmGlobal = 1,
     WasmTag = 1,
     WasmException = 1,
+    /// WebAssembly JavaScript Interface §5.10 "WebAssembly GC objects": the structure or the array.
+    WasmObject = 1,
     /// Temporal: what `temporal::state::Is` is made of.
     TemporalInstant = 2,
     TemporalDate = 2,
