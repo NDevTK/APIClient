@@ -592,6 +592,7 @@ impl Explorer<'_> {
             needs,
             unexplained: way.given() - given as u32,
             assumed: words(way.assumed).collect(),
+            uncalled: way.called().map(|of| of.words(self.store)),
             made_up: way
                 .made
                 .iter()

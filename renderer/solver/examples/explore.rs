@@ -1,7 +1,7 @@
 //! Explores a saved document as the solver does and says how its paths ended:
-//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
+//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
-//! With a directory, the document's origin serves the files of that to every path, and refuses whatever else the visit asks for with a 401.
+//! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
 //! The memory is in megabytes. `json` has each record as a line of JSON: the work until it, and of each run of its method, address and body what it says and the
 //! sources that it is from.
 
@@ -12,7 +12,7 @@ use renderer_js::store::Store;
 use renderer_page::Visit;
 use renderer_solver::record::{Body, Record, Runs};
 use renderer_solver::{Answer, Came, Destination, Explorer, Reply, Waits};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// How much work the product gives each turn: `QUANTUM` of renderer_process.
@@ -57,19 +57,20 @@ fn in_json(record: &Record, at: u64) -> String {
         }
         Some(Body::Bytes { .. }) | None => "null".to_owned(),
     };
+    let uncalled = record.uncalled.as_deref();
+    let uncalled = uncalled.map_or("null".to_owned(), quoted);
     let made_up = listed(record.made_up.iter().map(|of| quoted(of)));
     let [method, address] = [&record.method, &record.address].map(|of| runs_in_json(record, of));
     format!(
-        "{{\"at\":{at},\"method\":{method},\"address\":{address},\"body\":{body},\"made_up\":{made_up}}}"
+        "{{\"at\":{at},\"method\":{method},\"address\":{address},\"body\":{body},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
     )
 }
 
 /// Of each file that came as a script, as a line of JSON: where its functions stand, from and to a unit, and whether some path called them.
-fn say_functions(store: &Store, called: &[u32], came: &BTreeMap<String, PathBuf>) {
+fn say_functions(store: &Store, called: &HashSet<u32>, came: &BTreeMap<String, PathBuf>) {
     let mut sources: Vec<u32> = called.iter().map(|of| store.source_number(*of)).collect();
     sources.sort_unstable();
     sources.dedup();
-    let called: HashSet<&u32> = called.iter().collect();
     let mut functions = HashMap::new();
     for source in sources.into_iter().map(|of| store.source(of)) {
         let all = (0..).zip(&source.tree.functions).map(|(i, function)| {
@@ -117,6 +118,7 @@ fn main() {
     let file = given.next().expect("a file");
     let (mut sources, mut files, mut most) = (Vec::new(), HashMap::new(), u64::MAX);
     let (mut directory, mut memory, mut says_json) = (None, None, false);
+    let mut is_visits_alone = false;
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
@@ -128,6 +130,8 @@ fn main() {
             memory = Some(megabytes.parse::<usize>().expect("a number") << 20);
         } else if given == "json" {
             says_json = true;
+        } else if given == "visit" {
+            is_visits_alone = true;
         } else if let Some((name, text)) = given.split_once('=') {
             sources.push((name.to_owned(), text.to_owned()));
         } else {
@@ -153,6 +157,7 @@ fn main() {
         explorer.limit(memory);
     }
     let (mut came, mut gaps) = (BTreeMap::new(), BTreeMap::new());
+    let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
     let (mut taken, mut done, mut count) = (0, 0, 0);
     while done < most {
@@ -193,13 +198,17 @@ fn main() {
                 ask.sent.destination,
                 Destination::Image | Destination::Audio | Destination::Video
             );
-            let is_sent = !ask.marks.forced && !ask.marks.pinned || file.is_some();
+            let is_sent =
+                !ask.marks.forced && !ask.marks.pinned || file.is_some() && !is_visits_alone;
             let answer = match file {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
                     let body = std::fs::read(&file).expect("a file that is read");
                     let path = address.split('?').next().unwrap_or_default();
-                    came.insert(path.to_owned(), file);
+                    asked.insert(path.to_owned());
+                    if is_sent {
+                        came.insert(path.to_owned(), file);
+                    }
                     reply(200, kind_of(path), body)
                 }
                 None if directory.is_some() && address.starts_with(&origin) => {
@@ -247,6 +256,7 @@ fn main() {
     let [[arms, served], [acts, tried]] = explorer.arms();
     println!("{arms} arms, {served} served; {acts} acts, {tried} done");
     println!("{} functions called", explorer.called.len());
+    println!("{} files asked for, {} given", asked.len(), came.len());
     if says_json {
         say_functions(&store, &explorer.called, &came);
     }

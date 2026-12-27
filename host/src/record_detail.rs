@@ -470,6 +470,10 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
+    if let Some(of) = &a.uncalled {
+        let said = format!("a call of {of}, which nothing in the page was seen to do");
+        l.field("rests on", &said);
+    }
     for of in &a.made_up {
         l.field("rests on", &format!("a made up reply to {of}"));
     }
@@ -907,6 +911,7 @@ pub fn tests_row() -> ApiRow {
         sent_here: Default::default(),
         provenance: Provenance::Observed,
         made_up: vec![],
+        uncalled: None,
         door: "fetch".to_owned(),
         attacker: None,
         credentials: vec![],
