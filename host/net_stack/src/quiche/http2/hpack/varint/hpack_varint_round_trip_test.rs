@@ -109,9 +109,8 @@ impl HpackVarintRoundTripTest {
         if expected_bytes > 1 {
             assert_eq!(mask, self.buffer[0] & mask);
             let last = expected_bytes - 1;
-            for ndx in 1..last {
+            for (ndx, &byte) in self.buffer.iter().enumerate().take(last).skip(1) {
                 // Every extension byte but the last has its high bit set.
-                let byte = self.buffer[ndx];
                 if value == minimum {
                     assert_eq!(0x80, byte, "ndx={ndx}");
                 } else if value == maximum {

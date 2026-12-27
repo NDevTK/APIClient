@@ -207,7 +207,7 @@ impl Collator {
         };
         let mut next = 0;
         let bounds = words(10);
-        let segments = bounds.chunks_exact(2).map(|of| {
+        let segments = bounds.as_chunks::<2>().0.iter().map(|of| {
             let at = next;
             next += of[1] - of[0] + 1;
             (of[0], of[1], at)

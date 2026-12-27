@@ -109,7 +109,7 @@ impl Measures {
         let [above, below] = own.typographic;
         let share = |above: f32, below: f32| {
             let height = above + below;
-            (height > 0.0 && above >= 0.0 && above <= height).then(|| above / height)
+            (height > 0.0 && above >= 0.0 && above <= height).then_some(above / height)
         };
         let share = share(above, -below).or_else(|| share(exact[0], exact[1]));
         let above = LayoutUnit::of(share.unwrap_or(1.0) * size).float();
