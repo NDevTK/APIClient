@@ -308,8 +308,13 @@ fn renderer() -> ! {
     }) {}
     let opens = Opens::of(&opens).expect("the zone says how the page opens");
     let address = opens.address.to_string();
-    if let Some(to) = CIRCLES.iter().find(|(from, _)| address.ends_with(from)) {
-        goes_round(&mut channel, reader, &address, to.1, is_visits);
+    let to = CIRCLES.iter().find(|(from, _)| address.ends_with(from));
+    let to = to.map(|(_, to)| (*to).to_owned()).or_else(|| {
+        let (_, number) = address.split_once("/on")?;
+        Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
+    });
+    if let Some(to) = to {
+        goes_round(&mut channel, reader, &address, &to, is_visits);
     }
     let (own, place) = address
         .split_once("/?")
@@ -486,8 +491,9 @@ fn goes_round(
     }
 }
 
-/// Pages that lead to one another have no more solvers than documents, however often one is loaded.
-fn has_one_solver(programs: &Programs, path: &str) -> Result<(), String> {
+/// Pages that lead to one another have no more solvers than documents, however often one is loaded, and those that go on to ever new ones, as
+/// `/on1` does, a few. `most`: how many renderers they have with the visit's.
+fn has_few_renderers(programs: &Programs, path: &str, most: usize) -> Result<(), String> {
     // Solvers begin when the machine has time for them.
     const FOR: Duration = Duration::from_secs(3);
     let has = Has {
@@ -516,8 +522,8 @@ fn has_one_solver(programs: &Programs, path: &str) -> Result<(), String> {
     }
     let live = programs.renderers().unwrap_or(0);
     host.stop()?;
-    // A visit, two solvers, and what still ends.
-    (loads > 20 && live <= 6)
+    // Some may still be ending.
+    (loads > 20 && live <= most + 4)
         .then_some(())
         .ok_or(format!("{path}: {live} renderers behind {loads} loads"))
 }
@@ -533,8 +539,9 @@ fn main() {
         result.map_err(|why| format!("{}: {why}", lie.what))
     });
     // One behind the other, since their renderers are counted.
-    failed.extend(all(1, &CIRCLES[..3], |(path, _)| {
-        has_one_solver(&programs, path)
+    let pages = [("/again", 2), ("/changes", 2), ("/there", 3), ("/on1", 10)];
+    failed.extend(all(1, &pages, |(path, most)| {
+        has_few_renderers(&programs, path, *most)
     }));
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!("{} lies, {} failed", lies.len(), failed.len());

@@ -36,7 +36,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
 use renderer_js::realm::Realm;
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::style::Float;
 use renderer_layout::tree::{Natural, Pictured};
@@ -57,7 +57,7 @@ record! {
         pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
-        /// The request of the style sheet or the module script that names what is asked for, or none where the document itself does.
+        /// The request of the style sheet or the script that names what is asked for, or none where the document itself does.
         pub by: Ref<Request>,
         /// The number of the request that left for it: its own, or that of the one whose answer it has.
         out: u32,
@@ -65,7 +65,7 @@ record! {
         says: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
-        /// The module script that waits for it, or a hole.
+        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole.
         pub module: Value,
         pub method: Value,
         /// The serialized URL.
@@ -532,6 +532,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Vec<u8>),
     Ends(Ends),
+    /// The next piece of the text of the page's own document, or none for its end. No request of the page waits for it.
+    Markup(Option<Name>),
 }
 
 impl Comes {
@@ -539,8 +541,8 @@ impl Comes {
     pub fn is_last(&self) -> bool {
         match self {
             Comes::Socket(heard) => heard.is_last(),
-            Comes::Ends(_) => true,
-            Comes::Head(_) | Comes::Bytes(_) => false,
+            Comes::Ends(_) | Comes::Markup(None) => true,
+            Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
         }
     }
 }
@@ -611,14 +613,14 @@ pub fn of_element(
 }
 
 /// Asks for what will be needed, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs" and §4.6.7.20 "map of
-/// preloaded resources". None for an address that no server is asked for.
+/// preloaded resources". `policy`: the referrer policy that is stated for it, or a hole. None for an address that no server is asked for.
 pub fn ask_ahead(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     address: Value,
     how: How,
-    integrity: Value,
+    (integrity, policy): (Value, Value),
 ) -> Option<Ref<Request>> {
     let whole = text::whole(interpreter.store, mem, address).to_string();
     if !whole.starts_with("http:") && !whole.starts_with("https:") {
@@ -626,7 +628,7 @@ pub fn ask_ahead(
     }
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
-    (new.purpose, new.integrity) = (purpose as u16, integrity);
+    (new.purpose, new.integrity, new.policy) = (purpose as u16, integrity, policy);
     let all = tasks::of(interpreter, mem);
     if let Some(place) = place_ahead(interpreter, mem, r) {
         return mem.get(all).ahead.get(mem, place).map(request);
@@ -992,6 +994,7 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, comes: &
         Comes::Head(reply) => event_source::begins(interpreter, mem, r, reply),
         Comes::Bytes(bytes) => event_source::goes_on(interpreter, mem, r, bytes),
         Comes::Ends(how) => event_source::ends(interpreter, mem, r, *how),
+        Comes::Markup(_) => unreachable!("it is for no request of the page"),
     }
     if comes.is_last() {
         mem.edit(r).answer = Value::TRUE;
@@ -1007,7 +1010,7 @@ fn reads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, come
     let is_exchange = mem.get(r).purpose() == Use::Exchange;
     let body = mem.get(r).coming.some();
     match comes {
-        Comes::Socket(_) => unreachable!("no socket is asked for"),
+        Comes::Socket(_) | Comes::Markup(_) => unreachable!("no such thing is asked for"),
         Comes::Head(head) => {
             let response = body::begins(interpreter, mem, head, r);
             if is_exchange {
@@ -1149,6 +1152,10 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         _ => {
             let reply = (answer != Value::NULL).then(|| body::of(answer));
             let reply = reply.filter(|reply| body::is_taken(mem, *reply));
+            if let Some(reply) = reply {
+                let script = module::classic(interpreter, mem, r, reply);
+                mem.edit(r).module = script;
+            }
             mem.edit(r).answer = reply.map_or(Value::NULL, |reply| {
                 let around = Some(encoding_for(interpreter, mem, r));
                 body::text_of(interpreter.store, mem, reply, Kind::Text, around).0
@@ -1300,6 +1307,32 @@ impl FrameOf {
 }
 
 impl Sent {
+    /// The navigation that brings the page its own document, for who runs it.
+    pub fn of_page(address: &str) -> Sent {
+        Sent {
+            method: "GET".to_owned(),
+            address: address.to_owned(),
+            headers: Vec::new(),
+            body: None,
+            mode: MODES[usize::from(How::NAVIGATE)],
+            credentials: CREDENTIALS[2],
+            cache: CACHES[0],
+            redirect: REDIRECTS[0],
+            integrity: String::new(),
+            destination: Destination::Document,
+            by: None,
+            policy: "",
+            is_prefetch: false,
+            keepalive: false,
+            document: 0,
+            client: Client::Itself,
+            frame: None,
+            loads: 0,
+            says: None,
+            wants: Wants::Pieces,
+        }
+    }
+
     /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
     /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
     pub fn is_far(&self, page: &str) -> bool {
@@ -1321,6 +1354,10 @@ impl Sent {
             Use::Says => None,
             _ => of.by.some().and_then(|by| mem.get(by).left()),
         };
+        debug_assert!(
+            by.is_none() || mem.get(of.by).answer != Value::HOLE,
+            "what names a request was read, so it came"
+        );
         let asker = match worker::of_realm(mem, of.realm) {
             Some(r) if of.is_owners != 0 => worker::owner(mem, r),
             _ => of.realm,

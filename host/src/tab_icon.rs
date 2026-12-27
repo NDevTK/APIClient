@@ -84,6 +84,7 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         streams: false,
         last_event_id: None,
         not_before: Instant::now(),
+        is_behind: false,
         client: Some(document.clone()),
         user_activation: false,
         asker: Role::Person.into(),
