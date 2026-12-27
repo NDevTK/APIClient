@@ -13,6 +13,7 @@ mod sockets;
 mod vectors;
 mod visit;
 
+use ::raster::spare as raster_memory;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
@@ -39,6 +40,9 @@ static MEMORY: Counting = Counting;
 const QUANTUM: u32 = 1000;
 /// The same of the person's visit, which is one path: docs/scheduler-policy.md, "The turn".
 const VISITS: u32 = 3000;
+
+/// How many pixels a thread that draws keeps memory for: those of a window of 1920 by 1080 pixels, four times.
+const KEPT: usize = 1 << 23;
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 /// Held while a message is sent, since two threads do.
@@ -313,10 +317,15 @@ fn main() {
         let files = files.clone();
         let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
         let (hands, others) = Hands::new(hands::count(processors) - 1);
-        let draws = move || raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
-        threads.push(Box::new(draws));
+        threads.push(Box::new(move || {
+            raster_memory::keep(KEPT);
+            raster::run(&drawn, &Arc::new(memory), &hands, files, &say);
+        }));
         for other in others {
-            threads.push(Box::new(other));
+            threads.push(Box::new(move || {
+                raster_memory::keep(KEPT);
+                other();
+            }));
         }
     }
     let listens = draw.clone();

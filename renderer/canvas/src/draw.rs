@@ -298,7 +298,7 @@ pub fn rows(picture: &Picture<Box<List>>, width: i32, [top, bottom]: [i32; 2]) -
         bottom,
     });
     picture.draw(&mut tile);
-    tile.pixels
+    tile.take()
 }
 
 /// A pixel with its colours no longer multiplied by its alpha, as SkRasterPipeline's `unpremul` has it.
