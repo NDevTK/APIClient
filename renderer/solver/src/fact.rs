@@ -200,6 +200,21 @@ pub(crate) struct Fact {
 }
 
 impl Fact {
+    /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
+    pub fn is_refuted(&self) -> bool {
+        let is_whole = |step: &Step| {
+            matches!(
+                step,
+                Step::Known(_) | Step::Of(_) | Step::Made(_) | Step::Join
+            )
+        };
+        let Some(Step::Known(begins)) = self.steps.first() else {
+            return false;
+        };
+        let answer = || self.test.decided_by(begins);
+        self.steps.iter().all(is_whole) && answer().is_some_and(|answer| answer != self.yes)
+    }
+
     /// That what the steps make has this text there, which is sought and no page asked.
     pub fn holding(text: Text, place: Place, steps: Rc<[Step]>) -> Fact {
         Fact {
@@ -568,8 +583,7 @@ impl Named {
                 continue;
             }
             let (whole, pointer) = Spot::place(store, mem, spot);
-            let whole = unknown::example(mem, whole).expect("JSON that was read");
-            let steps = origin::steps(store, mem, whole);
+            let steps = origin::steps_of(store, mem, whole);
             let open: Vec<_> = steps.iter().filter_map(|step| self.is_open(step)).collect();
             if !open.is_empty() {
                 left.extend(open);

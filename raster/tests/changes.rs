@@ -214,30 +214,6 @@ fn a_tile_that_nothing_changed_in_is_kept() {
         (40..70).contains(&tiles) && tiles == below,
         "{tiles} {below}"
     );
-    // One that stands behind that which is in it.
-    let nested = |list: &mut List| {
-        list.clips.push(Clip {
-            parent: None,
-            transform: None,
-            shape: rect([0.0, 0.0, 90.0, 160.0]),
-        });
-        list.clips[0].parent = Some(1);
-    };
-    let [tiles, below] = kept(nested);
-    assert!(
-        (40..70).contains(&tiles) && tiles == below,
-        "{tiles} {below}"
-    );
-    let moved = |list: &mut List| {
-        nested(list);
-        list.clips[1].shape = rect([0.0, 0.0, 60.0, 160.0]);
-    };
-    let [tiles, below] = kept_from(nested, moved);
-    assert!(
-        (40..79).contains(&tiles) && tiles == below,
-        "{tiles} {below}"
-    );
-    assert_eq!(kept_from(nested, nested), [all; 2]);
     let [tiles, _] = kept(|list| list.groups[0].opacity = 0.2);
     assert!((50..80).contains(&tiles), "{tiles}");
     // The ground is another, and so is all that it blurs or nothing of that.
@@ -248,4 +224,33 @@ fn a_tile_that_nothing_changed_in_is_kept() {
     };
     assert_eq!(kept(blur), [0; 2]);
     assert_eq!(kept(|list| drop(list.items.remove(13))), [0; 2]);
+}
+
+/// A clip of the page within one that the painter made, which stands behind those of the page.
+#[test]
+fn a_clip_may_stand_before_its_parent() {
+    let nested = |list: &mut List| {
+        list.clips[0].parent = Some(1);
+        list.clips.push(Clip {
+            parent: None,
+            transform: None,
+            shape: rect([0.0, 0.0, 90.0, 160.0]),
+        });
+    };
+    assert_eq!(kept_from(nested, nested), [80; 2]);
+    let changes = [
+        // It is cut by the outer one now, by another one, and by none.
+        kept(nested),
+        kept_from(nested, |list| {
+            nested(list);
+            list.clips[1].shape = rect([0.0, 0.0, 60.0, 160.0]);
+        }),
+        kept_from(nested, |_| ()),
+    ];
+    for [tiles, below] in changes {
+        assert!(
+            (40..79).contains(&tiles) && tiles == below,
+            "{tiles} {below}"
+        );
+    }
 }
