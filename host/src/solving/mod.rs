@@ -1046,11 +1046,12 @@ impl Solving {
         let Some(page) = self.pages.get_mut(&page) else {
             return;
         };
-        let Some(Far::Is(_, since)) = page.far.get(&request) else {
+        let Some(Far::Is(_, loads)) = page.far.get_mut(&request) else {
             return;
         };
-        let took = took(*since);
-        page.far_is_loaded(request, took);
+        if let Some(since) = loads.take() {
+            page.far_is_loaded(request, took(since));
+        }
     }
 
     /// The page that a frame shows has a window of this size from now on.
@@ -1105,7 +1106,7 @@ impl Solving {
             Some(id) => {
                 let page = self.pages.get_mut(&id).expect("it began");
                 page.within = Some((around, window));
-                Far::Is(id, Instant::now())
+                Far::Is(id, Some(Instant::now()))
             }
             None => Far::Nothing,
         };
@@ -1746,9 +1747,9 @@ impl Visited {
                         heard.framed.push(*framed);
                         self.far.insert(request, Far::Nothing);
                     }
-                    Some(Far::Is(page, since)) => {
+                    Some(Far::Is(page, loads)) => {
                         heard.sized.push((page, size));
-                        self.far.insert(request, Far::Is(page, since));
+                        self.far.insert(request, Far::Is(page, loads));
                     }
                     was => self.far.extend(was.map(|was| (request, was))),
                 }

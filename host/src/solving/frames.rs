@@ -58,8 +58,8 @@ pub struct Framed {
 pub enum Far {
     /// It is there, and its container did not say yet how large it is.
     Comes(Box<Framed>),
-    /// This page shows it, and when its container was told that it is elsewhere.
-    Is(PageId, Instant),
+    /// This page shows it, and when its container was told that it is elsewhere, until that one was told that it is loaded as well.
+    Is(PageId, Option<Instant>),
     /// No renderer has it.
     Nothing,
 }

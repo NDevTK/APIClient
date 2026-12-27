@@ -29,7 +29,7 @@ pub struct Around<'a> {
 }
 
 record! {
-    pub struct Outside = 153 {
+    pub struct Outside = 157 {
         /// 1 where its origin is no one else's by a sandbox.
         is_alone: u16,
         is_cross_site: u32,
