@@ -379,6 +379,10 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
     let (bytes, kind) = match data {
         Value::NULL => (Value::NULL, None),
         data => match extracted(s.interpreter, s.mem, data) {
+            Ok((stream, _)) if stream.as_object().is_some() => {
+                let why = "sendBeacon cannot have a ReadableStream body.";
+                return crate::member::next_type_error(s, why);
+            }
             Ok(extracted) => extracted,
             Err(stop) => return crate::member::next(stop),
         },

@@ -263,6 +263,9 @@ pub struct Exotic {
     pub writes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
     /// The function that a call of an object with [[IsHTMLDDA]] runs, with the object as `this`.
     pub calls: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> Value,
+    /// Whether nobody defines or writes a property of this key, of one that has no function in `writes`: Web IDL §3.9.3
+    /// [[DefineOwnProperty]].
+    pub keeps: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> bool,
     /// Takes away a property that `own` answers.
     pub deletes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> bool,
 }
@@ -352,6 +355,7 @@ impl Tables {
                 reads: |_, _, _, _| None,
                 writes: |_, _, _, _| None,
                 calls: |_, _, _| Value::UNDEFINED,
+                keeps: |_, _, _, _| false,
                 deletes: |_, _, _, _| false,
             },
             resolve: None,

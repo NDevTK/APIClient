@@ -40,17 +40,29 @@ pub const ADOPTED: usize = 3;
 pub const ATTRIBUTE_CHANGED: usize = 4;
 
 record! {
-    /// §4.13.4 The CustomElementRegistry interface, the window's, and §4.13.7 "custom element reactions stack" of its agent.
+    /// §4.13.4 The CustomElementRegistry interface, the window's.
     pub struct Registry = 91 {
         /// "element definition is running".
         pub is_running: u16,
-        /// How many members with [CEReactions] run: the reactions stack has as many queues.
-        depth: u32,
+        /// "throw-on-dynamic-markup-insertion counter" of the window's document.
+        pub refuses_markup: u32,
         /// "custom element definition set", by the constructors and by the names.
         constructors: Ref<Map>,
         names: Ref<Map>,
         /// "when-defined promise map".
         pub promises: Ref<Map>,
+        /// The agent of the window.
+        pub agent: Ref<Agent>,
+    }
+}
+
+record! {
+    /// What waits in a similar-origin window agent for the end of what changes a tree: §4.13.7 "custom element reactions stack", and DOM
+    /// §4.2.2.5 "signal slots". An element reacts there wherever it is and whichever window's script changed it.
+    pub struct Agent = 99 {
+        gap: u16,
+        /// How many members with [CEReactions] run: the reactions stack has as many queues.
+        depth: u32,
         /// The queues of the stack, one behind the other: each member that runs knows where its own begins.
         queues: List<Value>,
         /// "backup element queue", and whether its microtask is queued: "processing the backup element queue".
@@ -63,17 +75,15 @@ record! {
         /// The path's queue of microtasks, and the job in it that sees to the backup queue.
         jobs: Ref<Row>,
         job: Value,
-        /// "throw-on-dynamic-markup-insertion counter" of the window's document, and the definitions.
-                pub refuses_markup: u32,
+        /// How many elements the windows defined.
         count: u32,
-        /// DOM §4.2.2.5 "signal slots" of the agent, and the job that sees to them where nobody observes a node.
+        /// Whether something may react: a script asked for a registry, or an element has a shadow root.
+        is_on: u32,
+        /// The slots that were signaled, and the job that sees to them where nobody observes a node.
         signals: List<Value>,
         signals_job: Value,
         /// DOM §4.2.2.2 "manual slot assignment" of each node that has one.
         manual: Ref<Map>,
-        /// Whether something may react: a script asked for the registry, or an element has a shadow root.
-        is_on: u32,
-        gap: u32,
     }
 }
 
@@ -165,10 +175,16 @@ pub fn definition_at(v: Value) -> Ref<Definition> {
     r.expect("a definition")
 }
 
-/// The registry whose agent a node is of, if an element was defined there.
-pub fn of(mem: &Mem, r: Ref<Node>) -> Option<Ref<Registry>> {
-    let registry = node::customs(mem, mem.get(r).owner()).some()?;
-    (mem.get(registry).count != 0).then_some(registry)
+/// The agent that a node is of, if an element was defined there.
+pub fn of(mem: &Mem, r: Ref<Node>) -> Option<Ref<Agent>> {
+    let agent = agent(mem, mem.get(r).owner())?;
+    (mem.get(agent).count != 0).then_some(agent)
+}
+
+/// The agent of the window that the document's nodes are of, or none for a document of no window that no such node came to.
+pub fn agent(mem: &Mem, document: Ref<Node>) -> Option<Ref<Agent>> {
+    let registry = node::customs(mem, document).some()?;
+    Some(mem.get(registry).agent)
 }
 
 /// §4.13.3 "look up a custom element definition" for an element of a document.
@@ -180,7 +196,9 @@ pub fn definition(
     is: Value,
 ) -> Option<Ref<Definition>> {
     let registry = node::customs(mem, document).some()?;
-    if mem.get(registry).count == 0 || !node::has_registry(mem, document) || !name.is_in_html(store)
+    if mem.get(mem.get(registry).agent).count == 0
+        || !node::has_registry(mem, document)
+        || !name.is_in_html(store)
     {
         return None;
     }
@@ -225,69 +243,12 @@ impl Definition {
 }
 
 impl Registry {
-    /// The two are what sees to the backup queue and to the slots that were signaled, as jobs of the queue.
-    pub fn new(mem: &mut Mem, jobs: Ref<Row>, [job, signals_job]: [Value; 2]) -> Ref<Registry> {
+    pub fn new(mem: &mut Mem, agent: Ref<Agent>) -> Ref<Registry> {
         let maps = [(); 3].map(|()| Map::new(mem));
         let (r, new) = mem.make::<Registry>(0);
         [new.constructors, new.names, new.promises] = maps;
-        (new.jobs, new.job, new.signals_job) = (jobs, job, signals_job);
+        new.agent = agent;
         r
-    }
-
-    /// From here on something may react.
-    pub fn begins(mem: &mut Mem, r: Ref<Registry>) {
-        if mem.get(r).is_on == 0 {
-            mem.edit(r).is_on = 1;
-        }
-    }
-
-    pub fn is_on(&self) -> bool {
-        self.is_on != 0
-    }
-
-    pub(crate) fn signal(mem: &mut Mem, r: Ref<Registry>, slot: Ref<Node>) {
-        let signals = mem.get(r).signals.push(mem, Value::object(slot));
-        mem.edit(r).signals = signals;
-    }
-
-    /// The microtask for the first slot that was signaled.
-    pub(crate) fn asks_microtask(mem: &mut Mem, r: Ref<Registry>) {
-        let of = mem.get(r);
-        let (jobs, job) = (of.jobs, of.signals_job);
-        if of.signals.len() == 1 {
-            Row::push(mem, jobs, job);
-        }
-    }
-
-    pub(crate) fn take_signals(mem: &mut Mem, r: Ref<Registry>) -> List<Value> {
-        std::mem::take(&mut mem.edit(r).signals)
-    }
-
-    /// The slot that `assign()` gave a node to, or none.
-    pub(crate) fn manual(mem: &Mem, r: Ref<Registry>, node: Ref<Node>) -> Option<Ref<Node>> {
-        let map = mem.get(r).manual.some()?;
-        let found = Map::get(None, mem, map, Value::object(node));
-        found.map(|entry| node::of_value(entry.value))
-    }
-
-    pub(crate) fn set_manual(
-        mem: &mut Mem,
-        r: Ref<Registry>,
-        node: Ref<Node>,
-        slot: Option<Ref<Node>>,
-    ) {
-        let map = mem.get(r).manual.some().unwrap_or_else(|| {
-            let new = Map::new(mem);
-            mem.edit(r).manual = new;
-            new
-        });
-        let key = Value::object(node);
-        if let Some(place) = Map::find(None, mem, map, key) {
-            Map::remove(None, mem, map, place);
-        }
-        if let Some(slot) = slot {
-            Map::add(None, mem, map, key, Value::object(slot), Value::HOLE);
-        }
     }
 
     pub fn by_name(
@@ -311,11 +272,77 @@ impl Registry {
         let of = value(new);
         Map::add(store, mem, names, Value::name(name), of, Value::HOLE);
         Map::add(None, mem, constructors, constructor, of, Value::HOLE);
-        mem.edit(r).count += 1;
+        let agent = mem.get(r).agent;
+        mem.edit(agent).count += 1;
+    }
+}
+
+impl Agent {
+    /// The two are what sees to the backup queue and to the slots that were signaled, as jobs of the queue.
+    pub fn new(mem: &mut Mem, jobs: Ref<Row>, [job, signals_job]: [Value; 2]) -> Ref<Agent> {
+        let (r, new) = mem.make::<Agent>(0);
+        (new.jobs, new.job, new.signals_job) = (jobs, job, signals_job);
+        r
+    }
+
+    /// From here on something may react.
+    pub fn begins(mem: &mut Mem, r: Ref<Agent>) {
+        if mem.get(r).is_on == 0 {
+            mem.edit(r).is_on = 1;
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.is_on != 0
+    }
+
+    pub(crate) fn signal(mem: &mut Mem, r: Ref<Agent>, slot: Ref<Node>) {
+        let signals = mem.get(r).signals.push(mem, Value::object(slot));
+        mem.edit(r).signals = signals;
+    }
+
+    /// The microtask for the first slot that was signaled.
+    pub(crate) fn asks_microtask(mem: &mut Mem, r: Ref<Agent>) {
+        let of = mem.get(r);
+        let (jobs, job) = (of.jobs, of.signals_job);
+        if of.signals.len() == 1 {
+            Row::push(mem, jobs, job);
+        }
+    }
+
+    pub(crate) fn take_signals(mem: &mut Mem, r: Ref<Agent>) -> List<Value> {
+        std::mem::take(&mut mem.edit(r).signals)
+    }
+
+    /// The slot that `assign()` gave a node to, or none.
+    pub(crate) fn manual(mem: &Mem, r: Ref<Agent>, node: Ref<Node>) -> Option<Ref<Node>> {
+        let map = mem.get(r).manual.some()?;
+        let found = Map::get(None, mem, map, Value::object(node));
+        found.map(|entry| node::of_value(entry.value))
+    }
+
+    pub(crate) fn set_manual(
+        mem: &mut Mem,
+        r: Ref<Agent>,
+        node: Ref<Node>,
+        slot: Option<Ref<Node>>,
+    ) {
+        let map = mem.get(r).manual.some().unwrap_or_else(|| {
+            let new = Map::new(mem);
+            mem.edit(r).manual = new;
+            new
+        });
+        let key = Value::object(node);
+        if let Some(place) = Map::find(None, mem, map, key) {
+            Map::remove(None, mem, map, place);
+        }
+        if let Some(slot) = slot {
+            Map::add(None, mem, map, key, Value::object(slot), Value::HOLE);
+        }
     }
 
     /// "Push a new element queue onto the reactions stack": where it begins, which `take` asks for.
-    pub fn push(mem: &mut Mem, r: Ref<Registry>) -> u32 {
+    pub fn push(mem: &mut Mem, r: Ref<Agent>) -> u32 {
         let of = mem.edit(r);
         of.depth += 1;
         of.queues.len()
@@ -331,7 +358,7 @@ impl Registry {
     }
 
     /// "Pop the element queue from the reactions stack".
-    pub fn pop(mem: &mut Mem, r: Ref<Registry>, from: u32) -> List<Value> {
+    pub fn pop(mem: &mut Mem, r: Ref<Agent>, from: u32) -> List<Value> {
         let all = mem.get(r).queues;
         debug_assert!(
             mem.get(r).depth > 0 && from <= all.len(),
@@ -348,23 +375,22 @@ impl Registry {
     }
 
     /// Empties the reactions stack, whose members were ended where they stood. What their elements would react to is lost with them.
-    pub fn abandon(mem: &mut Mem, r: Ref<Registry>) {
+    pub fn abandon(mem: &mut Mem, r: Ref<Agent>) {
         let of = mem.edit(r);
         (of.depth, of.queues, of.walks, of.walked) = (0, List::default(), List::default(), 0);
-        (of.is_running, of.refuses_markup) = (0, 0);
     }
 
     /// The backup queue, for its microtask. Whoever comes meanwhile queues no other.
-    pub fn take_backup(mem: &mut Mem, r: Ref<Registry>) -> List<Value> {
+    pub fn take_backup(mem: &mut Mem, r: Ref<Agent>) -> List<Value> {
         std::mem::take(&mut mem.edit(r).backup)
     }
 
-    pub fn backup_is_done(mem: &mut Mem, r: Ref<Registry>) {
+    pub fn backup_is_done(mem: &mut Mem, r: Ref<Agent>) {
         mem.edit(r).is_queued = 0;
     }
 
     /// The microtask of the backup queue, unless one is to come.
-    fn queue(mem: &mut Mem, r: Ref<Registry>) {
+    fn queue(mem: &mut Mem, r: Ref<Agent>) {
         let of = mem.get(r);
         let (is_queued, jobs, job) = (of.is_queued, of.jobs, of.job);
         if is_queued == 0 {
@@ -374,12 +400,12 @@ impl Registry {
     }
 
     /// "Enqueue an element on the appropriate element queue".
-    fn enqueue(mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>) {
+    fn enqueue(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>) {
         let of = Value::object(element);
         if mem.get(r).depth == 0 {
             let backup = mem.get(r).backup.push(mem, of);
             mem.edit(r).backup = backup;
-            Registry::queue(mem, r);
+            Agent::queue(mem, r);
         } else {
             let queues = mem.get(r).queues.push(mem, of);
             mem.edit(r).queues = queues;
@@ -387,7 +413,7 @@ impl Registry {
     }
 
     /// Notes a subtree to be walked before other code runs.
-    pub fn walk(mem: &mut Mem, r: Ref<Registry>, root: Ref<Node>, walk: Walk, with: [Value; 2]) {
+    pub fn walk(mem: &mut Mem, r: Ref<Agent>, root: Ref<Node>, walk: Walk, with: [Value; 2]) {
         let root = Value::object(root);
         let cells = [root, Value::int(walk as i32), with[0], with[1], root];
         let cells = List::default().extend(mem, cells);
@@ -395,12 +421,12 @@ impl Registry {
         let walks = mem.get(r).walks.push(mem, row);
         mem.edit(r).walks = walks;
         if mem.get(r).depth == 0 {
-            Registry::queue(mem, r);
+            Agent::queue(mem, r);
         }
     }
 
     /// A piece of the walks that are to be done, over so many nodes. Whether all are.
-    pub fn go_on(store: &Store, mem: &mut Mem, r: Ref<Registry>, nodes: usize) -> bool {
+    pub fn go_on(store: &Store, mem: &mut Mem, r: Ref<Agent>, nodes: usize) -> bool {
         const AT: u32 = 4;
         let (walks, mut place) = (mem.get(r).walks, mem.get(r).walked);
         let Some(mut now) = walks.get(mem, place) else {
@@ -477,7 +503,7 @@ fn is_candidate(store: &Store, mem: &Mem, r: Ref<Node>, new: Ref<Definition>) ->
 }
 
 /// §4.13.5 "try to upgrade" an element.
-fn try_upgrade(store: &Store, mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>) {
+fn try_upgrade(store: &Store, mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>) {
     let (name, document) = (mem.get(element).name(), mem.get(element).owner());
     if let Some(found) = definition(store, mem, document, name, is(mem, element)) {
         upgrades(mem, r, element, found);
@@ -485,7 +511,7 @@ fn try_upgrade(store: &Store, mem: &mut Mem, r: Ref<Registry>, element: Ref<Node
 }
 
 /// "Enqueue a custom element upgrade reaction".
-pub fn upgrades(mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>, of: Ref<Definition>) {
+pub fn upgrades(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>, of: Ref<Definition>) {
     let row = List::default().extend(mem, [value(of)]);
     let row = Row::value(Row::of(mem, row));
     push(mem, r, element, row);
@@ -498,7 +524,7 @@ fn has(mem: &Mem, element: Ref<Node>, which: usize) -> bool {
 }
 
 /// "Enqueue a custom element callback reaction", of the callback at a place of `CALLBACKS`.
-pub fn calls(mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>, which: usize, given: &[Value]) {
+pub fn calls(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>, which: usize, given: &[Value]) {
     let of = node::custom(mem, element).and_then(|custom| custom.definition.some());
     let callback = mem.get(of.expect("a custom element has its definition"));
     let callback = callback.callbacks[which];
@@ -511,11 +537,11 @@ pub fn calls(mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>, which: usize, 
     push(mem, r, element, row);
 }
 
-fn push(mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>, reaction: Value) {
+fn push(mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>, reaction: Value) {
     let reactions = node::custom(mem, element).map_or(List::default(), |of| of.reactions);
     let reactions = reactions.push(mem, reaction);
     node::custom_mut(mem, element).reactions = reactions;
-    Registry::enqueue(mem, r, element);
+    Agent::enqueue(mem, r, element);
 }
 
 /// The first reaction of an element's queue, which it leaves.
@@ -577,7 +603,7 @@ pub fn set_is(mem: &mut Mem, r: Ref<Node>, is: Value) {
 pub fn attribute_changed(
     store: &Store,
     mem: &mut Mem,
-    r: Ref<Registry>,
+    r: Ref<Agent>,
     element: Ref<Node>,
     name: QName,
     [old, new]: [Value; 2],
@@ -595,7 +621,7 @@ pub fn attribute_changed(
 }
 
 /// "Enqueue a custom element callback reaction" for each attribute that an element has.
-pub fn attributes_stand(store: &Store, mem: &mut Mem, r: Ref<Registry>, element: Ref<Node>) {
+pub fn attributes_stand(store: &Store, mem: &mut Mem, r: Ref<Agent>, element: Ref<Node>) {
     let all = node::attributes(mem, element);
     for i in 0..Attributes::len(mem, all) {
         let (name, value) = Attributes::get(mem, all, i).expect("inside the list");

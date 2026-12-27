@@ -967,7 +967,7 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
                 let value = to.value.unwrap_or(Value::UNDEFINED);
                 s.call(setter, s.frame[A], &[value], OWN, 6)
             }
-            Put::Refused(_) if !throws => Next::Return(Value::FALSE),
+            Put::Refused(why) if !throws => Next::Return(Value::boolean(why.says())),
             Put::Refused(why) => {
                 let error = s.interpreter.refused(s.mem, why, key, s.frame[A]);
                 Next::Throw(error)
@@ -1176,7 +1176,8 @@ impl Interpreter<'_> {
 
     /// The TypeError of a write or a definition that was refused, as V8 words it.
     pub fn refused(&mut self, mem: &mut Mem, why: Refusal, key: Key, of: Value) -> Value {
-        let key = key.value(mem);
+        let (is_index, key) = (matches!(key, Key::Index(_)), key.value(mem));
+        let made_by = of.as_object().and_then(|r| self.constructor_name(mem, r));
         let (key, of) = (self.show(mem, key), self.show(mem, of));
         let text = match why {
             Refusal::ReadOnly => {
@@ -1190,11 +1191,20 @@ impl Interpreter<'_> {
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
             Refusal::OfModule => format!("Cannot assign to property '{key}' of {of}"),
             Refusal::NoIndex => "Invalid typed array index".to_owned(),
-            Refusal::Named => {
-                let of = of.trim_start_matches("#<").trim_end_matches('>');
-                format!(
-                    "Failed to set a named property '{key}' on '{of}': Accessor properties are not allowed."
-                )
+            Refusal::Named | Refusal::OfWeb | Refusal::WebDefines => {
+                let of = made_by.unwrap_or(of);
+                let (what, kind) = match is_index {
+                    true if why == Refusal::OfWeb => {
+                        (format!("an indexed property [{key}]"), "Indexed")
+                    }
+                    true => (format!("an indexed property [{key}]"), "Index"),
+                    false => (format!("a named property '{key}'"), "Named"),
+                };
+                let because = match why {
+                    Refusal::Named => "Accessor properties are not allowed".to_owned(),
+                    _ => format!("{kind} property setter is not supported"),
+                };
+                format!("Failed to set {what} on '{of}': {because}.")
             }
             Refusal::ByProxy => {
                 format!("'set' on proxy: trap returned falsish for property '{key}'")
@@ -1208,7 +1218,7 @@ impl Interpreter<'_> {
         if strict {
             Next::Throw(self.refused(mem, why, key, of))
         } else {
-            Next::Return(Value::FALSE)
+            Next::Return(Value::boolean(why.says()))
         }
     }
 
