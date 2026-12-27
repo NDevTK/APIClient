@@ -12,7 +12,7 @@ use raster::list::List;
 use renderer_faces::Shared;
 use renderer_page::ImageFile;
 use renderer_page::drawing::Drawings;
-use renderer_solver::Images;
+use renderer_solver::{Images, Played};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -206,6 +206,11 @@ impl Images for Asked {
 
     fn pixels(&self, image: u32) -> Option<Pixels> {
         self.0.pixels(image)
+    }
+
+    fn played(&self, file: &[u8]) -> Option<Played> {
+        let of = media::facts(file)?;
+        Some((of.size.unwrap_or_default(), of.duration))
     }
 }
 

@@ -392,7 +392,14 @@ pub trait Images {
     fn part(&self, image: u32, fragment: &str) -> Option<ImageFile>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
+    /// What a file of sound or video says of itself.
+    fn played(&self, _file: &[u8]) -> Option<Played> {
+        None
+    }
 }
+
+/// The width and the height of its pictures and its length in seconds.
+pub type Played = ([u32; 2], f64);
 
 /// One that has sizes only.
 impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
