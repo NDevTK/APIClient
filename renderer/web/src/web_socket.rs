@@ -144,7 +144,8 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (given, protocols) = (call.given(0), call.given(1));
     let document = window::document(call.interpreter, call.mem);
     let wrong = |call: &mut Call<'_, '_>, why: String| exception::throw(call, "SyntaxError", &why);
-    let Resolved::Is(mut address) = address::resolve(call.interpreter, call.mem, document, given)
+    let Resolved::Is(mut address) =
+        address::resolve_in_utf_8(call.interpreter, call.mem, document, given)
     else {
         let given = text::whole(store, call.mem, given);
         return Err(wrong(call, format!("The URL '{given}' is invalid.")));

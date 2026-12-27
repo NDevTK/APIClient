@@ -107,9 +107,6 @@ const BY_TAG: [Home; Name::KNOWN] = {
 
 /// DOM §4.9 "element interface" for the name and namespace of an element.
 pub fn element_interface(store: &Store, name: QName) -> Home {
-    if name.space() == Space::Other && name.is_in_html(store) {
-        return html_interface(store, name.local_name(store));
-    }
     match name.space() {
         Space::Html => html_interface(store, name.local()),
         Space::Svg => svg_interface(store, name.local()),

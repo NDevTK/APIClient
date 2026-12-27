@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
-use url::Url;
+use url::Base;
 
 /// The places of the longhands that others ask for.
 struct Ids {
@@ -204,6 +204,7 @@ impl Styles {
             root_size: pixels(root, ids().font_size),
             root_line: line(root),
             containers: &|| near.sizes,
+            vertical: word_of(near.style.get(ids().writing_mode)) != "horizontal-tb",
             ..Context::outside(&self.environment)
         };
         context.length(value, unit)
@@ -913,7 +914,7 @@ impl Making<'_> {
         longhand: u16,
         from: &Values,
         items: &[Item],
-        base: Option<&Url>,
+        base: Option<&Base>,
     ) -> Computed {
         let mut computing = Computing {
             context: &self.context,

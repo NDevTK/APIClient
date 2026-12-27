@@ -44,6 +44,8 @@ struct Model {
     records: HashMap<Value, Plain>,
     frames: Vec<Vec<Value>>,
     globals: Value,
+    /// The frames of the agents that do not run, in the place of the one that does none.
+    others: Vec<Vec<Vec<Value>>>,
 }
 
 /// SplitMix64.
@@ -117,7 +119,8 @@ fn check(world: &mut World, model: &mut Model) {
         assert_eq!(world.stack.size(), frame.len() + 1);
         assert_eq!(world.stack.frame()[1..=frame.len()], frame[..]);
     }
-    let mut left: Vec<Value> = model.frames.iter().flatten().copied().collect();
+    let stacks = model.others.iter().chain([&model.frames]);
+    let mut left: Vec<Value> = stacks.flatten().flatten().copied().collect();
     left.push(model.globals);
     let mut met = HashMap::new();
     while let Some(v) = left.pop() {
@@ -158,7 +161,26 @@ fn some_value(world: &mut World, model: &Model, random: &mut Random) -> Value {
 }
 
 fn step(world: &mut World, model: &mut Model, random: &mut Random) {
-    match random.below(12) {
+    match random.below(13) {
+        // Another agent goes on, with the frames that it had.
+        12 => {
+            let agent = world.stack.agent() as usize;
+            let to = random.below(model.others.len().max(1) + usize::from(model.others.len() < 3));
+            model
+                .others
+                .resize(model.others.len().max(to + 1).max(agent + 1), Vec::new());
+            model.others[agent] = std::mem::take(&mut model.frames);
+            model.frames = std::mem::take(&mut model.others[to]);
+            let World { mem, stack, .. } = world;
+            stack.turn_to(mem, to as u32);
+            let size = model.frames.last().map_or(0, |frame| frame.len() + 1);
+            assert_eq!((stack.agent(), stack.size()), (to as u32, size));
+            assert!(!stack.is_deep(), "no stack here has so many frames");
+            for (other, frames) in model.others.iter().enumerate().filter(|of| of.0 != to) {
+                let size = frames.last().map_or(0, |frame| frame.len() + 1);
+                assert_eq!(stack.size_of(mem, other as u32), size);
+            }
+        }
         0..=2 => {
             let value = some_value(world, model, random);
             let count = random.next() as u32;

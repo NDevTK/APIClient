@@ -1,7 +1,10 @@
-//! The stack of a world's call frames. It is a table of its own, whose cells are named by their depth, so a frame takes no
-//! handle and its place follows from the calls the path made. The thread that runs the world works on the top of the stack
+//! The stacks of a world's call frames. They are one table, whose cells are named by their depth, so a frame takes no
+//! handle and its place follows from the calls the path made. The thread that runs the world works on the top of a stack
 //! in one row of cells, the window, and writes it to the table when the world forks, is switched out or calls past the
 //! window's end: the window is bounded, so that costs the same however deep the stack is.
+//!
+//! Each agent of a world has a stack of its own, a region of the depths, and one of them is the one that runs. Where the
+//! others stand is in the table too, in the directory, which has a region for itself.
 
 use crate::arena::{VALUES, ZERO};
 use crate::mem::{Mem, PLACES};
@@ -23,6 +26,17 @@ const DEEP: u64 = 1 << 21;
 /// The cell of a frame that says how many cells below it the caller's frame begins, 0 for the first frame.
 const LINK: usize = 0;
 
+/// The depths that one stack has. That of the agent 0 begins at none, the directory behind it, and then those of the others.
+const REGION: u64 = 1 << 32;
+
+/// The first depth of an agent's stack.
+fn floor(agent: u32) -> u64 {
+    match agent {
+        0 => 0,
+        agent => (u64::from(agent) + 1) * REGION,
+    }
+}
+
 pub struct Stack {
     cells: Box<[Value; WINDOW + FRAME]>,
     /// The depth of the window's first cell.
@@ -39,6 +53,10 @@ pub struct Stack {
     pub(crate) table: Table,
     /// The least block written since the last fork, from which on blocks may be packed.
     whole: Option<u64>,
+    /// The agent whose stack it is.
+    agent: u32,
+    /// What was written to the stacks of others and no trace has read, from one depth to another.
+    pub(crate) aside: Vec<(u64, u64)>,
 }
 
 /// Where a world's stack stands while no thread runs it: the running frame. Everything else is in its table, which
@@ -65,7 +83,88 @@ impl Stack {
             high: 0,
             table: Table::default(),
             whole: None,
+            agent: 0,
+            aside: Vec::new(),
         }
+    }
+
+    /// The agent whose stack this is now.
+    pub fn agent(&self) -> u32 {
+        self.agent
+    }
+
+    /// Goes over to the stack of another agent, which is empty for one that has had no frames. The one that was stays as it is.
+    ///
+    /// Agents are numbered from 0 on, and one comes before the next has a stack.
+    pub fn turn_to(&mut self, mem: &mut Mem, agent: u32) {
+        if agent == self.agent {
+            return;
+        }
+        assert!(
+            agent == 0 || self.is_known(mem, agent - 1),
+            "the agent {agent} has a stack before the one ahead of it"
+        );
+        let stood = self.settle(mem);
+        self.pack(mem);
+        if self.traced < stood.top {
+            self.aside.push((self.traced, stood.top));
+        }
+        self.enter(mem, self.agent, stood);
+        let at = self.stood(mem, agent);
+        let its = floor(agent)..floor(agent) + REGION;
+        let unread = self.aside.extract_if(.., |(from, _)| its.contains(from));
+        let traced = unread.map(|(from, _)| from).min().unwrap_or(at.top);
+        self.stand(mem, at, traced);
+    }
+
+    /// Cells of the last frame of an agent's stack, running or not; 0 when it has none.
+    pub fn size_of(&self, mem: &Mem, agent: u32) -> usize {
+        if agent == self.agent {
+            return self.size();
+        }
+        let at = self.stood(mem, agent);
+        (at.top - at.base) as usize
+    }
+
+    /// Whether the agent has a stack.
+    fn is_known(&self, mem: &Mem, agent: u32) -> bool {
+        let entered = REGION + u64::from(agent) * 2;
+        agent == self.agent || self.saved(mem, entered).as_number().is_some()
+    }
+
+    /// Where the stack of an agent stands that does not run.
+    fn stood(&self, mem: &Mem, agent: u32) -> Stood {
+        let entered = REGION + u64::from(agent) * 2;
+        let depth = |cell| {
+            let above = self.saved(mem, entered + cell).as_number();
+            floor(agent) + above.map_or(0, |above| above as u64)
+        };
+        Stood {
+            base: depth(0),
+            top: depth(1),
+        }
+    }
+
+    /// Writes that to the directory.
+    fn enter(&mut self, mem: &mut Mem, agent: u32, stood: Stood) {
+        let entered = REGION + u64::from(agent) * 2;
+        let block = entered / PLACES;
+        let unit = self.own_alone(mem, block);
+        let words = &mem.heap.arena.words(unit)[(entered % PLACES) as usize..];
+        for (into, depth) in words.iter().zip([stood.base, stood.top]) {
+            let above = Value::number((depth - floor(agent)) as f64);
+            into.store(above.word(), Relaxed);
+        }
+        self.table.pack(&mem.heap.arena, &mut mem.units, block);
+    }
+
+    /// The stacks of the agents that do not run, each from its first depth to its last.
+    pub(crate) fn others(&self, mem: &Mem) -> Vec<(u64, u64)> {
+        let known = (0..).take_while(|agent| self.is_known(mem, *agent));
+        let others = known.filter(|agent| *agent != self.agent);
+        others
+            .map(|agent| (floor(agent), self.stood(mem, agent).top))
+            .collect()
     }
 
     /// The running frame. Its first cell is the stack's own.
@@ -117,7 +216,7 @@ impl Stack {
     /// Whether there are so many frames that a further call throws: see `DEEP`.
     #[inline(always)]
     pub fn is_deep(&self) -> bool {
-        self.low >= DEEP
+        self.low % REGION >= DEEP
     }
 
     /// Whether the window is written to the table for the next call, after which the heap may be short of memory and the stack deep.
@@ -235,8 +334,13 @@ impl Stack {
         self.high = self.high.max(self.low + end as u64);
     }
 
-    /// The unit of `block`, whole and this world's alone.
+    /// The unit of `block` of this stack, whole and this world's alone.
     fn own(&mut self, mem: &mut Mem, block: u64) -> u32 {
+        self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
+        self.own_alone(mem, block)
+    }
+
+    fn own_alone(&mut self, mem: &mut Mem, block: u64) -> u32 {
         let arena = &mem.heap.arena;
         let (mut unit, _) = self.table.own(arena, &mut mem.units, block);
         if unit == ZERO {
@@ -244,7 +348,6 @@ impl Stack {
             let at = self.table.entry(arena, &mut mem.units, block);
             set_entry(arena, at, unit);
         }
-        self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
         mem.heed();
         unit
     }
@@ -288,6 +391,7 @@ impl Stack {
 
     /// Takes over the stack a root holds, whose table the caller put in place.
     pub(crate) fn stand(&mut self, mem: &Mem, at: Stood, traced: u64) {
+        self.agent = (at.base / REGION).saturating_sub(1) as u32;
         self.high = at.top;
         self.whole = Some(at.base / PLACES);
         self.traced = traced.min(at.base);
@@ -304,12 +408,13 @@ impl Stack {
         )
     }
 
-    /// The window's cells, and the depth it begins at.
-    pub(crate) fn window(&self) -> (&[Value], u64) {
-        (&self.cells[..self.top], self.low)
+    /// The window's cells, and what of the stack is below them.
+    pub(crate) fn window(&self) -> (&[Value], std::ops::Range<u64>) {
+        (&self.cells[..self.top], floor(self.agent)..self.low)
     }
 
     pub(crate) fn mark_traced(&mut self) {
+        self.aside.clear();
         self.traced = self.low + self.base as u64;
     }
 }

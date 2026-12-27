@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><script>/*print*/</script></head><body>
+<iframe id="xml" src="prefixed.svg"></iframe>
+<script>
+  const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg', MATH = 'http://www.w3.org/1998/Math/MathML';
+  const tell = (r) => [Object.prototype.toString.call(r), r.tagName, r.nodeName, r.localName, r.prefix, r.namespaceURI].join(' ');
+  for (const [space, name] of [[HTML, 'h:div'], [HTML, 'h:A'], [SVG, 's:rect'], [MATH, 'm:math'], [HTML, 'h:no-such'], ['urn:x', 'x:div'], [HTML, 'div']]) {
+    const made = document.createElementNS(space, name);
+    print(tell(made));
+    print(tell(made.cloneNode()), tell(document.importNode(made, true)));
+    print(made.outerHTML, new XMLSerializer().serializeToString(made), made.isEqualNode(made.cloneNode()), made.isEqualNode(document.createElementNS(space, made.localName)));
+  }
+  const all = document.body.appendChild(document.createElement('div'));
+  const style = all.appendChild(document.createElementNS(HTML, 'h:style'));
+  style.textContent = 'b { color: rgb(1, 2, 3) } p { display: inline-block; width: 40px }';
+  const bold = all.appendChild(document.createElementNS(HTML, 'x:b')), p = all.appendChild(document.createElementNS(HTML, 'x:p'));
+  print(getComputedStyle(bold).color, getComputedStyle(bold).fontWeight, p.offsetWidth);
+  print(all.querySelectorAll('b, p').length, all.getElementsByTagName('b').length, all.getElementsByTagName('x:b').length, all.getElementsByTagNameNS(HTML, 'b').length);
+  const script = document.createElementNS(HTML, 'h:script');
+  script.textContent = 'print("a prefixed script runs", document.currentScript.prefix)';
+  all.append(script);
+  print(document.evaluate('name(//*[local-name()="b"])', all, null, 2).stringValue);
+  customElements.define('own-one', class extends HTMLElement { constructor() { super(); print('constructed', this.prefix, this.localName); } });
+  print(tell(document.createElementNS(HTML, 'q:own-one')), bold.lookupNamespaceURI('x'), bold.lookupPrefix(HTML));
+  const doc = document.implementation.createDocument(HTML, 'h:html');
+  print(tell(doc.documentElement), doc.contentType, doc.body);
+  const read = new DOMParser().parseFromString('<h:html xmlns:h="' + HTML + '"><h:body><h:p>one</h:p><h:br/></h:body></h:html>', 'text/xml');
+  print(read.body && tell(read.body), new XMLSerializer().serializeToString(read), read.querySelector('p').innerHTML);
+  print(read.body.innerHTML);
+</script>
+</body></html>

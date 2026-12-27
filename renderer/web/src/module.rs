@@ -15,6 +15,7 @@ use crate::script;
 use crate::tasks;
 use crate::url_record;
 use crate::window;
+use crate::worker;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::builtins::promise::Reaction;
@@ -23,7 +24,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 
 record! {
@@ -32,16 +33,22 @@ record! {
         /// A `State`.
         state: u16,
         /// Whether its module was told which modules its requests came to.
-        is_answered: u32,
+        is_answered: u16,
+        /// Of its "fetch options" the place of its "credentials mode", which the scripts have that it imports.
+        credentials: u16,
+        /// The request that brought it, or none for an inline one.
+        request: Ref<Request>,
         /// Its "base URL", which for one from outside is the address it came from.
         address: Value,
+        /// Its "referrer policy" as a text.
+        policy: Value,
         /// The module of js, or a hole while there is none.
         module: Value,
         /// "Parse error", or a hole.
         error: Value,
         /// The scripts that it imports, by the places of its requests.
         requests: List<Value>,
-                /// The graphs that wait for it.
+        /// The graphs that wait for it.
         waits: List<Value>,
         /// The link elements that do: `modulepreload`.
         links: List<Value>,
@@ -85,7 +92,7 @@ fn is(mem: &Mem, r: Ref<Script>, state: State) -> bool {
 
 /// What a module is imported as: `import x from "x" with { type: "json" }`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Script,
     Json,
     Text,
@@ -99,10 +106,53 @@ impl Kind {
     }
 }
 
-fn make(mem: &mut Mem, address: Value) -> Ref<Script> {
+fn make(mem: &mut Mem, address: Value, options: Options) -> Ref<Script> {
     let (r, new) = mem.make::<Script>(0);
     (new.address, new.module, new.error) = (address, Value::HOLE, Value::HOLE);
+    new.credentials = options.how.credentials.into();
+    new.policy = options.policy;
     r
+}
+
+/// §8.1.4.1 "script fetch options", and the request of the script that names the one that is fetched, or none.
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub how: How,
+    pub policy: Value,
+    pub by: Ref<Request>,
+}
+
+impl Options {
+    /// Those of a script that no other one names.
+    pub fn of(how: How, policy: Value) -> Options {
+        let by = Ref::NONE;
+        Options { how, policy, by }
+    }
+
+    /// §8.1.4.2 "descendant script fetch options" of what a script imports.
+    fn below(mem: &Mem, r: Ref<Script>) -> Options {
+        let of = mem.get(r);
+        let how = How {
+            credentials: of.credentials as u8,
+            ..How::FETCH
+        };
+        Options {
+            how,
+            policy: of.policy,
+            by: of.request,
+        }
+    }
+}
+
+/// The "module map" of the document or the worker that runs.
+fn map_of(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Map> {
+    let all = tasks::of(interpreter, mem);
+    if let Some(map) = mem.get(all).modules.some() {
+        return map;
+    }
+    let map = Map::new(mem);
+    mem.edit(all).modules = map;
+    map
 }
 
 /// The script of an address in the module map, which asks for it if nobody did. `integrity`: what an element says of it; else the
@@ -112,19 +162,11 @@ fn load(
     mem: &mut Mem,
     address: Value,
     kind: Kind,
-    how: How,
+    options: Options,
     integrity: Option<Value>,
 ) -> Ref<Script> {
     let store: &Store = interpreter.store;
-    let all = tasks::of(interpreter, mem);
-    let map = match mem.get(all).modules.some() {
-        Some(map) => map,
-        None => {
-            let map = Map::new(mem);
-            mem.edit(all).modules = map;
-            map
-        }
-    };
+    let map = map_of(interpreter, mem);
     let name = text::whole(store, mem, address);
     let key = match kind {
         Kind::Script => store.intern(name),
@@ -135,7 +177,7 @@ fn load(
     if let Some(known) = Map::get(store, mem, map, key) {
         return script(known.value);
     }
-    let r = make(mem, address);
+    let r = make(mem, address, options);
     Map::add(store, mem, map, key, value(r), Value::HOLE);
     let integrity = integrity.unwrap_or_else(|| import_map::integrity(interpreter, mem, address));
     let purpose = match kind {
@@ -143,11 +185,14 @@ fn load(
         Kind::Json => Use::JsonModule,
         Kind::Text => Use::TextModule,
     };
-    let request = Request::new(interpreter, mem, address, how);
+    let request = Request::new(interpreter, mem, address, options.how);
     let of = mem.edit(request);
     of.set_purpose(purpose);
     of.module = value(r);
     of.integrity = integrity;
+    (of.by, of.policy) = (options.by, options.policy);
+    mem.edit(r).request = request;
+    worker::asks_for(interpreter, mem, request);
     request::ask(interpreter, mem, request);
     r
 }
@@ -165,7 +210,9 @@ pub fn preload(
         Use::JsonModule => Kind::Json,
         _ => Kind::Script,
     };
-    let r = load(interpreter, mem, address, kind, wanted.how, integrity);
+    let policy = script::policy_attribute(interpreter, mem, link);
+    let options = Options::of(wanted.how, policy);
+    let r = load(interpreter, mem, address, kind, options, integrity);
     if !is(mem, r, State::Fetching) {
         let is_there = is(mem, r, State::Ready);
         return links::tell(interpreter, mem, link, is_there);
@@ -182,10 +229,14 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
         Use::TextModule => Kind::Text,
         _ => Kind::Script,
     };
-    let module = of.module;
+    let (module, asked) = (of.module, of.address);
     let what = match answer {
         Value::NULL => Value::NULL,
-        reply => text_of(interpreter, mem, reply, kind),
+        reply => {
+            let address = body::shown_address(interpreter.store, mem, body::of(reply), asked);
+            mem.edit(script(module)).address = address;
+            text_of(interpreter, mem, reply, kind)
+        }
     };
     let arrived = web(interpreter.store).arrived;
     let given = [module, what, Value::int(kind as i32)];
@@ -193,7 +244,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
 }
 
 /// "Fetch a single module script", steps 13.1 to 13.7: the text of what came, or null for what is no such module.
-fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: Kind) -> Value {
+pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: Kind) -> Value {
     let (store, reply) = (interpreter.store, body::of(reply));
     let kind = Headers::get(store, mem, body::headers(mem, reply), "content-type");
     let kind = kind.map_or(String::new(), |kind| {
@@ -211,8 +262,9 @@ fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: K
         Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
         Kind::Text => true,
     };
-    if fits {
-        body::script_of(interpreter, mem, reply)
+    if fits && body::is_taken(mem, reply) {
+        // "UTF-8 decode", whatever its type says.
+        body::decoded(store, mem, body::parts(mem, reply).2)
     } else {
         Value::NULL
     }
@@ -234,11 +286,41 @@ pub fn load_for(
     integrity: Option<Value>,
     to: Ref<Request>,
 ) {
-    let root = load(interpreter, mem, address, Kind::Script, how, integrity);
+    let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
+    let options = Options::of(how, policy);
+    let root = load(interpreter, mem, address, Kind::Script, options, integrity);
     let graph = begin(mem, root, request::value(to));
     if let Some(done) = done(interpreter, mem, graph) {
         deliver(interpreter, mem, graph, done);
     }
+}
+
+/// "Fetch a module worker script graph" behind the fetch of its first script, whose text this is, in the realm of the worker: `worker::loaded`
+/// has what comes of it. `to`: the worker's request.
+pub fn load_worker(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    address: Value,
+    source: Value,
+    to: Ref<Request>,
+) {
+    let store: &Store = interpreter.store;
+    let empty = Value::name(Name::EMPTY.0);
+    let root = make(mem, address, Options::of(mem.get(to).how(), empty));
+    mem.edit(root).request = to;
+    let key = store.intern(text::whole(store, mem, mem.get(to).address));
+    let map = map_of(interpreter, mem);
+    Map::add(
+        store,
+        mem,
+        map,
+        Value::name(key.0),
+        value(root),
+        Value::HOLE,
+    );
+    begin(mem, root, request::value(to));
+    let given = [value(root), source, Value::int(Kind::Script as i32)];
+    tasks::queue(interpreter, mem, web(store).arrived, given);
 }
 
 /// "Fetch an inline module script graph".
@@ -250,7 +332,8 @@ pub fn load_text(
 ) {
     let document = window::document(interpreter, mem);
     let base = address::base_of(interpreter, mem, document);
-    let root = make(mem, base);
+    let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
+    let root = make(mem, base, Options::of(mem.get(to).how(), policy));
     begin(mem, root, request::value(to));
     let arrived = web(interpreter.store).arrived;
     tasks::queue(
@@ -345,8 +428,12 @@ fn deliver(interpreter: &mut Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>, 
         Done::Module(module) => row(mem, [module, Value::HOLE]),
         Done::Error(error) => row(mem, [Value::HOLE, error]),
     };
-    mem.edit(request(to)).answer = answer;
-    script::answered(interpreter, mem, to);
+    let to = request(to);
+    mem.edit(to).answer = answer;
+    match mem.get(to).purpose() {
+        Use::Worker => worker::loaded(interpreter, mem, to),
+        _ => script::answered(interpreter, mem, request::value(to)),
+    }
 }
 
 fn row(mem: &mut Mem, cells: [Value; 2]) -> Value {
@@ -490,12 +577,26 @@ fn imports(
             |why: String| import_map::not_resolved(interpreter.store, mem, specifier, &why);
         all.push((address.map_err(refused)?, kind));
     }
+    let options = Options::below(mem, me);
     for (address, kind) in all {
-        let next = load(interpreter, mem, address, kind, How::FETCH, None);
+        let next = load(interpreter, mem, address, kind, options, None);
         let requests = mem.get(me).requests.push(mem, value(next));
         mem.edit(me).requests = requests;
     }
     Ok(())
+}
+
+/// The module script whose base URL this is, or none.
+///
+/// Residual. Not covered: an `import()` of a classic script from outside, whose address is the referrer, and whose options are what is asked with.
+/// The next diff builds: a list of these beside the module map. Absence shows as: the document's address in the `Referer` of what it imports.
+fn named(interpreter: &Interpreter<'_>, mem: &mut Mem, base: Value) -> Option<Ref<Script>> {
+    let store: &Store = interpreter.store;
+    let base = text::whole(store, mem, base).to_string();
+    let map = map_of(interpreter, mem);
+    let all = (0..mem.get(map).end()).filter_map(|i| Map::entry(mem, map, i));
+    let mut all = all.map(|entry| script(entry.value));
+    all.find(|of| text::whole(store, mem, mem.get(*of).address).to_string() == base)
 }
 
 /// Begins the next `import()` of the path. What ends it at once, the operands of `Machine::EndImport`, where nothing is to be
@@ -528,7 +629,11 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
             return Some(Some([wanted.promise, Value::HOLE, error]));
         }
     };
-    let root = load(interpreter, mem, address, kind, How::FETCH, None);
+    let options = match named(interpreter, mem, base) {
+        Some(by) => Options::below(mem, by),
+        None => Options::of(How::FETCH, Value::name(Name::EMPTY.0)),
+    };
+    let root = load(interpreter, mem, address, kind, options, None);
     let graph = begin(mem, root, wanted.promise);
     let done = done(interpreter, mem, graph);
     Some(done.map(|done| import_ends(interpreter, mem, graph, done)))

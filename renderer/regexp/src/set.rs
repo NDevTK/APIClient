@@ -184,11 +184,56 @@ impl Members {
     }
 }
 
-/// A set that is asked of one character at a time: a bit for each unit of Latin-1, and the ranges above it.
+/// A set that is asked of one character at a time: a bit for each unit of Latin-1, and the ranges above it. One of many ranges has a
+/// bit for each unit of the others too.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Set {
     latin1: [u64; 4],
     above: Box<[(u32, u32)]>,
+    units: Option<Units>,
+}
+
+/// Ranges that a search among them finds as fast as `Units` does.
+const FEW: usize = 8;
+
+/// A bit for each unit: which of the different pages each 256 of them are, and the pages.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Units {
+    of: Box<[u8; 256]>,
+    pages: Box<[[u64; 4]]>,
+}
+
+impl Units {
+    fn new(ranges: &[(u32, u32)]) -> Units {
+        let mut all = vec![[0_u64; 4]; 256];
+        for &(first, last) in ranges.iter().take_while(|range| range.0 <= 0xFFFF) {
+            let last = last.min(0xFFFF);
+            for word in first / 64..=last / 64 {
+                let from = first.max(word * 64) % 64;
+                let to = last.min(word * 64 + 63) % 64;
+                all[word as usize / 4][word as usize % 4] |=
+                    u64::MAX << from & u64::MAX >> (63 - to);
+            }
+        }
+        let mut numbers = BTreeMap::new();
+        let mut pages = Vec::new();
+        let of = std::array::from_fn(|page| {
+            *numbers.entry(all[page]).or_insert_with(|| {
+                pages.push(all[page]);
+                u8::try_from(pages.len() - 1).expect("no more pages than there are")
+            })
+        });
+        Units {
+            of: Box::new(of),
+            pages: pages.into(),
+        }
+    }
+
+    #[inline]
+    fn has(&self, unit: u16) -> bool {
+        let page = &self.pages[usize::from(self.of[usize::from(unit >> 8)])];
+        page[usize::from(unit >> 6 & 3)] >> (unit % 64) & 1 != 0
+    }
 }
 
 impl Set {
@@ -200,9 +245,12 @@ impl Set {
             }
         }
         let above = ranges.iter().filter(|range| range.1 >= 256);
+        let above: Box<[_]> = above.map(|(first, last)| (first.max(256), last)).collect();
+        let units = (above.len() > FEW).then(|| Units::new(&above));
         Set {
             latin1,
-            above: above.map(|(first, last)| (first.max(256), last)).collect(),
+            above,
+            units,
         }
     }
 
@@ -210,6 +258,9 @@ impl Set {
     pub fn has(&self, c: u32) -> bool {
         if c < 256 {
             return self.latin1[c as usize / 64] >> (c % 64) & 1 != 0;
+        }
+        if let (Some(units), Ok(unit)) = (&self.units, u16::try_from(c)) {
+            return units.has(unit);
         }
         let after = self.above.partition_point(|range| range.0 <= c);
         after > 0 && c <= self.above[after - 1].1

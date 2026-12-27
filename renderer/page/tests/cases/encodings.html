@@ -1,0 +1,78 @@
+<!doctype html><meta charset=windows-1251><title>encodings</title><p id=p>a</p>
+<script>/*print*/</script>
+<script>
+const q = "\u0430", z = "\u4e2d", at = address => address.replace(/^http:..127.0.0.1:?\d*/, "");
+const hex = text => [...text].map(c => c.charCodeAt(0).toString(16)).join(" ");
+const made = (tag, more) => Object.assign(document.createElement(tag), more);
+print(document.characterSet, document.charset, document.inputEncoding);
+
+for (const address of ["/x?a=" + q + "#" + q, "/" + q + "?" + z + "'\"<", "foo://h/?q=" + q, "mailto:a?q=" + q, "wss://h/?" + q, "data:text/html,a?" + q, "file:///a?" + q, "blob:http://h/?" + q])
+  print("link", at(made("a", { href: address }).href));
+for (const [tag, name] of [["link", "href"], ["form", "action"], ["iframe", "src"], ["img", "src"], ["script", "src"], ["video", "src"]])
+  print(tag, at(made(tag, { [name]: "/x?" + q })[name]));
+const a = made("a", { href: "/x?" }); a.search = q; print("search", at(a.href)); a.hash = q; print("hash", at(a.href));
+print("request", at(new Request("/x?" + q).url), at(new URL("/x?" + q, location).href), new WebSocket("ws://127.0.0.1:1/?" + q).url.slice(-7));
+print("redirect", at(Response.redirect("/x?" + q).headers.get("location")));
+print("artwork", at(new MediaMetadata({ artwork: [{ src: "/x?" + q }] }).artwork[0].src));
+history.replaceState(1, "", "?" + q); print("history", location.search); history.replaceState(1, "", "?");
+const other = document.implementation.createHTMLDocument(""), link = other.createElement("a");
+link.href = "http://h/?" + q; print("other", other.characterSet, link.href); document.adoptNode(link); print("adopted", link.href);
+print("parsed", new DOMParser().parseFromString("<a href=x>", "text/html").characterSet, made("template").content.ownerDocument.characterSet, document.cloneNode().characterSet);
+
+const wait = (element, kind = "load") => new Promise(done => { element.addEventListener(kind, done, { once: true }); });
+const pieces = (type, parts) => "/pieces?gap=0&type=" + type + "&parts=" + parts;
+const placed = async element => { const done = wait(element); document.head.append(element); await done; };
+onload = async () => {
+  for (const [type, parts] of [["text/html", "<p>%E0"], ["text/html;charset=koi8-r", "<p>%C1"], ["text/html;charset=nope", "<meta charset=shift_jis><p>%93%FA"], ["text/html", "%EF%BB%BF<meta charset=gbk>%D0%B0"], ["text/html", "<meta charset=utf-16><p>%D0%B0"], ["text/plain", "%E0"], ["text/html;charset=utf-16le", "a%000%04"], ["text/html;charset=iso-2022-kr", "abc"],
+    ["text/xml", "<a>%D0%B0</a>"], ["text/xml;charset=koi8-r", "<a>%C1</a>"], ["application/xhtml+xml", "<?xml version='1.0' encoding='koi8-r'?><html xmlns='http://www.w3.org/1999/xhtml'><body>%C1</body></html>"],
+    ["application/json", "\"%D0%B0\""], ["application/json;charset=koi8-r", "\"%C1\""], ["text/javascript", "%E0"]]) {
+    const frame = made("iframe", { src: pieces(type, parts) });
+    const done = wait(frame); document.body.append(frame); await done;
+    print("frame", type, frame.contentDocument.characterSet, hex(frame.contentDocument.documentElement.textContent)); frame.remove();
+  }
+  const frame = made("iframe", { srcdoc: "<p>a" }), done = wait(frame); document.body.append(frame);
+  print("blank", frame.contentDocument.characterSet); await done; print("srcdoc", frame.contentDocument.characterSet);
+
+  for (const [type, charset] of [["text/javascript", ""], ["text/javascript;charset=koi8-r", "utf-8"], ["text/javascript;charset=nope", ""], ["text/javascript", "koi8-r"], ["text/javascript", "nope"]]) {
+    await placed(made("script", { src: pieces(type, "said%3D'%E0'"), charset })); print("script", type, charset, hex(said));
+  }
+  await placed(made("script", { src: pieces("text/javascript;charset=koi8-r", "said%3D'%D0%B0'"), type: "module" })).catch(() => {}); print("module", hex(said));
+
+  const content = () => hex(getComputedStyle(p, "::before").content);
+  for (const [type, before, charset] of [["text/css", "", ""], ["text/css;charset=koi8-r", "", ""], ["text/css", "@charset \"koi8-r\";", ""], ["text/css", "@charset 'koi8-r';", ""], ["text/css", "", "koi8-r"], ["text/css", "@charset \"utf-16\";", ""]]) {
+    const link = made("link", { rel: "stylesheet", href: pieces(type, before + "p::before{content:'%E0'}"), charset });
+    await placed(link); print("sheet", type, before, charset, content()); link.remove();
+  }
+  const around = made("link", { rel: "stylesheet", href: pieces("text/css;charset=koi8-r", "@import '" + escape(pieces("text/css", "p::before{content:'%E0'}")).replace(/%3D/g, "=") + "';p{background-image:url(/x?%C1)}") });
+  await placed(around); print("address of a sheet", at(getComputedStyle(p).backgroundImage.slice(5, -2)));
+
+  for (const [type, forced] of [["text/plain;charset=windows-1251", ""], ["text/plain", ""], ["text/plain;charset=big5", "text/plain;charset=koi8-r"], ["text/plain;charset=shift_jis", ""], ["text/plain;charset=euc-jp", ""], ["text/plain;charset=gb18030", ""], ["text/plain;charset=euc-kr", ""], ["text/plain;charset=x-user-defined", ""]]) {
+    const request = new XMLHttpRequest; request.open("GET", pieces(type, "%E0a%81%30%81%30%C1%C1")); if (forced) request.overrideMimeType(forced);
+    const done = wait(request); request.send(); await done; print("request", type, forced, hex(request.responseText));
+  }
+  for (const [type, parts] of [["text/html", "<p>%D0%B0"], ["text/html", "<meta charset=koi8-r><p>%C1"], ["text/html;charset=koi8-r", "<p>%C1"], ["text/xml", "<?xml version='1.0' encoding='koi8-r'?><a>%C1</a>"], ["text/xml", "<a>%D0%B0</a>"]]) {
+    const request = new XMLHttpRequest; request.open("GET", pieces(type, parts)); request.responseType = "document"; const done = wait(request); request.send(); await done;
+    print("document", type, request.response.characterSet, hex(request.response.documentElement.textContent));
+  }
+  for (const [label, type] of [["windows-1251", ""], ["", "text/plain;charset=koi8-r"], ["nope", ""], ["big5", ""]]) {
+    const reader = new FileReader, done = wait(reader); reader.readAsText(new Blob([new Uint8Array([0xE0, 0x41, 0xC1])], { type }), ...label ? [label] : []); await done; print("reader", label, type, hex(reader.result));
+  }
+  for (const [label, ...given] of [["koi8-r", [0xC1]], ["GBK", [0x81], [0x40, 0x80]], ["shift-jis", [0x93], [0xFA, 0x5C]], ["iso-2022-jp", [0x1B, 0x24], [0x42, 0x46], [0x7C, 0x1B, 0x28, 0x42, 0x5C]], ["euc-kr", [0xB0, 0xA1, 0xFF]], ["x-user-defined", [0x80, 0x41]], ["gb18030", [0x81, 0x30], [0x81, 0x30, 0x90]], ["utf-16be", [0x04], [0x30, 0xD8]], ["utf-8", [0xD0], [0xB0, 0xE2, 0x82]]]) {
+    const decoder = new TextDecoder(label); print("decoder", decoder.encoding, ...given.map((bytes, i) => hex(decoder.decode(new Uint8Array(bytes), { stream: i < given.length - 1 })) || "-"));
+    try { print(hex(new TextDecoder(label, { fatal: true }).decode(new Uint8Array(given.flat())))); } catch (error) { print(String(error)); }
+  }
+  for (const [label, bytes, next] of [["utf-8", [0x41, 0xFF, 0x42], [0xEF, 0xBB, 0xBF, 0x43]], ["iso-2022-jp", [0x1B, 0x28, 0x4A, 0xFF], [0x7E]], ["shift_jis", [0x93, 0xFF], [0x41]]]) {
+    const decoder = new TextDecoder(label, { fatal: true });
+    try { decoder.decode(new Uint8Array(bytes), { stream: true }); } catch (error) { print("fatal", label, error.name, hex(decoder.decode(new Uint8Array(next), { stream: true }))); }
+  }
+  for (const label of ["replacement", "hz-gb-2312", "", "utf-7"]) { try { new TextDecoder(label); print("made"); } catch (error) { print(String(error)); } }
+
+  const word = q + z + "\u20ac'\"&\r\n%";
+  for (const [accept, how] of [["", "get"], ["", "application/x-www-form-urlencoded"], ["utf-8", "application/x-www-form-urlencoded"], ["nope,koi8-r", "application/x-www-form-urlencoded"], ["utf-16", "application/x-www-form-urlencoded"], ["iso-2022-jp", "get"], [" x-user-defined ", "application/x-www-form-urlencoded"], ["iso-2022-jp", "text/plain"]]) {
+    const form = made("form", { acceptCharset: accept, action: "/echo?" + q, method: how === "get" ? "get" : "post", target: "answers" }); if (how !== "get") form.enctype = how;
+    form.append(made("input", { name: "n" + q, value: word }), made("textarea", { name: "t\"", value: word }), made("input", { type: "hidden", name: "_charset_" }), made("input", { name: "_charset_", value: "kept" }));
+    const frame = made("iframe", { name: "answers" }); document.body.append(frame, form);
+    print("data", new FormData(form).get("_charset_")); const done = wait(frame); form.submit(); await done; print("form", accept, how, frame.contentDocument.body.textContent); frame.remove(); form.remove();
+  }
+};
+</script>

@@ -1,9 +1,10 @@
 //! URL §4.1 URL representation in the heap: an address in the texts it is serialized of, each of which may have units from
 //! outside, and the parser of `url` over texts that have some.
 
+use encoding::Encoding;
 use renderer_content::code::Compare;
 use renderer_heap::{Mem, Ref, Value, record};
-use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::measure::{self, Negative};
 use renderer_js::need;
 use renderer_js::object::tag;
@@ -433,7 +434,8 @@ impl Region {
 }
 
 /// The address in the text in `A`, seen from the one whose text or `Address` is in `B`, a hole for none: URL §4.4 "URL parser".
-/// The result is an `Address`, or undefined where there is none, or null where the base has none.
+/// The result is an `Address`, or undefined where there is none, or null where the base has none. A query is written in the encoding of
+/// the number in `C`, or in UTF-8.
 ///
 /// What is from outside may lie anywhere in it. What follows a host is asked whether it ends it, the path whether the parser leaves all
 /// of it as it is, and then where the query and the fragment begin; a text that may say its scheme or its host is asked whether it does,
@@ -670,8 +672,9 @@ fn of_known(
     base: Option<Ref<Address>>,
 ) -> Result<Option<Ref<Address>>, Next> {
     let store = s.interpreter.store;
+    let encoding = Encoding::of_number(s.at(C).as_int().unwrap_or(0) as u8);
     let from = base.map(|base| url(store, s.mem, base));
-    let Some(url) = Url::parse(text, from.as_ref()) else {
+    let Some(url) = Url::parse_in(text, from.as_ref(), encoding) else {
         return Ok(None);
     };
     let made = of_url(s.mem, &url);
@@ -683,7 +686,7 @@ fn of_known(
     let takes = |other: &dyn Fn(&mut Url)| {
         let mut from = from.clone();
         other(&mut from);
-        Url::parse(input, Some(&from)).as_ref() != Some(&url)
+        Url::parse_in(input, Some(&from), encoding).as_ref() != Some(&url)
     };
     take_front(store, s.mem, made, base, &text);
     let (path, query) = (path(s.mem, base), query(s.mem, base));

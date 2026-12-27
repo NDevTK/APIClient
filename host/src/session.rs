@@ -160,6 +160,15 @@ impl View {
     }
 }
 
+/// The parameter `charset` of a type, or an empty text for none and for one that is longer than any label.
+fn charset(computed_type: &str) -> Str<64> {
+    let kind = mime_sniff::MimeType::parse(computed_type);
+    let parameters = kind.map(|kind| kind.parameters).unwrap_or_default();
+    let charset = parameters.into_iter().find(|(name, _)| name == "charset");
+    let charset = charset.and_then(|of| Str::new(of.1));
+    charset.unwrap_or_else(|| Str::new("").expect("it is short"))
+}
+
 /// An attack as a test reads it off the host's output: each of the attacker's steps with its bytes, and a person's with its sentence.
 fn stated(attack: &[Step]) -> Value {
     let mut acts = 0u32;
@@ -474,6 +483,7 @@ impl Session {
             window,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
+            charset: charset(&document.computed_type),
             apart: document.is_apart,
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
@@ -688,16 +698,13 @@ impl Session {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
         for request in heard.cancels {
-            let is_it =
-                |then: &Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
-            let mut waiting = self.waiting.iter();
-            let found = waiting.find(|(_, then)| is_it(then));
-            let fetch = *found.expect("a request without an answer has its fetch").0;
-            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
-                unreachable!("it was just found");
-            };
-            self.zone.cancel(&mut self.net, fetch);
-            self.solving.cancelled(owed);
+            let is_it = |_: &FetchId, then: &mut Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
+            // One that had its answer without a fetch, as a frame has that another renderer shows, crossed that answer: nothing is out for it.
+            let found = self.waiting.extract_if(.., is_it).next();
+            if let Some((fetch, Then::Solving(owed))) = found {
+                self.zone.cancel(&mut self.net, fetch);
+                self.solving.cancelled(owed);
+            }
         }
         for asked in heard.fonts {
             self.fonts.ask(who, asked);

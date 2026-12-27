@@ -2,8 +2,8 @@
 //!
 //! `window` is read and does nothing, as in Chrome 159, where HTML has a TypeError for what is not null.
 //!
-//! Residual: `referrer`, `referrerPolicy` and `priority` are read and go no further. Who sends a request
-//! computes its Referer from the document's policy; until the messages carry these, a page that names them asks as if it had not.
+//! Residual. Not covered: a `referrer` that is another address of the page's origin, and `priority`, both read and shown and sent to nobody.
+//! The next diff builds: their place in the messages. Absence shows as: the document's address in a `Referer` where the page named another.
 
 use crate::abort;
 use crate::address::{self, Resolved};
@@ -12,6 +12,7 @@ use crate::given::Given;
 use crate::headers::{self, Guard, Headers, is_token};
 use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
+use crate::referrer;
 use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, Use};
 use crate::streams::body as stream;
 use crate::window;
@@ -21,7 +22,7 @@ use renderer_js::builtins::{Call, Stop, promise};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use url::Url;
 
@@ -38,6 +39,8 @@ enum Init {
     Method = 7,
     Mode = 8,
     Redirect = 11,
+    Referrer = 12,
+    ReferrerPolicy = 13,
     Signal = 14,
 }
 
@@ -72,7 +75,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         None => {
             let said = text::whole(store, call.mem, input);
             let document = window::document(call.interpreter, call.mem);
-            let found = address::resolve(call.interpreter, call.mem, document, input);
+            let found = address::resolve_in_utf_8(call.interpreter, call.mem, document, input);
             let Resolved::Is(address) = found else {
                 return Err(type_error(
                     call,
@@ -116,11 +119,23 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     if written != Value::HOLE {
         request::keep_written(store, call.mem, r, written);
     }
+    // Step 13: an init of any member makes the referrer and the policy anew.
+    let is_empty = (0..fields.len()).all(|i| fields.get(call.mem, i) == Some(Value::HOLE));
     if let Some(from) = from {
         let of = call.mem.get(from);
         let (method, integrity, keepalive) = (of.method, of.integrity, of.keepalive);
+        let says = is_empty.then_some((of.referrer, of.policy));
         let new = call.mem.edit(r);
         (new.method, new.integrity, new.keepalive) = (method, integrity, keepalive);
+        (new.referrer, new.policy) = says.unwrap_or((Value::HOLE, Value::HOLE));
+    }
+    if let Some(given) = of(call.mem, Init::Referrer) {
+        let referrer = referrer_of(call, given)?;
+        call.mem.edit(r).referrer = referrer;
+    }
+    if let Some(given) = of(call.mem, Init::ReferrerPolicy) {
+        let policy = referrer::given(store, call.mem, given);
+        call.mem.edit(r).policy = policy;
     }
     if let Some(keepalive) = of(call.mem, Init::Keepalive) {
         call.mem.edit(r).keepalive = u32::from(keepalive == Value::TRUE);
@@ -209,6 +224,27 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     Ok(r)
 }
 
+/// Step 14: what an init's `referrer` comes to, as `Request::referrer` has it.
+fn referrer_of(call: &mut Call<'_, '_>, given: Value) -> Result<Value, Stop> {
+    let store: &Store = call.interpreter.store;
+    if text::len(store, call.mem, given) == 0 {
+        return Ok(Value::name(Name::EMPTY.0));
+    }
+    let document = window::document(call.interpreter, call.mem);
+    let found = address::resolve(call.interpreter, call.mem, document, given);
+    let Resolved::Is(address) = found else {
+        let said = text::whole(store, call.mem, given);
+        let why = format!("Referrer '{said}' is not a valid URL.");
+        return Err(type_error(call, &why));
+    };
+    let whole = text::whole(store, call.mem, address).to_string();
+    let own = window::origin(call.interpreter, call.mem);
+    let own = text::whole(store, call.mem, own).to_string();
+    let url = Url::parse(&whole, None).expect("an address that was resolved");
+    let is_client = whole == "about:client" || url.origin().to_string() != own;
+    Ok(if is_client { Value::HOLE } else { address })
+}
+
 /// Gives the request a signal that depends on this one. Of none it stays without, until a script asks for one that nothing aborts.
 fn depends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, signal: Value) {
     if signal != Value::NULL {
@@ -277,6 +313,13 @@ pub const REQUEST: &[Built] = &[
         let how = call.mem.get(this(call)).how();
         named(call, REDIRECTS[usize::from(how.redirect)])
     }),
+    does("referrer", |call| match call.mem.get(this(call)).referrer {
+        Value::HOLE => named(call, "about:client"),
+        given => Ok(given),
+    }),
+    does("referrerPolicy", |call| {
+        Ok(referrer::shown(call.mem, this(call)))
+    }),
     does("integrity", |call| Ok(call.mem.get(this(call)).integrity)),
     does("keepalive", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).keepalive != 0))
@@ -301,11 +344,13 @@ pub const REQUEST: &[Built] = &[
         let (address, how, method) = (of.address, of.how(), of.method);
         let (integrity, signal, keepalive) = (of.integrity, of.signal, of.keepalive);
         let written = of.written;
+        let (referrer, policy) = (of.referrer, of.policy);
         let headers = Headers::copy(s.mem, of.headers);
         let r = Request::new(s.interpreter, s.mem, address, how);
         let new = s.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
         (new.integrity, new.keepalive, new.written) = (integrity, keepalive, written);
+        (new.referrer, new.policy) = (referrer, policy);
         depends(s.interpreter, s.mem, r, signal);
         let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
         Next::Return(Value::object(r))
