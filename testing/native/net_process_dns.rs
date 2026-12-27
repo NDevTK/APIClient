@@ -221,8 +221,8 @@ mod linux {
         );
     }
 
-    /// A truncated reply is asked again over TCP, with a new ID, the length and the query in two segments.
-    fn a_truncated_reply_moves_to_tcp(client: &Rc<Client>) {
+    /// A truncated reply is asked again over TCP, the length and the query in two segments. Whether the ID is another.
+    fn a_truncated_reply_moves_to_tcp(client: &Rc<Client>) -> bool {
         const TC: u16 = 0x200;
         let (at, queries) = nameserver("127.0.0.1:0", |q| Some(q.response(TC, false)));
         let listener = TcpListener::bind(at).expect("the nameserver's TCP port");
@@ -252,19 +252,18 @@ mod linux {
         let over_udp = queries.recv().expect("the UDP query");
         let over_tcp = server.join().expect("the TCP exchange");
         assert_is_chromes_query(&over_tcp.bytes);
-        assert_ne!(over_udp.id(), over_tcp.id(), "the TCP query reuses the ID");
+        over_udp.id() != over_tcp.id()
     }
 
     /// A silent nameserver is asked again after its fallback period, a second and what the RTT histogram's buckets
-    /// round it to, from another socket and with another ID.
-    fn a_silent_server_is_asked_again(client: &Rc<Client>) {
+    /// round it to. Whether from another socket and with another ID.
+    fn a_silent_server_is_asked_again(client: &Rc<Client>) -> bool {
         let (at, queries) = nameserver("127.0.0.1:0", |_| None);
         let start = Instant::now();
         assert_eq!(client.look_up(&[at], 2), (ERR_DNS_TIMED_OUT, None));
         let took = start.elapsed();
         let [first, second] = [(); 2].map(|()| queries.recv().expect("two queries"));
-        assert_ne!(first.id(), second.id());
-        assert_ne!(first.from.port(), second.from.port());
+        let is_other = first.id() != second.id() && first.from.port() != second.from.port();
         // The period runs from the first attempt's start, so the gap at the nameserver is short of it by what the
         // first query's way through the process took.
         let gap = second.at - first.at;
@@ -278,6 +277,7 @@ mod linux {
             (second * 3..second * 5).contains(&took),
             "ended after {took:?}"
         );
+        is_other
     }
 
     /// A port nothing listens on refuses at once, and the next nameserver answers.
@@ -340,8 +340,10 @@ mod linux {
         if UdpSocket::bind("[::1]:0").is_ok() {
             an_answer_over_udp(&client, "[::1]:0");
         }
-        a_truncated_reply_moves_to_tcp(&client);
-        a_silent_server_is_asked_again(&client);
+        // Two IDs drawn by chance are the same once in 65,536 times.
+        let is_new = |ask: fn(&Rc<Client>) -> bool| (0..2).any(|_| ask(&client));
+        assert!(is_new(a_truncated_reply_moves_to_tcp), "over TCP");
+        assert!(is_new(a_silent_server_is_asked_again), "asked again");
         a_refusal_moves_to_the_next_server(&client);
         an_oversized_reply_fails(&client);
         assert_eq!(client.sockets.broken(), None);
