@@ -1,0 +1,33 @@
+<!doctype html>
+<script>/*print*/</script>
+<script>
+  // HTML §2.7.3 StructuredSerializeInternal ( value, forStorage, memory ), where Chrome 159 copies the `cause` of an error too.
+  const says = (name, make) => {
+    let said;
+    try { said = make(); } catch (e) { said = `throws ${e.name}`; }
+    print(name, said);
+  };
+  const own = e => `${Object.getOwnPropertyNames(e).join()} ${e.name} ${e.message}`;
+  const copy = (cause, options) => structuredClone(new Error("m", { cause }), options);
+  says("text", () => own(copy("c")) + JSON.stringify(Object.getOwnPropertyDescriptor(copy("c"), "cause")));
+  says("object", () => { const o = { a: 1 }, c = copy(o); return (c.cause === o) + JSON.stringify(c.cause); });
+  says("error", () => { const c = copy(new TypeError("in", { cause: 3 })); return `${own(c.cause)} ${c.cause.cause} ${c.cause instanceof TypeError}`; });
+  says("itself", () => { const e = new Error("m"); e.cause = e; const c = structuredClone(e); return c.cause === c; });
+  says("function", () => own(copy(() => 1)));
+  says("symbol", () => own(copy(Symbol("x"))));
+  says("undefined", () => own(copy(undefined)));
+  says("getter", () => { let n = 0; const e = new Error("m"); Object.defineProperty(e, "cause", { get() { n++; } }); return own(structuredClone(e)) + n; });
+  says("above", () => { class X extends Error {} X.prototype.cause = 7; return own(structuredClone(new X("m"))); });
+  says("shared", () => { const o = {}, c = structuredClone([o, new Error("m", { cause: o })]); return c[0] === c[1].cause; });
+  says("aggregate", () => { const c = structuredClone(new AggregateError([1], "m", { cause: 1 })); return `${own(c)} ${c.constructor.name}`; });
+  says("transferred", () => { const b = new ArrayBuffer(3), c = copy(b, { transfer: [b] }); return `${b.byteLength} ${c.cause.byteLength}`; });
+</script>
+<!-- HTML §4.12.1.1 "prepare the script element", steps 8 to 12 -->
+<script language=" ">print("a space");</script>
+<script language="javascript ">print("a space behind");</script>
+<script language="JavaScript1.3">print("a version");</script>
+<script language="javascript1.6">print("no version");</script>
+<script language="">print("empty");</script>
+<script type="" language="other">print("an empty type");</script>
+<script type=" text/javascript ">print("a type in spaces");</script>
+<svg><script language="other">print("of a drawing");</script></svg>
