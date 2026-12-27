@@ -18,7 +18,7 @@ use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 use renderer_paint::{Caret, Hole, Page, Painted, Painter};
 use renderer_web::boxes::{self, View};
-use renderer_web::{canvas, document, frames, sheets, window};
+use renderer_web::{canvas, document, frames, member, sheets, window};
 use std::task::Poll;
 
 /// What a page shows.
@@ -94,11 +94,13 @@ impl One {
             Poll::Ready(false) => return Poll::Ready(There::Comes),
         }
         let styled = sheets::styled(interpreter, mem);
+        // Its painting asks it for the pictures of glyphs.
+        let reads = member::thread(interpreter).images.take();
         let mem = &*mem;
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
         let images = boxes::images(interpreter, mem);
-        boxes::view(interpreter, mem, &styled, |view| {
+        let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
                 return Poll::Ready(There::Yes);
             };
@@ -110,6 +112,7 @@ impl One {
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
                 },
+                pictures: &|of| reads.as_ref()?.glyph(of),
                 look: &|r| boxes::look(store, mem, r),
                 laid: view.laid(),
                 body: document::body(mem, self.document).some(),
@@ -133,7 +136,9 @@ impl One {
                 });
                 There::Yes
             })
-        })
+        });
+        member::thread(interpreter).images = reads;
+        step
     }
 }
 

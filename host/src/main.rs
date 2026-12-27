@@ -313,7 +313,7 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] | --sandbox-selftest | --version";
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
@@ -352,6 +352,10 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     let mut session = Session::new(pump, net, zone, store, fonts);
+    // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
+    if has("--disable-solver") {
+        session.disable_solver();
+    }
     session.stand_on(singleton);
     if let Some((link, confirm)) = link {
         let width = panel_width::PanelWidth::at(&profile.panel_width());

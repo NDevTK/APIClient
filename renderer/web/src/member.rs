@@ -390,9 +390,18 @@ pub trait Images {
     fn read(&self, file: Vec<u8>, drawn: Option<&str>) -> Option<ImageFile>;
     /// What another fragment names in the SVG that this image is of.
     fn part(&self, image: u32, fragment: &str) -> Option<ImageFile>;
+    /// The number of a glyph's picture, by which it is an image as another, and its size in pixels. None for bytes that are none.
+    fn glyph(&self, of: &fonts::Picture) -> Option<(u32, [u32; 2])>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
+    /// What a file of sound or video says of itself.
+    fn played(&self, _file: &[u8]) -> Option<Played> {
+        None
+    }
 }
+
+/// The width and the height of its pictures and its length in seconds.
+pub type Played = ([u32; 2], f64);
 
 /// One that has sizes only.
 impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
@@ -401,6 +410,10 @@ impl<F: Fn(Vec<u8>, Option<&str>) -> Option<ImageFile>> Images for F {
     }
 
     fn part(&self, _: u32, _: &str) -> Option<ImageFile> {
+        None
+    }
+
+    fn glyph(&self, _: &fonts::Picture) -> Option<(u32, [u32; 2])> {
         None
     }
 

@@ -1,9 +1,6 @@
 //! One font's bytes: how high its lines are, which glyphs a text has and how wide they are. It knows no machine's families and no CSS,
 //! and it runs in a sandbox alone, since the bytes are a stranger's.
 //!
-//! Residual. Not covered: GSUB, and of GPOS all but pairs; and glyphs of several colours. The next diffs build: the shaping of
-//! OpenType Layout; and the layers and pictures of `drawing`. Absence shows as: Arabic letters that do not join, and an emoji
-//! that is painted in the text's own colour or not at all.
 #![forbid(unsafe_code)]
 
 mod cff;
@@ -12,7 +9,8 @@ mod charstring;
 mod drawing;
 mod fixed;
 mod glyf;
-mod kerning;
+pub mod shape;
+mod strikes;
 pub mod table;
 #[cfg(test)]
 mod tests;
@@ -20,8 +18,8 @@ mod unpack;
 mod variations;
 
 pub use drawing::{Drawing, Piece};
-use std::ops::Range;
 use std::sync::Arc;
+pub use strikes::Picture;
 use table::{Bytes, Tables};
 
 /// One font of a file.
@@ -33,7 +31,8 @@ pub struct Face {
     characters: Option<usize>,
     /// How many glyphs have a width of their own.
     widths: u16,
-    kerning: kerning::Kerning,
+    shapes: shape::Shapes,
+    has_pictures: bool,
     /// Where on its axes it is taken, empty at the default place.
     place: Vec<i16>,
 }
@@ -54,48 +53,6 @@ pub struct Metrics {
     pub typographic: [f32; 2],
 }
 
-/// A text of one face, size, direction, script and language.
-#[derive(Clone, Debug)]
-pub struct Run<'a> {
-    /// With what stands around the run, which its shape may go by.
-    pub text: &'a [u16],
-    pub range: Range<usize>,
-    /// In pixels.
-    pub size: f32,
-    /// Whether advances are whole pixels.
-    pub rounds: bool,
-    pub features: &'a [Feature],
-}
-
-/// css-fonts-4 §6: a feature of the font and its value for some of the text.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Feature {
-    pub tag: [u8; 4],
-    pub value: u32,
-    pub range: Range<usize>,
-}
-
-#[derive(Clone, Default, Debug)]
-pub struct Shaped {
-    /// In the order in which they are drawn.
-    pub glyphs: Vec<Placed>,
-    /// Lookups that were tried, by which the work is charged.
-    pub work: u64,
-}
-
-/// A glyph, in pixels from the one before it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Placed {
-    /// 0 where the font has none for the text.
-    pub glyph: u16,
-    /// The first unit of the text that it is of.
-    pub cluster: u32,
-    pub advance: [f32; 2],
-    pub offset: [f32; 2],
-    /// A run may be cut before it without another shape on either side.
-    pub is_safe_to_break: bool,
-}
-
 impl Face {
     /// The font at a place of a file, which is a plain sfnt: none where the bytes are no such.
     pub fn read(bytes: Arc<[u8]>, place: u16) -> Option<Face> {
@@ -108,15 +65,20 @@ impl Face {
         (16..=16384).contains(&units_per_em).then_some(())?;
         let characters = characters::chosen(tables.get(b"cmap"));
         let widths = tables.get(b"hhea").u16(34).unwrap_or(0);
-        let kerning = kerning::Kerning::read(&tables);
         Some(Face {
+            has_pictures: strikes::has(&tables),
             tables,
             units_per_em,
             characters,
             widths,
-            kerning,
+            shapes: shape::Shapes::default(),
             place: Vec::new(),
         })
+    }
+
+    /// Whether it has pictures for glyphs, as a font of emoji does.
+    pub fn has_pictures(&self) -> bool {
+        self.has_pictures
     }
 
     /// Whether it is a variable font with this axis.
@@ -128,6 +90,7 @@ impl Face {
     pub fn instance(&self, axes: &[([u8; 4], f32)]) -> Face {
         Face {
             place: variations::place(&self.tables, axes),
+            shapes: self.shapes.elsewhere(),
             ..self.clone()
         }
     }
@@ -194,6 +157,11 @@ impl Face {
     /// What is painted for a glyph at a size in pixels. Chrome paints one of more than 256 pixels from its outline at 64, made larger.
     pub fn drawing(&self, glyph: u16, size: f32) -> Drawing {
         let (units, place) = (self.units_per_em, &self.place);
+        if self.has_pictures
+            && let Some(picture) = strikes::picture(&self.tables, units, glyph, size)
+        {
+            return Drawing::Picture(picture);
+        }
         if !self.tables.get(b"glyf").is_empty() {
             return glyf::draw(&self.tables, place, units, glyph, size);
         }
@@ -208,39 +176,4 @@ impl Face {
         );
         ((size << 16) + whole / 2) / whole
     }
-
-    /// The glyphs of a text and their places.
-    pub fn shape(&self, run: &Run<'_>) -> Shaped {
-        let scale = run.size / f32::from(self.units_per_em);
-        let fixed = self.fixed_scale(run.size);
-        let units = &run.text[run.range.clone()];
-        let mut shaped = Shaped::default();
-        let mut at = run.range.start as u32;
-        for c in char::decode_utf16(units.iter().copied()) {
-            let (c, len) = match c {
-                Ok(c) => (c, c.len_utf16() as u32),
-                Err(_) => (char::REPLACEMENT_CHARACTER, 1),
-            };
-            let glyph = self.glyph(c).unwrap_or(0);
-            let advance = scaled(fixed, self.advance(glyph));
-            shaped.glyphs.push(Placed {
-                glyph,
-                cluster: at,
-                advance: [if run.rounds { advance.round() } else { advance }, 0.0],
-                offset: [0.0; 2],
-                is_safe_to_break: true,
-            });
-            at += len;
-        }
-        let kerns = |feature: &Feature| feature.tag == *b"kern" && feature.value == 0;
-        if !run.features.iter().any(kerns) {
-            self.kerning.apply(&self.tables, &mut shaped, scale);
-        }
-        shaped
-    }
-}
-
-/// A number of font units in pixels, by way of 1/65536 of one.
-fn scaled(scale: i64, units: f32) -> f32 {
-    ((scale * units as i64 + 32) >> 6) as f32 / 65536.0
 }

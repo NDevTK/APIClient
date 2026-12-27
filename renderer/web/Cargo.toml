@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+fonts.workspace = true
 cookies.workspace = true
 audio.workspace = true
 math.workspace = true
@@ -29,5 +30,4 @@ unicode.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-fonts.workspace = true
 renderer-compile.workspace = true

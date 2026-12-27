@@ -6,6 +6,7 @@ mod away;
 mod breaks;
 pub mod caret;
 mod counters;
+mod features;
 pub mod fields;
 mod flex;
 pub mod floats;

@@ -407,6 +407,11 @@ impl Session {
         self.zone.withdraw(&mut self.net, &fetches);
     }
 
+    /// Every page from now on has its visit and nobody who solves it.
+    pub fn disable_solver(&mut self) {
+        self.solving.is_disabled = true;
+    }
+
     /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
     fn solve(&mut self, document: visit::Document, state: &[u8]) {
         // MIME Sniffing §4 its essence, before its parameters.
@@ -1121,8 +1126,13 @@ impl Session {
         let is_title_apart = !lettering::draws(title) && {
             let letters = toolbar::letters(view.display.map_or(1.0, |of| of.scale_factor));
             let own = (&self.pump, &mut self.solving);
-            view.title_page.show(own, title, letters, view.areas[2])
+            let of = (self.solved, title);
+            view.title_page.show(own, of, letters, view.areas[2])
         };
+        let is_idle = !is_title_apart && !loading;
+        if is_idle && view.title_page.is_idle(&mut self.solving, self.solved) {
+            (view.link.show_title)(None);
+        }
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
             title: view.title.clone(),

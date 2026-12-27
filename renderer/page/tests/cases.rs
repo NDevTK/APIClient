@@ -18,8 +18,8 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, ImageFile, Images, Key, Keys, Leaves, Pages, Pointer, Reply, Rest,
-    Sent, Use, Visit, Window,
+    Act, Answer, Asked, Changed, Destination, ImageFile, Images, Key, Keys, Leaves, Pages, Played,
+    Pointer, Reply, Rest, Sent, Use, Visit, Window,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -247,8 +247,17 @@ impl Images for Files {
         self.read(file, Some(fragment))
     }
 
+    fn glyph(&self, _: &fonts::Picture) -> Option<(u32, [u32; 2])> {
+        None
+    }
+
     fn pixels(&self, _: u32) -> Option<Pixels> {
         None
+    }
+
+    fn played(&self, file: &[u8]) -> Option<Played> {
+        let of = media::facts(file)?;
+        Some((of.size.unwrap_or_default(), of.duration))
     }
 }
 
@@ -335,7 +344,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
-                    let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
+                    let is_image = sent.destination == Destination::Image;
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
@@ -626,6 +635,12 @@ fn rsa_and_ed25519_do_what_they_do_in_chrome() {
 #[test]
 fn media_say_what_they_do_in_chrome() {
     check("media");
+}
+
+/// Files that the page has itself, by a `data:` and a `blob:` address.
+#[test]
+fn media_of_the_page_itself_are_read() {
+    check("media-here");
 }
 
 #[test]

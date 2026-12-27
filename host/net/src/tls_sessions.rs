@@ -142,6 +142,11 @@ impl TlsSessions {
             })
     }
 
+    /// The process that had the connections is gone. Their sessions stay for the next one's.
+    pub fn forget_connections(&mut self) {
+        self.connections.clear();
+    }
+
     /// How many handed connections are kept, for the tests of the process's statements.
     pub fn connections(&self) -> usize {
         self.connections.len()

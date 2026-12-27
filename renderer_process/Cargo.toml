@@ -14,6 +14,7 @@ path = "src/main.rs"
 apiclient-images.workspace = true
 apiclient-messages.workspace = true
 apiclient-sandbox.workspace = true
+fonts.workspace = true
 media.workspace = true
 raster.workspace = true
 renderer-base.workspace = true
