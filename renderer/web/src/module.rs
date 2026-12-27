@@ -13,6 +13,7 @@ use crate::member::web;
 use crate::request::{self, How, Request, Use, request};
 use crate::script;
 use crate::security_policy;
+use crate::stylesheet;
 use crate::tasks;
 use crate::url_record;
 use crate::window;
@@ -103,10 +104,11 @@ pub enum Kind {
     Script,
     Json,
     Text,
+    Css,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Script, Kind::Json, Kind::Text];
+    const ALL: [Kind; 4] = [Kind::Script, Kind::Json, Kind::Text, Kind::Css];
 
     fn of(number: Value) -> Kind {
         Kind::ALL[number.as_int().expect("a kind's number") as usize]
@@ -241,6 +243,7 @@ fn load(
         Kind::Script => store.intern(name),
         Kind::Json => store.name(&format!("json {name}")),
         Kind::Text => store.name(&format!("text {name}")),
+        Kind::Css => store.name(&format!("css {name}")),
     };
     let key = Value::name(key.0);
     if let Some(known) = Map::get(store, mem, map, key) {
@@ -253,6 +256,7 @@ fn load(
         Kind::Script => Use::Module,
         Kind::Json => Use::JsonModule,
         Kind::Text => Use::TextModule,
+        Kind::Css => Use::StyleModule,
     };
     let request = Request::new(interpreter, mem, address, options.how);
     let of = mem.edit(request);
@@ -281,6 +285,7 @@ pub fn preload(
 ) {
     let kind = match wanted.purpose {
         Use::JsonModule => Kind::Json,
+        Use::StyleModule => Kind::Css,
         _ => Kind::Script,
     };
     let policy = script::policy_attribute(interpreter, mem, link);
@@ -304,6 +309,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
     let kind = match of.purpose() {
         Use::JsonModule => Kind::Json,
         Use::TextModule => Kind::Text,
+        Use::StyleModule => Kind::Css,
         _ => Kind::Script,
     };
     let (module, asked) = (of.module, of.address);
@@ -343,6 +349,7 @@ pub fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wante
         Kind::Script => mime_sniff::javascript_essence(&kind),
         Kind::Json => is_json,
         Kind::Text => true,
+        Kind::Css => kind == "text/css",
     };
     if fits && body::is_taken(mem, reply) {
         // "UTF-8 decode", whatever its type says.
@@ -560,6 +567,7 @@ fn kind_of(store: &Store, mem: &Mem, attributes: &[(Value, Value)]) -> Result<Ki
         kind = match &said[..] {
             "json" => Kind::Json,
             "text" => Kind::Text,
+            "css" => Kind::Css,
             _ => return Err(format!("\"{said}\" is not a valid module type.")),
         };
     }
@@ -581,6 +589,14 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
             s.to(MADE)
         }
         0 if Kind::of(s.at(C)) == Kind::Text => s.give(GOT, s.at(B), PARSED),
+        // §8.1.4.4 "create a CSS module script", whose sheet Chrome 159 has the addresses of its own file for.
+        0 if Kind::of(s.at(C)) == Kind::Css => {
+            let address = s.mem.get(me).address;
+            let shown = Some(s.at(D)).filter(|shown| *shown != Value::HOLE);
+            let sheet =
+                stylesheet::of_module(s.interpreter, s.mem, s.at(B), shown.unwrap_or(address));
+            s.give(GOT, Value::object(sheet), PARSED)
+        }
         0 if Kind::of(s.at(C)) == Kind::Json => {
             s.catch_at(THREW);
             s.run(Machine::ReadJson, [s.at(B)], GOT, PARSED)
