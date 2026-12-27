@@ -10,10 +10,11 @@
 pub mod cases;
 mod fixup;
 pub mod letter;
+mod parts;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::drawing::{self, Port};
-use crate::fields::{self, Control, Field};
+use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, PartName, Rows, Wide};
 use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
@@ -33,6 +34,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_css::counter_style::{CounterStyles, Mark};
 use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::resolver::rows;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
@@ -267,6 +269,8 @@ pub trait Source {
     fn has_letter(&mut self, element: Ref<Node>) -> bool;
     /// The style of that, whose text is in an element that has the other style.
     fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style>;
+    /// The style of a part of a control, by the name of its pseudo-element, in a box that has the other style.
+    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style>;
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
     /// None for an element that shows an image or waits for one, or is no `img`.
@@ -290,6 +294,8 @@ pub struct Shown {
     pub of: Ref<Node>,
     /// Its children, or the items of its lines but for where one ends.
     pub kids: Vec<Option<ShownId>>,
+    /// What the part of a control is drawn as, where that is not what the element is.
+    pub drawn: Option<Drawn>,
 }
 
 /// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
@@ -348,7 +354,7 @@ pub struct Boxes {
     pub lines: Vec<BoxId>,
     /// The page's own faces that their styles name.
     pub faces: Arc<PageFaces>,
-    /// The texts in drawings that were made since then, which stand in no lines.
+    /// The texts that were made since then and stand in no lines: those in drawings, and an empty one for a list whose rows go by its face.
     pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
@@ -1094,6 +1100,7 @@ impl Builder {
             style: style.cloned(),
             of,
             kids: Vec::new(),
+            drawn: None,
         });
         ShownId {
             of,
@@ -1104,6 +1111,11 @@ impl Builder {
     fn set_kids(&mut self, shown: ShownId, kids: Vec<Option<ShownId>>) {
         let row = self.boxes.rows.entry(shown.of, Row::default);
         Arc::make_mut(&mut row.shown)[shown.part as usize].kids = kids;
+    }
+
+    fn set_drawn(&mut self, shown: ShownId, drawn: Option<Drawn>) {
+        let row = self.boxes.rows.entry(shown.of, Row::default);
+        Arc::make_mut(&mut row.shown)[shown.part as usize].drawn = drawn;
     }
 
     /// Whether it is the body that says how the window scrolls: the first of the root.
@@ -1193,7 +1205,21 @@ impl Builder {
         if styled.own.outer == Outer::None || is_for_none {
             return Poll::Ready(());
         }
-        let is_replaced = is_replaced(name, &tag) && styled.own.outer != Outer::Contents;
+        if name.is_html() && tag == "option" {
+            let units = fields::label(source.store(), source.mem(), r);
+            work.charge(units.len() as u64 / 16);
+            contents.styles.row(&mut styled);
+            let held = vec![Held::Text(units)];
+            self.parts((source, contents), (r, &style, &styled), held);
+            return Poll::Ready(());
+        }
+        let is_list = name == QName::html(source.store().name("select"))
+            && rows(source.store(), source.mem(), r).is_some();
+        if is_list {
+            contents.styles.block(&mut styled);
+        }
+        let is_replaced =
+            is_replaced(name, &tag) && !is_list && styled.own.outer != Outer::Contents;
         if is_replaced && styled.own.part().is_some() {
             contents.styles.no_part(&mut styled);
         }
@@ -1272,6 +1298,11 @@ impl Builder {
                         self.field(source, contents, (r, &style, &styled), units, field);
                         return Poll::Ready(());
                     }
+                    Some(Control::File { button, names }) => {
+                        let of = (r, &style, &styled);
+                        self.file((source, contents), of, (button, names));
+                        return Poll::Ready(());
+                    }
                     Some(Control::Choice(all)) => {
                         self.choice(contents, (r, &style, &styled), all);
                         return Poll::Ready(());
@@ -1321,6 +1352,16 @@ impl Builder {
             self.backdrop(source, contents);
         }
         self.generated(source, contents, Pseudo::Before);
+        if name.is_html() && tag == "optgroup" {
+            let label = fields::attribute(source.store(), source.mem(), r, "label");
+            let label = Held::Text(label.unwrap_or_default().encode_utf16().collect());
+            let label = ControlPart {
+                name: (Pseudo::OptgroupLabel, ""),
+                drawn: None,
+                holds: vec![label],
+            };
+            self.hold((source, contents), vec![Held::Part(label)]);
+        }
         Poll::Ready(())
     }
 
@@ -1703,9 +1744,9 @@ impl Builder {
         let shown = self.show(Some(style), r);
         let (mut own, mut text) = (shown, styled.text.clone());
         // One that is written in shows its text as far as it goes, and so does its placeholder.
-        let is_whole = field.columns.is_some() && focus::is(source.mem(), r);
+        let is_whole = matches!(field.wide, Wide::Columns(_)) && focus::is(source.mem(), r);
         let mut sign = ellipsis(style).filter(|_| !is_whole);
-        let placeholder = match units.is_empty() && field.columns.is_some() {
+        let placeholder = match units.is_empty() && matches!(field.wide, Wide::Columns(_)) {
             true => fields::placeholder(source.store(), source.mem(), r),
             false => None,
         };
@@ -1718,14 +1759,14 @@ impl Builder {
                 (own, units) = (self.show(Some(style), r), placeholder);
             }
         }
-        if field.rows.is_none() {
+        if field.rows == Rows::Own {
             text = contents.styles.text(fields::in_line(&text));
         }
         // What is written in goes under its padding, in a line of its own, and the label of a button does not.
         let cuts = match field {
             Field {
-                columns: Some(_),
-                rows: None,
+                wide: Wide::Columns(_),
+                rows: Rows::Own,
                 ..
             } => Overflow::Clip,
             _ => Overflow::Visible,
@@ -1759,7 +1800,7 @@ impl Builder {
             .0;
         let new = self.lines_of(contents, inside, &text, &[first], shown);
         let field = Field {
-            widest: Some(widest),
+            wide: Wide::As(widest),
             is_middle: true,
             ..Field::default()
         };
@@ -1852,6 +1893,7 @@ impl Builder {
             contents,
             (element, &style, shown),
             (filled, Ref::NONE),
+            None,
         );
     }
 
@@ -1893,7 +1935,7 @@ impl Builder {
             How::Fills(filled) => {
                 (self.seeks, self.is_sought) = (open.outer, open.is_sought);
                 let of = (open.element, &*open.style, open.shown);
-                self.fill(source, contents, of, (*filled, open.element));
+                self.fill(source, contents, of, (*filled, open.element), None);
             }
             How::Draws(own) => {
                 let Drawing {
@@ -1918,6 +1960,7 @@ impl Builder {
         contents: &mut Contents,
         (element, style, shown): (Ref<Node>, &Style, ShownId),
         (mut filled, placed): (Filled, Ref<Node>),
+        mut field: Option<Field>,
     ) {
         let is_empty = filled.kids.is_empty() && !filled.run.is_lines();
         if filled.marker.is_some() && is_empty && filled.run.lines.items.is_empty() {
@@ -1976,9 +2019,8 @@ impl Builder {
         debug_assert_eq!(count, kids.len(), "each child says what it shows");
         self.set_kids(shown, kids);
         let styled = &filled.styled;
-        let mut field = None;
         if !placed.is_none() {
-            field = field_of(source, element, styled);
+            field = field.or_else(|| field_of(source, element, styled));
             self.span = fixup::span(
                 source.store(),
                 source.mem(),
@@ -2014,9 +2056,17 @@ impl Builder {
         let mut style = styled.own.clone();
         // As in Chrome 159 a button that scrolls goes by its last line all the same, and a text area only where it does not.
         let source = field.as_ref().map(|field| match field.rows {
-            None => style.source.or(Some(1)),
-            Some(_) => (!style.scrolls()).then_some(1),
+            Rows::Own => style.source.or(Some(1)),
+            Rows::Lines(_) => (!style.scrolls()).then_some(1),
+            Rows::Items(_) => style.source,
         });
+        if field
+            .as_ref()
+            .is_some_and(|field| matches!(field.rows, Rows::Items(_)))
+        {
+            self.boxes.wants.text(&styled.text, &[]);
+            self.boxes.words.push((styled.text.clone(), Vec::new()));
+        }
         if let Some(source) = source.filter(|source| *source != style.source) {
             style = contents.styles.own(BoxStyle {
                 source,
@@ -2313,6 +2363,13 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
 /// HTML §15.5.3 The button element: what is in one stands in the middle of it, unless it lays that out itself.
 fn field_of(source: &dyn Source, r: Ref<Node>, styled: &Styled) -> Option<Field> {
     let name = source.mem().get(r).name();
+    if name == QName::html(source.store().name("select")) {
+        let rows = rows(source.store(), source.mem(), r)?;
+        return Some(Field {
+            rows: Rows::Items(rows),
+            ..Field::default()
+        });
+    }
     let is_button = name == QName::html(source.store().name("button"));
     (is_button && styled.own.flex.is_none()).then(|| Field {
         is_middle: true,

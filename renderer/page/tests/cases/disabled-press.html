@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- person size 700x500; move 40 10; press; release; move 40 60; press; release; move 40 10; press; release; move 40 110; press; release; move 40 10; press; release; move 40 160; press; release; move 40 10; press; release; move 40 210; press; release; move 40 10; press; release; move 40 265; press; release; move 40 10; press; release; move 40 310; press; release -->
+<style>body { margin: 0 } body > * { position: absolute; left: 10px; width: 100px; height: 30px; margin: 0 }</style>
+<input id=i><button disabled style="top: 50px">b</button><input disabled style="top: 100px"><select disabled style="top: 150px"><option>a</select><select disabled multiple style="top: 200px"><option>a</select>
+<fieldset disabled style="top: 250px">x</fieldset><div tabindex=0 id=d style="top: 300px"><button disabled style="width: 80px">c</button></div>
+<script>
+/*print*/
+  for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'blur', 'focus', 'pointerup'])
+    addEventListener(type, event => print(type, event.target.localName, event.target.id), true);
+</script>

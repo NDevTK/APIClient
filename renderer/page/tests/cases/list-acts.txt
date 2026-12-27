@@ -1,0 +1,76 @@
+# Google Chrome for Testing 159.0.8154.112
+mousedown list  00000 -1 at 0 MouseEvent true true true true option
+focus list  00000 -1 at 0 FocusEvent true false false true select
+mouseup list  01000 1 at 0 MouseEvent true true true true option
+input list  01000 1 at 0 Event true true false true select
+change list  01000 1 at 0 Event true true false false select
+click list  01000 1 at 0 PointerEvent true true true true option
+mousedown list  01000 1 at 0 MouseEvent true true true true option
+mouseup list  01000 1 at 0 MouseEvent true true true true option
+click list  01000 1 at 0 PointerEvent true true true true option
+mousedown list  01000 1 at 0 MouseEvent true true true true option
+mouseup list  10000 0 at 0 MouseEvent true true true true option
+input list  10000 0 at 0 Event true true false true select
+change list  10000 0 at 0 Event true true false false select
+click list  10000 0 at 0 PointerEvent true true true true option
+mousedown list  10000 0 at 0 MouseEvent true true true true option
+mouseup list  00001 4 at 0 MouseEvent true true true true option
+input list  00001 4 at 0 Event true true false true select
+change list  00001 4 at 0 Event true true false false select
+click list  00001 4 at 0 PointerEvent true true true true select
+mousedown list  00001 4 at 0 MouseEvent true true true true option
+mouseup list  00001 4 at 0 MouseEvent true true true true option
+click list  00001 4 at 0 PointerEvent true true true true option
+mousedown many  00000 -1 at 0 MouseEvent true true true true option
+blur list  00001 4 at 0 FocusEvent true false false true select
+focus many  00000 -1 at 0 FocusEvent true false false true select
+mouseup many  01000 1 at 0 MouseEvent true true true true option
+input many  01000 1 at 0 Event true true false true select
+change many  01000 1 at 0 Event true true false false select
+click many  01000 1 at 0 PointerEvent true true true true option
+keydown many Control 01000 1 at 0 KeyboardEvent true true true true select
+mousedown many  01000 1 at 0 MouseEvent true true true true option
+mouseup many  01010 1 at 0 MouseEvent true true true true option
+input many  01010 1 at 0 Event true true false true select
+change many  01010 1 at 0 Event true true false false select
+click many  01010 1 at 0 PointerEvent true true true true option
+keyup many Control 01010 1 at 0 KeyboardEvent true true true true select
+keydown many Control 01010 1 at 0 KeyboardEvent true true true true select
+mousedown many  01010 1 at 0 MouseEvent true true true true option
+mouseup many  01000 1 at 0 MouseEvent true true true true option
+input many  01000 1 at 0 Event true true false true select
+change many  01000 1 at 0 Event true true false false select
+click many  01000 1 at 0 PointerEvent true true true true option
+keyup many Control 01000 1 at 0 KeyboardEvent true true true true select
+keydown many Shift 01000 1 at 0 KeyboardEvent true true true true select
+mousedown many  01000 1 at 0 MouseEvent true true true true option
+mouseup many  00011 3 at 0 MouseEvent true true true true option
+input many  00011 3 at 0 Event true true false true select
+change many  00011 3 at 0 Event true true false false select
+click many  00011 3 at 0 PointerEvent true true true true option
+keyup many Shift 00011 3 at 0 KeyboardEvent true true true true select
+keydown many Shift 00011 3 at 0 KeyboardEvent true true true true select
+mousedown many  00011 3 at 0 MouseEvent true true true true option
+mouseup many  11010 0 at 0 MouseEvent true true true true option
+input many  11010 0 at 0 Event true true false true select
+change many  11010 0 at 0 Event true true false false select
+click many  11010 0 at 0 PointerEvent true true true true option
+keyup many Shift 11010 0 at 0 KeyboardEvent true true true true select
+mousedown many  11010 0 at 0 MouseEvent true true true true option
+mouseup many  01010 1 at 0 MouseEvent true true true true option
+input many  01010 1 at 0 Event true true false true select
+change many  01010 1 at 0 Event true true false false select
+click many  01010 1 at 0 PointerEvent true true true true select
+keydown many Control 01010 1 at 0 KeyboardEvent true true true true select
+mousedown many  01010 1 at 0 MouseEvent true true true true option
+mouseup many  11010 0 at 0 MouseEvent true true true true option
+input many  11010 0 at 0 Event true true false true select
+change many  11010 0 at 0 Event true true false false select
+click many  11010 0 at 0 PointerEvent true true true true select
+keyup many Control 11010 0 at 0 KeyboardEvent true true true true select
+mousedown many  11010 0 at 0 MouseEvent true true true true option
+mouseup many  11010 0 at 0 MouseEvent true true true true option
+blur many  11010 0 at 0 FocusEvent true false false true select
+mousedown held  00000 -1 at 0 MouseEvent true true true true option
+mouseup held  00000 -1 at 0 MouseEvent true true true true option
+click held  00000 -1 at 0 PointerEvent true true true true option

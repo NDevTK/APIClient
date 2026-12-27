@@ -136,7 +136,7 @@ thead, tbody, tfoot, tr { border-color: inherit; }
 :is(table, thead, tbody, tfoot, tr) > form { display: none !important; }
 
 /* §15.3.10 Form controls */
-input, select, button, textarea {
+input, select, button, textarea, input[type=file i]::file-selector-button {
   margin: 0; font: 400 calc(40px / 3) Arial; text-rendering: auto; color: FieldText; letter-spacing: normal; word-spacing: normal;
   line-height: normal; text-transform: none; text-indent: 0; text-shadow: none; display: inline-block; text-align: start;
 }
@@ -144,24 +144,27 @@ button { color: ButtonText; }
 input:not([type=image i], [type=range i], [type=checkbox i], [type=radio i]) { overflow: clip !important; overflow-clip-margin: 0 !important; }
 input:is([type=reset i], [type=button i], [type=submit i]), button { text-align: center; }
 input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i], [type=color i], [type=search i]),
-select, button {
+select, button, input[type=file i]::file-selector-button {
   box-sizing: border-box;
 }
 input { cursor: text; padding: 1px 2px; border: 2px inset; border-color: light-dark(#767676, #858585); background-color: Field; }
-input, textarea, select, button { appearance: auto; }
+input, textarea, select, button, input[type=file i]::file-selector-button { appearance: auto; }
 input:is([type=radio i], [type=checkbox i]) { margin: 3px 3px 3px 4px; padding: 0; border: initial; background-color: initial; cursor: default; }
 input[type=radio i] { margin: 3px 3px 0 5px; }
 input:is([type=hidden i], [type=file i], [type=image i]) {
   appearance: none; padding: 0; border: initial; background-color: initial; cursor: default; text-align: start;
 }
 input[type=image i] { cursor: pointer; }
-input[type=file i] { overflow: hidden !important; text-overflow: ellipsis; white-space: pre; align-items: baseline; }
+input[type=file i] { color: inherit; text-align: start !important; text-overflow: ellipsis !important; white-space: pre; align-items: baseline; }
 input[type=range i] { margin: 2px; padding: 0; border: initial; cursor: default; color: #9d968e; }
-input:is([type=submit i], [type=reset i], [type=button i]), button {
+input:is([type=submit i], [type=reset i], [type=button i]), button, input[type=file i]::file-selector-button {
   cursor: default; padding: 1px 6px; border: 2px outset ButtonBorder; background-color: ButtonFace;
   color: ButtonText;
 }
 input:is([type=submit i], [type=reset i], [type=button i]) { white-space: pre; user-select: none; }
+input[type=file i]::file-selector-button {
+  margin-inline-end: 4px; font-size: inherit; white-space: nowrap; text-align: center; user-select: none;
+}
 input[type=color i] {
   appearance: auto; inline-size: 50px; block-size: 27px; background-color: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder;
   padding: 1px 2px; cursor: default;
@@ -185,13 +188,30 @@ input:not([type=range i], [type=checkbox i], [type=radio i]):disabled, textarea:
   background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3));
 }
 :is(input, textarea, select):disabled { border-color: rgba(118, 118, 118, 0.3); color: light-dark(#545454, #aaaaaa); }
-input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disabled, button:disabled {
+input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disabled, button:disabled, input[type=file i]:disabled::file-selector-button {
   background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3));
   color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));
 }
-select:disabled { color: light-dark(GrayText, #aaaaaa); opacity: 0.7; }
+select:is(:disabled, [disabled]) > option, :is(select, optgroup, option):disabled, :is(select, optgroup):disabled option {
+  color: light-dark(GrayText, #aaaaaa);
+}
+select:disabled { opacity: 0.7; }
 option { min-block-size: 1.2em; padding-block-end: 1px; padding-inline: 2px; white-space: nowrap; font-weight: normal; }
 optgroup { font-weight: bolder; }
+optgroup::-webkit-optgroup-label { display: block; padding: 0 2px 1px; min-height: 1.2em; }
+select optgroup option { padding-inline-start: 20px; font-weight: normal; }
+select optgroup optgroup { display: none; }
+select:not(:-internal-list-box) { overflow: clip !important; overflow-clip-margin: content-box !important; }
+select:-internal-list-box {
+  align-items: flex-start; border-radius: 2px; overflow-inline: hidden; overflow-block: scroll; vertical-align: text-bottom; white-space: nowrap;
+  box-sizing: border-box; background-color: Field;
+}
+select:-internal-list-box :is(option, optgroup) { line-height: initial !important; }
+select:-internal-list-box hr { border-style: none; margin-block: 0.5em 0; }
+select:-internal-list-box:focus option:checked { background-color: SelectedItem !important; color: SelectedItemText !important; }
+select:-internal-list-box:focus option:checked:disabled { background-color: light-dark(#cecece, #545454) !important; }
+select:-internal-list-box option:checked { background-color: light-dark(#cecece, #545454); color: light-dark(#101010, #ffffff); }
+select:-internal-list-box option:checked:disabled, select:-internal-list-box:disabled option:checked { color: light-dark(gray, #aaaaaa); }
 
 /* §15.3.11 The hr element */
 hr { color: gray; border-style: inset; border-width: 1px; margin-block: 0.5em; margin-inline: auto; overflow: hidden; }

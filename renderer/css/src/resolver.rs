@@ -295,6 +295,7 @@ impl Resolver {
             Element::Before | Element::After => ElementKind::Generated,
             Element::Backdrop => ElementKind::Backdrop,
             Element::FirstLetter => ElementKind::Letter,
+            Element::FileSelectorButton => ElementKind::Labeled,
             _ => ElementKind::Plain,
         };
         let key = Key {
@@ -674,8 +675,10 @@ impl Maker {
                 "input" => match of_input().as_deref() {
                     Some("checkbox" | "radio") => ElementKind::Mark,
                     Some("image") => ElementKind::Replaced,
+                    Some("button" | "reset" | "submit") => ElementKind::Labeled,
                     _ => ElementKind::Control,
                 },
+                "select" if rows(store, mem, element).is_none() => ElementKind::Menu,
                 "textarea" | "select" | "meter" | "progress" => ElementKind::Control,
                 "button" => ElementKind::Button,
                 "legend" => ElementKind::Legend,
@@ -794,6 +797,24 @@ fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
 fn style_of(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<Text> {
     let value = attributes::style(store, mem, element)?;
     Some(text::whole(store, mem, value))
+}
+
+/// HTML §15.5.16 The select element: how many rows its list box shows, or none for a drop-down box.
+pub fn rows(store: &Store, mem: &Mem, select: Ref<Node>) -> Option<u32> {
+    let of = |name| attribute(store, mem, select, QName::plain(store.name(name)));
+    let size = of("size").and_then(|size| above_zero(&size.to_string()));
+    match of("multiple") {
+        Some(_) => Some(size.unwrap_or(4)).filter(|size| *size != 1),
+        None => size.filter(|size| *size > 1),
+    }
+}
+
+/// HTML §2.3.4.2 Non-negative integers, of an attribute that is limited to more than zero.
+pub fn above_zero(value: &str) -> Option<u32> {
+    let value = value.trim_ascii_start().trim_start_matches('+');
+    let end = value.find(|c: char| !c.is_ascii_digit());
+    let count = value[..end.unwrap_or(value.len())].parse().ok();
+    count.filter(|count| *count > 0)
 }
 
 fn attribute(store: &Store, mem: &Mem, element: Ref<Node>, name: QName) -> Option<Text> {

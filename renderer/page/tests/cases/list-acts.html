@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 1100x700; move 20 26; press; release; move 20 26; press; release; move 20 43; press; release; move 20 9; press; release; move 20 26; press; drag 20 9; drag 20 60; drag 20 77; release; move 20 77; press; release; move 320 26; press; release; down Control; move 320 60; press; release; up Control; down Control; move 320 60; press; release; up Control; down Shift; move 320 77; press; release; up Shift; down Shift; move 320 9; press; release; up Shift; move 320 26; press; drag 320 60; drag 320 77; drag 320 60; release; down Control; move 320 9; press; drag 320 26; release; up Control; move 320 43; press; release; move 320 60; press right; release right; move 620 26; press; release; move 820 26; press; release -->
+<style>body { margin: 0; } select { font: 13.3333px Ahem; position: absolute; top: 0; }</style>
+<select id=list size=5 style="left: 0"><option>one<option>two<option disabled>three<option>four<option>five</select>
+<select id=many size=5 multiple style="left: 300px"><option>one<option>two<option disabled>three<option>four<option>five</select>
+<select id=off size=5 multiple disabled style="left: 600px"><option>one<option>two<option disabled>three<option>four<option>five</select>
+<select id=held size=5 style="left: 800px" onmousedown="event.preventDefault()"><option>one<option>two<option disabled>three<option>four<option>five</select>
+<script>
+/*print*/
+  const say = select => [...select.options].map(option => +option.selected).join('') + ' ' + select.selectedIndex + ' at ' + Math.round(select.scrollTop);
+  for (const type of ['keydown', 'keypress', 'keyup', 'input', 'change', 'mousedown', 'mouseup', 'click', 'focus', 'blur'])
+    addEventListener(type, event => {
+      const select = event.target.closest?.('select');
+      if (select) print(type, select.id, event.key ?? '', say(select), event.constructor.name, event.isTrusted, event.bubbles, event.cancelable, event.composed, event.target.localName);
+    }, true);
+</script>

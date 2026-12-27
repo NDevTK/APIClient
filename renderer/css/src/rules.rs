@@ -889,7 +889,7 @@ impl Finding {
             }
             let complex = selectors.complexes[entry.complex as usize];
             let pseudo = match selectors.parts[complex.start as usize] {
-                Simple::Element(element, argument) => Some((element, argument)),
+                Simple::Element(element, argument) => Some(element.with(argument)),
                 _ => None,
             };
             let found = Found {

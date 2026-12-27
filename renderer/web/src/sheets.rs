@@ -48,6 +48,7 @@ use renderer_js::object::{Object, Row, tag};
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_layout::fields::PartName;
 use renderer_layout::lines::There;
 use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
@@ -1257,6 +1258,20 @@ impl Styled {
         let mut maker = held(&self.maker);
         let outer = maker.alone(store, None, None, outer);
         maker.alone(store, Some(&outer), None, own)
+    }
+
+    /// That of a part of a control, by the name of its pseudo-element, in a box that has the other style.
+    pub fn part(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        (pseudo, name): PartName,
+        around: &Arc<Style>,
+    ) -> Arc<Style> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let name = pseudo.with(answers.states.store.name(name).0);
+        let of = self.matching(answers);
+        resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
     }
 
     /// See `Resolver::within`.

@@ -169,6 +169,10 @@ pub enum Kind {
     Mark,
     /// Another control of a form, which is no part of a table and lays out what is in it by itself, whatever `display` says.
     Control,
+    /// One with a label that an attribute says: while it looks as the system's, `line-height` does nothing for it, as in Chrome 159.
+    Labeled,
+    /// A drop-down box, for which it does nothing unless `appearance` is `none`.
+    Menu,
     /// The same of a `button`, whose own box may be left out.
     Button,
     /// A `legend`, which is a block wherever it is, as in Chrome 159.
@@ -474,7 +478,11 @@ impl Styles {
         let past = given.iter().map(|(longhand, _)| *longhand);
         let past = past.filter(|at| on.is_past && is_past(*at));
         let past: Vec<(u16, Computed)> = past.map(|at| (at, making.get(at).clone())).collect();
-        making.adjust(around.is_none(), on.kind);
+        let kind = match on.kind {
+            Kind::Labeled if style.is_styled => Kind::Control,
+            kind => kind,
+        };
+        making.adjust(around.is_none(), kind);
         for (longhand, value) in past {
             making.put(longhand, value);
         }
@@ -1095,7 +1103,10 @@ impl Making<'_> {
             }
         }
         // css-display-3 Appendix B: Effects of display: contents on Unusual Elements, and what Chrome 159 makes of a control.
-        let is_control = matches!(kind, Kind::Mark | Kind::Control | Kind::Button);
+        let is_control = matches!(
+            kind,
+            Kind::Mark | Kind::Control | Kind::Labeled | Kind::Menu | Kind::Button
+        );
         match self.word(ids.display) {
             "contents"
                 if !matches!(
@@ -1145,6 +1156,8 @@ impl Making<'_> {
         }
         // Chrome 159 leaves what is in one of the old kind as it is.
         self.blockifies = match display {
+            // It lays out what is in it by itself.
+            _ if is_control && kind != Kind::Button => false,
             "flex" | "inline-flex" | "grid" | "inline-grid" => true,
             "contents" => self.parent.blockifies,
             _ => false,
@@ -1166,7 +1179,12 @@ impl Making<'_> {
         if kind == Kind::Generated && self.word(ids.content) == "normal" {
             self.put_word(ids.content, "none");
         }
-        if kind == Kind::Mark && self.word(ids.appearance) != "none" {
+        let has_look = self.word(ids.appearance) != "none";
+        if has_look && matches!(kind, Kind::Labeled | Kind::Menu) {
+            let line = self::ids().line_height;
+            self.put(line, self.initial.get(line).clone());
+        }
+        if kind == Kind::Mark && has_look {
             for longhand in &ids.marks {
                 self.put(*longhand, self.initial.get(*longhand).clone());
             }
