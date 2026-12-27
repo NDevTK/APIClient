@@ -19,6 +19,7 @@ use crate::member::{Act, Built, attribute, does, steps, thread, web};
 use crate::navigation::{self, Api, By, Going, Kind};
 use crate::platform;
 use crate::request::{self, Aim, Request, Use};
+use crate::security_policy;
 use crate::tasks;
 use crate::visit::{self, Entry, Happened, How};
 use crate::window;
@@ -834,6 +835,10 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
     let to = s.mem.get(r).address;
     let cells = s.mem.get(s.row(B)).cells;
     let [source, form] = [0, 1].map(|i| cells.get(s.mem, i).expect("both"));
+    let is_forms = source != Value::NULL && s.stage() == 0;
+    if is_forms && security_policy::blocks_address(s.interpreter, s.mem, "form-action", to) {
+        return Next::Return(Value::UNDEFINED);
+    }
     if s.mem.get(r).body == Value::NULL {
         return follow(s, to, aim, (source, false));
     }
@@ -854,7 +859,11 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
 }
 
 fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim, by: (Value, bool)) -> Next {
-    if aim.download.is_none() && javascript::queue(s.interpreter, s.mem, to) {
+    let runs = aim.download.is_none() && javascript::is_one(s.interpreter, s.mem, to);
+    if runs && security_policy::blocks_navigation(s.interpreter, s.mem, Ref::NONE, to) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    if runs && javascript::queue(s.interpreter, s.mem, to) {
         return Next::Return(Value::UNDEFINED);
     }
     let going = Going {

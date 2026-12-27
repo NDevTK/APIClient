@@ -7,18 +7,20 @@
 #[path = "hosts.rs"]
 mod hosts;
 
+use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::Opens;
+use apiclient_messages::visit::{Did, Opens, Target};
 use apiclient_messages::{
-    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, Mode, Paths, Policy, Reader,
-    Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
+    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
+    Reader, Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
 use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
 use std::io::{Read, Write};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 const PAGE: Document = Document(1);
 
@@ -60,6 +62,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         is_prefetch: false,
         frame: None,
         integrity: Str::new("").expect("short"),
+        guards: 0,
         headers: 0,
         bytes: None,
         wants: Wants::Whole,
@@ -118,6 +121,24 @@ fn for_script(message: ToHost) -> ToHost {
             *wants = Wants::Pieces;
         }
     })
+}
+
+/// With so many guards, of which it says these.
+fn guarded(message: ToHost, count: u32, says: &[&str]) -> Vec<Act> {
+    let message = with(message, |message| {
+        if let ToHost::Ask { guards, .. } = message {
+            *guards = count;
+        }
+    });
+    let guards = says.iter().map(|words| {
+        asks(ToHost::AskGuard {
+            request: Request(1),
+            is_enforced: true,
+            own: Str::new("null").expect("short"),
+            words: Str::new(*words).expect("short"),
+        })
+    });
+    std::iter::once(asks(message)).chain(guards).collect()
 }
 
 fn cancel(request: u32) -> Act {
@@ -261,6 +282,29 @@ fn lies(own: &str) -> Vec<Lie> {
             vec![asks(ask(1, "ftp://a.test/")), asks(ask(2, &own("behind")))],
         ),
         (
+            "guards a request with words that say nothing",
+            true,
+            guarded(ask(1, &own("a")), 2, &["", "\u{e9} 'nonce- ://:x"])
+                .into_iter()
+                .chain([Hears(1)])
+                .collect(),
+        ),
+        (
+            "has more guards than there may be",
+            false,
+            guarded(ask(1, &own("behind")), 65, &[]),
+        ),
+        (
+            "has more guards than it said",
+            false,
+            guarded(ask(1, &own("behind")), 1, &["*", "*"]),
+        ),
+        (
+            "has more words in its guards than there may be",
+            false,
+            guarded(ask(1, &own("behind")), 1, &[&"* ".repeat(5000)]),
+        ),
+        (
             "asks a host with an escape in its name",
             true,
             vec![asks(ask(1, "http://a*b.test/")), Hears(1)],
@@ -306,6 +350,9 @@ fn renderer() -> ! {
     }) {}
     let opens = Opens::of(&opens).expect("the zone says how the page opens");
     let address = opens.address.to_string();
+    if let Some(to) = CIRCLES.iter().find(|(from, _)| address.ends_with(from)) {
+        goes_round(&mut channel, reader, &address, to.1, is_visits);
+    }
     let (own, place) = address
         .split_once("/?")
         .expect("the page's address has a query");
@@ -437,16 +484,100 @@ fn run(programs: &Programs, place: usize, lie: &Lie) -> Result<(), String> {
     }
 }
 
+/// Pages that lead to one another without an end: that loads itself again, and that has another document each time.
+const CIRCLES: [(&str, &str); 4] = [
+    ("/again", "/again"),
+    ("/changes", "/changes"),
+    ("/there", "/back"),
+    ("/back", "/there"),
+];
+
+/// The visit of one goes to the next, and its solver works for ever.
+fn goes_round(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    address: &str,
+    to: &str,
+    is_visits: bool,
+) -> ! {
+    if is_visits {
+        let own = address.rsplit_once('/').expect("it has a path").0;
+        let short = |text: &str| Str::new(text).expect("it is short");
+        let did = Did::Leaves {
+            to: Target {
+                method: Str::new("GET").expect("it is short"),
+                address: short(&format!("{own}{to}")),
+                headers: List::new(Vec::new()).expect("it is short"),
+                body: None,
+                replaces: false,
+                window: short(""),
+                policy: Str::new("").expect("it is short"),
+                is_download: false,
+            },
+        };
+        let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+        let part = ToHost::Part {
+            document: PAGE,
+            bytes: Bytes::new(bytes).expect("it is short"),
+            last: true,
+        };
+        channel.write_all(&frame(&part)).expect("the zone hears");
+    }
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// Pages that lead to one another have no more solvers than documents, however often one is loaded.
+fn has_one_solver(programs: &Programs, path: &str) -> Result<(), String> {
+    // Solvers begin when the machine has time for them.
+    const FOR: Duration = Duration::from_secs(3);
+    let has = Has {
+        solver: true,
+        ..Has::default()
+    };
+    let loads = AtomicUsize::new(0);
+    let server: Server = Arc::new(move |asked: &Asked| {
+        let is_other = asked.path == "/changes";
+        let load = loads.fetch_add(usize::from(is_other), Ordering::Relaxed);
+        let body = format!("<p>{load}");
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";
+        Sends {
+            bytes: format!("{head}{}\r\n\r\n{body}", body.len()).into(),
+            closes: false,
+        }
+    });
+    let mut host = Host::start(programs, &path[1..], server, path, has);
+    let (mut loads, began) = (0, Instant::now());
+    while began.elapsed() < FOR {
+        match host.next(Duration::from_secs(60)) {
+            Some(Seen::Asked(_)) => loads += 1,
+            Some(Seen::Said(_)) => {}
+            seen => return Err(host.states(format!("{seen:?} behind {loads} loads"))),
+        }
+    }
+    let live = programs.renderers().unwrap_or(0);
+    host.stop()?;
+    // A visit, two solvers, and what still ends.
+    (loads > 20 && live <= 6)
+        .then_some(())
+        .ok_or(format!("{path}: {live} renderers behind {loads} loads"))
+}
+
 fn main() {
     if is_renderer() {
         renderer();
     }
     let programs = Programs::new(env!("CARGO_BIN_EXE_apiclient-host"));
     let lies: Vec<_> = lies("").into_iter().enumerate().collect();
-    let failed = all(3, &lies, |(place, lie)| {
+    let mut failed = all(3, &lies, |(place, lie)| {
         let result = run(&programs, *place, lie);
         result.map_err(|why| format!("{}: {why}", lie.what))
     });
+    // One behind the other, since their renderers are counted.
+    failed.extend(all(1, &CIRCLES[..3], |(path, _)| {
+        has_one_solver(&programs, path)
+    }));
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!("{} lies, {} failed", lies.len(), failed.len());
     drop(programs);

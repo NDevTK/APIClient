@@ -55,7 +55,10 @@ const NODE: u64 = 16;
 
 const SCRIPT: QName = QName::html(Name::SCRIPT);
 const SVG_SCRIPT: QName = QName::svg(Name::SCRIPT);
+const STYLE: QName = QName::html(Name::STYLE);
+const SVG_STYLE: QName = QName::svg(Name::STYLE);
 const IMAGE: QName = QName::html(Name::IMG);
+const SVG_IMAGE: QName = QName::svg(Name::IMAGE);
 const INPUT: QName = QName::html(Name::INPUT);
 const VIDEO: QName = QName::html(Name::VIDEO);
 const AUDIO: QName = QName::html(Name::AUDIO);
@@ -737,12 +740,17 @@ impl Step<'_> {
     /// Notes an element for `Parser::take_made`.
     fn is_told(&mut self, node: Ref<Node>, name: QName, count: u32) {
         let is_told = match name {
-            IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META => true,
-            BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
-            // Its style may ask for something.
+            IMAGE | SVG_IMAGE | INPUT | VIDEO | AUDIO | SOURCE | LINK | DETAILS | META | BASE => {
+                true
+            }
+            SCRIPT | SVG_SCRIPT if self.has(flag::AHEAD) => true,
+            // `tell_style` has it once its text is there.
+            STYLE | SVG_STYLE => false,
+            // A policy may refuse a handler or a style, or have the nonce hidden, and a style may ask for something.
             _ if count > 0 && !self.has(flag::AHEAD) => {
                 let attributes = node::attributes(self.mem, node);
-                Attributes::find(self.mem, attributes, self.names.style).is_some()
+                let mut all = Attributes::all(self.mem, attributes);
+                all.any(|(name, _)| self.names.is_judged(self.store, name))
             }
             _ => false,
         };
@@ -759,7 +767,7 @@ impl Step<'_> {
     /// Notes a style element that has its text for `Parser::take_made`: HTML §4.2.6, "popped off the stack".
     pub fn tell_style(&mut self, node: Ref<Node>) {
         let name = self.mem.get(node).name();
-        if [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name) {
+        if matches!(name, STYLE | SVG_STYLE) {
             self.made = self.made.push(self.mem, Value::object(node));
             if !self.has(flag::AHEAD) {
                 self.stopped = self.stopped.or(Some(Rest::Quantum));

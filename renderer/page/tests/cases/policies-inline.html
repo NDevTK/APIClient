@@ -1,0 +1,54 @@
+<!-- lasts 8000 -->
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // Each script beneath each policy, in a document of its own that states the policy by a meta element. What ran calls `ran`.
+  const hash = async text => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))));
+  const lists = ["'unsafe-inline'", "'unsafe-inline' 'nonce-a'", "HASH 'unsafe-hashes'", "'report-sample'"];
+  const parsed = {
+    script: `<script>ran()<\/script>`,
+    "script with a nonce": `<script nonce=a>ran()<\/script>`,
+    "handler": `<img src=no.png onerror="ran()">`,
+    "handler with a nonce": `<img nonce=a src=no.png onerror="ran()">`,
+    "javascript address": `<iframe src="javascript:top.said(PLACE, 'ran')"></iframe>`,
+  };
+  const made = {
+    "script made": () => { const s = document.createElement("script"); s.text = "ran()"; document.head.append(s); },
+    "script written": () => { document.write("<script>ran()<\/script>"); },
+    "script fragment": () => { document.head.append(document.createRange().createContextualFragment("<script>ran()<\/script>")); },
+    "handler made": () => { document.createElement("a").setAttribute("onclick", "ran()"); },
+    "handler run": () => { const a = document.createElement("a"); a.setAttribute("onclick", "ran()"); a.click(); },
+    "link": () => { const a = document.createElement("a"); a.href = "javascript:ran()"; document.body.append(a); a.click(); },
+    "location": () => { location.href = "javascript:ran()"; },
+    "eval": () => { try { eval("ran()"); } catch (e) { note(e); } },
+    "indirect eval": () => { try { (0, eval)("ran()"); } catch (e) { note(e); } },
+    "Function": () => { try { Function("a", "ran()")(); } catch (e) { note(e); } },
+    "timer": () => { note(setTimeout("ran()") > 0); },
+  };
+  const all = [];
+  function one(policy, title, content) {
+    const lines = [], place = all.push([title, lines]) - 1;
+    const frame = document.createElement("iframe");
+    frame.srcdoc = `<script>
+      var say = line => parent.said(${place}, line), ran = () => say("ran"), note = e => say(String(e).split("\\n")[0]);
+      document.addEventListener("securitypolicyviolation", e => say([e.effectiveDirective, e.blockedURI, JSON.stringify(e.sample), e.target.nodeName, ...${place} < 24 ? [] : [e.sourceFile, e.lineNumber > 0]].join(" ")));
+      onerror = m => { say("error " + m); };
+    <\/script><meta http-equiv=content-security-policy content="${policy}"><body>${content.replace("PLACE", place)}`;
+    document.body.append(frame);
+  }
+  window.said = (place, line) => all[place][1].push(line);
+  // Each list has its frames for a while, so that a page never has all of them.
+  async function group(list, from) {
+    all.push([`-- ${list}`, []]);
+    const policy = `script-src ${list.replace("HASH", `'sha256-${await hash("ran()")}'`)}`;
+    for (const [title, given] of Object.entries(from)) one(policy, title, typeof given === "string" ? given : `<script nonce=a>(${given.toString().replaceAll("</", "<\\/")})()<\/script>`);
+    await new Promise(done => setTimeout(done, all.length < 9 ? 1500 : 450));
+    for (const frame of [...document.querySelectorAll("iframe")]) frame.remove();
+  }
+  onload = async () => {
+    for (const list of lists) await group(list, parsed);
+    for (const list of ["'nonce-a' 'strict-dynamic'", "'nonce-a' HASH 'report-sample'"]) await group(list, made);
+    for (const [title, lines] of all) print(title, lines.join("; "));
+  };
+</script>

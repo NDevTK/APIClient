@@ -1170,7 +1170,7 @@ fn write(s: &mut Step<'_, '_>, out: usize, units: &[u16]) {
 }
 
 /// §25.5.2.3 QuoteJSONString ( value ).
-fn quote(units: &[u16], out: &mut Vec<u16>) {
+pub fn quote(units: &[u16], out: &mut Vec<u16>) {
     let quote = u16::from(b'"');
     out.push(quote);
     let say = |out: &mut Vec<u16>, text: &str| out.extend(text.bytes().map(u16::from));

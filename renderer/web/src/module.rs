@@ -12,6 +12,7 @@ use crate::links;
 use crate::member::web;
 use crate::request::{self, How, Request, Use, request};
 use crate::script;
+use crate::security_policy;
 use crate::tasks;
 use crate::url_record;
 use crate::window;
@@ -40,8 +41,12 @@ record! {
         request: Ref<Request>,
         /// Its "base URL", which for one from outside is the address it came from.
         address: Value,
-        /// Its "referrer policy" as a text.
+        /// Its "referrer policy" as a text, and its "cryptographic nonce" or a hole.
         policy: Value,
+        nonce: Value,
+        /// 1 where its "parser metadata" is "parser-inserted".
+        is_parsers: u32,
+        gap: u32,
         /// The module of js, or a hole while there is none.
         module: Value,
         /// "Parse error", or a hole.
@@ -110,7 +115,8 @@ fn make(mem: &mut Mem, address: Value, options: Options) -> Ref<Script> {
     let (r, new) = mem.make::<Script>(0);
     (new.address, new.module, new.error) = (address, Value::HOLE, Value::HOLE);
     new.credentials = options.how.credentials.into();
-    new.policy = options.policy;
+    (new.policy, new.nonce) = (options.policy, options.nonce);
+    new.is_parsers = options.is_parsers.into();
     r
 }
 
@@ -120,13 +126,31 @@ pub struct Options {
     pub how: How,
     pub policy: Value,
     pub by: Ref<Request>,
+    /// A hole for none.
+    pub nonce: Value,
+    pub is_parsers: bool,
 }
 
 impl Options {
     /// Those of a script that no other one names.
     pub fn of(how: How, policy: Value) -> Options {
-        let by = Ref::NONE;
-        Options { how, policy, by }
+        Options {
+            how,
+            policy,
+            by: Ref::NONE,
+            nonce: Value::HOLE,
+            is_parsers: false,
+        }
+    }
+
+    /// The same with what the request of the script element says for a policy.
+    fn with(self, mem: &Mem, r: Ref<Request>) -> Options {
+        let of = mem.get(r);
+        Options {
+            nonce: of.nonce,
+            is_parsers: of.is_parsers != 0,
+            ..self
+        }
     }
 
     /// §8.1.4.2 "descendant script fetch options" of what a script imports.
@@ -140,6 +164,8 @@ impl Options {
             how,
             policy: of.policy,
             by: of.request,
+            nonce: of.nonce,
+            is_parsers: of.is_parsers != 0,
         }
     }
 }
@@ -191,6 +217,7 @@ fn load(
     of.module = value(r);
     of.integrity = integrity;
     (of.by, of.policy) = (options.by, options.policy);
+    (of.nonce, of.is_parsers) = (options.nonce, options.is_parsers.into());
     mem.edit(r).request = request;
     worker::asks_for(interpreter, mem, request);
     request::ask(interpreter, mem, request);
@@ -203,7 +230,7 @@ pub fn preload(
     mem: &mut Mem,
     address: Value,
     wanted: links::Wanted,
-    integrity: Option<Value>,
+    [integrity, nonce]: [Option<Value>; 2],
     link: Ref<Node>,
 ) {
     let kind = match wanted.purpose {
@@ -211,7 +238,11 @@ pub fn preload(
         _ => Kind::Script,
     };
     let policy = script::policy_attribute(interpreter, mem, link);
-    let options = Options::of(wanted.how, policy);
+    let nonce = nonce.unwrap_or(Value::HOLE);
+    let options = Options {
+        nonce,
+        ..Options::of(wanted.how, policy)
+    };
     let r = load(interpreter, mem, address, kind, options, integrity);
     if !is(mem, r, State::Fetching) {
         let is_there = is(mem, r, State::Ready);
@@ -287,7 +318,7 @@ pub fn load_for(
     to: Ref<Request>,
 ) {
     let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
-    let options = Options::of(how, policy);
+    let options = Options::of(how, policy).with(mem, to);
     let root = load(interpreter, mem, address, Kind::Script, options, integrity);
     let graph = begin(mem, root, request::value(to));
     if let Some(done) = done(interpreter, mem, graph) {
@@ -333,7 +364,8 @@ pub fn load_text(
     let document = window::document(interpreter, mem);
     let base = address::base_of(interpreter, mem, document);
     let policy = script::policy_attribute(interpreter, mem, mem.get(to).element);
-    let root = make(mem, base, Options::of(mem.get(to).how(), policy));
+    let options = Options::of(mem.get(to).how(), policy).with(mem, to);
+    let root = make(mem, base, options);
     begin(mem, root, request::value(to));
     let arrived = web(interpreter.store).arrived;
     tasks::queue(
@@ -586,14 +618,60 @@ fn imports(
     Ok(())
 }
 
-/// The module script whose base URL this is, or none.
-///
-/// Residual. Not covered: an `import()` of a classic script from outside, whose address is the referrer, and whose options are what is asked with.
-/// The next diff builds: a list of these beside the module map. Absence shows as: the document's address in the `Referer` of what it imports.
+/// A classic script of an element is about to run, whose `import()`s have its options: §8.1.4.2 "fetch an import() module script graph".
+/// `request`: the one that brought it, and none for an inline one, which has the base URL of the document.
+pub fn runs(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    request: Option<Ref<Request>>,
+) {
+    let nonce = security_policy::nonce_of(interpreter, mem, element);
+    let policy = script::policy_attribute(interpreter, mem, element);
+    let is_plain = text::len(interpreter.store, mem, policy) == 0;
+    if request.is_none() && nonce.is_none() && is_plain {
+        return;
+    }
+    let base = match request {
+        Some(request) => mem.get(request).address,
+        None => {
+            let document = window::document(interpreter, mem);
+            address::base_of(interpreter, mem, document)
+        }
+    };
+    let options = Options {
+        nonce: nonce.unwrap_or(Value::HOLE),
+        ..Options::of(
+            request.map_or(How::FETCH, |request| mem.get(request).how()),
+            policy,
+        )
+    };
+    let (store, all) = (interpreter.store, map_of(interpreter, mem));
+    let key = classic(store, mem, base);
+    let new = make(mem, base, options);
+    mem.edit(new).request = request.unwrap_or(Ref::NONE);
+    match Map::find(store, mem, all, key) {
+        Some(at) => Map::set(mem, all, at, value(new), Value::HOLE),
+        None => {
+            Map::add(store, mem, all, key, value(new), Value::HOLE);
+        }
+    }
+}
+
+/// Where the module map has the classic script of this base URL as well, by a key that is no address.
+fn classic(store: &Store, mem: &Mem, base: Value) -> Value {
+    let base = text::whole(store, mem, base);
+    Value::name(store.name(&format!("classic {base}")).0)
+}
+
+/// The script whose base URL this is, or none.
 fn named(interpreter: &Interpreter<'_>, mem: &mut Mem, base: Value) -> Option<Ref<Script>> {
     let store: &Store = interpreter.store;
+    let (key, map) = (classic(store, mem, base), map_of(interpreter, mem));
+    if let Some(found) = Map::get(store, mem, map, key) {
+        return Some(script(found.value));
+    }
     let base = text::whole(store, mem, base).to_string();
-    let map = map_of(interpreter, mem);
     let all = (0..mem.get(map).end()).filter_map(|i| Map::entry(mem, map, i));
     let mut all = all.map(|entry| script(entry.value));
     all.find(|of| text::whole(store, mem, mem.get(*of).address).to_string() == base)
@@ -630,7 +708,10 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
         }
     };
     let options = match named(interpreter, mem, base) {
-        Some(by) => Options::below(mem, by),
+        Some(by) => Options {
+            is_parsers: false,
+            ..Options::below(mem, by)
+        },
         None => Options::of(How::FETCH, Value::name(Name::EMPTY.0)),
     };
     let root = load(interpreter, mem, address, kind, options, None);

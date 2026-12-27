@@ -2,9 +2,8 @@
 //! to be cut goes on to the next one.
 //!
 //! Residual. Not covered: a float among lines, and lines beside a float that goes on in the next column; a break among the lines of what
-//! is above one that `break-before: avoid` keeps with it; and what is broken in a flex or a grid container, in a row of a table, in columns
-//! that stand in others, or in a block that an inline box is around. The next diffs build: lines that are broken with their columns, and
-//! the breaks of each of those. Absence shows as: such a one that is cut through a line, or that begins in the next column though a part of
+//! is above one that `break-before: avoid` keeps with it; and what is broken in a flex or a grid container, in a row of a table, or in a block
+//! that an inline box is around. The next diffs build: lines that are broken with their columns, and the breaks of each of those. Absence shows as: such a one that is cut through a line, or that begins in the next column though a part of
 //! it would have had room.
 
 use super::style::Join;
@@ -19,7 +18,11 @@ const ZERO: LayoutUnit = LayoutUnit::ZERO;
 /// The columns that a box is laid out through: how high each is, and how far down in one the box begins.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Page {
-    pub height: LayoutUnit,
+    /// Of those that come behind the others.
+    height: LayoutUnit,
+    /// How many are of another height before them, from the one on that the box begins in, and of which: columns that stand in columns go
+    /// on in the next of these, where they have more room, and less in the last.
+    others: [(u32, LayoutUnit); 2],
     pub at: LayoutUnit,
     /// Only the edges of boxes around it are above it in its column, so that nothing is won if it goes to the next.
     pub is_first: bool,
@@ -31,30 +34,89 @@ pub struct Page {
     pub keeps: bool,
 }
 
+/// A place in the columns: how many it is behind that the box begins in, how far down in its own it is, and how high that is.
+struct Spot {
+    number: u32,
+    within: LayoutUnit,
+    height: LayoutUnit,
+    is_last: bool,
+}
+
 impl Page {
-    pub fn new(height: LayoutUnit) -> Page {
+    pub fn new(height: LayoutUnit, others: [(u32, LayoutUnit); 2], is_first: bool) -> Page {
         Page {
             height,
+            others,
             at: ZERO,
-            is_first: true,
+            is_first,
             below: ZERO,
             is_behind: false,
             keeps: false,
         }
     }
 
+    fn spot(self, y: LayoutUnit) -> Spot {
+        let (mut left, mut number) = (self.at + y, 0);
+        for (count, height) in self.others {
+            let all = height.of_many(count);
+            if left < all {
+                return Spot {
+                    number: number + left.count_of(height),
+                    within: left.rest_of(height),
+                    height,
+                    is_last: false,
+                };
+            }
+            (left, number) = (left - all, number + count);
+        }
+        Spot {
+            number: number + left.count_of(self.height),
+            within: left.rest_of(self.height),
+            height: self.height,
+            is_last: true,
+        }
+    }
+
+    /// The columns for something in the box that is so far down.
+    fn from(self, y: LayoutUnit) -> Page {
+        let spot = self.spot(y);
+        let mut gone = spot.number;
+        let others = self.others.map(|(count, height)| {
+            let own = gone.min(count);
+            gone -= own;
+            (count - own, height)
+        });
+        Page {
+            others,
+            at: spot.within,
+            ..self
+        }
+    }
+
+    /// Whether something that nothing in the box is above, so far down, has nothing to win in the next column. At the very place where the box
+    /// begins that is as with the box, which may be the beginning of columns that stand in another one.
+    fn begins(self, y: LayoutUnit) -> bool {
+        self.is_first || !(self.at + y).is_zero() && self.within(y).is_zero()
+    }
+
+    /// How high the column of a place is.
+    pub fn high(self, y: LayoutUnit) -> LayoutUnit {
+        self.spot(y).height
+    }
+
     /// Whether the edges of the box end behind the column that it begins in, though another could have had it from the beginning.
     fn parts(self, edge: LayoutUnit) -> bool {
-        !self.is_first && !edge.is_zero() && self.at + edge >= self.height
+        !self.is_first && !edge.is_zero() && self.at + edge >= self.high(ZERO)
     }
 
     /// Where a column begins for what comes first in the box, behind such an edge, if the one that the box begins in has ended there. As
     /// in Chrome 159 a margin is cut off by that and an edge is not.
     fn lead(self, y: LayoutUnit, edge: LayoutUnit) -> Option<LayoutUnit> {
-        if !self.is_first || self.at + y < self.height {
+        let height = self.high(ZERO);
+        if !self.is_first || self.at + y < height {
             return None;
         }
-        Some(match self.at + edge < self.height {
+        Some(match self.at + edge < height {
             true => self.next(edge),
             false => self.end(edge),
         })
@@ -62,17 +124,19 @@ impl Page {
 
     /// The number of the column that something ends in, which ends so far down.
     fn ends_in(self, y: LayoutUnit) -> u32 {
-        (self.at + y).count_up(self.height)
+        let spot = self.spot(y);
+        spot.number + u32::from(!spot.within.is_zero())
     }
 
     /// How far down in its column a place is, which is so far down from the box's corner.
     pub fn within(self, y: LayoutUnit) -> LayoutUnit {
-        (self.at + y).rest_of(self.height)
+        self.spot(y).within
     }
 
     /// Where the column begins that comes after the one of a place.
     pub fn next(self, y: LayoutUnit) -> LayoutUnit {
-        y - self.within(y) + self.height
+        let spot = self.spot(y);
+        y - spot.within + spot.height
     }
 
     /// Where the column ends that something above a place is in: at the place, if one begins there.
@@ -84,7 +148,14 @@ impl Page {
     }
 
     pub fn holds(self, y: LayoutUnit, height: LayoutUnit) -> bool {
-        self.within(y) + height <= self.height
+        let spot = self.spot(y);
+        spot.within + height <= spot.height
+    }
+
+    /// By how much what is so high from a place on goes over the end of its column.
+    pub fn over(self, y: LayoutUnit, height: LayoutUnit) -> LayoutUnit {
+        let spot = self.spot(y);
+        spot.within + height - spot.height
     }
 }
 
@@ -93,7 +164,7 @@ impl Page {
 pub struct Broke {
     /// Its first part had no room where it begins, so that the box as a whole begins in the next column.
     pub is_pushed: bool,
-    /// It breaks where it should not.
+    /// It breaks where it should not, in columns whose height is not settled.
     pub is_bad: bool,
     /// By how much higher columns the first of the breaks would not have come.
     pub lack: LayoutUnit,
@@ -101,6 +172,8 @@ pub struct Broke {
     pub deep: LayoutUnit,
     /// How high the highest thing in it is that is not to be cut.
     pub tall: LayoutUnit,
+    /// The same without the lines that stay together: all that columns ask of others which stand in them, as in Chrome 159.
+    pub high: LayoutUnit,
     /// Where it breaks in columns of any height: where what is above ends with its margin, and where what is below begins with its own.
     pub forced: Vec<[LayoutUnit; 2]>,
     /// What its first and its last child say of the places before and behind it.
@@ -109,11 +182,16 @@ pub struct Broke {
 }
 
 impl Broke {
-    /// By how much more it would have had room.
-    pub fn lacks(&mut self, more: LayoutUnit) {
-        if more > ZERO {
+    /// By how much more what is at a place would have had room. Columns whose height is settled get no higher.
+    pub fn lacks(&mut self, page: Page, y: LayoutUnit, more: LayoutUnit) {
+        if more > ZERO && page.spot(y).is_last {
             self.lack = self.lack.min(more);
         }
+    }
+
+    /// It breaks where it should not, at a place, which counts where higher columns are asked for.
+    pub fn breaks(&mut self, page: Page, y: LayoutUnit, is_bad: bool) {
+        self.is_bad |= is_bad && page.spot(y).is_last;
     }
 }
 
@@ -125,6 +203,7 @@ impl Default for Broke {
             lack: LayoutUnit::MAX,
             deep: ZERO,
             tall: ZERO,
+            high: ZERO,
             forced: Vec::new(),
             before: Join::Free,
             after: Join::Free,
@@ -148,9 +227,9 @@ pub fn kind(node: &BoxNode) -> Kind {
     let style = &node.style;
     let is_clipped = |of: &Overflow| !matches!(of, Overflow::Visible | Overflow::Clip);
     match &node.content {
-        Content::Replaced(_) => Kind::Whole,
+        Content::Replaced(..) => Kind::Whole,
         _ if style.overflow.iter().any(is_clipped) || style.is_alone => Kind::Whole,
-        Content::Flex(_) | Content::Grid(_) | Content::Columns(_) => Kind::Solid,
+        Content::Flex(_) | Content::Grid(_) => Kind::Solid,
         // What a container for size queries lays out so.
         Content::Later(_)
             if style.flex.is_some() || style.grid.is_some() || style.columns.is_some() =>
@@ -201,15 +280,16 @@ impl State {
         let below = self.edges[BOTTOM];
         let (kind, breaks) = (kind(node), node.style.breaks);
         let height = kid.size[1];
-        let tall = match kind {
-            Kind::Free => kid.broke.tall,
-            _ => height,
+        let [tall, high] = match kind {
+            Kind::Free => [kid.broke.tall, kid.broke.high],
+            _ => [height; 2],
         };
         let join = self.broken.broke.after;
         let join = join.with(breaks.before).with(kid.broke.before);
         let end = self.down;
         let broken = &mut self.broken;
         broken.broke.tall = broken.broke.tall.max(tall);
+        broken.broke.high = broken.broke.high.max(high);
         let Some(page) = broken.page else {
             if !is_first && join == Join::Always {
                 let below = would - kid.before.sum();
@@ -223,8 +303,8 @@ impl State {
         match broken.asked {
             // One that is not to break asks for the room that it has as a whole.
             Some(asked) if kind == Kind::Avoids => {
-                let over = page.within(asked) + broken.flat - page.height;
-                broken.broke.lacks(over);
+                let over = page.over(asked, broken.flat);
+                broken.broke.lacks(page, asked, over);
             }
             _ => broken.broke.lack = broken.broke.lack.min(kid.broke.lack),
         }
@@ -237,12 +317,14 @@ impl State {
             below => below + margin(&node.style, BOTTOM, self.inner.width),
         };
         let whole = |top: LayoutUnit| Page {
-            at: page.within(top),
-            is_first: page.within(top).is_zero() || page.is_first && is_first && top == would,
+            is_first: match is_first && top == would {
+                true => page.begins(top),
+                false => page.within(top).is_zero(),
+            },
             below: if is_last { below } else { ZERO },
             is_behind,
             keeps: page.keeps && is_first && top == would,
-            ..page
+            ..page.from(top)
         };
         let high = height + whole(top).below;
         match broken.asked.take() {
@@ -269,9 +351,9 @@ impl State {
                 let edge = page.end(end);
                 let is_start = join == Join::Always || starts.contains(&number);
                 if is_first && let Some(lead) = page.lead(top, self.edges[TOP]) {
-                    broken.broke.is_bad = true;
-                    let over = page.at + top + tall - page.height;
-                    broken.broke.lacks(over.max(LayoutUnit::LEAST));
+                    broken.broke.breaks(page, ZERO, true);
+                    let over = page.at + top + tall - page.high(ZERO);
+                    broken.broke.lacks(page, ZERO, over.max(LayoutUnit::LEAST));
                     top = lead;
                 }
                 if !is_first && (is_start || top > edge) {
@@ -284,17 +366,18 @@ impl State {
                 if is_first && page.parts(top) {
                     // §4.1 "Class C": no break is between the edges of a box and what begins with them.
                     broken.broke.is_pushed = true;
-                    broken.broke.lacks(tall);
+                    broken.broke.lacks(page, ZERO, tall);
                 }
                 let is_natural = !is_first && !is_start && page.within(top).is_zero();
                 if is_natural {
-                    broken.broke.lacks(tall);
+                    broken.broke.lacks(page, top - LayoutUnit::LEAST, tall);
                 }
                 if is_natural && let Some(start) = broken.pulled(page, (number, end), join, starts)
                 {
                     return Turn::Begins(start);
                 }
-                broken.broke.is_bad |= is_natural && join == Join::Avoid;
+                let is_bad = is_natural && join == Join::Avoid;
+                broken.broke.breaks(page, top - LayoutUnit::LEAST, is_bad);
                 broken.flat = height;
                 let deep = match kind {
                     Kind::Free => high.max(kid.broke.deep),
@@ -312,34 +395,34 @@ impl State {
                 } else {
                     height
                 };
-                let over = page.within(top) + own - page.height;
-                broken.broke.lacks(over);
+                broken.broke.lacks(page, top, page.over(top, own));
             }
         }
         if !whole(top).is_first {
             if let Some(start) = broken.pulled(page, (number, end), join, starts) {
                 return Turn::Begins(start);
             }
-            broken.broke.is_bad |= join == Join::Avoid;
+            broken.broke.breaks(page, top, join == Join::Avoid);
             top = page.next(top);
         } else if !page.within(top).is_zero()
-            && (kind == Kind::Whole || kind == Kind::Solid && height <= page.height)
+            && (kind == Kind::Whole || kind == Kind::Solid && height <= page.high(top))
         {
             // Between the edges of the boxes around it and itself is the last place of all for a break.
-            broken.broke.is_bad = true;
+            broken.broke.breaks(page, top, true);
             top = page.next(top);
         }
         if kind == Kind::Whole
             || page.holds(top, height) && kid.broke.forced.is_empty() && !kid.broke.is_pushed
         {
             let turn = self.placing(top, would, is_first, height);
-            return match height > page.height {
+            return match height > page.high(top) {
                 // As in Chrome 159 what is behind such a one begins a column.
                 true => Turn::Place(top, Some(page.next(top))),
                 false => turn,
             };
         }
-        broken.broke.is_bad |= kind != Kind::Free && kid.broke.forced.is_empty();
+        let is_bad = kind != Kind::Free && kid.broke.forced.is_empty();
+        broken.broke.breaks(page, top, is_bad);
         broken.asked = Some(top);
         Turn::Ask(whole(top))
     }
@@ -353,7 +436,7 @@ impl State {
         height: LayoutUnit,
     ) -> Turn {
         self.broken.broke.is_pushed |= is_first && top != would;
-        let is_whole = self.broken.page.is_none_or(|page| height <= page.height);
+        let is_whole = self.broken.page.is_none_or(|page| height <= page.high(top));
         Turn::Place(top, (top != would || !is_whole).then_some(top + height))
     }
 
@@ -392,6 +475,7 @@ impl State {
     ) -> LayoutUnit {
         let broken = &mut self.broken;
         let tall = lines.iter().map(|line| line.height).max();
+        broken.broke.high = broken.broke.high.max(tall.unwrap_or(ZERO));
         // Those that stay together at the beginning, and of the others at the end.
         let (first, rest) = lines.split_at(lines.len().min(orphans as usize));
         let last = &rest[rest.len().saturating_sub(widows as usize)..];
@@ -409,21 +493,24 @@ impl State {
         // §4.1 "Class C": no break is between the edges of a box and what begins with them.
         if page.parts(corner[1]) && count > 0 {
             broken.broke.is_pushed = true;
-            broken.broke.lack = broken
-                .broke
-                .lack
-                .min(lines[0].height.max(LayoutUnit::LEAST));
+            let more = lines[0].height.max(LayoutUnit::LEAST);
+            broken.broke.lacks(page, ZERO, more);
             return ZERO;
         }
         let mut by = vec![ZERO; count];
         if count > 0
             && let Some(lead) = page.lead(corner[1], corner[1])
         {
-            let over = page.at + corner[1] + lines[0].height - page.height;
-            broken.broke.lacks(over);
-            broken.broke.is_bad = true;
+            let over = page.at + corner[1] + lines[0].height - page.high(ZERO);
+            broken.broke.lacks(page, ZERO, over);
+            broken.broke.breaks(page, ZERO, true);
             by.fill(lead - corner[1]);
         }
+        // As in Chrome 159 what is higher than a column is alone in it: how much of the line at a place stands out of its column then.
+        let alone = |y: LayoutUnit, line: usize| {
+            let less = lines[line].height - (page.next(y) - y);
+            (lines[line].height > page.high(y)).then_some(less)
+        };
         // The first line of the column, and the one that is looked at.
         let (mut first, mut at) = (0, 0);
         let mut more = by.last().copied().unwrap_or(ZERO);
@@ -437,14 +524,12 @@ impl State {
             // One that begins a column does so behind a break, but for the first.
             let begins = page.within(y).is_zero();
             if lines[at].height.is_zero()
-                || at == first && begins && height <= page.height.max(lines[at].height)
+                || at == first && begins && height <= page.high(y).max(lines[at].height)
                 || !begins && page.holds(y, height)
             {
                 at += 1;
-                let own = lines[at - 1].height;
-                if own > page.height {
-                    // As in Chrome 159 what is higher than a column is alone in it.
-                    more = more + page.next(y) - y - own;
+                if let Some(less) = alone(y, at - 1) {
+                    more -= less;
                     by[at..].fill(more);
                     first = at;
                 }
@@ -453,11 +538,16 @@ impl State {
             let own = lines[at].height;
             let is_line = at > first && begins || !page.holds(y, own);
             let ends = if is_line { own } else { height };
-            let over = page.within(y) + ends - page.height;
+            let over = page.over(y, ends);
             let over = if over > ZERO { over } else { ends };
-            broken.broke.lacks(over);
+            // The column that has no room for it, which is the one before where the line begins one.
+            let place = match at > first && begins {
+                true => y - LayoutUnit::LEAST,
+                false => y,
+            };
+            broken.broke.lacks(page, place, over);
             if at == first && begins {
-                broken.broke.is_bad = true;
+                broken.broke.breaks(page, place, true);
                 at += 1;
                 continue;
             }
@@ -477,13 +567,13 @@ impl State {
                 // As a whole it goes on, or it breaks where it has to.
                 let goes = first == 0 && !page.is_first && !(page.keeps && at > 0);
                 start = if goes { 0 } else { at };
-                broken.broke.is_bad |= start > 0;
+                broken.broke.breaks(page, place, start > 0);
             }
             // The first line of all has at most the edges of boxes above it.
             if start == 0 && !lines[0].top.is_zero() {
                 // It is below a float, so that there is room for a break above it.
             } else if start == 0 && page.is_first {
-                broken.broke.is_bad = true;
+                broken.broke.breaks(page, place, true);
                 if begins {
                     at += 1;
                     continue;
@@ -499,6 +589,14 @@ impl State {
                 by[start..].fill(more);
             }
             (first, at) = (start, start + 1);
+            let y = top(start, &by);
+            if let Some(less) = alone(y, start) {
+                broken.broke.lacks(page, y, less);
+                broken.broke.breaks(page, y, true);
+                more -= less;
+                by[at..].fill(more);
+                first = at;
+            }
         }
         for (line, by) in lines.iter_mut().zip(&by) {
             line.top += *by;
@@ -541,14 +639,18 @@ impl Broken {
         let Some(page) = self.page else {
             return (top, None);
         };
-        let is_first = page.is_first && self.placed.is_empty();
+        let is_empty = self.placed.is_empty();
+        let is_first = page.is_first && is_empty;
         let begins = |top: LayoutUnit, is_pushed: bool| Page {
-            at: page.within(top),
-            is_first: is_first || is_pushed || page.within(top).is_zero(),
+            is_first: is_pushed
+                || match is_empty {
+                    true => page.begins(top),
+                    false => page.within(top).is_zero(),
+                },
             below: ZERO,
             is_behind: false,
             keeps: false,
-            ..page
+            ..page.from(top)
         };
         if let Some(asked) = self.asked.take() {
             // As in Chrome 159 one that has gone on to another column asks for no more room there.
@@ -567,9 +669,9 @@ impl Broken {
         if self.placed.is_empty()
             && let Some(lead) = page.lead(top, edge)
         {
-            let over = page.at + top + tall - page.height;
-            self.broke.lacks(over.max(LayoutUnit::LEAST));
-            self.broke.is_bad = true;
+            let over = page.at + top + tall - page.high(ZERO);
+            self.broke.lacks(page, ZERO, over.max(LayoutUnit::LEAST));
+            self.broke.breaks(page, ZERO, true);
             top = lead;
         } else if !self.placed.is_empty() && top > next {
             // §4.2: a margin above that a break is in ends there, and its own is no part of that.
@@ -583,8 +685,7 @@ impl Broken {
             return (top, Some(begins(top, false)));
         }
         if !page.within(top).is_zero() {
-            let over = page.within(top) + height - page.height;
-            self.broke.lacks(over);
+            self.broke.lacks(page, top, page.over(top, height));
             top = page.next(top) + margin;
         }
         (top, None)

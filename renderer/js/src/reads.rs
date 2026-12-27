@@ -470,8 +470,8 @@ pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
                 None => Next::Return(Value::UNDEFINED),
             };
         }
-        if sort == Some(Sort::Number) {
-            // Only its names are left, and the number as a text.
+        if !example(step.mem, key).is_some_and(text::is_text) {
+            // Only its names are left, and the value as a text.
             match step.interpreter.unary(step.mem, Unary::Text, key) {
                 Ok(text) => step.set(B, text),
                 Err(fault) => return step.fault(fault),

@@ -242,11 +242,28 @@ impl Made {
     }
 
     /// Which part of what is below is needed for what a backdrop shows in an area: the bounds of its shape are a mirror to each side.
-    pub(crate) fn needs_below(&self, area: Area, bounds: Area) -> Area {
+    pub fn needs_below(&self, area: Area, bounds: Area) -> Area {
         match area.meet(bounds) {
             area if area.is_empty() => area,
             area => self.needs(area).meet(bounds),
         }
+    }
+
+    /// How far a pixel below shows from its place at the most, the sides at which it is mirrored included.
+    pub fn reach(&self) -> i32 {
+        let one = self.needs(Area {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        });
+        let ends = [
+            one.left.saturating_neg(),
+            one.top.saturating_neg(),
+            one.right - 1,
+            one.bottom - 1,
+        ];
+        ends.into_iter().fold(0, i32::max)
     }
 
     /// What becomes of what is below in an area within the bounds of a backdrop, at whose sides it is mirrored.

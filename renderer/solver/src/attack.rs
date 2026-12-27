@@ -268,7 +268,7 @@ pub struct Finding {
     pub request: Option<Sent>,
     /// Whether one of them is an address that the server was not asked for, which may answer another document there.
     pub not_asked: bool,
-    /// See `Pages::policies`. Nothing applied them, so a browser may block what ran.
+    /// See `Pages::policies`: a browser may block what ran.
     pub policies: Vec<String>,
 }
 

@@ -12,7 +12,7 @@ use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
 use renderer_css::hints;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes};
+use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -23,6 +23,7 @@ use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::property::{self, Key};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_layout::tree::Natural;
 
 record! {
     /// What an element that shows an image keeps of it.
@@ -60,11 +61,13 @@ fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Ref<L
     new
 }
 
-/// Whether the element may show an image that an attribute names: an img, an `<input type=image>`, or a video by its `poster`.
+/// Whether the element may show an image that an attribute names: an img, an `<input type=image>`, a video by its `poster`, or an `image` in a
+/// drawing.
 pub fn may_show(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
     let names = [Name::IMG, Name::INPUT, Name::VIDEO].map(QName::html);
-    node.is_a(Kind::Element) && names.contains(&node.name())
+    node.is_a(Kind::Element)
+        && (names.contains(&node.name()) || node.name() == QName::svg(Name::IMAGE))
 }
 
 /// An attribute of the element changed: the "relevant mutations" of an image, and those of a source in a picture.
@@ -75,8 +78,11 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
         of if of == QName::html(Name::INPUT) => &["src", "type"],
         of if of == QName::html(Name::VIDEO) => &["poster"],
         of if of == QName::html(Name::SOURCE) => &["srcset", "sizes", "media", "type"],
+        of if of == QName::svg(Name::IMAGE) => &["href", "crossorigin"],
         _ => return,
     };
+    // SVG 2 §16.1.5 Deprecated XLink URL reference attributes.
+    let is_old = name == QName::new(Space::XLink, store.name("href")) && names.contains(&"href");
     if name == QName::plain(store.name("loading")) && !is_lazy(interpreter, mem, r) {
         // One that waited to come near waits no more.
         let waits = loader(interpreter, mem, r).and_then(|kept| mem.get(kept).content.some());
@@ -85,7 +91,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
         }
         return;
     }
-    if !names.iter().any(|of| QName::plain(store.name(of)) == name) {
+    if !is_old && !names.iter().any(|of| QName::plain(store.name(of)) == name) {
         return;
     }
     let parent = mem.get(r).parent();
@@ -123,6 +129,7 @@ fn selected(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Selec
     match mem.get(r).name() {
         name if name == QName::html(Name::IMG) => source_set::select(interpreter, mem, r, None),
         name if name == QName::html(Name::VIDEO) => of(get("poster")),
+        name if name.space() == Space::Svg => of(script::source_of(store, mem, r)),
         _ => {
             let is_one = get("type").is_some_and(|kind| trimmed(store, mem, kind) == "image");
             of(get("src").filter(|_| is_one))
@@ -398,7 +405,7 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
     let is_lazy = is_lazy(interpreter, mem, r);
     let new = match is_lazy {
         true => request::of_element(interpreter, mem, Use::LazyImage, r, to, how),
-        false => script::ask(interpreter, mem, Use::Image, r, to),
+        false => script::ask(interpreter, mem, (Use::Image, false), r, to),
     };
     match new {
         Some(new) if is_lazy => rendering::waits_near(interpreter, mem, new),
@@ -421,6 +428,9 @@ pub fn updates(s: &mut Step<'_, '_>) -> Next {
 
 /// HTML §2.5.7 "will lazy load element steps".
 pub fn is_lazy(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
+    if !mem.get(r).name().is_html() {
+        return false;
+    }
     let loading = attribute_of(interpreter, mem, r, "loading");
     loading.is_some_and(|v| trimmed(interpreter.store, mem, v) == "lazy")
 }
@@ -611,6 +621,17 @@ pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(Image
     Some((ImageFile::read(mem, image), density))
 }
 
+/// What an `image` in a drawing shows, or none while it comes. `key`: `Thread::image`.
+pub fn in_drawing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<Natural> {
+    if let Some((file, _)) = shown(store, mem, r, key) {
+        return Some(file.natural());
+    }
+    let kept: Ref<Loader> = property::kept(store, mem, r, key)?.as_handle::<{ tag::STATE }, _>()?;
+    let content = mem.get(mem.get(kept).content.some()?).answer;
+    let is_broken = matches!(content, Value::NULL | Value::FALSE);
+    is_broken.then(Natural::broken)
+}
+
 /// What Chrome 159 has for `width` and `height` of an image without a box: the size as it is in the file.
 fn own_size(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[f64; 2]> {
     let kept = loader(interpreter, mem, r)?;
@@ -749,6 +770,17 @@ fn input_side(s: &mut Step<'_, '_>, name: &str, axis: usize) -> Next {
     side(s, name, axis)
 }
 
+const DECODE: Built = does("decode", |call| {
+    let promise = call.interpreter.new_promise(call.mem);
+    let decode = web(call.interpreter.store).decode;
+    let this = Value::object(call.this_node());
+    (call.interpreter).queue_machine(call.mem, decode, [promise, this]);
+    Ok(promise)
+});
+
+/// SVG 2 §12.6.1 Interface SVGImageElement, but for its attributes.
+pub const IN_DRAWING: &[Built] = &[DECODE];
+
 pub const INPUT: &[Built] = &[
     Built {
         name: "width",
@@ -794,13 +826,7 @@ pub const MEMBERS: &[Built] = &[
     steps("y", 0, view::image_at::<1>),
     does("naturalWidth", |call| Ok(Value::number(natural(call, 0)))),
     does("naturalHeight", |call| Ok(Value::number(natural(call, 1)))),
-    does("decode", |call| {
-        let promise = call.interpreter.new_promise(call.mem);
-        let decode = web(call.interpreter.store).decode;
-        let this = Value::object(call.this_node());
-        (call.interpreter).queue_machine(call.mem, decode, [promise, this]);
-        Ok(promise)
-    }),
+    DECODE,
     does("complete", |call| {
         let kept = loader(call.interpreter, call.mem, call.this_node());
         let is_whole = |of: Ref<Request>| call.mem.get(of).answer != Value::HOLE;

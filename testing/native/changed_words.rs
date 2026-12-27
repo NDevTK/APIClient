@@ -9,6 +9,8 @@
 //!
 //! With `--changes` what the server and the test see of the one run is shown.
 
+// The others that use it need more of it.
+#[allow(dead_code)]
 #[path = "hosts.rs"]
 mod hosts;
 
@@ -28,6 +30,8 @@ use std::time::{Duration, Instant};
 const RUNS: u64 = 60;
 /// How long nothing comes of a host before it is asked to end, behind a change that the page waits for.
 const REST: Duration = Duration::from_millis(1200);
+/// How long a page is let run that never rests: one may be changed to load itself again for ever.
+const MOST: Duration = Duration::from_secs(5);
 /// The messages of a run that may be changed: a solver says about as many of the page.
 const MESSAGES: usize = 480;
 
@@ -153,6 +157,7 @@ fn other(number: u32, how: u64) -> u32 {
 fn with_number(mut message: ToHost, how: u64) -> ToHost {
     match &mut message {
         ToHost::Ask { request, .. }
+        | ToHost::AskGuard { request, .. }
         | ToHost::AskHeader { request, .. }
         | ToHost::AskBytes { request, .. }
         | ToHost::FrameGone { request, .. }
@@ -525,8 +530,9 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
     };
     let mut host = Host::start(programs, name, answers, path, has);
     let is_shown = said("--changes").is_some();
+    let began = Instant::now();
     loop {
-        let next = host.next(REST);
+        let next = host.next(REST).filter(|_| began.elapsed() < MOST);
         if let (true, Some(seen)) = (is_shown, &next) {
             println!("{seen:?}");
         }
@@ -595,5 +601,8 @@ fn main() {
         failed.len()
     );
     drop(programs);
-    assert!(failed.is_empty(), "a page can end the host");
+    assert!(
+        failed.is_empty(),
+        "each failure above says what is not well"
+    );
 }

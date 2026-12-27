@@ -120,6 +120,33 @@ fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     }
 }
 
+/// The headers that the lines say which a file begins with.
+fn headers_of(file: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(file);
+    let lines = text.lines().map_while(|line| {
+        let line = line
+            .strip_prefix("<!-- header ")
+            .or(line.strip_prefix("// header "))?;
+        let (name, value) = line.split_once(": ")?;
+        Some((name.to_owned(), value.trim_end_matches(" -->").to_owned()))
+    });
+    lines.collect()
+}
+
+/// What comes of a request whose answer is a redirect to the address: which of its guards that does not match, and whether one of these is
+/// enforced.
+fn redirected(sent: &Sent, to: &str) -> (Vec<u32>, bool) {
+    let to = url::Url::parse(to, None).expect("an address");
+    let (mut violates, mut is_forbidden) = (Vec::new(), false);
+    for (place, of) in (0..).zip(&sent.guards) {
+        if !csp::Guard::new(&of.words, &of.own).allows(&to, 1) {
+            violates.push(place);
+            is_forbidden |= of.is_enforced;
+        }
+    }
+    (violates, is_forbidden)
+}
+
 /// The key of this name, as chrome.mjs presses it.
 fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     let one = name.chars().next().expect("a key");
@@ -289,8 +316,15 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
+    let headers = headers_of(&bytes);
+    let policies: Vec<(bool, &str)> = headers
+        .iter()
+        .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
+        .collect();
     let visit = Visit {
         encoding,
+        status: 200,
+        policies: &policies,
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -408,10 +442,27 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
+                    let led = address.strip_prefix("to?").map(|to| {
+                        let to = url::percent::decode(to.as_bytes(), false);
+                        let to = String::from_utf8(to).expect("a text");
+                        match to.contains("://") {
+                            true => to,
+                            false => format!("{origin}/{to}"),
+                        }
+                    });
+                    let (violates, is_forbidden) = led
+                        .as_ref()
+                        .map_or((Vec::new(), false), |to| redirected(&sent, to));
+                    let address = led.as_deref().map_or(address, |to| {
+                        let path = to.strip_prefix(origin);
+                        path.map_or("of another server", |path| &path[1..])
+                            .to_owned()
+                    });
                     let is_image = sent.destination == Destination::Image;
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
+                        _ if is_forbidden => Answer::Forbidden(violates),
                         _ if sent.loads != 0 => Answer::Elsewhere,
                         _ if sent.frame.is_some() && sent.is_far(origin) => Answer::Elsewhere,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
@@ -444,7 +495,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
-                            Answer::Reply(good(url, &kind_of(&address), source))
+                            let headers = headers_of(&source);
+                            let mut reply = good(url, &kind_of(&address), source);
+                            reply.headers.extend(headers);
+                            (reply.violates, reply.redirected) = (violates, led.is_some());
+                            Answer::Reply(reply)
                         }
                     };
                     pages.passes_to(&mut world, asked.id, at);
@@ -525,7 +580,7 @@ fn at_once(address: &str, query: &str) -> Reply {
         match comes {
             Comes::Head(head) => whole = head,
             Comes::Bytes(bytes) => body.extend(bytes),
-            Comes::Ends(_) | Comes::Socket(_) => {}
+            Comes::Ends(_) | Comes::Socket(_) | Comes::Forbidden(_) => {}
         }
     }
     Reply { body, ..whole }
@@ -966,6 +1021,31 @@ fn a_script_intercepts_a_navigation_as_in_chrome() {
 }
 
 #[test]
+fn a_policy_forbids_what_is_inline_as_in_chrome() {
+    check("policies-inline");
+}
+
+#[test]
+fn a_policy_forbids_requests_as_in_chrome() {
+    check("policies-requests");
+}
+
+#[test]
+fn the_policies_of_headers_hold_as_in_chrome() {
+    check("policies-headers");
+}
+
+#[test]
+fn what_takes_a_trusted_value_is_as_in_chrome() {
+    check("trusted-types");
+}
+
+#[test]
+fn a_script_counts_as_trusted_as_in_chrome() {
+    check("trusted-scripts");
+}
+
+#[test]
 fn a_media_session_is_what_chrome_gives_a_page() {
     check("mediasession");
 }
@@ -1234,6 +1314,26 @@ fn svg_elements_hear_that_they_are_loaded_as_in_chrome() {
 }
 
 #[test]
+fn drawings_say_where_their_elements_are_as_in_chrome() {
+    check("svg-geometry");
+}
+
+#[test]
+fn a_pointer_finds_the_elements_of_a_drawing_as_in_chrome() {
+    check("svg-pointer");
+}
+
+#[test]
+fn a_document_that_is_a_drawing_has_boxes_in_it() {
+    check("svg-root");
+}
+
+#[test]
+fn images_of_drawings_load_as_in_chrome() {
+    check("svg-image");
+}
+
+#[test]
 fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
     check("svg-length-units");
 }
@@ -1433,4 +1533,34 @@ fn a_canvas_shows_what_is_drawn_elsewhere_as_in_chrome() {
 #[test]
 fn the_first_letter_of_a_text_is_that_of_chrome() {
     check("first-letter");
+}
+
+#[test]
+fn columns_in_columns_break_where_they_do_in_chrome() {
+    check("columns-nested");
+}
+
+#[test]
+fn an_item_fits_in_its_line_as_in_chrome() {
+    check("flex-lines");
+}
+
+#[test]
+fn a_table_between_insets_is_as_large_as_in_chrome() {
+    check("tables-away");
+}
+
+#[test]
+fn a_clip_leaves_what_it_does_in_chrome() {
+    check("clip");
+}
+
+#[test]
+fn a_text_has_the_case_that_it_has_in_chrome() {
+    check("text-transform");
+}
+
+#[test]
+fn a_fixed_table_has_the_columns_that_it_has_in_chrome() {
+    check("table-fixed");
 }

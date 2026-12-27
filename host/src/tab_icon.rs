@@ -6,6 +6,7 @@
 //! for an icon that Chrome has from another visit.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::Credentials;
@@ -89,6 +90,7 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         asker: Role::Person.into(),
         asks_redirects: false,
         is_prefetch: false,
+        guards: Arc::new([]),
         keepalive: false,
     }
 }

@@ -89,8 +89,7 @@ fn percent(size: &Size) -> Option<f32> {
 /// The share that a width asks for, which a greatest width may lessen: §3.8.2 "percentage contributions".
 fn share(style: &BoxStyle) -> Option<f32> {
     let own = percent(&style.size[0])?;
-    let own = percent(&style.most[0]).map_or(own, |most| own.min(most));
-    (own > 0.0).then_some(own)
+    Some(percent(&style.most[0]).map_or(own, |most| own.min(most)))
 }
 
 fn says(style: &BoxStyle) -> &TableStyle {
@@ -307,7 +306,7 @@ impl Places {
             // As in Chrome 159 the spacing before a row that begins a column is cut off, as a margin is.
             let next = page.end(above);
             let is_out = if is_first {
-                page.at + y >= page.height
+                page.at + y >= page.high(ZERO)
             } else {
                 y > next && next > above
             };
@@ -318,14 +317,14 @@ impl Places {
                 place = page.next(y);
             }
             if place != y {
-                let from = match (is_first, is_out) {
-                    (true, _) => page.at + y,
-                    (false, true) => page.height,
-                    (false, false) => page.within(y),
+                let (at, over) = match (is_first, is_out) {
+                    (true, _) => (ZERO, page.at + y + height - page.high(ZERO)),
+                    (false, true) => (above, height),
+                    (false, false) => (y, page.over(y, height)),
                 };
-                broken.broke.lacks(from + height - page.height);
+                broken.broke.lacks(page, at, over);
                 broken.broke.is_pushed |= row == 0 && !page.is_first;
-                broken.broke.is_bad |= is_first;
+                broken.broke.breaks(page, at, is_first);
                 by += place - y;
             }
             (*top, *end) = (*top + by, *end + by);
@@ -377,13 +376,18 @@ impl Layouter {
         let own = length(&style.size[0]).map(|width| bordered(style, width, around));
         let [least, most] = [&style.least[0], &style.most[0]]
             .map(|size| length(size).map(|width| bordered(style, width, around)));
-        let percent = share(style);
+        let percent = share(style).filter(|own| is_fixed || *own > 0.0);
+        let beside = match percent.is_some() && cell.wide == 1 && !style.by_border {
+            true => sides[LEFT] + sides[RIGHT],
+            false => ZERO,
+        };
         if is_fixed {
             let own = own.map(|own| most.map_or(own, |most| own.min(most)));
             return Some(Want {
                 least: own.unwrap_or(ZERO),
                 most: own.unwrap_or(ZERO),
                 percent,
+                beside,
                 is_fixed: own.is_some(),
             });
         }
@@ -401,6 +405,7 @@ impl Layouter {
             least: smallest,
             most: largest.max(smallest),
             percent,
+            beside,
             is_fixed: own.is_some(),
         })
     }
@@ -427,7 +432,8 @@ impl Layouter {
                     least
                 },
                 most: own.unwrap_or(least),
-                percent: share(style),
+                percent: share(style).filter(|own| *own > 0.0),
+                beside: ZERO,
                 is_fixed: own.is_some(),
             }
         };

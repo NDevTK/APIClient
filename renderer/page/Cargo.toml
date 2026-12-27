@@ -21,9 +21,11 @@ raster.workspace = true
 renderer-faces.workspace = true
 renderer-layout.workspace = true
 renderer-paint.workspace = true
+renderer-svg.workspace = true
 renderer-web.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+csp.workspace = true
 fonts.workspace = true
 media.workspace = true

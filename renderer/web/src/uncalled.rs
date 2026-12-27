@@ -1,5 +1,6 @@
 //! A call of a function of the page that nothing in the page was seen to do, for who wants to see what it asks a server for.
 
+use crate::tasks;
 use renderer_heap::{List, Value};
 use renderer_js::builtins::promise;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
@@ -56,6 +57,7 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let result = s.at(NEXT);
+            tasks::gave(s.interpreter, s.mem, result);
             if promise::is_promise(s.mem, result) {
                 s.interpreter.handle(s.mem, result);
             }

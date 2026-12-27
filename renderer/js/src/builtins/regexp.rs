@@ -1343,6 +1343,10 @@ fn cells_of(mem: &Mem, row: Value) -> Vec<Value> {
 fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
     let store = s.interpreter.store;
     let [with, this, place, groups, names, values] = cells.map(|cell| s.at(cell));
+    // A template that names nothing of the match is itself, whatever matched.
+    if !names_groups(s, with) {
+        return Ok(with);
+    }
     let of: Vec<Value> = {
         let captures = s.mem.get(Row::at(groups)).cells;
         let captures = (0..captures.len()).filter_map(|i| captures.get(s.mem, i));
@@ -1353,11 +1357,7 @@ fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
         || of.iter().any(has_none)
         || cells_of(s.mem, values).iter().any(has_none)
     {
-        // The template itself where nothing of the match is in it.
-        return Ok(match names_groups(s, with) {
-            true => unknown::without_example(s.interpreter.store, s.mem, &[this], Sort::Text),
-            false => with,
-        });
+        return Ok(unknown::without_example(store, s.mem, &[this], Sort::Text));
     }
     let known = |mem: &Mem, v| unknown::example(mem, v).expect("just asked");
     let captures: Vec<Value> = of[2..].iter().map(|v| known(s.mem, *v)).collect();

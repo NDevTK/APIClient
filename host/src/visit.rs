@@ -3,6 +3,7 @@
 use apiclient_messages::Credentials;
 use apiclient_net::Header;
 use apiclient_net_stack::json_object;
+use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
@@ -95,6 +96,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
         asker: Role::Person.into(),
         asks_redirects: false,
         is_prefetch: false,
+        guards: Arc::new([]),
         keepalive: false,
     }
 }
@@ -107,6 +109,7 @@ pub struct Document {
     pub referrer: String,
     /// The value of the header `Refresh`, or empty.
     pub refresh: String,
+    pub status: u16,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
     /// See `opener_policy::is_apart`.
@@ -141,6 +144,7 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
         Outcome::NetworkError { why } | Outcome::Lost { why } => {
             return Err(format!("{address} is a network error: {why}"));
         }
+        Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
     };
     let url = response.url_list.last();
@@ -158,6 +162,7 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     Ok(Some(Document {
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
+        status: response.status,
         policies: policies(&response.headers),
         is_apart: opener_policy::is_apart(&response.headers, &origin),
         record: DocumentRecord {

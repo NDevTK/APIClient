@@ -1,6 +1,7 @@
 //! The questions a page asks of a string, but for those of a pattern, as automata over its units.
 
 use crate::number::{Interval, Number};
+use crate::pattern::Automaton;
 use renderer_base::{Text, json};
 use renderer_regexp::Program;
 use std::hash::{Hash, Hasher};
@@ -41,6 +42,37 @@ pub enum Test {
     Json,
     /// The pattern matches it, searched from its beginning: §22.2.6.16 RegExp.prototype.test.
     Pattern(Arc<Program>),
+}
+
+impl Test {
+    /// The answer for every text that begins with this one, where they all have the same.
+    pub fn decided_by(&self, begins: &Text) -> Option<bool> {
+        if let Some(counter) = Counter::new(self) {
+            let step = |state, unit| counter.step(state, unit);
+            return counter.decided(begins.units().fold(counter.begin(), step));
+        }
+        let Test::Pattern(program) = self else {
+            unreachable!("every other test counts")
+        };
+        let mut automaton = Automaton::new(program.clone())?;
+        let mut state = automaton.begin();
+        let units: Vec<u16> = begins.units().collect();
+        let mut at = 0;
+        while at < units.len() && automaton.decided(&state).is_none() {
+            let (mut c, mut length) = (u32::from(units[at]), 1);
+            if automaton.code_points() && (0xD800..0xDC00).contains(&c) {
+                // What follows may be the other half.
+                let next = u32::from(*units.get(at + 1)?);
+                if (0xDC00..0xE000).contains(&next) {
+                    c = 0x10000 + ((c - 0xD800) << 10) + (next - 0xDC00);
+                    length = 2;
+                }
+            }
+            automaton.step(&mut state, c);
+            at += length;
+        }
+        automaton.decided(&state)
+    }
 }
 
 impl Hash for Test {

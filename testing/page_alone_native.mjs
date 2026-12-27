@@ -48,7 +48,8 @@ function processes() {
     return of ? [{ pid: Number(of[1]), parent: Number(of[2]), priority: Number(of[3]), name: of[4].split('/').pop() }] : [];
   });
 }
-// The two renderers of the page, that of the visit first, which come of the host's process or of one that it started.
+// The renderers, which come of the host's process or of one that it started: that of the visit first, then that of the panel, which began before
+// it, and the solver's last.
 function renderers(host) {
   const all = processes(), found = [];
   for (let level = [host]; level.length;) {
@@ -56,7 +57,7 @@ function renderers(host) {
     found.push(...next);
     level = next.map((p) => p.pid);
   }
-  return found.filter((p) => p.name.startsWith('apiclient-rend')).sort((a, b) => b.priority - a.priority);
+  return found.filter((p) => p.name.startsWith('apiclient-rend')).sort((a, b) => b.priority - a.priority || b.pid - a.pid);
 }
 function pixel(name, x, y) {
   const bytes = readFileSync(join(dir, name)), [head, width] = /^P6\s(\d+)\s\d+\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
@@ -75,8 +76,8 @@ async function session(name, kill) {
   host.stdout.on('data', (d) => { text += d; });
   host.stderr.on('data', (d) => { text += d; });
   setTimeout(() => {
-    const [visit, ...solver] = renderers(host.pid);
-    for (const p of { visit: [visit], solver }[kill] ?? []) { process.kill(p.pid, 'SIGKILL'); killed++; }
+    const all = renderers(host.pid), picked = { visit: all[0], solver: all.at(-1) }[kill];
+    if (picked && all.length > 1) { process.kill(picked.pid, 'SIGKILL'); killed++; }
   }, 5000);
   const stop = setTimeout(() => host.kill('SIGKILL'), 60000);
   const code = await new Promise((r) => host.on('close', (c, signal) => r(signal ?? c)));

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>
+  body { margin: 0; font: 10px/1 Ahem } svg { display: block; font: 10px Ahem } p { margin: 0 }
+</style>
+<svg id="a" width="200" height="100" viewBox="0 0 400 200" style="border: 5px solid; padding: 3px">
+  <rect id="plain" x="10" y="10" width="40" height="40" /><rect id="empty" x="60" y="10" width="40" height="40" fill="none" stroke="red" stroke-width="10" /><rect id="clear" x="110" y="10" width="40" height="40" fill="transparent" />
+  <circle id="circle" cx="180" cy="30" r="20" /><path id="ring" d="M210 10H250V50H210ZM220 20H240V40H220Z" fill-rule="evenodd" /><line id="line" x1="260" y1="10" x2="300" y2="50" stroke="red" stroke-width="8" stroke-dasharray="12 12" />
+  <g id="g" transform="translate(320 30) rotate(45)"><rect id="turned" x="-10" y="-10" width="20" height="20" /></g><g id="box" pointer-events="bounding-box"><circle id="one" cx="360" cy="20" r="5" /><circle id="two" cx="390" cy="50" r="5" pointer-events="none" /></g>
+  <a id="link"><text id="text" x="10" y="80">ab<tspan id="span" dx="10">cd</tspan></text></a><text id="unseen" x="80" y="80" visibility="hidden">ab</text>
+  <use id="use" href="#g" x="-220" y="50" /><svg id="nested" x="140" y="60" width="20" height="20"><rect id="cut" width="60" height="60" /></svg><svg id="open" x="180" y="60" width="20" height="20" overflow="visible"><rect id="over" width="40" height="20" /></svg>
+  <clipPath id="clip"><use href="#small" /></clipPath><defs><circle id="small" cx="260" cy="80" r="10" /></defs><rect id="clipped" x="240" y="60" width="40" height="40" clip-path="url(#clip)" /><rect id="shaped" x="290" y="60" width="40" height="40" clip-path="inset(10px)" />
+  <foreignObject id="foreign" x="10" y="100" width="100" height="60"><p id="p">ab <b id="b">cd</b></p><div id="far" style="position: absolute; right: 0; bottom: 0; width: 20px; height: 20px"></div><svg id="inner" width="20" height="20"><rect id="deep" width="10" height="10" /></svg></foreignObject>
+  <foreignObject id="moved" x="10" y="20" width="40" height="20" transform="translate(120 90) scale(2)"><p id="wide" style="width: 200px">x</p></foreignObject>
+  <image id="image" x="250" y="110" width="30" height="30" /><g opacity="0"><rect id="faint" x="290" y="110" width="30" height="30" /></g><rect id="fills" x="330" y="110" width="30" height="30" fill="url(#none)" /><rect id="falls" x="365" y="110" width="30" height="30" fill="url(#none) red" />
+  <switch><rect id="never" x="250" y="150" width="30" height="30" requiredExtensions="a" /><rect id="first" x="250" y="150" width="30" height="30" systemLanguage="de, en" /><rect id="second" x="250" y="150" width="30" height="30" /></switch>
+</svg>
+<svg id="beside" width="50" height="20" style="overflow: visible; margin-left: 20px"><rect id="out" x="-15" y="5" width="10" height="10" /><rect id="low" y="15" width="10" height="30" /></svg>
+<svg id="c" width="50" height="30" pointer-events="none"><rect id="own" width="20" height="20" pointer-events="all" fill="none" /><rect id="left" x="20" width="20" height="20" /></svg>
+<div id="under" style="margin-top: -20px; height: 20px"></div>
+<script>
+  const id = (name) => document.getElementById(name), name = (r) => (r === null ? 'null' : r.id || r.localName);
+  const at = (x, y) => document.elementsFromPoint(x, y).map(name).join().replace(',body,html', '');
+  const into = (r, x, y) => { const m = r.getScreenCTM(); return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]; };
+  const all = (points) => points.map(([x, y]) => `${x},${y}: ${at(...into(id('a'), x, y))}`).join(' | ');
+  print(all([[30, 30], [60, 10], [80, 30], [57, 30], [130, 30], [180, 30], [164, 14], [214, 30], [230, 30], [264, 14], [278, 28], [286, 36]]));
+  print(all([[320, 18], [308, 18], [360, 20], [375, 35], [390, 50], [15, 75], [35, 75], [45, 75], [85, 75], [100, 68], [100, 80], [145, 65], [165, 65], [190, 65], [210, 65]]));
+  print(all([[260, 80], [245, 65], [310, 80], [295, 65], [12, 102], [35, 105], [44, 105], [12, 115], [28, 128], [105, 155], [60, 140], [160, 135], [230, 135], [260, 120], [300, 120], [340, 120], [380, 120], [260, 160]]));
+  print([[1, 1], [6, 6], [204, 104], [300, 50]].map((point) => at(...point)).join(' | '));
+  const b = id('beside').getBoundingClientRect(), c = id('c').getBoundingClientRect();
+  print(at(b.left - 10, b.top + 8), at(b.left - 2, b.top + 8), at(b.left + 5, b.top + 5), at(b.left + 5, b.top + 18), at(b.left + 5, b.bottom + 10), at(c.left + 15, c.top + 5), at(c.left + 25, c.top + 5), at(c.left + 45, c.top + 5), at(c.left + 15, c.bottom - 15), at(c.left + 45, c.bottom - 15));
+  const shapes = ['plain', 'empty', 'text', 'image', 'line'];
+  for (const says of ['auto', 'bounding-box', 'visiblePainted', 'visibleFill', 'visibleStroke', 'visible', 'painted', 'fill', 'stroke', 'all', 'none']) {
+    const found = [];
+    for (const [visibility, fill, stroke] of [['visible', 'red', 'none'], ['hidden', 'red', 'red'], ['visible', 'none', 'red'], ['hidden', 'none', 'none']]) {
+      for (const of of shapes) id(of).style.cssText = `pointer-events: ${says}; visibility: ${visibility}; fill: ${fill}; stroke: ${stroke}; stroke-width: 10`;
+      found.push([[30, 30], [7, 30], [80, 30], [57, 30], [15, 75], [260, 120], [264, 14], [276, 14]].map(([x, y]) => +(shapes.includes(name(document.elementFromPoint(...into(id('a'), x, y)))))).join(''));
+    }
+    print(says, found.join(' '));
+  }
+  for (const of of shapes) id(of).style.cssText = '';
+  const place = (r) => { const { x, y, width, height } = r.getBoundingClientRect(); return [x, y, width, height].map((v) => +v.toFixed(1)).join(); };
+  for (const of of ['foreign', 'p', 'b', 'far', 'inner', 'deep', 'moved', 'wide']) print(of, place(id(of)), id(of).getClientRects().length, id(of).offsetWidth, id(of).clientWidth);
+  // What a script changes counts at once.
+  id('plain').setAttribute('transform', 'translate(0 5)'); print(all([[30, 12], [30, 52]])); id('foreign').setAttribute('x', 30); print(place(id('p'))); id('foreign').setAttribute('width', '50%'); print(place(id('p')), place(id('far')));
+  id('foreign').remove(); print(all([[50, 105]])); id('g').append(document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject')); id('g').lastChild.innerHTML = '<i>x</i>'; id('g').lastChild.style.cssText = 'width: 10px; height: 10px; x: 20px'; print(place(id('g').lastChild), place(id('g').lastChild.firstChild));
+</script>

@@ -16,6 +16,7 @@ renderer-canvas.workspace = true
 renderer-base.workspace = true
 renderer-css.workspace = true
 renderer-layout.workspace = true
+renderer-svg.workspace = true
 renderer-dom.workspace = true
 renderer-faces.workspace = true
 renderer-heap.workspace = true

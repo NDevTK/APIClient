@@ -427,10 +427,25 @@ impl Layouter {
         for (line, size) in lines.iter().zip(&sizes) {
             for at in line.clone() {
                 let item = &items[at];
-                if !item.stretches || item.cross != Set::Own {
+                let room = size.0 - item.margins(cross);
+                // One that is as wide as its content is so in its line, and not in the container, where there are several lines.
+                let is_auto = matches!(item.style.size[cross], Size::Auto | Size::FitContent);
+                let is_shrunk = flex.wraps && cross == 0 && is_auto && item.style.ratio.is_none();
+                let is_box = !matches!(contents.get(item.id).content, Content::Replaced(..));
+                let size = if item.cross != Set::Own {
                     continue;
-                }
-                let size = item.limited(axes.space, cross, size.0 - item.margins(cross));
+                } else if item.stretches {
+                    room
+                } else if is_shrunk && is_box {
+                    let Some(widths) = self.wanted_widths(&mut waits, item.id) else {
+                        continue;
+                    };
+                    let [least, most] = widths.map(|width| width + item.edges[cross]);
+                    most.min(room).max(least)
+                } else {
+                    continue;
+                };
+                let size = item.limited(axes.space, cross, size);
                 let fragment = self.get(found[at]);
                 if fragment.size[cross] == size && !fragment.is_asked {
                     continue;
@@ -765,7 +780,7 @@ impl Layouter {
             fits: item.cross == Set::Own && main == 1,
             ..space
         };
-        let is_replaced = matches!(node.content, Content::Replaced(_));
+        let is_replaced = matches!(node.content, Content::Replaced(..));
         // The least and the greatest size that its content gives it.
         let content = match main == 0 && !is_replaced {
             true => {

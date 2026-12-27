@@ -6,7 +6,9 @@
 
 use crate::frames;
 use crate::member::web;
+use crate::security_policy;
 use crate::tasks;
+use crate::trusted_types::{self, Kind};
 use crate::window;
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value};
@@ -21,10 +23,16 @@ use url::percent;
 
 const SCHEME: &str = "javascript:";
 
+pub fn is_one(interpreter: &Interpreter<'_>, mem: &Mem, address: Value) -> bool {
+    text::whole(interpreter.store, mem, address)
+        .to_string()
+        .starts_with(SCHEME)
+}
+
 /// Whether the address is one that runs, and then its task is queued.
 ///
 /// Residual: a text with an escape that is none, as `%zz`, is not known to come from what the address was made of. The diff that decodes such
-/// a text with its origin ends that; until then no attack is sought where the page goes to an address with one. CSP §4.2.4 "should navigation request of type be blocked" comes with the policies of a document.
+/// a text with its origin ends that; until then no attack is sought where the page goes to an address with one.
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) -> bool {
     let store = interpreter.store;
     let whole = text::whole(store, mem, address).to_string();
@@ -62,12 +70,28 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     const REPORTED: i32 = 4;
     const RESTED: i32 = 5;
     const UNLOADED: i32 = 6;
+    const JUDGED: i32 = 7;
+    const REFUSED: i32 = 8;
     match s.stage() {
+        // Trusted Types §4.2.1.1 "require-trusted-types-for Pre-Navigation check".
         0 => {
             s.set(RESULT, Value::UNDEFINED);
             let source = s.at(A);
+            if !security_policy::requires_types(s.interpreter, s.mem) {
+                return s.give(GOT, source, JUDGED);
+            }
+            s.catch_at(REFUSED);
+            trusted_types::ask(s, source, Kind::Script, "Location href", GOT, JUDGED)
+        }
+        JUDGED => {
+            s.catch_no_more();
+            let source = s.frame[GOT];
+            if !text::is_text(source) {
+                return Next::Return(Value::UNDEFINED);
+            }
             s.read_valued(source, GOT, READ)
         }
+        REFUSED => Next::Return(Value::UNDEFINED),
         READ => match s.script_read(GOT, Value::UNDEFINED, Value::HOLE) {
             Ok(script) => {
                 s.catch_at(THREW);

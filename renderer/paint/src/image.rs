@@ -11,7 +11,6 @@ use raster::image::{Source, Stretched};
 use raster::path::Rect;
 use renderer_css::style::{Computed, Style};
 use renderer_layout::fragment::Point;
-use renderer_layout::style::Float;
 use renderer_layout::tree::Natural;
 use renderer_layout::unit::LayoutUnit;
 
@@ -50,23 +49,6 @@ fn fitted(style: &Style, natural: Point, [at, size]: [Point; 2]) -> [Point; 2] {
     [place, own]
 }
 
-/// css-images-3 §4.3.1 "default sizing algorithm" of an image that no style says a size of. None for one that is as large as there is room,
-/// whatever form that has.
-pub fn own_size(natural: &Natural, room: [f32; 2]) -> Option<[f32; 2]> {
-    let ratio = natural.ratio.map(Float::get);
-    Some(
-        match (natural.size.map(|side| side.map(LayoutUnit::float)), ratio) {
-            ([Some(width), Some(height)], _) => [width, height],
-            ([Some(width), None], Some(ratio)) => [width, width / ratio],
-            ([None, Some(height)], Some(ratio)) => [height * ratio, height],
-            ([None, None], Some(ratio)) if room[0] < room[1] * ratio => [room[0], room[0] / ratio],
-            ([None, None], Some(ratio)) => [room[1] * ratio, room[1]],
-            ([None, None], None) => return None,
-            (size, None) => [0, 1].map(|axis: usize| size[axis].unwrap_or(room[axis])),
-        },
-    )
-}
-
 /// The picture, and the whole pixels that it is drawn over. None where nothing of it shows.
 pub fn placed(
     style: &Style,
@@ -75,7 +57,7 @@ pub fn placed(
     content: [Point; 2],
 ) -> Option<(Rect, Stretched)> {
     let room = content[1].map(LayoutUnit::float);
-    let size = own_size(natural, room).unwrap_or(room).map(LayoutUnit::of);
+    let size = natural.concrete(room).unwrap_or(room).map(LayoutUnit::of);
     let [at, own] = fitted(style, size, content);
     let whole = pixels(at, own);
     let seen = pixels(content[0], content[1]);
@@ -116,15 +98,19 @@ pub fn part(
             Rect::new(left, top, left + width, top + height)
         }
     };
-    let nearest = ["pixelated", "crisp-edges"];
-    let is_smooth = !nearest
-        .iter()
-        .any(|word| has(style, "image-rendering", word));
     Stretched {
         image,
         size,
         from,
-        is_smooth,
+        is_smooth: is_smooth(style),
         alpha: 255,
     }
+}
+
+/// §5.3 `image-rendering`.
+pub fn is_smooth(style: &Style) -> bool {
+    let nearest = ["pixelated", "crisp-edges"];
+    !nearest
+        .iter()
+        .any(|word| has(style, "image-rendering", word))
 }

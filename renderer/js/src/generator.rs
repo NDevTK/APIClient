@@ -73,6 +73,8 @@ impl Interpreter<'_> {
                 cells[to as usize + 1] = Value::int(how);
                 return Leave::Frames;
             }
+            // The variable that waits for it keeps what it held.
+            Op::Yield { .. } | Op::Await { .. } if how == THROW => {}
             Op::Yield { to, .. } => {
                 cells[to as usize] = value;
                 cells[to as usize + 1] = Value::boolean(how == RETURN);

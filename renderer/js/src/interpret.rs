@@ -26,6 +26,7 @@ use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::any::Any;
+use std::cell::Cell;
 use std::sync::Arc;
 
 /// Why the interpreter came back.
@@ -143,6 +144,8 @@ pub struct Interpreter<'s> {
     pub is_inner: bool,
     /// HTML §8.1.3.3 "incumbent realm", for the machine that the tables' `asks_caller` names, while it runs.
     pub caller: Ref<Realm>,
+    /// What a machine leaves here gets the place in the page's script that its step stands behind: see `trace::place_of_step`.
+    pub wants_place: Cell<Ref<Row>>,
     /// What `print` was given.
     pub printed: Vec<String>,
     /// What the tables' `thread` made.
@@ -203,6 +206,7 @@ impl<'s> Interpreter<'s> {
             realm: Ref::NONE,
             is_inner: false,
             caller: Ref::NONE,
+            wants_place: Cell::new(Ref::NONE),
             printed: Vec::new(),
             thread: (store.tables.thread)(store),
             asks_sources: false,
@@ -736,7 +740,11 @@ impl<'s> Interpreter<'s> {
                 frame: stack.frame(),
                 work,
             };
-            match machine.step(&mut step) {
+            let next = machine.step(&mut step);
+            if !self.wants_place.get().is_none() {
+                self.place_of_step(mem, stack);
+            }
+            match next {
                 Next::More => {}
                 Next::Return(value) => break value,
                 Next::Throw(value) => return Leave::Throw(value),
@@ -1246,7 +1254,9 @@ impl<'s> Interpreter<'s> {
                         }
                         _ => at!(from + 2),
                     };
-                    if !text::is_text(text) && as_unknown(text).is_none() {
+                    let is_plain = !text::is_text(text) && as_unknown(text).is_none();
+                    // An object may be a trusted script, whose text the host has.
+                    if is_plain && text.as_object().is_none() {
                         at!(to) = text;
                         continue;
                     }
@@ -1815,7 +1825,13 @@ impl<'s> Interpreter<'s> {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
                         let undefined = Value::UNDEFINED;
-                        match self.run_native(mem, r, given[0], undefined, &given[1..]) {
+                        let made = self.run_native(mem, r, given[0], undefined, &given[1..]);
+                        if !self.wants_place.get().is_none() {
+                            at!(cell::PC) = Value::int(pc as i32);
+                            self.place_of_step(mem, stack);
+                            frame = stack.frame();
+                        }
+                        match made {
                             Ok(Some(value)) => at!(to) = value,
                             Ok(None) => invoke!(from, count, at!(from + 1), Value::UNDEFINED),
                             Err(stop) => break Ok(stop.leave()),

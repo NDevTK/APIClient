@@ -31,8 +31,14 @@ fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
 ///
 /// The flag: whether a base element gave it, whose text says then what of the address is unknown.
 fn base(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> (Value, bool) {
+    let own = fallback(interpreter, mem, document);
+    base_in(interpreter, mem, document, own)
+}
+
+/// §2.4.3 "fallback base URL".
+pub fn fallback(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> Value {
     let store: &Store = interpreter.store;
-    // §2.4.3 "fallback base URL": of a document that has its origin from the one around it, that one's base URL.
+    // Of a document that has its origin from the one around it, that one's base URL.
     let creators =
         window::showing(mem, document).map_or(Vec::new(), |of| window::creators(mem, of));
     let last = creators.last().copied().unwrap_or(document);
@@ -40,7 +46,7 @@ fn base(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -
     for around in creators.into_iter().rev() {
         own = base_in(interpreter, mem, around, own).0;
     }
-    base_in(interpreter, mem, document, own)
+    own
 }
 
 /// The same of a document whose fallback base URL is `own`.
@@ -61,6 +67,9 @@ fn base_in(
         if node.is_a(renderer_dom::Kind::Element) && node.name() == QName::html(Name::BASE) {
             let href = attributes::get(mem, at, QName::plain(store.name("href")));
             let Some(href) = href else { continue };
+            if node::is_refused(mem, at, store.name("href"), href) {
+                return (own, false);
+            }
             // "Set the frozen base URL". Of a base that is no address Chrome 159 makes about:blank, the standard the document's own.
             let Resolved::Is(found) = resolve_with(interpreter, mem, (own, Encoding::UTF_8), href)
             else {

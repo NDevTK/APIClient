@@ -12,7 +12,7 @@ use crate::network::{Given, Left, MADE, Made, Marks, Network, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
-use crate::queue::{BESIDE, Queue, Rank, To};
+use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
@@ -197,8 +197,6 @@ pub(crate) enum Item {
     Seek(Box<Seek>),
     /// Its next text is to be sought.
     Attack(Box<Attack>),
-    /// The next of them is to be called.
-    Uncalled(Box<Uncalled>),
 }
 
 impl Item {
@@ -208,17 +206,6 @@ impl Item {
             Item::World(path) => path.stand.way.count_steps(),
             Item::Seek(seek) => seek.of.count_steps(),
             Item::Attack(attack) => attack.count_acts(),
-            Item::Uncalled(all) => all.steps(),
-        }
-    }
-
-    /// Whether its path has a call that nothing in the page was seen to do.
-    pub fn is_uncalled(&self) -> bool {
-        match self {
-            Item::World(path) => path.stand.way.called().is_some(),
-            Item::Seek(seek) => seek.of.called().is_some(),
-            Item::Attack(_) => false,
-            Item::Uncalled(_) => true,
         }
     }
 
@@ -228,7 +215,6 @@ impl Item {
             Item::World(path) => path.aim.as_ref(),
             Item::Seek(seek) => Some(&seek.aim),
             Item::Attack(_) => return true,
-            Item::Uncalled(_) => return false,
         };
         aim.is_some_and(|aim| aim.attack.is_some())
     }
@@ -238,7 +224,6 @@ impl Item {
             Item::World(path) => &path.rank,
             Item::Seek(seek) => &seek.aim.rank,
             Item::Attack(attack) => &attack.rank,
-            Item::Uncalled(all) => &all.rank,
         }
     }
 
@@ -247,7 +232,6 @@ impl Item {
             Item::World(path) => &mut path.rank,
             Item::Seek(seek) => &mut seek.aim.rank,
             Item::Attack(attack) => &mut attack.rank,
-            Item::Uncalled(all) => &mut all.rank,
         }
     }
 }
@@ -412,6 +396,10 @@ pub struct Explorer<'s> {
     brought: u64,
     /// Whether somebody could do something on the visit's page once it was loaded.
     pub(crate) has_stood: bool,
+    /// Where the visit's page waited for its own clock and brought nothing new since: how much work it had, as [`Queue::now`] counts it.
+    idles: Option<u64>,
+    /// How many requests differ in no more than their queries, headers and bodies, by the rest: see `is_another`.
+    pub(crate) asked_of: HashMap<Name, u32>,
     spent: u64,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
@@ -437,12 +425,14 @@ pub struct Explorer<'s> {
     pub counts: Counts,
     /// The functions of the page that some path called, by the numbers of their codes.
     pub called: HashSet<u32>,
-    /// Those of which a world was seen to have them, uncalled, and for each script the functions that ask a server by themselves: see
-    /// `uncalled`.
-    pub(crate) uncalled: HashSet<u32>,
+    /// Those of which a world was seen to have them while nothing had called them, those of them that wait to be called, and whether the next has
+    /// its place in the queue.
+    pub(crate) known: HashSet<u32>,
+    pub(crate) uncalled: Uncalled,
+    /// How many requests scripts of the page made in this turn that no path had made.
+    pub(crate) asked_new: u64,
     /// Whether it calls such ones, which who drives it may do without.
     pub calls_uncalled: bool,
-    pub(crate) asking: HashMap<u32, HashMap<u32, u32>>,
     /// When a world is looked through for more, by `worked`.
     pub(crate) walks_at: u64,
     pub findings: Vec<Finding>,
@@ -524,6 +514,8 @@ impl<'s> Explorer<'s> {
             others: 0,
             brought: 0,
             has_stood: false,
+            idles: None,
+            asked_of: HashMap::new(),
             spent: 0,
             worked: 0,
             walked: 0,
@@ -540,9 +532,10 @@ impl<'s> Explorer<'s> {
             ended: Vec::new(),
             counts: Counts::default(),
             called: HashSet::new(),
-            uncalled: HashSet::new(),
+            known: HashSet::new(),
+            uncalled: Uncalled::default(),
+            asked_new: 0,
             calls_uncalled: true,
-            asking: HashMap::new(),
             walks_at: 0,
             findings: Vec::new(),
             attacks: 0,
@@ -671,13 +664,15 @@ impl<'s> Explorer<'s> {
             return Waits::Full;
         }
         let mut work = Work::new(quantum);
-        let is_due = match self.has_stood {
-            false => self.visits < BEFORE_IT_STANDS,
+        let is_due = match self.idles {
+            _ if !self.has_stood => self.visits < BEFORE_IT_STANDS,
             // The longer it brought nothing new, by the work that it did until then, the more turns the others have for one of it.
-            true => {
+            None => {
                 let done = self.visit.as_ref().map_or(0, |of| of.stand.way.work);
                 self.others > (done - self.brought.min(done)) / self.brought.max(1)
             }
+            // One whose page waits for its own clock alone has the share of a lane.
+            Some(had) => had <= self.queue.now(),
         };
         self.had_visit = self.visit.is_some() && (is_due || self.queue.is_empty());
         (self.visits, self.others) = match self.had_visit {
@@ -685,28 +680,35 @@ impl<'s> Explorer<'s> {
             false => (0, self.others + 1),
         };
         let next = match self.had_visit {
-            true => self.visit.take().map(Item::World),
+            true => self.visit.take().map(Item::World).map(Turn::Of),
             false => self.queue.take(),
         };
-        let next = next.or_else(|| self.again.pop_front().map(Item::Seek));
+        let next = next.or_else(|| {
+            let again = self.again.pop_front();
+            again.map(Item::Seek).map(Turn::Of)
+        });
         match next {
             None => {}
-            Some(Item::World(waiting))
+            Some(Turn::Of(Item::World(waiting)))
                 if waiting.stand.way.is_replaced() || self.is_done(waiting.aim.as_ref()) => {}
-            Some(Item::Seek(seek)) if seek.of.is_replaced() || self.is_done(Some(&seek.aim)) => {}
-            Some(Item::World(waiting)) => self.run(waiting, &mut work),
-            Some(Item::Seek(seek)) => self.search(seek, &mut work),
-            Some(Item::Attack(attack)) => self.seek_attack(*attack),
-            Some(Item::Uncalled(all)) => {
-                if let Some(path) = self.calls_next(*all) {
+            Some(Turn::Of(Item::Seek(seek)))
+                if seek.of.is_replaced() || self.is_done(Some(&seek.aim)) => {}
+            Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
+            Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
+            Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
+            Some(Turn::Call) => {
+                if let Some(path) = self.calls_next() {
                     self.run(path, &mut work);
                 }
             }
         }
         self.spent = work.charged();
+        let asked = std::mem::take(&mut self.asked_new);
         self.checks_walks();
         if !self.had_visit {
-            self.queue.charge(self.price());
+            self.queue.charge(self.price(), asked);
+        } else if let Some(had) = &mut self.idles {
+            *had += self.spent + BESIDE;
         }
         self.listens.extend(self.pages.listens());
         if let Some(waits) = self.person_waits() {
@@ -1134,7 +1136,6 @@ impl<'s> Explorer<'s> {
     }
 
     fn rested(root: Root, here: Here, work: &Work) -> Box<Waiting> {
-        let is_to_ask = here.is_to_ask();
         let Here {
             way,
             replay,
@@ -1146,7 +1147,7 @@ impl<'s> Explorer<'s> {
             brings,
             ..
         } = here;
-        rank.brought = brings || is_to_ask;
+        rank.brought = brings;
         // One that is led to an arm is there for that until it came.
         if aim.is_none() {
             rank.asked = way.questions();
@@ -1227,6 +1228,7 @@ impl<'s> Explorer<'s> {
             counted = work.charged();
             if is_visit && here.brings {
                 self.brought = here.way.work;
+                self.idles = None;
             }
             match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
@@ -1237,6 +1239,7 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
+                    self.looks_past(&here, false);
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                     self.assumes(&mut here);
                     let root = self.leave();
@@ -1332,10 +1335,22 @@ impl<'s> Explorer<'s> {
                         Next::Lost => return self.loses(here),
                         Next::Nothing => {}
                     }
+                    if self.takes_up(&mut here) {
+                        continue;
+                    }
+                    let time = match self.is_behind_call(&mut here) {
+                        // What the page would go on with is what it does on the path where nobody called.
+                        Some(false) => break Pages::thrown(&self.world),
+                        Some(true) => None,
+                        None => time,
+                    };
                     match self.waits(&mut here, time) {
                         Then::Gives => {}
                         Then::Goes => {
                             let time = time.expect("it waits for its clock");
+                            if is_visit {
+                                self.idles.get_or_insert(self.queue.now());
+                            }
                             self.invites(&mut here, Stands::Passes(time));
                         }
                         // One that rests for good stands as one that has nothing left.
@@ -1397,6 +1412,7 @@ impl<'s> Explorer<'s> {
                     match self.acts(&mut here, true) {
                         Next::Done => {}
                         Next::Lost => return self.loses(here),
+                        Next::Nothing if self.takes_up(&mut here) => {}
                         Next::Nothing => {
                             self.invites(&mut here, Stands::Over);
                             break Pages::thrown(&self.world);
@@ -1406,6 +1422,7 @@ impl<'s> Explorer<'s> {
                 rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }
         };
+        self.looks_past(&here, true);
         self.assumes(&mut here);
         drop(self.leave());
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
@@ -1443,7 +1460,8 @@ impl<'s> Explorer<'s> {
 
     /// Lets the path rest until the request at this place is answered, or until that moment: see [`Then::Rests`].
     fn pause(&mut self, mut here: Here, entry: u32, until: Option<f64>) {
-        here.rank.brought = here.brings || here.is_to_ask();
+        self.looks_past(&here, false);
+        here.rank.brought = here.brings;
         self.assumes(&mut here);
         let thrown = Pages::thrown(&self.world);
         self.pages.waits_again(&mut self.world);
@@ -1685,6 +1703,13 @@ impl<'s> Explorer<'s> {
         }
         let answer = likely.unwrap_or(true);
         let (mine, other) = (fact(answer), fact(!answer));
+        if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
+            self.counts.proven += 1;
+            here.way = here.way.with(answer, likely, mine);
+            let path = Pages::path(&self.world);
+            self.world.mem.edit(path).answer(answer);
+            return Forked::Settled;
+        }
         // The first plan of the other side asks it.
         if let Some(Learned::Text(fact)) = &other
             && let Some(source) = fact.sources().next().and_then(|of| here.way.source(of))
@@ -1719,7 +1744,8 @@ impl<'s> Explorer<'s> {
                 }
             }
         }
-        let arm = Rc::new(here.way.with(!answer, likely, other.clone()));
+        let arm = here.way.with(!answer, likely, other.clone());
+        let arm = Rc::new(arm);
         if let Some(aim) = again {
             let known = aim.free || aim.led > 1;
             self.seek_again((&from, &arm, other.as_ref()), aim);
