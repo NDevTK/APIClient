@@ -306,6 +306,8 @@ pub struct Boxes {
     named: Arc<HashSet<Ref<Node>, Seeded>>,
     /// Those with lines of text that were made since the last change.
     pub lines: Vec<BoxId>,
+    /// The texts in drawings that were made since then, which stand in no lines.
+    pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
     /// css-writing-modes-4 §8 "principal writing mode", which the body says, or the root without one: whether its text goes from the right.
@@ -385,6 +387,7 @@ impl Boxes {
             containers: Derived::new(mem.heap()),
             named: Arc::default(),
             lines: Vec::new(),
+            words: Vec::new(),
             window: [Overflow::Visible; 2],
             is_rtl: false,
             gaps: BTreeSet::new(),
@@ -576,6 +579,13 @@ impl Asking {
         faces: &mut dyn Faces,
         work: &mut Work,
     ) -> Poll<There> {
+        for (style, units) in &boxes.words {
+            match faces.there(style, units) {
+                There::Yes => {}
+                There::Comes => self.waits = true,
+                There::Never => return Poll::Ready(There::Never),
+            }
+        }
         while let Some(id) = boxes.lines.get(self.at) {
             if work.is_done() {
                 return Poll::Pending;
@@ -899,6 +909,7 @@ impl Builder {
         let (counters, level) = (own.counters.apart(), own.level);
         boxes.containers.entry(r, || Container { made, ..own });
         boxes.lines.clear();
+        boxes.words.clear();
         Builder {
             counters,
             level,
@@ -1049,6 +1060,11 @@ impl Builder {
         let Poll::Ready(style) = source.style(r, work) else {
             return Poll::Pending;
         };
+        if source.mem().get(r).name() == QName::svg(Name::SVG)
+            && self.words(source, contents, r, work).is_pending()
+        {
+            return Poll::Pending;
+        }
         let is_top = raised::is_on_top(source.mem(), r);
         let mut styled = match self.boxes.containers.get(r).filter(|_| is_itself) {
             Some(own) => own.styled.clone(),
@@ -1169,6 +1185,44 @@ impl Builder {
             self.backdrop(source, contents);
         }
         self.generated(source, contents, Pseudo::Before);
+        Poll::Ready(())
+    }
+
+    /// Notes the texts in an `svg`, whose faces are asked for with those of the lines. Who paints them places them: `renderer-svg`.
+    fn words(
+        &mut self,
+        source: &mut dyn Source,
+        contents: &mut Contents,
+        r: Ref<Node>,
+        work: &mut Work,
+    ) -> Poll<()> {
+        let mut found = Vec::new();
+        let mut next = node::after(source.mem(), r, r).map(|next| next.0);
+        while let Some(at) = next {
+            next = node::after(source.mem(), r, at).map(|next| next.0);
+            work.charge(1);
+            let of = source.mem().get(at);
+            if !matches!(of.kind(), Kind::Text | Kind::CDataSection) {
+                continue;
+            }
+            let (parent, data) = (of.parent(), of.data());
+            let name = source.mem().get(parent).name();
+            let tag = source.store().text(name.local()).to_string();
+            let is_text = matches!(&tag[..], "text" | "tspan" | "a" | "textPath");
+            if name.space() != Space::Svg || !is_text {
+                continue;
+            }
+            let Poll::Ready(style) = source.style(parent, work) else {
+                return Poll::Pending;
+            };
+            let style = contents.styles.of(source.store(), &style).text;
+            let units = text::units(source.store(), source.mem(), data);
+            found.push((style.clone(), transformed(&units, &style)));
+        }
+        for (style, units) in &found {
+            self.boxes.wants.text(style, units);
+        }
+        self.boxes.words.extend(found);
         Poll::Ready(())
     }
 
@@ -1958,7 +2012,7 @@ fn is_replaced(name: QName, tag: &str) -> bool {
 }
 
 /// css-text-3 §2.1 Case Transforms.
-fn transformed(units: &[u16], style: &TextStyle) -> Vec<u16> {
+pub fn transformed(units: &[u16], style: &TextStyle) -> Vec<u16> {
     let map = match style.transform.first() {
         Some(&"uppercase") => uppercase,
         Some(&"lowercase") => lowercase,

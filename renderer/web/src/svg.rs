@@ -1098,6 +1098,12 @@ pub const POINT_MOVES: &[Built] = &[does("matrixTransform", |call| {
     ))
 })];
 
+/// An object of nobody, with these numbers.
+pub fn fresh(s: &mut Step<'_, '_>, home: Home, numbers: &[f64]) -> Value {
+    let values = of_numbers(numbers);
+    Value::object(free(s.interpreter, s.mem, home, Value::HOLE, &values))
+}
+
 fn new(call: &mut Call<'_, '_>, home: Home, values: &Values) -> Value {
     Value::object(free(call.interpreter, call.mem, home, Value::HOLE, values))
 }
