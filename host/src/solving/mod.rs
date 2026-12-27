@@ -5,6 +5,7 @@
 //! The clock of a visit goes with the real one. It stands while the page computes for longer than it had until its next timer, so a page
 //! that was slow does not make up for the frames it missed.
 
+mod again;
 mod posted;
 mod replay;
 mod requests;
@@ -59,9 +60,20 @@ const SLICE: u32 = 4_000_000;
 /// A placeholder: docs/scheduler-policy.md.
 const PART: u64 = 2;
 
-/// How many bytes each of `count` solvers may have of a machine with so much memory, where it has `free` for all of them.
-fn share(machine: u64, free: u64, count: u64) -> u64 {
-    (machine / PART).min(free) / count
+/// The least memory that a solver is begun and kept with. A heap stands in 21 MB, all of which it keeps for its last steps
+/// (renderer/heap/src/arena.rs).
+///
+/// A placeholder too: below what a page needs its solver ends for its memory, so what settles it is what real sites take.
+const LEAST: u64 = 64 << 20;
+
+/// How many bytes all solvers may have of a machine with so much memory, where it has `free` for them.
+fn share(machine: u64, free: u64) -> u64 {
+    (machine / PART).min(free)
+}
+
+/// How many solvers go on within so many bytes.
+fn most(all: u64) -> usize {
+    usize::try_from(all / LEAST).unwrap_or(usize::MAX)
 }
 
 /// How many texts a page's searches may have been given in vain until it is taken to have none left that leads anywhere.
@@ -88,6 +100,8 @@ pub struct Page {
     pub document: DocumentRecord,
     pub top_level_site: String,
     pub opens: Opens,
+    /// The page that this one came of by an act of its own, or that the person loaded again.
+    pub from: Option<PageId>,
     pub body: Vec<u8>,
 }
 
@@ -180,6 +194,13 @@ struct Worker {
 
 /// A page, from its visit's beginning until nothing of it runs.
 struct Visited {
+    /// What it was asked for by, and what came where it has a solver.
+    address: String,
+    body: Vec<u8>,
+    /// The first of the pages that led to it: see `Page::from`.
+    line: PageId,
+    /// The page whose solver this one has in place of one of its own: that which it loaded again.
+    solved_with: Option<PageId>,
     document: DocumentRecord,
     top_level_site: String,
     /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
@@ -283,6 +304,14 @@ pub fn random() -> u64 {
     let mut bytes = [0; 8];
     apiclient_sandbox::platform::fill_random(&mut bytes);
     u64::from_le_bytes(bytes)
+}
+
+/// The solver of a page was ended, or was not begun, for the room that it takes.
+fn says_paused(url: &str, is_shown: bool) {
+    eprintln!(
+        "[host] @SOLVERPAUSED {}",
+        json_object!("url": url, "shown": is_shown)
+    );
 }
 
 /// The renderer's program, which stands beside this one.
@@ -547,13 +576,74 @@ impl Solving {
         wants: Wanted,
         room: u64,
     ) -> Result<PageId, Refused> {
-        let solver = if self.is_disabled {
-            None
-        } else {
-            let solver = Worker::start(pump, Paths::All, self.memory(room, 1), &page);
-            solver.map_err(|why| crate::refused(&why)).ok()
+        let again = self.same(&page);
+        if self.is_disabled || again.is_some() {
+            let id = self.begin(pump, page, wants, None)?;
+            self.pages.get_mut(&id).expect("it began").solved_with = again;
+            return Ok(id);
+        }
+        let Some(memory) = self.makes_room(room) else {
+            let url = page.document.url.clone();
+            let id = self.begin(pump, page, wants, None)?;
+            self.paused = Some(id);
+            says_paused(&url, true);
+            return Ok(id);
         };
+        let solver = Worker::start(pump, Paths::All, memory, &page);
+        let solver = solver.map_err(|why| crate::refused(&why)).ok();
         self.begin(pump, page, wants, solver)
+    }
+
+    /// The page whose solver goes on for this one, which its own acts led back to the same document (`again`). Pages that load themselves again,
+    /// or go in circles, would have a solver each time, of which none comes far. Where another document stands there now, the solver of the
+    /// one before ends, and what it found is in the records.
+    fn same(&mut self, to: &Page) -> Option<PageId> {
+        let line = self.pages.get(&to.from?)?.line;
+        let place = |address: &str| address.split(['?', '#']).next().map(str::to_owned);
+        let mut pages = self.pages.iter_mut();
+        let (id, page) = pages.find(|(_, page)| {
+            let mut solver = page.solver.iter();
+            let is_there = page.line == line && solver.any(|of| of.state != State::Ends);
+            is_there && place(&page.address) == place(&to.document.url)
+        })?;
+        if page.address == to.document.url && again::is_same(&page.body, &to.body) {
+            return Some(*id);
+        }
+        page.solver.iter_mut().for_each(Worker::end);
+        None
+    }
+
+    /// The page whose solver this one has: itself, but where it was loaded again.
+    pub fn solves(&self, page: PageId) -> PageId {
+        let of = self.pages.get(&page).and_then(|of| of.solved_with);
+        of.unwrap_or(page)
+    }
+
+    /// How many bytes one more solver has where the machine has `room` left for them, for which the oldest end where they are too many. None
+    /// where there is no room for one at all.
+    fn makes_room(&mut self, room: u64) -> Option<u64> {
+        let (live, all) = self.all(room);
+        let count = most(all).min(live + 1);
+        for _ in count..live + 1 {
+            self.end_oldest(None);
+        }
+        all.checked_div(count as u64)
+    }
+
+    /// Whether the solvers are too many for the room that the machine has left for them.
+    pub fn is_short(&self, room: u64) -> bool {
+        let (live, all) = self.all(room);
+        most(all) < live
+    }
+
+    /// How many solvers go on, and how many bytes there are for all of them where the machine has `room` left.
+    fn all(&self, room: u64) -> (usize, u64) {
+        let live = self.solvers().filter(|(_, of)| of.state != State::Ends);
+        let (count, holds) = live.fold((0, 0u64), |(count, holds), (_, of)| {
+            (count + 1, holds.saturating_add(of.holds))
+        });
+        let free = holds.saturating_add(room);
+        (count, share(platform::machine_memory(), free))
     }
 
     /// Gives a page of the browser's own, which holds what `fill` says, to a renderer that has nothing else.
@@ -576,7 +666,18 @@ impl Solving {
             frame: 0,
             wants,
         });
+        self.last += 1;
+        let id = PageId(self.last);
+        let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
+            address: page.document.url.clone(),
+            body: if solver.is_some() {
+                page.body
+            } else {
+                Vec::new()
+            },
+            line: from.map_or(id, |from| from.line),
+            solved_with: None,
             document: page.document,
             top_level_site: page.top_level_site,
             began: Instant::now(),
@@ -594,9 +695,8 @@ impl Solving {
             is_full: false,
             is_own: false,
         };
-        self.last += 1;
-        self.pages.insert(PageId(self.last), new);
-        Ok(PageId(self.last))
+        self.pages.insert(id, new);
+        Ok(id)
     }
 
     /// The person left the page: what its visit did later never came to be. It is solved on.
@@ -924,22 +1024,10 @@ impl Solving {
         })
     }
 
-    /// How many bytes each solver may have where the machine has `room` left for them and so many more are to come.
-    fn memory(&self, room: u64, more: u64) -> u64 {
-        let live = self.solvers().filter(|(_, of)| of.state != State::Ends);
-        let (holds, count) = live.fold((0u64, more), |(holds, count), (_, of)| {
-            (holds.saturating_add(of.holds), count + 1)
-        });
-        share(
-            platform::machine_memory(),
-            holds.saturating_add(room),
-            count,
-        )
-    }
-
     /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
     pub fn solve(&mut self, page: PageId, room: u64) {
-        let memory = self.memory(room, 0);
+        let (live, all) = self.all(room);
+        let memory = all / live as u64;
         let page = self.pages.get_mut(&page).expect("a page that is ready");
         let at = page.at(Instant::now());
         let solver = page.solver.as_mut();
@@ -952,6 +1040,7 @@ impl Solving {
     }
 
     pub fn standing(&self, id: PageId) -> Standing {
+        let id = self.solves(id);
         let page = self.pages.get(&id);
         match page.and_then(|page| page.solver.as_ref()) {
             _ if self.paused == Some(id) => Standing::Paused,
@@ -991,7 +1080,12 @@ impl Solving {
         if pages.any(|page| ends(&page.visit) || ends(&page.solver)) {
             return true;
         }
-        let ids: Vec<_> = self.solvers().map(|(id, _)| id).collect();
+        self.end_oldest(shown)
+    }
+
+    fn end_oldest(&mut self, shown: Option<PageId>) -> bool {
+        let live = self.solvers().filter(|(_, of)| of.state != State::Ends);
+        let ids: Vec<_> = live.map(|(id, _)| id).collect();
         let oldest = ids.iter().find(|id| Some(**id) != shown);
         let Some(id) = oldest.or(ids.first()).copied() else {
             return false;
@@ -1001,10 +1095,7 @@ impl Solving {
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
         page.solver.iter_mut().for_each(Worker::end);
-        eprintln!(
-            "[host] @SOLVERPAUSED {}",
-            json_object!("url": &page.document.url, "shown": Some(id) == shown)
-        );
+        says_paused(&page.document.url, Some(id) == shown);
         true
     }
 
@@ -1425,13 +1516,14 @@ impl Visited {
 
 #[cfg(test)]
 mod tests {
-    use super::share;
+    use super::{most, share};
 
     #[test]
     fn the_solvers_share_a_part_of_the_machine_and_no_more_than_it_has_left() {
         const GIB: u64 = 1 << 30;
-        assert_eq!(share(32 * GIB, 30 * GIB, 1), 16 * GIB);
-        assert_eq!(share(32 * GIB, 30 * GIB, 4), 4 * GIB);
-        assert_eq!(share(32 * GIB, 2 * GIB, 4), GIB / 2);
+        assert_eq!(share(32 * GIB, 30 * GIB), 16 * GIB);
+        assert_eq!(share(32 * GIB, 2 * GIB), 2 * GIB);
+        assert_eq!(most(2 * GIB), 32);
+        assert_eq!(most(GIB / 32), 0);
     }
 }

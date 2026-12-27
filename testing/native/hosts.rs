@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 const RENDERER: &str = "apiclient-renderer-process";
+/// How long anything of one is waited for.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Numbers that a seed decides (Steele, Lea and Flood's SplitMix64).
@@ -64,6 +65,21 @@ impl Programs {
             });
         }
         Programs(own)
+    }
+}
+
+impl Programs {
+    /// How many sandboxes for renderers its hosts have, where the system says so in files. Of each its first process counts, since the renderer
+    /// itself comes when the machine has time for it.
+    pub fn renderers(&self) -> Option<usize> {
+        let program = self.0.join(RENDERER);
+        let program = program.to_str().expect("a path of ours");
+        let of = |entry: std::io::Result<std::fs::DirEntry>| {
+            let line = std::fs::read(entry.ok()?.path().join("cmdline")).ok()?;
+            let line = String::from_utf8_lossy(&line);
+            (line.contains(program) && !line.starts_with(program)).then_some(())
+        };
+        Some(std::fs::read_dir("/proc").ok()?.filter_map(of).count())
     }
 }
 
@@ -292,7 +308,8 @@ impl Host {
         } else {
             self.child.kill().ok();
         }
-        while let Some(seen) = self.next(Duration::from_secs(10)) {
+        self.until = Instant::now() + PATIENCE;
+        while let Some(seen) = self.next(PATIENCE) {
             if let Seen::Ended(status) = seen {
                 return self.is_well(status);
             }

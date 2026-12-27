@@ -75,6 +75,12 @@ impl NavigationController {
         (!self.is_the_persons()).then(|| self.begin(self.to(url, replaces), false))
     }
 
+    /// Whether the navigation that is under way is the page's own act, or loads it again.
+    pub fn is_from_page(&self) -> bool {
+        let is_one = |of: Ongoing| !of.is_person || of.application == Application::Reload;
+        self.ongoing.is_some_and(is_one)
+    }
+
     fn is_the_persons(&self) -> bool {
         self.ongoing.is_some_and(|of| of.is_person)
     }

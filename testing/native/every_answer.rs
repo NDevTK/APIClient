@@ -4,6 +4,8 @@
 //!
 //!   cargo test -p apiclient-host --test every_answer -- [--seed <number>] [--one <number>]
 
+// The others that use it need more of it.
+#[allow(dead_code)]
 #[path = "hosts.rs"]
 mod hosts;
 
