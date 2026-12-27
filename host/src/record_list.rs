@@ -455,10 +455,7 @@ impl RecordList {
                 let own = row.map(|r| record_detail::lines(r, self.engine_record));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
-                l.splice(
-                    0..0,
-                    of.map(|r| record_detail::guesses(r)).unwrap_or_default(),
-                );
+                l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
                 l
             }
             Some(form) => {

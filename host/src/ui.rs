@@ -266,10 +266,9 @@ impl Ui {
 
     /// Tells the zone what of the page and the panel is seen, where that is another part or another picture.
     fn sees(&mut self) {
-        for sees in [self.page.sees(), self.panel.sees()] {
-            if let Some(sees) = sees {
-                self.act(PersonAct::Sees(sees));
-            }
+        let seen = [self.page.sees(), self.panel.sees()];
+        for sees in seen.into_iter().flatten() {
+            self.act(PersonAct::Sees(sees));
         }
     }
 
