@@ -472,13 +472,15 @@ impl Explorer<'_> {
         let behind = Behind::of(asked.purpose, sent.mode);
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
+        // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's.
+        let is_served = asked.purpose != Use::Frame || sent.address.starts_with("http");
         let entry = self.network.entry(
             &mut here.way,
             marks,
             sent,
             (asks.then_some((since, self.did.len())), self.gone),
         );
-        if asks && !here.is_made_again() && asked.purpose != Use::FrameLoads {
+        if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
             if is_of_a_script(asked.purpose) || is_new && asked.purpose.runs() {
