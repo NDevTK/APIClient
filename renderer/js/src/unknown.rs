@@ -288,9 +288,14 @@ pub fn as_text(store: &Store, mem: &mut Mem, v: Value, units: Value) -> Value {
     text
 }
 
-/// Says that the value of an unknown, of which nothing is known yet, is of a primitive sort whatever comes from outside.
+/// Says that the value of an unknown, of which nothing is known yet, is of a primitive sort whatever comes from outside. An example of another
+/// sort, as the null of an item that is not there, is none then.
 pub fn always(mem: &mut Mem, v: Value, sort: Sort) {
     if let Some(r) = as_unknown(v) {
+        let example = mem.get(r).example;
+        if example != Value::HOLE && !sort.is_of(mem, example) {
+            mem.edit(r).example = Value::HOLE;
+        }
         mem.edit(r).always = sort as u16 + 1;
     }
 }
@@ -380,6 +385,13 @@ pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
     unknown.first = first;
     unknown.second = second;
     Value::handle::<{ tag::UNKNOWN }, _>(r)
+}
+
+/// The same of what is a text whatever comes from outside, so that no path settles it to be anything else.
+pub fn derived_text(mem: &mut Mem, of: &[Value], example: Value) -> Value {
+    let v = derived(mem, of, example);
+    always(mem, v, Sort::Text);
+    v
 }
 
 /// What a question about a value says of the texts from outside.
