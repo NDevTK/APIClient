@@ -505,10 +505,13 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
     }
     let facts = answer.as_handle::<{ tag::STATE }, Row>();
     let is_file = facts.is_some_and(|facts| !mem.get(facts).cells.is_empty());
+    let is_here = request::is_here(mem, asked);
     if facts.is_some() {
         mem.edit(of).network = IDLE;
-        fire(interpreter, mem, r, "progress");
-        fire(interpreter, mem, r, "suspend");
+        if !is_here {
+            fire(interpreter, mem, r, "progress");
+            fire(interpreter, mem, r, "suspend");
+        }
     }
     if is_file {
         return queue(interpreter, mem, r, Does::Begins, Value::HOLE, 0.0);
@@ -554,6 +557,11 @@ fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         fire(interpreter, mem, r, "resize");
     }
     fire(interpreter, mem, r, "loadedmetadata");
+    if request::is_here(mem, content) {
+        // Chrome 159 says so of what the page itself has only once it was read.
+        fire(interpreter, mem, r, "progress");
+        fire(interpreter, mem, r, "suspend");
+    }
     match start > 0.0 {
         true => seek(interpreter, mem, r, start),
         false => can_go_on(interpreter, mem, r),

@@ -407,6 +407,11 @@ impl Session {
         self.zone.withdraw(&mut self.net, &fetches);
     }
 
+    /// Every page from now on has its visit and nobody who solves it.
+    pub fn disable_solver(&mut self) {
+        self.solving.is_disabled = true;
+    }
+
     /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
     fn solve(&mut self, document: visit::Document, state: &[u8]) {
         // MIME Sniffing §4 its essence, before its parameters.

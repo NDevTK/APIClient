@@ -1,0 +1,138 @@
+# The web platform tests, against their own server, in the browser as it ships (testing/wpt/run.mjs), once a day and only where the browser
+# changed. The revision of the tests is the last on which wpt.fyi ran the followed Chrome, so the table, ci/<sha>/wpt.md on the
+# ci-results branch, says what we pass of what that Chrome passes.
+name: wpt
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or SHA)"
+        default: main
+
+concurrency:
+  group: wpt
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+      sha: ${{ steps.revision.outputs.sha }}
+      wpt: ${{ steps.chrome.outputs.wpt }}
+      chrome: ${{ steps.chrome.outputs.chrome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: New since the last table
+        id: ask
+        run: |
+          bash testing/ci/once_a_day.sh wpt.md audio cookies crypto fonts host math media messages raster renderer renderer_process \
+            unicode url testing/wpt Cargo.lock "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+      - name: Revision
+        id: revision
+        if: steps.ask.outputs.run == 'true'
+        env:
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Chrome's own run
+        id: chrome
+        if: steps.ask.outputs.run == 'true'
+        run: mkdir -p out && node testing/wpt/chrome_run.mjs out/chrome.json | tee -a "$GITHUB_OUTPUT"
+      # What the programs compile of others' code, as programs.yml keeps it.
+      - uses: actions/cache/restore@v4
+        if: steps.ask.outputs.run == 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: programs-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: programs-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Programs
+        if: steps.ask.outputs.run == 'true'
+        run: rustup toolchain install && node tools/host_build.mjs
+      - name: The list of the tests
+        if: steps.ask.outputs.run == 'true'
+        env:
+          WPT: ${{ steps.chrome.outputs.wpt }}
+        run: |
+          git init -q wpt && cd wpt && git fetch -q --depth 1 https://github.com/web-platform-tests/wpt.git "$WPT" && git checkout -q FETCH_HEAD
+          python3 wpt manifest --no-download --path ../out/MANIFEST.json
+      - uses: actions/upload-artifact@v4
+        if: steps.ask.outputs.run == 'true'
+        with:
+          name: wpt-programs
+          path: out
+          retention-days: 2
+
+  run:
+    needs: build
+    if: needs.build.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: wpt-programs
+          path: out
+      - name: The tests
+        env:
+          WPT: ${{ needs.build.outputs.wpt }}
+        run: git init -q wpt && cd wpt && git fetch -q --depth 1 https://github.com/web-platform-tests/wpt.git "$WPT" && git checkout -q FETCH_HEAD
+      # As tests.yml: a runner that restricts user namespaces gets the profile an install would carry.
+      - name: AppArmor profile
+        run: |
+          chmod +x out/apiclient-*
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      - name: Run
+        run: node testing/wpt/run.mjs out wpt out/MANIFEST.json "runs-${{ matrix.part }}.jsonl" --shard "${{ matrix.part }}/16" --at-once 6
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: wpt-runs-${{ matrix.part }}
+          path: runs-*.jsonl
+          retention-days: 14
+
+  table:
+    needs: [build, run]
+    if: "!cancelled() && needs.build.outputs.run == 'true'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # publish_results.sh commits the table
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wpt-*
+          path: got
+          merge-multiple: true
+      - name: Table
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"
+          node testing/wpt/table.mjs got/chrome.json "${{ needs.build.outputs.chrome }}" "${{ needs.build.outputs.wpt }}" got/runs-*.jsonl \
+            > "$RUNNER_TEMP/result/wpt.md"
+          head -c 6000 "$RUNNER_TEMP/result/wpt.md"
+          bash testing/ci/publish_results.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/result"

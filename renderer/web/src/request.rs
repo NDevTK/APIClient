@@ -12,7 +12,7 @@ use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::imports;
 use crate::links;
-use crate::member::{Thread, web};
+use crate::member::{Played, Thread, web};
 use crate::mime::Mime;
 use crate::module;
 use crate::player;
@@ -22,7 +22,7 @@ use crate::tasks;
 use crate::window;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{List, Mem, Record, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
@@ -186,7 +186,26 @@ const USES: [Use; 26] = [
     Use::Backdrop,
 ];
 
+/// What record answers a request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wants {
+    /// The `Response` of `body`.
+    Reply,
+    /// The `Row` of `image`.
+    Image,
+    /// That of `media`.
+    Media,
+}
+
 impl Use {
+    fn wants(self) -> Wants {
+        match self {
+            Use::Image | Use::LazyImage | Use::Backdrop => Wants::Image,
+            Use::Media => Wants::Media,
+            _ => Wants::Reply,
+        }
+    }
+
     /// Whether what is asked for the one serves the other: it is of one destination, and is read alike.
     fn is_like(self, other: Use) -> bool {
         let sort = |of: Use| match of {
@@ -521,7 +540,7 @@ pub fn is_known(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> bo
 }
 
 fn is_image(purpose: Use) -> bool {
-    matches!(purpose, Use::Image | Use::LazyImage | Use::Backdrop)
+    purpose.wants() == Wants::Image
 }
 
 /// Sends the request.
@@ -576,6 +595,11 @@ fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
     !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
 }
 
+/// Whether the browser answers it itself, or another one's answer is its own.
+pub fn is_here(mem: &Mem, r: Ref<Request>) -> bool {
+    mem.get(r).is_here != 0
+}
+
 /// Whether it was not sent, and its element still wants it.
 pub fn is_waited_for(mem: &Mem, r: Ref<Request>) -> bool {
     let of = mem.get(r);
@@ -594,7 +618,6 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let (purpose, method) = (of.purpose(), of.method);
     let address = text::whole(interpreter.store, mem, of.address).to_string();
     let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
-    let is_image = is_image(purpose);
     // The document of a `data:` address has an origin of its own, and so is none for a frame here.
     let is_away =
         matches!(purpose, Use::Navigation | Use::FrameLoads) || purpose == Use::Frame && is_data;
@@ -609,13 +632,19 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
     let reads = interpreter.thread.downcast_ref::<Thread>();
     let reads = reads.and_then(|thread| thread.images.as_ref());
     Some(match reply {
-        Some(reply) if is_image => {
+        None => Value::NULL,
+        Some(reply) if purpose.wants() == Wants::Image => {
             let drawn = reply.is_drawing().then(|| fragment_of(&address));
             let file = reads.and_then(|reads| reads.read(reply.body, drawn));
             file.map_or(Value::NULL, |file| image(mem, &file))
         }
+        // Chrome 159 has no words of a decoder for a file of no bytes.
+        Some(reply) if purpose.wants() == Wants::Media && reply.body.is_empty() => Value::NULL,
+        Some(reply) if purpose.wants() == Wants::Media => {
+            let facts = reads.and_then(|reads| reads.played(&reply.body));
+            media(mem, facts)
+        }
         Some(reply) => body::reply(interpreter, mem, &reply),
-        None => Value::NULL,
     })
 }
 
@@ -699,7 +728,8 @@ pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<R
 pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
     match mem.get(r).purpose() {
         _ if answer == Value::NULL => false,
-        Use::Fetch | Use::Image => true,
+        Use::Fetch => true,
+        purpose if purpose.wants() != Wants::Reply => true,
         _ => body::is_ok(mem, body::of(answer)),
     }
 }
@@ -732,6 +762,14 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
     let (site, r) = (window::site(interpreter, mem), request(me));
     if mem.get(r).answer != Value::HOLE {
         return;
+    }
+    if let Some(record) = answer.as_handle::<{ tag::STATE }, Row>() {
+        let (is_row, purpose) = (mem.kind_of(record) == Row::KIND, mem.get(r).purpose());
+        assert!(
+            is_row == (purpose.wants() != Wants::Reply),
+            "a request for {purpose:?} wants {:?} and has another record",
+            purpose.wants()
+        );
     }
     if !is_heard(mem, r) {
         mem.edit(r).answer = answer;
@@ -1004,7 +1042,7 @@ impl Parts {
 
 /// What a file of sound or video says of itself, as `answer` takes it: its width and height, and at `LENGTH` how many seconds it has. None
 /// for a file that is none.
-pub fn media(mem: &mut Mem, facts: Option<([u32; 2], f64)>) -> Value {
+pub fn media(mem: &mut Mem, facts: Option<Played>) -> Value {
     let mut all = List::default();
     if let Some(([width, height], length)) = facts {
         let facts = [width.into(), height.into(), length].map(Value::number);
