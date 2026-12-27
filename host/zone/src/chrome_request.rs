@@ -97,18 +97,35 @@ pub struct Composition<'a> {
     /// The HTTP cache's validators (`If-None-Match`, `If-Modified-Since`), which net::HttpCache::Transaction
     /// appends to the request's fields after `Cookie`.
     pub validators: &'a [(Vec<u8>, Vec<u8>)],
-    /// Fetch §2.2.5's cache mode, which only the person's reload sets.
     pub cache_mode: CacheMode,
+    /// Of an EventSource alone: HTML §9.2.4 The `Last-Event-ID` header, whose value is empty where there is none.
+    pub last_event_id: Option<&'a [u8]>,
 }
 
-/// The values of Fetch §2.2.5's cache mode the zone sets: "default", and the two the followed Chromium's reloads
-/// map to (content's reload types to net's load flags): its reload validates ("no-cache") and its reload
-/// bypassing the cache, which a Shift- or Control-click on the reload button asks, does not read it ("reload").
+/// Fetch §2.2.5's cache mode. The followed Chromium's reload validates ("no-cache"), and its reload bypassing the cache, which a Shift- or
+/// Control-click on the reload button asks, does not read it ("reload").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheMode {
     Default,
-    NoCache,
+    NoStore,
     Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
+}
+
+impl CacheMode {
+    /// Fetch §4.6 HTTP-network-or-cache fetch's fields of the mode, which Chrome 159.0.8154.112 sends ahead of all but the body's length, a
+    /// preflight's too.
+    fn fields(self) -> &'static [(&'static str, &'static [u8])] {
+        match self {
+            CacheMode::Default | CacheMode::ForceCache | CacheMode::OnlyIfCached => &[],
+            CacheMode::NoCache => &[("Cache-Control", b"max-age=0")],
+            CacheMode::NoStore | CacheMode::Reload => {
+                &[("Pragma", b"no-cache"), ("Cache-Control", b"no-cache")]
+            }
+        }
+    }
 }
 
 pub struct Composed {
@@ -142,29 +159,27 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     } else {
         (accept(c.destination), priority(c.destination))
     };
+    let modes = c.cache_mode.fields();
+    let is_modes = |n: &[u8]| {
+        modes
+            .iter()
+            .any(|(of, _)| n.eq_ignore_ascii_case(of.as_bytes()))
+    };
+    // A field of the mode that the page has set has the page's value.
+    let mode = |put: &mut dyn FnMut(&str, &[u8])| {
+        for (n, v) in modes {
+            let mut own = c.page_headers.iter();
+            let own = own.find(|(of, _)| of.eq_ignore_ascii_case(n.as_bytes()));
+            put(n, own.map_or(*v, |(_, v)| v));
+        }
+    };
     let page = |put: &mut dyn FnMut(&str, &[u8])| {
-        for (n, v) in c.page_headers {
+        for (n, v) in c.page_headers.iter().filter(|(n, _)| !is_modes(n)) {
             put(&String::from_utf8_lossy(n), v);
         }
     };
-    debug_assert!(
-        c.navigation || c.cache_mode == CacheMode::Default,
-        "the cache mode {:?} is set on a request to {} that is no navigation, which only a reload sets",
-        c.cache_mode,
-        c.url
-    );
     if c.navigation {
-        // Fetch §4.5 HTTP-network-or-cache fetch's cache-mode fields, first, as Chrome 155.0.8059.84 sends them
-        // (lane ui9, 2026-12-05, cleartext HTTP/1.1, CDP Page.reload with and without ignoreCache). The HTTP cache
-        // reads them as its load flags: a validation for `max-age=0`, no read for `no-cache`.
-        match c.cache_mode {
-            CacheMode::Default => {}
-            CacheMode::NoCache => put("Cache-Control", b"max-age=0"),
-            CacheMode::Reload => {
-                put("Pragma", b"no-cache");
-                put("Cache-Control", b"no-cache");
-            }
-        }
+        mode(&mut put);
         if hints {
             put("sec-ch-ua", id.sec_ch_ua.as_bytes());
             put("sec-ch-ua-mobile", id.sec_ch_ua_mobile.as_bytes());
@@ -189,6 +204,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if let Some(n) = c.body_length {
             put("Content-Length", n.to_string().as_bytes());
         }
+        mode(&mut put);
         let fetch = (c.destination == Destination::None) && !c.is_prefetch;
         if let (Some(o), false) = (c.origin, fetch) {
             put("Origin", o.as_bytes());
@@ -197,6 +213,9 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put("sec-ch-ua-platform", id.sec_ch_ua_platform.as_bytes());
         }
         put("User-Agent", id.user_agent.as_bytes());
+        if c.last_event_id.is_some() {
+            put("Accept", b"text/event-stream");
+        }
         if hints {
             put("sec-ch-ua", id.sec_ch_ua.as_bytes());
         }
@@ -207,7 +226,11 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if hints {
             put("sec-ch-ua-mobile", id.sec_ch_ua_mobile.as_bytes());
         }
-        if !page_has("accept") {
+        if let Some(last_event_id) = c.last_event_id {
+            if !last_event_id.is_empty() {
+                put("Last-Event-ID", last_event_id);
+            }
+        } else if !page_has("accept") {
             put("Accept", accept.as_bytes());
         }
         if let (Some(o), true) = (c.origin, fetch && !origin_after_metadata) {
@@ -307,6 +330,8 @@ pub struct PreflightComposition<'a> {
     pub origin: &'a str,
     pub fetch_metadata: &'a [(&'static str, String)],
     pub referer: Option<&'a str>,
+    /// The actual request's.
+    pub cache_mode: CacheMode,
 }
 
 /// The preflight's list in the order Chrome for Testing 155.0.8059.84 sent it over HTTP/2 (testing/
@@ -317,6 +342,7 @@ pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
     let id = followed_chromium::this_os();
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
+    c.cache_mode.fields().iter().for_each(|(n, v)| put(n, v));
     put("Accept", b"*/*");
     put("Access-Control-Request-Method", c.method.as_bytes());
     if !c.unsafe_names.is_empty() {
@@ -383,6 +409,7 @@ mod tests {
             cookie: None,
             validators: &[],
             cache_mode: CacheMode::Default,
+            last_event_id: None,
         });
         assert_eq!(
             names(&nav).join(","),
@@ -412,6 +439,7 @@ mod tests {
             cookie: None,
             validators: &[],
             cache_mode: CacheMode::Default,
+            last_event_id: None,
         });
         assert_eq!(
             names(&script).join(","),
@@ -437,6 +465,7 @@ mod tests {
             cookie: None,
             validators: &[],
             cache_mode: CacheMode::Default,
+            last_event_id: None,
         });
         let last = &video.headers[video.headers.len() - 3..];
         let last = last.iter().map(|(name, value)| [&name[..], value].concat());
@@ -479,6 +508,7 @@ mod tests {
             cookie: None,
             validators: &validators,
             cache_mode: CacheMode::NoCache,
+            last_event_id: None,
         });
         assert_eq!(
             names(&reload).join(","),
@@ -502,6 +532,7 @@ mod tests {
             cookie: None,
             validators: &[],
             cache_mode: CacheMode::Reload,
+            last_event_id: None,
         });
         assert_eq!(
             names(&hard).join(","),
@@ -535,6 +566,7 @@ mod tests {
                 cookie: None,
                 validators: &[],
                 cache_mode: CacheMode::Default,
+                last_event_id: None,
             })
         };
         let rest = "sec-ch-ua-platform,User-Agent,sec-ch-ua,Sec-Purpose,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
@@ -595,6 +627,7 @@ mod tests {
                 cookie: None,
                 validators: &[],
                 cache_mode: CacheMode::Default,
+                last_event_id: None,
             }))
             .join(",")
         };
@@ -714,6 +747,7 @@ mod tests {
             origin: "https://wire.test:48491",
             fetch_metadata: &md,
             referer: Some("https://wire.test:48491/"),
+            cache_mode: CacheMode::Default,
         });
         assert_eq!(
             names(&p).join(","),
@@ -723,6 +757,61 @@ mod tests {
         assert_eq!(
             (p.priority, p.priority_incremental),
             (RequestPriority::Medium, true)
+        );
+    }
+
+    /// What `fetch()` with a cache mode and an EventSource that is opened again send in Chrome 159.0.8154.112.
+    #[test]
+    fn the_fields_of_a_cache_mode_are_ahead() {
+        let md = [
+            ("Sec-Fetch-Site", "same-origin".to_owned()),
+            ("Sec-Fetch-Mode", "cors".to_owned()),
+            ("Sec-Fetch-Dest", "empty".to_owned()),
+        ];
+        let of = |cache_mode, page: &[(&str, &str)], body_length, last_event_id| {
+            let page = page
+                .iter()
+                .map(|(n, v)| (n.as_bytes().to_vec(), v.as_bytes().to_vec()));
+            compose(&Composition {
+                url: "http://localhost:8000/a",
+                destination: Destination::None,
+                is_prefetch: false,
+                navigation: false,
+                page_headers: &page.collect::<Vec<_>>(),
+                body_length,
+                origin: None,
+                redirected: false,
+                fetch_metadata: &md,
+                referer: Some("http://localhost:8000/"),
+                cookie: None,
+                validators: &[],
+                cache_mode,
+                last_event_id,
+            })
+        };
+        let rest =
+            "Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language";
+        let posts = of(CacheMode::NoStore, &[], Some(1), None);
+        let own = [("pragma", "y"), ("cache-control", "x")];
+        let has = of(CacheMode::NoCache, &own, None, None);
+        let ahead = "sec-ch-ua-platform,User-Agent";
+        assert_eq!(
+            names(&posts).join(","),
+            format!(
+                "Content-Length,Pragma,Cache-Control,{ahead},sec-ch-ua,sec-ch-ua-mobile,Accept,{rest}"
+            )
+        );
+        assert_eq!(
+            names(&has).join(","),
+            format!("Cache-Control,{ahead},sec-ch-ua,pragma,sec-ch-ua-mobile,Accept,{rest}")
+        );
+        assert_eq!(has.headers[0].1, b"x");
+        let stream = of(CacheMode::NoStore, &[], None, Some(&b"7"[..]));
+        assert_eq!(
+            names(&stream).join(","),
+            format!(
+                "Pragma,Cache-Control,{ahead},Accept,sec-ch-ua,sec-ch-ua-mobile,Last-Event-ID,{rest}"
+            )
         );
     }
 }

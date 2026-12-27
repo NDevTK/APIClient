@@ -683,6 +683,18 @@ impl Session {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
+        for request in heard.cancels {
+            let is_it =
+                |then: &Then| matches!(then, Then::Solving(owed) if owed.is_of(who, request));
+            let mut waiting = self.waiting.iter();
+            let found = waiting.find(|(_, then)| is_it(then));
+            let fetch = *found.expect("a request without an answer has its fetch").0;
+            let Some(Then::Solving(owed)) = self.waiting.remove(&fetch) else {
+                unreachable!("it was just found");
+            };
+            self.zone.cancel(&mut self.net, fetch);
+            self.solving.cancelled(owed);
+        }
         for asked in heard.fonts {
             self.fonts.ask(who, asked);
         }
@@ -822,7 +834,13 @@ impl Session {
             for (fetch, outcome) in finished {
                 let then = self.waiting.remove(&fetch);
                 match then.expect("every fetch the session began waits in its table") {
-                    Then::Solving(owed) => self.solving.answered(owed, outcome),
+                    Then::Solving(owed) => {
+                        let mut zone = solving::Zone {
+                            net: &mut self.net,
+                            fetch: &mut self.zone,
+                        };
+                        self.solving.answered(owed, outcome, &mut zone);
+                    }
                     Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
                     Then::Icon(address) => self.icon.came(address, &outcome),
                     Then::PersonSend(n) => {
@@ -903,6 +921,13 @@ impl Session {
             for (socket, event) in self.net.take_socket_events() {
                 self.zone.on_socket(socket, &event);
                 self.solving.hear_socket(socket, event);
+            }
+            for (send, event) in self.net.take_stream_events() {
+                let mut zone = solving::Zone {
+                    net: &mut self.net,
+                    fetch: &mut self.zone,
+                };
+                self.solving.hear_stream(send, event, &mut zone);
             }
         } else {
             let who = self.solving.who(peer);

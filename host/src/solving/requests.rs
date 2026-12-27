@@ -3,8 +3,9 @@
 
 use std::time::Instant;
 
-use apiclient_messages::{Credentials, Destination, Filter, Mode, Redirect};
-use apiclient_renderer::{Answer, Asked, Reply};
+use apiclient_messages::streams::Ends;
+use apiclient_messages::{Cache, Credentials, Destination, Filter, Mode, Redirect};
+use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
@@ -13,6 +14,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use url::Url;
 
+use super::streams::Begun;
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 
 /// Fetch §2.2.1 Methods and §2.2.2 Headers: whether bytes are an HTTP token, as a method and a header's name are.
@@ -29,8 +31,6 @@ fn is_value(bytes: &[u8]) -> bool {
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
 /// which rule of Fetch the renderer broke that a page cannot break.
 ///
-/// Residual: the page's cache mode goes no further. The next diff gives it to the zone's composition of a request and to its HTTP
-/// cache. It shows as a request with `cache: "no-store"` that leaves without the header that Chrome adds.
 /// Residual: a referrer policy that a `<meta>`, the request itself or an element states is not looked at, which `Ask` has no place
 /// for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
 ///
@@ -57,7 +57,16 @@ pub fn request(
             asked.address, asked.headers
         ));
     }
-    for (name, value) in asked.headers.iter().filter(|_| !is_socket) {
+    let is_events = asked.destination == Destination::Events;
+    let last_event_id = match is_events {
+        true => Some(opens_events(asked).ok_or_else(|| {
+            let (address, headers) = (&asked.address, &asked.headers);
+            format!("the event stream {address:?} with {headers:?}")
+        })?),
+        false => None,
+    };
+    let fields = asked.headers.iter().filter(|_| !is_events);
+    for (name, value) in fields.clone().filter(|_| !is_socket) {
         if !is_token(name.as_bytes()) || !is_value(value) {
             return Err(format!("the header {name:?}"));
         }
@@ -76,7 +85,9 @@ pub fn request(
     let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
-    let headers = asked.headers.iter();
+    let page_headers = fields
+        .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
+        .collect();
     Ok(FetchRequest {
         method: asked.method.clone(),
         url: asked.address.clone(),
@@ -98,9 +109,7 @@ pub fn request(
                 _ => ReferrerPolicy::default(),
             }),
         },
-        page_headers: headers
-            .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
-            .collect(),
+        page_headers,
         body: asked.body.clone(),
         body_class: match (&asked.body, own) {
             (None, _) => Body::None,
@@ -123,7 +132,16 @@ pub fn request(
         unsafe_request: asked.destination == Destination::None,
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
-        cache_mode: CacheMode::Default,
+        cache_mode: match asked.cache {
+            Cache::Default => CacheMode::Default,
+            Cache::NoStore => CacheMode::NoStore,
+            Cache::Reload => CacheMode::Reload,
+            Cache::NoCache => CacheMode::NoCache,
+            Cache::ForceCache => CacheMode::ForceCache,
+            Cache::OnlyIfCached => CacheMode::OnlyIfCached,
+        },
+        streams: is_events,
+        last_event_id,
         not_before,
         client: Some(document.clone()),
         user_activation: false,
@@ -132,6 +150,23 @@ pub fn request(
         is_prefetch: asked.is_prefetch,
         keepalive: false,
     })
+}
+
+/// HTML §9.2.2 The `EventSource` interface: the value of the `Last-Event-ID` header that a page opens an event stream with, empty for none,
+/// where its request is one that an EventSource makes.
+fn opens_events(asked: &Asked) -> Option<Vec<u8>> {
+    let is_one = asked.method == "GET"
+        && asked.body.is_none()
+        && asked.mode == Mode::Cors
+        && asked.cache == Cache::NoStore;
+    match &asked.headers[..] {
+        [] if is_one => Some(Vec::new()),
+        [(name, value)] if is_one && name == "Last-Event-ID" => {
+            let is_value = !value.iter().any(|byte| b"\0\r\n".contains(byte));
+            is_value.then(|| value.clone())
+        }
+        _ => None,
+    }
 }
 
 /// WebSockets Standard §3.1 "establish a WebSocket connection": whether it asks for what a page can ask for, by the address of a socket and
@@ -203,7 +238,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Frame => To::IFrame,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
-        Destination::Socket => To::None,
+        Destination::Socket | Destination::Events => To::None,
     }
 }
 
@@ -212,7 +247,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
 pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
     match outcome {
         Outcome::Declined(_) => Answer::Unsent,
-        Outcome::NetworkError { .. } => Answer::Failed,
+        Outcome::NetworkError { .. } | Outcome::Lost { .. } => Answer::Failed,
         // Fetch §4.4 HTTP fetch, the redirect modes "error" and "manual".
         Outcome::Redirect(paused) => match asked.redirect {
             Redirect::Manual => Answer::Reply(Reply {
@@ -225,6 +260,25 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
         },
         Outcome::Response(response) => Answer::Reply(filtered(asked, response)),
     }
+}
+
+/// The same where the page wants the answer as it comes, or none where the request did not leave.
+pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
+    let (first, stream, body) = match outcome {
+        Outcome::Declined(_) => return None,
+        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused), None, Vec::new()),
+        Outcome::Lost { .. } => (Comes::Ends(Ends::Failed), None, Vec::new()),
+        Outcome::Redirect(_) => unreachable!("{}", crate::fetch::UNASKED_REDIRECT),
+        Outcome::Response(mut response) => {
+            let (stream, body) = (response.stream, std::mem::take(&mut response.body));
+            (Comes::head(filtered(asked, response)), stream, body)
+        }
+    };
+    Some(Begun {
+        first,
+        stream,
+        body,
+    })
 }
 
 fn nothing() -> Reply {
@@ -353,6 +407,7 @@ pub mod tests {
                 "https://api.test/y".to_owned(),
             ],
             body: b"body".to_vec(),
+            stream: None,
             tainting,
             computed_type: String::new(),
             referrer: None,

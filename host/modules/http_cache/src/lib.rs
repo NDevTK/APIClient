@@ -153,6 +153,17 @@ enum Mode {
     ReadWrite,
 }
 
+/// What a request says of a stored response that is stale (Fetch §2.2.5 Requests, "cache mode").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stale {
+    /// It is asked for again.
+    Validated,
+    /// "force-cache": LOAD_SKIP_CACHE_VALIDATION, which uses it as it is.
+    Used,
+    /// "only-if-cached": the same with LOAD_ONLY_FROM_CACHE, so the request never leaves.
+    Only,
+}
+
 /// What one hop does, from `HttpCache::plan`.
 #[derive(Debug)]
 pub enum Plan {
@@ -163,6 +174,8 @@ pub enum Plan {
     Send(Transaction),
     /// Another send is writing the key; the hop is planned again once that send completes or is abandoned.
     Busy(Key),
+    /// No stored response answers a request that asks for no other (ERR_CACHE_MISS); nothing is sent.
+    Miss,
 }
 
 /// A send the cache is party to. One that writes holds its key until `complete` or `abandon` takes it back.
@@ -294,7 +307,22 @@ impl HttpCache {
     /// page's own among them), at `now`. `key` is None for a request whose partition is null, which passes
     /// through. A plan that writes holds its key until the transaction is completed or abandoned.
     pub fn plan(&mut self, key: Option<Key>, method: &str, request: &[Field], now: i64) -> Plan {
-        let plan = self.plan_unheld(key, method, request, now);
+        self.plan_as(Stale::Validated, key, method, request, now)
+    }
+
+    /// `plan` of a request with this cache mode.
+    pub fn plan_as(
+        &mut self,
+        stale: Stale,
+        key: Option<Key>,
+        method: &str,
+        request: &[Field],
+        now: i64,
+    ) -> Plan {
+        let plan = match self.plan_unheld(stale, key, method, request, now) {
+            Plan::Send(_) if stale == Stale::Only => Plan::Miss,
+            plan => plan,
+        };
         if let Plan::Send(tx) = &plan
             && let Some(k) = tx.writes()
         {
@@ -304,7 +332,14 @@ impl HttpCache {
         plan
     }
 
-    fn plan_unheld(&self, key: Option<Key>, method: &str, request: &[Field], now: i64) -> Plan {
+    fn plan_unheld(
+        &self,
+        stale: Stale,
+        key: Option<Key>,
+        method: &str,
+        request: &[Field],
+        now: i64,
+    ) -> Plan {
         let pass = |key: Key| {
             Plan::Send(Transaction {
                 key,
@@ -348,7 +383,11 @@ impl HttpCache {
             Vary::Star => true,
             v => *v != vary_of(request, &entry.response.headers),
         };
-        let validation = if vary_mismatch || flags == LoadFlags::ValidateCache {
+        let validation = if vary_mismatch {
+            Validation::Synchronous
+        } else if stale != Stale::Validated {
+            Validation::None
+        } else if flags == LoadFlags::ValidateCache {
             Validation::Synchronous
         } else {
             requires_validation(

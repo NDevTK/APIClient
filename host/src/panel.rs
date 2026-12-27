@@ -57,8 +57,9 @@ fn sent_outcome(o: &Outcome) -> Sent {
         body: r.body.clone(),
     };
     match o {
-        Outcome::Declined(why) => Sent::Failed(why.clone()),
-        Outcome::NetworkError { why, .. } => Sent::Failed(why.clone()),
+        Outcome::Declined(why) | Outcome::NetworkError { why } | Outcome::Lost { why } => {
+            Sent::Failed(why.clone())
+        }
         Outcome::Redirect(p) => Sent::Redirected {
             reply: reply(&p.response),
             target: p.target.clone(),
