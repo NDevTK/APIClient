@@ -1,0 +1,55 @@
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+const own = location.host, name = text => String(text).split(own).join("HOST");
+const says = (what, f) => { try { print(what, name(f())); } catch (e) { print(what, e.name, name(e.message)); } };
+
+for (const url of ["", "/events?x=1#f", "http://[", "ftp://a.test/", "a b"]) {
+  says(`url ${url}:`, () => { const s = new EventSource(url); const is = `${s.url} ${s.readyState} ${s.withCredentials}`; s.close(); s.close(); return `${is} ${s.readyState}`; });
+}
+says("no arguments:", () => new EventSource());
+says("called:", () => EventSource("/a"));
+says("credentials:", () => [{ withCredentials: true }, { withCredentials: 0 }, {}, null, undefined].map(init => { const s = new EventSource("/a", init); s.close(); return s.withCredentials; }));
+says("a wrong init:", () => new EventSource("/a", 5));
+print([EventSource.CONNECTING, EventSource.OPEN, EventSource.CLOSED, EventSource.prototype.OPEN, EventSource.length].join());
+print(Object.getOwnPropertyNames(EventSource.prototype).sort().join());
+
+// The server sends these pieces one after another, and ends behind the last but where there is none.
+const stream = (parts, more = "") => new EventSource(`/events?${more}parts=${parts.map(of => of.escaped ?? encodeURIComponent(of)).join("|")}`);
+const types = ["open", "message", "error", "named", "add"];
+const watch = (label, s, until) => new Promise(done => {
+  for (const type of types) {
+    s.addEventListener(type, e => {
+      const of = e instanceof MessageEvent ? ` ${JSON.stringify(e.data)} id ${JSON.stringify(e.lastEventId)} ${name(e.origin)} ${e.source === null && e.ports.length === 0}` : "";
+      print(label, `${e.constructor.name} ${e.type}${of} state ${s.readyState} ${e.bubbles}${e.cancelable}${e.isTrusted}`);
+      if (until(e)) { s.close(); print(label, "closed", s.readyState); done(); }
+    });
+  }
+});
+const errors = count => e => e.type === "error" && --count === 0;
+
+(async () => {
+  await watch("fields", stream([
+    "\ufeffretry: 40\n: comment\nid: 1\ndata: a\ndata:b\ndata:  c\n\n",
+    "event: named\r", "\ndata: x\r\r", "id: a\0b\ndata\n\n", "id\ndata: none\n\n", "id: 7\u00e9\nretry: 1x\nother: y\nevents: z\n\n",
+    "event: named\n\ndata: plain\n\n", "data\n\ndata\ndata\n\n", "data: tail\n",
+  ]), errors(1));
+  // It says what the last connection had for its last event.
+  await watch("again", stream(["retry: 30\nid: 5\ndata: first\n\nid: 6\n", "data: $last\n\n"]), errors(2));
+  await watch("pieces", stream(["dat", "a: on", "e\n", { escaped: "%0Adata: %E2%82" }, { escaped: "%AC%0D%0A%0D" }, "\n\ufeff", "data: marked\n\n", "data: \ufeffx\n\n", { escaped: "data: %FF%0A%0A" }]), errors(1));
+  await watch("status", stream(["data: x\n\n"], "status=204&"), errors(1));
+  await watch("kind", stream(["data: x\n\n"], "type=text/plain&"), errors(1));
+  await watch("charset", stream(["data: x\n\n"], "type=text/event-stream;charset=latin1&"), errors(1));
+  await watch("a good charset", stream(["data: x\n\n"], "type=Text/Event-Stream; charset=UTF-8&"), errors(1));
+  await watch("missing", new EventSource("/no such file"), errors(1));
+  await watch("data", new EventSource("data:text/event-stream,data:%20hi%0a%0a"), errors(1));
+  await watch("another scheme", new EventSource("ftp://a.test/"), errors(1));
+  await watch("stops", stream(["data: 1\n\ndata: 2\n\ndata: 3\n\n"]), e => e.data === "2");
+  await watch("stays", stream(["event: add\ndata: 1\n\n"], "stays&"), e => e.type === "add");
+  const controller = new AbortController();
+  const fetched = fetch("/events?stays&parts=x", { signal: controller.signal }).catch(e => print("aborted", e.name));
+  controller.abort();
+  await fetched;
+  print("done");
+})();
+</script>

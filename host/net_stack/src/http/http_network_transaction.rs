@@ -58,6 +58,10 @@ pub trait HttpStreamFactory {
         enable_ip_based_pooling: bool,
         enable_alternative_services: bool,
     ) -> Box<dyn HttpStreamRequest>;
+
+    /// HttpStream::Drain: takes over a stream whose body was read in part, and gives its connection back once the rest was read, if
+    /// that is short.
+    fn drain(&self, stream: Rc<dyn HttpStream>);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,8 +334,9 @@ impl HttpNetworkTransaction {
         callback(rv);
     }
 
-    /// ~HttpNetworkTransaction: a stream whose response is read to its end goes back to its pool; one that
-    /// cannot carry another request, or whose exchange stopped midway, is closed. No callback runs after.
+    /// ~HttpNetworkTransaction: a stream whose response is read to its end goes back to its pool, one that nobody reads now has the
+    /// rest of its body drained, and one that cannot carry another request, or whose exchange stopped midway, is closed. No callback
+    /// runs after.
     pub fn destroy(&self) {
         assert!(
             !self.destroyed.replace(true),
@@ -341,18 +346,18 @@ impl HttpNetworkTransaction {
         let mut inner = self.inner.borrow_mut();
         inner.stream_request = None;
         if let Some(stream) = inner.stream.take() {
+            let mut drained = false;
             if !stream.can_reuse_connection() || inner.next_state != State::None {
                 stream.close(true);
             } else if stream.is_response_body_complete() {
                 stream.close(false);
             } else {
-                apiclient_check::dfail!(
-                    "HttpStream::Drain, which reads the rest of an abandoned body to keep its connection; \
-                     build it with the first caller that abandons a body"
-                );
-                stream.close(true);
+                self.factory.drain(stream.clone());
+                drained = true;
             }
-            stream.destroy();
+            if !drained {
+                stream.destroy();
+            }
         }
         if let Some(body) = inner
             .request
@@ -719,8 +724,8 @@ impl HttpNetworkTransaction {
         if version < HttpVersion::new(1, 0) && self.request_of().method == b"PUT" {
             return ERR_METHOD_NOT_SUPPORTED;
         }
-        // Any other informational response, 100 Continue among them, is skipped.
-        if response_code / 100 == 1 {
+        // Any other informational response, 100 Continue among them, is skipped, but for a WebSocket's upgrade.
+        if response_code / 100 == 1 && self.request_of().websocket.is_none() {
             self.read_past_informational_response();
             return OK;
         }
