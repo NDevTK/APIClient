@@ -49,10 +49,6 @@ fn key_value(s: &mut Step<'_, '_>) -> Value {
     s.key(B).value(s.mem)
 }
 
-fn truthy(s: &Step<'_, '_>, cell: usize) -> bool {
-    operate::truthy(s.interpreter.store, s.mem, s.frame[cell])
-}
-
 fn object(v: Value) -> Ref<Object> {
     v.as_object().expect("a proxy's target is an object")
 }
@@ -164,7 +160,7 @@ pub fn set(s: &mut Step<'_, '_>) -> Next {
             let key = key_value(s);
             s.call(method, handler, &[target, key, v, receiver], TRAP, 2)
         }
-        2 if !truthy(s, TRAP) => Next::Return(Value::FALSE),
+        2 if !need!(s.truth(s.frame[TRAP])) => Next::Return(Value::FALSE),
         2 => own_of(s, target, s.at(B), NOW, 3),
         _ => {
             if let Some(own) = target_own(s)
@@ -193,7 +189,7 @@ pub fn has(s: &mut Step<'_, '_>) -> Next {
             let key = key_value(s);
             s.call(method, handler, &[target, key], TRAP, 2)
         }
-        2 if truthy(s, TRAP) => Next::Return(Value::TRUE),
+        2 if need!(s.truth(s.frame[TRAP])) => Next::Return(Value::TRUE),
         2 => own_of(s, target, s.at(B), NOW, 3),
         3 => match target_own(s) {
             None => Next::Return(Value::FALSE),
@@ -223,7 +219,7 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
             };
             s.call(method, handler, &[target, key], TRAP, 2)
         }
-        2 if !truthy(s, TRAP) => Next::Return(Value::FALSE),
+        2 if !need!(s.truth(s.frame[TRAP])) => Next::Return(Value::FALSE),
         2 => own_of(s, target, s.at(B), NOW, 3),
         3 => match target_own(s) {
             None => Next::Return(Value::TRUE),
@@ -288,7 +284,7 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             let to = from_descriptor(s.interpreter, s.mem, &to);
             s.call(method, handler, &[target, key, to], TRAP, 2)
         }
-        2 if !truthy(s, TRAP) => Next::Return(Value::FALSE),
+        2 if !need!(s.truth(s.frame[TRAP])) => Next::Return(Value::FALSE),
         2 => own_of(s, target, s.at(B), NOW, 3),
         3 => extensible(s, target, MORE, 4),
         _ => {
@@ -507,7 +503,7 @@ pub fn set_prototype(s: &mut Step<'_, '_>) -> Next {
             None => s.run(Machine::ProxySetPrototype, [target, to], TRAP, FORWARDED),
             Some(method) => s.call(method, handler, &[target, to], TRAP, 2),
         },
-        2 if !truthy(s, TRAP) => Next::Return(Value::FALSE),
+        2 if !need!(s.truth(s.frame[TRAP])) => Next::Return(Value::FALSE),
         2 => extensible(s, target, NOW, 3),
         3 if s.at(NOW) == Value::TRUE => Next::Return(Value::TRUE),
         3 => prototype_of(s, target, NOW, 4),
@@ -557,7 +553,7 @@ pub fn is_extensible(s: &mut Step<'_, '_>) -> Next {
         },
         2 => extensible(s, target, NOW, 3),
         _ => {
-            let yes = truthy(s, TRAP);
+            let yes = need!(s.truth(s.frame[TRAP]));
             if Value::boolean(yes) != s.at(NOW) {
                 return s.type_error(
                     "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target",
@@ -584,7 +580,7 @@ pub fn prevent_extensions(s: &mut Step<'_, '_>) -> Next {
             None => s.run(Machine::ProxyPreventExtensions, [target], TRAP, FORWARDED),
             Some(method) => s.call(method, handler, &[target], TRAP, 2),
         },
-        2 if !truthy(s, TRAP) => Next::Return(Value::FALSE),
+        2 if !need!(s.truth(s.frame[TRAP])) => Next::Return(Value::FALSE),
         2 => extensible(s, target, NOW, 3),
         _ if s.at(NOW) == Value::TRUE => s.type_error(
             "'preventExtensions' on proxy: trap returned truish but the proxy target is extensible",

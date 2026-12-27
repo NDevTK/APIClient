@@ -832,7 +832,7 @@ fn collect(s: &mut Step<'_, '_>, filters: bool) -> Next {
                 s.set_number(AT, at + 1.0);
                 return s.put(s.object(OUT), Key::Index(at as u32), answer, 1);
             }
-            let yes = need!(array::truth(s, answer));
+            let yes = need!(s.truth(answer));
             s.set_number(AT, at + 1.0);
             if yes {
                 let (kept, v) = (s.row(OUT), s.at(NOW));

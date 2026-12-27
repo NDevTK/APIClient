@@ -126,6 +126,19 @@ pub(super) fn update(
     did_seek: bool,
     is_at_once: bool,
 ) {
+    bring(interpreter, mem, animation, did_seek, is_at_once);
+    relist(interpreter, mem, animation, false);
+    plan(interpreter, mem, animation);
+}
+
+/// The same but for its places in the lists and what is planned for it.
+pub(super) fn bring(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    animation: Value,
+    did_seek: bool,
+    is_at_once: bool,
+) {
     let free = match did_seek {
         true => time(interpreter, mem, animation),
         false => unheld_time(interpreter, mem, animation),
@@ -167,8 +180,6 @@ pub(super) fn update(
     if !is_finished && is_told {
         renew(interpreter, mem, animation, of::FINISHED);
     }
-    relist(interpreter, mem, animation);
-    plan(interpreter, mem, animation);
 }
 
 /// Has the finish notification steps run, now or as a microtask that is queued once.
@@ -194,7 +205,7 @@ fn notify(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value, is
 }
 
 /// Has a frame come when the next thing of an animation is told.
-fn plan(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
+pub(super) fn plan(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
     let effect = cell(mem, animation, of::EFFECT);
     let is_running = state(interpreter, mem, animation) == State::Running
         && cell(mem, animation, of::PENDING) == NOTHING;
@@ -443,7 +454,7 @@ pub(super) fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation
     css::canceled(interpreter, mem, animation);
     set(mem, animation, of::HOLD, Value::NULL);
     set(mem, animation, of::START, Value::NULL);
-    relist(interpreter, mem, animation);
+    relist(interpreter, mem, animation, false);
 }
 
 /// A new animation of an effect, or none, on a timeline.

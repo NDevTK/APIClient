@@ -10,6 +10,7 @@ use crate::member::{Built, NEW, does, thread, web};
 use crate::request::{self, Use};
 use crate::style::tokenized;
 use crate::{exception, frames, geometry, platform, player, rendering, tasks};
+use renderer_base::hash::Seeded;
 use renderer_css::numeric::Unit;
 use renderer_css::token::Kind as Token;
 use renderer_dom::node::{self, Node};
@@ -23,6 +24,7 @@ use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 use renderer_layout::style::Overflow;
+use std::collections::HashMap;
 
 /// The cells of an observer's `Row`: its callback, `root`, the margins of the root and of what scrolls, each a `Row` of its numbers and
 /// one of which of them are shares, the texts of both, a `Row` of the thresholds, `delay`, `trackVisibility`, its registrations and its
@@ -290,12 +292,25 @@ pub const OBSERVER: &[Built] = &[
     }),
 ];
 
-/// What two rectangles have in common, be it an edge.
-fn common(a: Rect, b: Rect) -> Option<Rect> {
+/// The sides of an area from the left on: where it begins along both axes, and where it ends.
+type Sides = [f64; 4];
+
+const ALL: Sides = [
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+];
+
+fn sides([left, top, width, height]: Rect) -> Sides {
+    [left, top, left + width, top + height]
+}
+
+/// What two areas have in common, which ends before it begins where that is nothing.
+fn common(a: Sides, b: Sides) -> Sides {
     let [left, top] = [0, 1].map(|axis: usize| a[axis].max(b[axis]));
-    let end = |of: Rect, axis: usize| of[axis] + of[axis + 2];
-    let [right, bottom] = [0, 1].map(|axis| end(a, axis).min(end(b, axis)));
-    (left <= right && top <= bottom).then_some([left, top, right - left, bottom - top])
+    let [right, bottom] = [2, 3].map(|axis: usize| a[axis].min(b[axis]));
+    [left, top, right, bottom]
 }
 
 /// §2.2 "root intersection rectangle" and "apply scroll margin to a scrollport". A share is one of the side that it moves along, as
@@ -336,6 +351,42 @@ fn port(view: &View<'_>, r: Ref<Node>, margin: Option<&Margin>) -> Option<Rect> 
     })
 }
 
+/// What the boxes around targets leave of what is in them, each found once while nothing moves, by the root and how much what scrolls is
+/// grown. None for a box that is not in the root.
+type Left = HashMap<
+    (Option<Ref<Node>>, [(u64, bool); 4]),
+    HashMap<Ref<Node>, Option<Sides>, Seeded>,
+    Seeded,
+>;
+
+/// What of one that `r` holds is left by it and all boxes around it up to the root.
+fn left_by(view: &View<'_>, asks: &Asks, r: Option<Ref<Node>>, known: &mut Left) -> Option<Sides> {
+    let margin = asks
+        .scroll_margin
+        .map(|(side, is_share)| (side.to_bits(), is_share));
+    let known = known.entry((asks.root, margin)).or_default();
+    let (mut way, mut next) = (Vec::new(), r);
+    let mut left = loop {
+        match next {
+            None => break asks.root.is_none().then_some(ALL),
+            Some(r) if asks.root == Some(r) => break Some(ALL),
+            Some(r) => match known.get(&r) {
+                Some(left) => break *left,
+                None => way.push(r),
+            },
+        }
+        next = next.and_then(|r| view.container(r));
+    };
+    for r in way.into_iter().rev() {
+        left = left.map(|left| match port(view, r, Some(&asks.scroll_margin)) {
+            Some(port) => common(left, sides(port)),
+            None => left,
+        });
+        known.insert(r, left);
+    }
+    left
+}
+
 /// What a frame finds of a target.
 #[derive(Default)]
 struct Seen {
@@ -354,26 +405,22 @@ struct Asks {
 }
 
 /// §3.2.7 "compute the intersection", and of §3.2.10 what follows from it.
-fn seen(view: &View<'_>, asks: &Asks, target: Ref<Node>) -> Seen {
-    let container = |r: &Ref<Node>| view.container(*r);
-    let around = std::iter::successors(container(&target), container);
-    let root = asks.root;
-    if !view.is_shown(target) || root.is_some_and(|root| !around.clone().any(|r| r == root)) {
+fn seen(view: &View<'_>, asks: &Asks, target: Ref<Node>, known: &mut Left) -> Seen {
+    if !view.is_shown(target) {
         return Seen::default();
     }
+    let Some(left) = left_by(view, asks, view.container(target), known) else {
+        return Seen::default();
+    };
     let rect = view.rect(target);
-    let mut found = Some(rect);
-    for r in around.take_while(|r| Some(*r) != root) {
-        if let Some(port) = port(view, r, Some(&asks.scroll_margin)) {
-            found = found.and_then(|found| common(found, port));
-        }
-    }
-    let of_root = match root {
+    let of_root = match asks.root {
         Some(root) => port(view, root, None).unwrap_or_else(|| view.rect(root)),
         None => window(view),
     };
     let of_root = grown(of_root, &asks.root_margin);
-    let found = found.and_then(|found| common(found, of_root));
+    let [left, top, right, bottom] = common(common(sides(rect), left), sides(of_root));
+    let is_met = left <= right && top <= bottom;
+    let found = is_met.then_some([left, top, right - left, bottom - top]);
     let area = |rect: Rect| rect[2] * rect[3];
     let ratio = match found {
         None => 0.0,
@@ -410,6 +457,7 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
         false => {
             let styled = need!(boxes::ready(s));
             s.work.charge(waits.len() as u64);
+            let mut known = Left::default();
             boxes::view(s.interpreter, s.mem, &styled, |view| {
                 let is_near = |r: &Value| {
                     let of = s.mem.get(request::request(*r));
@@ -425,7 +473,7 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
                         scroll_margin: margin,
                         thresholds: vec![0.0],
                     };
-                    let seen = |view| seen(view, &asks, of.element).index != 0;
+                    let seen = |view| seen(view, &asks, of.element, &mut known).index != 0;
                     view.as_ref().is_some_and(seen)
                 };
                 waits.iter().map(is_near).collect()
@@ -456,7 +504,7 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
     rendering::has_crossed(s.interpreter, s.mem);
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);
-    let mut is_told = false;
+    let (mut is_told, mut known) = (false, Left::default());
     for observer in all(s.mem, s.mem.get(all_of).crossings) {
         let kept = state(s.mem, observer);
         let root = node::of_value(cell(s.mem, kept, ROOT));
@@ -487,7 +535,7 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             let of = |of: &Value| {
                 let r = node::of_value(cell(s.mem, *of, TARGET));
                 view.as_ref()
-                    .map_or_else(Seen::default, |view| seen(view, &asks, r))
+                    .map_or_else(Seen::default, |view| seen(view, &asks, r, &mut known))
             };
             targets.iter().map(of).collect()
         });

@@ -2,7 +2,6 @@
 //! text itself: the object stands in the iterator's place, and the count of what was taken in that of its `next`.
 
 use crate::assumed::Assumed;
-use crate::builtins::array::truth;
 use crate::call::{Args, Invoke};
 use crate::interpret::Interpreter;
 use crate::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -226,7 +225,7 @@ pub fn step(s: &mut Step<'_, '_>) -> Next {
             s.get_name(result, Name::DONE, C, 2)
         }
         2 => {
-            if need!(truth(s, s.at(C))) {
+            if need!(s.truth(s.at(C))) {
                 return Next::Return(Value::HOLE);
             }
             s.get_name(result, Name::VALUE, OWN, 3)

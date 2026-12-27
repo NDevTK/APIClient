@@ -7,7 +7,6 @@ use crate::machine::native::{A, B, OWN, THIS};
 use crate::machine::{Next, Step};
 use crate::need;
 use crate::object::ObjectValue;
-use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN};
@@ -334,7 +333,7 @@ fn to_base64(s: &mut Step<'_, '_>) -> Next {
             _ => {}
         }
         url = need!(alphabet(s, ALPHABET));
-        pads = !operate::truthy(s.interpreter.store, s.mem, s.at(OMIT));
+        pads = !need!(s.truth(s.at(OMIT)));
     }
     let length = need!(length(s)) as u32;
     s.work.charge(u64::from(length));

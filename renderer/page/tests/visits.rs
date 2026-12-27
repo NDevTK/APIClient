@@ -214,11 +214,11 @@ fn an_entry_keeps_its_names_through_its_bytes() {
         "<script>history.replaceState(1, ''); navigation.updateCurrentEntry({{ state: {{ a: [2] }} }}); {print}</script>"
     );
     let came = run(&plain(&sources), &script, &[]);
-    let entries = came.happened.iter().filter_map(|of| match of {
+    let mut entries = came.happened.iter().filter_map(|of| match of {
         Happened::Entry { state, .. } => Some(state),
         _ => None,
     });
-    let state = entries.last().expect("it was told of its names");
+    let state = entries.next_back().expect("it was told of its names");
     let visit = Visit {
         entry: Entry {
             state,

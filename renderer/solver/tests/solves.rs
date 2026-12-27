@@ -1351,6 +1351,23 @@ fn further_members_of_json_are_solved() {
     );
 }
 
+/// A method that is read from a member which the text at hand lacks, or has as another sort, is the one of that sort.
+#[test]
+fn a_method_of_a_member_of_json_is_called() {
+    finds(
+        "var v = JSON.parse(unknown('h', '{}')); print(v.a.toLowerCase() === 'k' ? 'k' : 'other');",
+        &[(r#"{"a":""}"#, "other"), (r#"{"a":"k"}"#, "k")],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '{\"a\":\"x\"}')); print(v.a.startsWith('k') ? 'k' : 'other', v.a.match(/z/) ? 'z' : 'none');",
+        &[
+            (r#"{"a":"x"}"#, "other none"),
+            (r#"{"a":"k"}"#, "k none"),
+            (r#"{"a":"z"}"#, "other z"),
+        ],
+    );
+}
+
 /// Each setter that takes a text is given that of an unknown, of a number too, and of an object whose text is one.
 #[test]
 fn an_unknown_is_given_where_a_text_is_wanted() {
@@ -1377,6 +1394,33 @@ fn an_unknown_is_given_where_a_text_is_wanted() {
     assert!(
         shown.contains(&(None, 0, "string false false k".to_owned(), "k")),
         "{shown:?}"
+    );
+}
+
+/// Web IDL §3.2: a truth and a word of an enumeration are asked for, and an object, a number and a platform object are taken by the sort that
+/// the path knows the unknown to be of.
+#[test]
+fn an_unknown_is_given_where_another_type_is_wanted() {
+    finds(
+        "var h = unknown('h', ''), d = document.createElement('div'); d.classList.toggle('a', h.length > 2); print(d.className);",
+        &[("", ""), ("aaa", "a")],
+    );
+    finds(
+        "var h = unknown('h', ''), of;
+        try { of = new Request('https://a.test/', { credentials: h }).credentials } catch (e) { of = e.name }
+        print(of);",
+        &[("", "TypeError"), ("omit", "omit"), ("include", "include")],
+    );
+    finds(
+        "var v = JSON.parse(unknown('h', '{}')), of;
+        try { of = String(new Event('a', v).bubbles) } catch (e) { of = e.name }
+        try { document.body.append(document.createElement('i').appendChild(v)) } catch (e) { of += ' ' + e.name }
+        print(of);",
+        &[("{}", "false TypeError"), ("{\"bubbles\":true}", "true TypeError")],
+    );
+    finds(
+        "var d = document.createElement('div'); d.tabIndex = JSON.parse(unknown('h', '7')); print(d.tabIndex);",
+        &[("7", "7")],
     );
 }
 
