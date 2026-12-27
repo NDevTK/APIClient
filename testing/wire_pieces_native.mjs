@@ -41,6 +41,8 @@ const reads = async (r, says) => {
 };
 await gets("reads", "/pieces?reads", reads);
 await gets("again", "/pieces?reads", reads);
+document.cookie = "said=before";
+await gets("cookie", "/cookie", async (r, says) => says(await r.text()));
 await gets("text", "/pieces?text&type=text/plain", async (r, says) => says(await r.text()));
 await gets("zipped", "/zipped", reads);
 const locked = (r) => { try { r.body.getReader(); return "free"; } catch (e) { return e.name; } };
@@ -110,6 +112,11 @@ const server = createServer(async (req, res) => {
   let isOver = false;
   res.on('close', () => { if (!isOver) closed.push(req.url); });
   const head = { 'content-type': searchParams.get('type') ?? 'text/x-a', 'cache-control': searchParams.get('store') ?? 'max-age=100', 'access-control-allow-origin': '*' };
+  if (pathname === '/cookie') {
+    isOver = true;
+    res.writeHead(200, head);
+    return res.end(String(req.headers.cookie));
+  }
   if (pathname === '/moved') {
     isOver = true;
     res.writeHead(302, { ...head, ...!searchParams.has('nowhere') && { location: '/pieces?moved' } });
