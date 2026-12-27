@@ -88,6 +88,12 @@ impl Figure {
     }
 }
 
+/// The path of data that this codebase wrote.
+pub fn by_data(data: &str) -> Path {
+    let units: Vec<u16> = data.encode_utf16().collect();
+    path_of(&svg_path::parse(&units).expect("the data of a path"))
+}
+
 /// §9.5: a path that goes through the segments of its data.
 fn path_of(segments: &[Segment]) -> Path {
     path_with_ends(segments).0

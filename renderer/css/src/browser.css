@@ -155,6 +155,32 @@ input:is([type=hidden i], [type=file i], [type=image i]) {
   appearance: none; padding: 0; border: initial; background-color: initial; cursor: default; text-align: start;
 }
 input[type=image i] { cursor: pointer; }
+input:is([type=date i], [type=datetime-local i], [type=month i], [type=time i], [type=week i]) {
+  padding: 0; padding-inline-start: 1px; cursor: default; font-family: monospace;
+}
+input::-webkit-date-parts { display: flex; align-items: center; unicode-bidi: normal; }
+input::-webkit-datetime-edit { flex: 1; min-width: 0; display: inline-block; overflow: hidden; unicode-bidi: normal; }
+input::-webkit-datetime-edit-fields-wrapper { display: inline-block; padding: 1px 0; white-space: pre; unicode-bidi: normal; }
+input::-webkit-datetime-edit-ampm-field, input::-webkit-datetime-edit-day-field, input::-webkit-datetime-edit-hour-field,
+input::-webkit-datetime-edit-millisecond-field, input::-webkit-datetime-edit-minute-field, input::-webkit-datetime-edit-month-field,
+input::-webkit-datetime-edit-second-field, input::-webkit-datetime-edit-week-field, input::-webkit-datetime-edit-year-field {
+  border: none; display: inline; font: inherit !important; padding: 1px;
+}
+input::-webkit-datetime-edit-text { display: inline; font: inherit !important; unicode-bidi: normal; }
+input::-webkit-datetime-edit-ampm-field:focus, input::-webkit-datetime-edit-day-field:focus, input::-webkit-datetime-edit-hour-field:focus,
+input::-webkit-datetime-edit-millisecond-field:focus, input::-webkit-datetime-edit-minute-field:focus,
+input::-webkit-datetime-edit-month-field:focus, input::-webkit-datetime-edit-second-field:focus,
+input::-webkit-datetime-edit-week-field:focus, input::-webkit-datetime-edit-year-field:focus {
+  background-color: light-dark(Highlight, #99C8FF); color: light-dark(HighlightText, #000000); outline: none;
+}
+input::-webkit-calendar-picker-indicator {
+  display: inline-block; block-size: 1em; inline-size: 1em; padding: 2px; cursor: default; outline: none;
+}
+input[type=time i]::-webkit-calendar-picker-indicator { margin-inline-start: 8px; padding: 3px; block-size: 1.05em; inline-size: 1.05em; }
+input::-webkit-calendar-picker-indicator:focus-visible {
+  outline: 2px solid light-dark(-webkit-focus-ring-color, white); outline-offset: -2px;
+}
+input:is(:disabled, [readonly])::-webkit-calendar-picker-indicator { visibility: hidden; }
 input[type=file i] { color: inherit; text-align: start !important; text-overflow: ellipsis !important; white-space: pre; align-items: baseline; }
 input[type=range i] { margin: 2px; padding: 0; border: initial; cursor: default; color: #9d968e; }
 input:is([type=submit i], [type=reset i], [type=button i]), button, input[type=file i]::file-selector-button {

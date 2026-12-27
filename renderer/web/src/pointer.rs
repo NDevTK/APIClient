@@ -13,6 +13,7 @@ use crate::member::web;
 use crate::select_type::{self, Fires};
 use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
+use crate::temporal;
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
 use crate::{frames, others, picker, rendering, tasks, window};
@@ -281,8 +282,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 _ => need!(view::on_top(s, act.at)),
             };
             let old = pointed::over(s.mem, document);
-            let cursor = found.map(|found| found.1);
-            let found = found.map(|found| found.0);
+            let cursor = found.map(|found| found.cursor);
+            let part = found.map_or(0, |found| found.part);
+            let found = found.map(|found| found.element);
             let turned = found.filter(|_| matches!(act.act, Act::Wheel(_)));
             s.set(TURNED, turned.map_or(Value::HOLE, Value::object));
             // Nothing hears of the pointer coming or leaving by a wheel, though the page moved below it.
@@ -337,6 +339,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if old != found {
                 pointed::set_over(store, s.mem, document, found);
             }
+            pointed::set_over_part(s.mem, document, part);
             let is_off = |s: &Step<'_, '_>, r| is_off(States { store, mem: s.mem }, r);
             match (act.act, found) {
                 (Act::Leave, _) | (_, None) => {}
@@ -488,6 +491,15 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     s.set(LOOKS, at.expect("a target"));
                     return s.to(TAKES);
                 }
+                "click" if !is_canceled => {
+                    let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                    let at = at.expect("a target");
+                    let part = pointed::parts(s.mem, node::of_value(at))[0].unwrap_or(0);
+                    let states = States { store, mem: s.mem };
+                    if temporal::opens_by(states, node::of_value(at), part) {
+                        return s.run(web(store).picker_opens, [at], GOT, TELLS);
+                    }
+                }
                 "wheel" if !is_canceled => return s.to(SCROLLS),
                 "mousemove" if !is_canceled && act.buttons & 1 != 0 => return s.to(DRAGS),
                 "mouseup" if !is_canceled && matches!(act.act, Act::Release(0, _)) => {
@@ -549,6 +561,16 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     }
                 };
             }
+            if stage == PRESSES && at_date(s, at) {
+                let part = pointed::parts(s.mem, at)[0].unwrap_or(0);
+                return match temporal::presses(store, s.mem, at, part) {
+                    Fires::Nothing => s.to(TELLS),
+                    _ => {
+                        let given = [Value::object(at), Value::TRUE];
+                        s.run(web(store).choice_tells, given, GOT, TELLS)
+                    }
+                };
+            }
             let states = States { store, mem: s.mem };
             if stage == PRESSES && select_type::is_select(states, at) && states.is_menu(at) {
                 return s.run(web(store).picker_opens, [Value::object(at)], GOT, TELLS);
@@ -576,6 +598,11 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             s.to(TELLS)
         }
     }
+}
+
+fn at_date(s: &Step<'_, '_>, r: Ref<Node>) -> bool {
+    let store = s.interpreter.store;
+    States { store, mem: s.mem }.temporal(r).is_some()
 }
 
 /// What a document has no use for of a turn of the wheel is for the one around it, in a task of that.

@@ -146,6 +146,8 @@ rows! {
     Column "column" SCROLL_MARKER,
     Cue "cue" WITHIN | USER,
     CuePart "cue" 0,
+    // The box around the fields of a date and the sign behind them.
+    DateParts "" 0,
     // The summary that the browser has for a details element without one. No text has its name: `browser_sheet` puts it into its rules.
     DefaultSummary "" 0,
     DetailsContent "details-content" ELEMENT | BOXED,
@@ -234,6 +236,11 @@ impl Element {
         (self, if is_said { argument } else { 0 })
     }
 
+    /// Whether it is a box that the browser has in a control, which has states of its own.
+    pub fn is_of_control(self) -> bool {
+        matches!(self, Element::Webkit | Element::FileSelectorButton)
+    }
+
     pub fn argument(self) -> Argument {
         match self {
             Element::Highlight => Argument::Name,
@@ -269,5 +276,30 @@ impl Element {
             self,
             Element::After | Element::Before | Element::FirstLetter | Element::FirstLine
         )
+    }
+}
+
+/// The states of the parts of a control, a bit each: selectors-4 §3.6.2 "Pseudo-classing Pseudo-elements".
+pub mod state {
+    use super::State;
+    use crate::selector::Simple;
+
+    pub const HOVER: u8 = 1;
+    pub const ACTIVE: u8 = 1 << 1;
+    pub const FOCUS: u8 = 1 << 2;
+    pub const FOCUS_VISIBLE: u8 = 1 << 3;
+
+    /// All that stand in a compound, or none where another thing does.
+    pub(crate) fn all(parts: &[Simple]) -> Option<u8> {
+        parts.iter().try_fold(0, |all, part| {
+            let own = match part {
+                Simple::State(State::Hover) => HOVER,
+                Simple::State(State::Active) => ACTIVE,
+                Simple::State(State::Focus) => FOCUS,
+                Simple::State(State::FocusVisible) => FOCUS_VISIBLE,
+                _ => return None,
+            };
+            Some(all | own)
+        })
     }
 }

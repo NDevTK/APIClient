@@ -63,10 +63,15 @@ struct Kept {
     before: Vec<bool>,
     /// What the page was told of last, or none where no act began.
     told: Option<Vec<bool>>,
-    /// The letters that look for an option, the time of the last, and whether they are one again and again.
-    typed: String,
-    typed_at: f64,
-    repeats: bool,
+    typed: Typed,
+}
+
+/// TypeAhead: the letters that look for an option, the time of the last, and whether they are one again and again.
+#[derive(Default)]
+pub struct Typed {
+    pub text: String,
+    pub at: f64,
+    pub repeats: bool,
 }
 
 /// A mark for each option, as a text.
@@ -92,9 +97,11 @@ impl Kept {
             selects: cell(2) == Value::TRUE,
             before: marks(3),
             told: (cell(4) != Value::HOLE).then(|| marks(4)),
-            typed: said(5),
-            typed_at: cell(6).as_number().expect("a time"),
-            repeats: cell(7) == Value::TRUE,
+            typed: Typed {
+                text: said(5),
+                at: cell(6).as_number().expect("a time"),
+                repeats: cell(7) == Value::TRUE,
+            },
             is_apart: cell(8) == Value::TRUE,
         }
     }
@@ -109,9 +116,9 @@ impl Kept {
             Value::boolean(self.selects),
             before,
             told,
-            text::of_str(mem, &self.typed),
-            Value::number(self.typed_at),
-            Value::boolean(self.repeats),
+            text::of_str(mem, &self.typed.text),
+            Value::number(self.typed.at),
+            Value::boolean(self.typed.repeats),
             Value::boolean(self.is_apart),
         ];
         let cells = List::default().extend(mem, cells);
@@ -525,7 +532,7 @@ pub fn keypress(
     let is_menu = States { store, mem: s.mem }.is_menu(select);
     let mut kept = Kept::of(s.interpreter, s.mem, select);
     let now = s.interpreter.now(s.mem);
-    let is_going = !kept.typed.is_empty() && now - kept.typed_at <= SESSION;
+    let is_going = kept.typed.is_going(now);
     let mut options = Options::of(s, select)?;
     if typed == ' ' && is_menu && !is_going {
         return Ok(Some(Does::Opens));
@@ -536,11 +543,15 @@ pub fn keypress(
     if keys.control || keys.alt || keys.meta || typed.is_control() {
         return Ok(None);
     }
-    let found = kept.look(
-        &options,
-        States { store, mem: s.mem },
-        (typed, is_going, now),
-    );
+    let states = States { store, mem: s.mem };
+    let label = |at: usize| {
+        let option = Some(options.all[at]).filter(|r| !states.is_disabled(*r))?;
+        let label = fields::label(states.store, states.mem, option);
+        Some(String::from_utf16_lossy(&label))
+    };
+    let now_at = options.now.iter().position(|is| *is).unwrap_or(0);
+    let all = (options.all.len(), now_at);
+    let found = kept.typed.look(all, &label, (typed, is_going, now));
     let mut fires = Fires::Nothing;
     if let Some(at) = found {
         options.choose(&mut kept, at);
@@ -569,34 +580,36 @@ fn folded(text: &str) -> String {
     whole.flat_map(char::to_lowercase).collect()
 }
 
-impl Kept {
-    /// TypeAhead::HandleEvent: the next option behind the one that is selected whose label begins with what was typed.
-    fn look(
+impl Typed {
+    /// Whether a letter at this time comes to those before it.
+    pub fn is_going(&self, now: f64) -> bool {
+        !self.text.is_empty() && now - self.at <= SESSION
+    }
+
+    /// TypeAhead::HandleEvent: the next behind the one that is selected whose label begins with what was typed. `label`: none for one that
+    /// cannot be chosen.
+    pub fn look(
         &mut self,
-        options: &Options,
-        states: States<'_>,
+        (count, selected): (usize, usize),
+        label: &dyn Fn(usize) -> Option<String>,
         (typed, is_going, now): (char, bool, f64),
     ) -> Option<usize> {
         if !is_going {
-            self.typed.clear();
+            self.text.clear();
         }
-        let is_again = self.repeats && self.typed.ends_with(typed);
-        self.typed.push(typed);
-        self.typed_at = now;
+        let is_again = self.repeats && self.text.ends_with(typed);
+        self.text.push(typed);
+        self.at = now;
         let (wanted, from) = if is_again {
             (typed.to_string(), 1)
         } else {
-            self.repeats = self.typed.chars().count() == 1;
-            (self.typed.clone(), usize::from(self.repeats))
+            self.repeats = self.text.chars().count() == 1;
+            (self.text.clone(), usize::from(self.repeats))
         };
         let wanted = folded(&wanted);
-        let count = options.all.len();
-        let selected = options.now.iter().position(|is| *is).unwrap_or(0);
-        let all = (0..count).map(|i| (selected + from + i) % count);
-        let mut all = all.filter(|at| !states.is_disabled(options.all[*at]));
+        let mut all = (0..count).map(|i| (selected + from + i) % count);
         all.find(|at| {
-            let label = fields::label(states.store, states.mem, options.all[*at]);
-            folded(String::from_utf16_lossy(&label).trim_start()).starts_with(&wanted)
+            label(*at).is_some_and(|label| folded(label.trim_start()).starts_with(&wanted))
         })
     }
 }
